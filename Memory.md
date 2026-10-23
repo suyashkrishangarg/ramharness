@@ -21,9 +21,10 @@ do not duplicate checkpoint status here beyond a pointer.
 1. Read `PROGRESS.md`, then the current checkpoint in `Phases.md`, then the
    relevant `Rules.md` boundaries.
 2. `trail status`; use `trail ask` before broad grep once nodes exist.
-3. Check `vendor/codex` is at the pinned commit: `git -C vendor/codex status`.
-   The working tree is expected to be clean once the C0.3 patch is committed to
-   the main repo. Never commit `vendor/codex` itself.
+3. Check `vendor/codex` is at the pinned commit and carries the applied fork
+   patches: `git -C vendor/codex status` should show the C0.3 changes. If it is
+   clean, re-apply `patches/0001-c0.3-chat-completions.patch`. Never commit
+   `vendor/codex` itself.
 4. Re-read this file's "Gotchas" before running builds.
 
 ## Gotchas learned the hard way
