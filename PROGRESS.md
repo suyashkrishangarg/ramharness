@@ -278,7 +278,7 @@ debug Codex panics with `OutputTextDelta without active item`.
 | --- | --- | --- | --- | --- |
 | 24 Oct 2026 | C0.1 environment/repo | done | 4ccabf0..810fc79 | Toolchain, key, repo, Codex clone, Trail |
 | 24 Oct 2026 | Docs and phase plan | done | febb1eb..c3424fb | PRD, Architecture, Rules, Phases v1.1 (62 checkpoints), PROGRESS |
-| 24 Oct 2026 | C0.2 Codex baseline build | done | a97851c | Build 10m02s; 327.24 MiB codex.exe; tests + mock headless task recorded |
+| 24 Oct 2026 | C0.2 Codex baseline build | done | 59120b1 | Build 10m02s; 327.24 MiB codex.exe; tests + mock headless task recorded |
 
 ## 9. Blockers
 
