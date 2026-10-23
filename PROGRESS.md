@@ -162,7 +162,7 @@ Acceptance:
 | Date | Checkpoint | Status | Commit | Notes |
 | --- | --- | --- | --- | --- |
 | 24 Oct 2026 | C0.1 environment/repo | done | 4ccabf0..810fc79 | Toolchain, key, repo, Codex clone, Trail |
-| 24 Oct 2026 | Docs and phase plan | done | pending commit | PRD, Architecture, Rules, Phases, PROGRESS |
+| 24 Oct 2026 | Docs and phase plan | done | febb1eb | PRD, Architecture, Rules, Phases, PROGRESS |
 | next | C0.2 Codex baseline build | pending | — | Awaiting owner go |
 
 ## 9. Blockers
