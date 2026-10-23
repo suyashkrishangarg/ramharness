@@ -2,8 +2,8 @@
 
 **Last updated:** 24 October 2026
 **Current phase:** 0 — Foundations and fork gate
-**Current checkpoint:** C0.2 — Codex baseline build (in progress; build done, tests pending reboot)
-**Next action:** reboot Windows, then run the test subset and headless task.
+**Current checkpoint:** C0.2 — Codex baseline build — done
+**Next action:** owner says go for C0.3.
 **Do not start:** Phase 1 or any UI work.
 
 ---
@@ -46,6 +46,13 @@ Commits:
 - e8deb4e docs: lock Chat Completions wire path and record Phase 0 readiness
 - f2761b7 chore: add Phase 0 readiness checker
 - 810fc79 chore: integrate Trail-code repo graph and agent hooks
+
+### C0.2 — Codex baseline build — done
+
+Evidence in section 7. Summary: unmodified Codex at `f970f4b` built in 10m02s;
+`codex.exe` 327.24 MiB, `codex-cli 0.0.0`; exec 64/64 and sandboxing 63/63 pass;
+core 2685 pass, 3 environment-only failures; one headless task completed against
+a local mock Responses endpoint with exit 0.
 
 ### Documentation checkpoint — done
 
@@ -153,10 +160,9 @@ Use Trail before broad grep when nodes exist. See Rules.md section 19.
 
 **Goal:** build unmodified Codex on this Windows machine and run one headless task.
 
-**Status:** build succeeded on 24 Oct 2026. The test subset and headless task are
-pending a reboot, because Smart App Control still blocks the freshly built
-`codex.exe` at runtime (Code Integrity policy `{0283ac0f-...}` is unloaded only
-at boot).
+**Status:** done on 24 Oct 2026. Unmodified Codex built, the core/exec/sandbox
+subset ran, and one headless task completed against a local mock Responses
+endpoint. No Codex source was changed.
 
 Steps:
 
@@ -201,7 +207,7 @@ Binary: `vendor\codex\codex-rs\target\debug\codex.exe`
    `codex-build-info`). CodeIntegrity log shows Smart App Control policy
    `{0283ac0f-fff1-49ae-ada1-8a933130cad6}`. Owner approved turning Smart App
    Control off; `HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy\VerifiedAndReputablePolicyState`
-   is now `0`. A reboot is still required before `codex.exe` will run.
+   is now `0`. After a reboot, `codex.exe --version` ran successfully.
 
 3. `glib-sys` failed with `The pkg-config command could not be found`. Root cause:
    `scripts/cargo.ps1` silently drops single-dash flags, so `build -p codex-cli`
@@ -212,14 +218,59 @@ Binary: `vendor\codex\codex-rs\target\debug\codex.exe`
 4. `cargo clean -p cached` removed 12,606 files / 5.1 GiB. Same flag-drop cause;
    it ran a full `cargo clean`.
 
-### Pending evidence
+### Test evidence
 
-- `codex --version` (currently blocked by Smart App Control).
-- `cargo test --package codex-core --lib`, `--package codex-exec --lib`,
-  `--package codex-sandboxing --lib`.
-- Headless task through `c02_run_headless.ps1` against the local mock Responses
-  endpoint (fixed reply: "C0.2 baseline task completed by the mock Responses
-  endpoint.").
+`codex --version` → `codex-cli 0.0.0`, exit 0.
+
+Tests run with `scripts/cargo.ps1 test --package <pkg> --lib`, from
+`vendor\codex\codex-rs`:
+
+| Package | Result | Tests | Wall clock |
+| --- | --- | --- | --- |
+| codex-exec | exit 0 | 64 passed, 0 failed | 6m 17s (1.29s test time) |
+| codex-sandboxing | exit 0 | 63 passed, 0 failed | 2m 05s (0.06s test time) |
+| codex-core, default stack | exit `0xC00000FD` (STATUS_STACK_OVERFLOW) | aborted | 9m 42s |
+| codex-core, `RUST_MIN_STACK=33554432` | exit 101 | 2685 passed, 3 failed, 3 ignored | 2m 21s (131.29s test time) |
+
+Core at the default test-thread stack overflows in
+`agent::control::tests::ensure_v2_agent_loaded_reloads_registered_unloaded_agent`
+and `...ensure_v2_child_loaded_preserves_evicted_parent_authority`. Both pass
+individually with a 32 MiB stack (1.20s, 1.42s), so this is a Windows stack-size
+default, not a Codex defect. Use `RUST_MIN_STACK=33554432` for core tests.
+
+The three remaining core failures are environmental, not code:
+
+1. `agents_md::tests::agents_md_paths_preserve_symlinked_cwd` — `Os { code: 1314 }`
+   "A required privilege is not held by the client". Directory symlinks need
+   Developer Mode or an elevated run.
+2. `code_mode_host::tests::grpc_stdio_sessions_share_a_host_and_isolate_state` and
+   `...grpc_stdio_host_exits_when_stdin_closes` — require
+   `target\debug\codex-code-mode-host.exe`, which `--lib` does not build.
+   Building it fails at `v8 v152.2.0`: the prebuilt binding URL
+   `https://github.com/denoland/rusty_v8/releases/download/v152.2.0/src_binding_ptrcomp_sandbox_release_x86_64-pc-windows-msvc.rs`
+   returns HTTP 404, so it would need `V8_FROM_SOURCE=1` (hours).
+
+### Headless task evidence
+
+Local mock Responses API (`c02_mock_responses.py`, temp scaffolding, not part of
+the engine) returning a fixed message, with a temporary `CODEX_HOME`, provider
+`c02-mock`, `wire_api = "responses"`, `sandbox_mode = "read-only"`.
+
+Result: `EXIT=0`, wall clock `00:00:02.0373628`, one POST to `/v1/responses`,
+exit 0 after the mock emitted `response.created`, `response.output_item.added`,
+`response.output_text.delta`, `response.output_item.done`, `response.completed`.
+
+Last message written by `--output-last-message`:
+
+    C0.2 baseline task completed by the mock Responses endpoint.
+
+Event stream ended with:
+
+    {"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"C0.2 baseline task completed by the mock Responses endpoint."}}
+    {"type":"turn.completed","usage":{"input_tokens":12,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":10,"reasoning_output_tokens":0}}
+
+Note: the mock must send `response.output_item.added` before deltas; without it
+debug Codex panics with `OutputTextDelta without active item`.
 
 ## 8. Checkpoint log
 
@@ -227,12 +278,13 @@ Binary: `vendor\codex\codex-rs\target\debug\codex.exe`
 | --- | --- | --- | --- | --- |
 | 24 Oct 2026 | C0.1 environment/repo | done | 4ccabf0..810fc79 | Toolchain, key, repo, Codex clone, Trail |
 | 24 Oct 2026 | Docs and phase plan | done | febb1eb..c3424fb | PRD, Architecture, Rules, Phases v1.1 (62 checkpoints), PROGRESS |
-| next | C0.2 Codex baseline build | in progress | — | Build exit 0 in 10m02s; 327.24 MiB codex.exe; tests pending SAC reboot |
+| 24 Oct 2026 | C0.2 Codex baseline build | done | a97851c | Build 10m02s; 327.24 MiB codex.exe; tests + mock headless task recorded |
 
 ## 9. Blockers
 
-- C0.2 only: reboot Windows so Smart App Control stops blocking the freshly
-  built `codex.exe`. Owner approved turning it off; registry value is already 0.
+- None for C0.2. Two core tests need Developer Mode (symlinks) or a V8 source
+  build (code-mode-host); both are documented in section 7 and do not block the
+  baseline.
 - Platform GA needs macOS/Linux/Windows 10/ARM64 hardware or CI.
 - Super model returns 500; Lightning is the fallback.
 - Rerank hosted route is unconfirmed; local rerank or none.

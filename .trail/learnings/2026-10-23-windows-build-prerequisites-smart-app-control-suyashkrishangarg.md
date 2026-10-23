@@ -76,3 +76,19 @@ The same drop hit `cargo clean -p cached`, which is why it removed 12606 files /
 Double-dash flags are fine (`--depth 0` passes). Always use long forms:
 `cargo.ps1 build --package codex-cli`. Verify with
 `cargo.ps1 tree --package codex-cli --depth 0`, which must print one package.
+
+## 4. codex-core tests need three Windows workarounds
+
+`cargo test --package codex-core --lib` does not go green out of the box here:
+
+- Set `RUST_MIN_STACK=33554432`. At the default test-thread stack, two
+  `agent::control::tests` cases die with `STATUS_STACK_OVERFLOW` and abort the
+  whole run; at 32 MiB both pass in ~1s. The `/STACK:8388608` link arg does not
+  apply to libtest threads.
+- `agents_md::tests::agents_md_paths_preserve_symlinked_cwd` needs Developer Mode
+  or an elevated shell (`Os { code: 1314 }`, symlink privilege).
+- The two `code_mode_host::tests::grpc_stdio_*` cases need
+  `target/debug/codex-code-mode-host.exe`. `--lib` never builds it, and building
+  it fails at `v8 v152.2.0` because the prebuilt binding URL for that tag returns
+  HTTP 404. Only `V8_FROM_SOURCE=1` would work, which is not worth it for a
+  baseline. Expect exactly these 3 failures, nothing else.
