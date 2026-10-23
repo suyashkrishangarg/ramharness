@@ -25,6 +25,9 @@ node_modules/
 *.log
 *.jsonl
 
+# Trail local settings
+.claude/settings.local.json
+
 # Editors and OS
 .DS_Store
 Thumbs.db
