@@ -5,8 +5,8 @@
 **Supersedes:** Development Plan v2
 **Based on:** Specification v0.2; Functional Baseline v0.1; Research & Decisions
 **Base:** OpenAI Codex CLI fork, pinned and refactored into the Ramya seam kernel
-**Team:** 10–15 engineers
-**Timeline:** 15–18 months to engine GA
+**Team:** 10–15 engineers funded; AI-assisted solo mode in 3.2
+**Timeline:** 15–18 months with a team; 24–30 months solo + AI
 **Scope:** the complete engine, all advanced features, native Windows 10/11 x64/ARM64, macOS Intel/Apple Silicon, Linux x64/ARM64. No TUI, desktop, web or IDE.
 
 ---
