@@ -62,6 +62,17 @@ Created:
 - Functional Baseline v0.1
 - Research & Decisions
 
+Updated:
+
+- Phases.md v1.1 — Phases 3–8 expanded to checkpoint-level goals, tasks, acceptance criteria and artifacts; 62 checkpoints total.
+- PROGRESS.md, README.md, AGENTS.md and GEMINI.md — execution context and source-of-truth index.
+- Phase 0 Kickoff — corrected runnable Windows commands.
+
+Deferred on purpose:
+
+- Design.md — created at the start of Phase 9, before UI work; the program is engine-only.
+- Memory.md — created at C0.3, the first source-code checkpoint; PROGRESS.md is the only live tracker until then.
+
 ## 3. NIM probe results
 
 | Model | Status | Role |
@@ -104,9 +115,9 @@ NIM is for testing and development only. OpenAI and Anthropic are first-class pr
 
 ~~~powershell
 cd C:/Users/suyash/Downloads/coding
-.scriptscheck-ready.ps1
-.scriptscargo.ps1 --version
-.scriptsload-env.ps1
+.\scripts\check-ready.ps1
+.\scripts\cargo.ps1 --version
+.\scripts\load-env.ps1
 trail status
 ~~~
 
@@ -197,8 +208,10 @@ At every checkpoint:
 - PRD.md — what and for whom.
 - Architecture.md — how it is built.
 - Rules.md — boundaries and behavior.
-- Phases.md — checkpoints and gates.
+- Phases.md — checkpoints and gates (62 checkpoints).
 - PROGRESS.md — current state.
 - Specification v0.2 — architecture/provider detail.
 - Functional Baseline v0.1 — functional detail.
 - Research & Decisions — why.
+- Design.md — UI only; created at Phase 9 entry.
+- Memory.md — cross-session handoff; created at C0.3.

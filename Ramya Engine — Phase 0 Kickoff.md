@@ -67,8 +67,8 @@ Verify the wrapper:
 
 ~~~powershell
 cd C:/Users/suyash/Downloads/coding
-.scriptscargo.ps1 --version
-.scriptscargo.ps1 metadata --no-deps --manifest-path vendor/codex/codex-rs/Cargo.toml
+.\scripts\cargo.ps1 --version
+.\scripts\cargo.ps1 metadata --no-deps --manifest-path vendor/codex/codex-rs/Cargo.toml
 ~~~
 
 The wrapper loads vcvars64 and finds link.exe/cl.exe. No global PATH change is required.

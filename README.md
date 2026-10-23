@@ -26,7 +26,7 @@ Technical references:
 
 ## Current status
 
-Pre-implementation; readiness work complete. GitHub: https://github.com/suyashkrishangarg/ramya-engine (private). Phase 0 starts with the Codex fork gate, restoring the Chat Completions wire path, the seam kernel, NIM, MXC spikes, and the Harness Lab.
+Pre-implementation; environment readiness and the documentation baseline are complete. GitHub: https://github.com/suyashkrishangarg/ramya-engine (private). Next is C0.2, the unmodified Codex baseline build, awaiting the owner's go. Phase 0 then covers the fork gate, restoring the Chat Completions wire path, the seam kernel, NIM, MXC spikes, and the Harness Lab.
 
 ## Locked decisions
 

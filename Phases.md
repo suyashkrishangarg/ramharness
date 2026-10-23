@@ -1,10 +1,11 @@
 # Phases — Ramya Engine
 
-**Version:** 1.0
+**Version:** 1.1
 **Date:** 24 October 2026
 **Status:** Active execution plan
 **Owner:** Suyash
 **AI lead:** DeepSeek Harness agent
+**Revision:** 1.1 expands Phases 3–8 to checkpoint-level goals, tasks, acceptance criteria and artifacts.
 **Related:** PRD.md, Architecture.md, Rules.md, PROGRESS.md
 
 ---
@@ -27,6 +28,11 @@ Status values:
 - **in progress** — actively being worked.
 - **blocked** — waiting on a decision, credential, hardware or dependency.
 - **pending** — not started.
+
+Companion documents:
+
+- **Design.md** is created at the start of Phase 9, before any UI implementation. It covers color, theme, typography, layout, interaction and accessibility. It is intentionally not created now because the program is engine-only.
+- **Memory.md** is created at the first source-code checkpoint (C0.3) as the rolling cross-session handoff note. Until then PROGRESS.md is the only live tracker, so there is no second source of truth to drift.
 
 ## 2. Checkpoint lifecycle
 
@@ -355,50 +361,147 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 
 ### C3.1 — MXC production
 
-- Lifecycle, policy compiler, proxy, PTY, diagnostics.
-- Telemetry off.
-- Host build probe and fail-closed.
+**Status:** pending
+**Goal:** make MXC the production sandbox backend on Windows 11, macOS and Linux.
+**Tasks:**
+- Implement lifecycle: create, start, exec, stop, reap.
+- Compile the Ramya policy into MXC filesystem, network, UI and PTY rules.
+- Run the synchronous MXC SDK on a dedicated blocking pool.
+- Add the egress proxy with DNS pinning and a diagnostics bundle.
+- Probe the host build and fail closed on unsupported servicing builds.
+- Keep telemetry off.
+
+**Acceptance:**
+- Exec, read, write and network allow/deny pass on Windows 11 x64, Linux x64 and macOS ARM.
+- A denial returns a structured SandboxViolation with operation and path.
+- No host execution fallback exists when the backend is unavailable.
+- An unsupported build fails closed with an actionable reason.
+- Sandbox start p50/p95 is recorded.
+
+**Artifacts:** ram-sandbox MXC provider, policy compiler tests, probe log.
 
 ### C3.2 — Windows 10 AppContainer
 
-- Profile, ACL, Job Object, low integrity.
-- Network off by default.
-- Elevated strict tier.
-- Unsandboxed approval.
+**Status:** pending
+**Goal:** a first-class Windows 10 22H2 backend, not an unsandboxed fallback.
+**Tasks:**
+- Create a per-session AppContainer profile with ACL grants for workspace, temp and explicit toolchain paths.
+- Apply a low-integrity token and security capabilities.
+- Add a Job Object with kill-on-close, active-process, memory and CPU limits.
+- Keep network off by default.
+- Add the optional elevated strict tier with loopback exemption and WFP rules.
+- Add the explicit unsandboxed approval path.
+
+**Acceptance:**
+- Network is denied by default.
+- Writes succeed inside granted roots and fail outside them.
+- Job Object kills every descendant on cancel or crash.
+- The base path needs no admin elevation.
+- Unsandboxed execution requires explicit approval and writes an audit event.
+
+**Artifacts:** helper binary, ACL and Job Object tests, threat notes.
 
 ### C3.3 — PowerShell and cmd
 
-- Parsers, cmdlets, aliases, pipelines, script blocks.
-- Wrapper unwrapping.
-- Protected profiles.
-- ARM64 tests.
+**Status:** pending
+**Goal:** native Windows shells execute inside the same policy boundary as bash.
+**Tasks:**
+- Classify cmdlets, aliases, pipelines, script blocks, redirections and wrappers.
+- Unwrap encoded commands and known launcher patterns.
+- Protect shell profile and startup files.
+- Run the corpus on x64 and ARM64.
+
+**Acceptance:**
+- The known bypass corpus produces zero escapes.
+- Benign commands execute, with the false-positive rate recorded.
+- ARM64 behaves identically to x64.
+
+**Artifacts:** shell classifier, bypass corpus, test report.
 
 ### C3.4 — Full-tool sandbox
 
-- File tools, MCP, hooks, plugins, forge, browser inside the boundary.
-- No Bash-only split.
+**Status:** pending
+**Goal:** every tool class stays inside the boundary, not only the shell.
+**Tasks:**
+- Route file tools, MCP, hooks, plugins, forge and browser through the sandbox.
+- Remove any Bash-only split.
+- Attach a capability token to each tool grant.
+- Emit one policy decision event per call.
+
+**Acceptance:**
+- Each tool class has an allow and a deny test.
+- A bypass attempt through MCP, hooks or plugins is denied.
+- No tool path skips the policy engine.
+- The decision log reconstructs why each call was allowed.
+
+**Artifacts:** policy map, integration suite, decision-log fixtures.
 
 ### C3.5 — Red team
 
-- Symlinks, junctions, TOCTOU, /proc, mount, ptrace, LD_PRELOAD.
-- Docker socket, metadata IP, DNS exfiltration, env leaks.
-- PowerShell bypasses.
+**Status:** pending
+**Goal:** adversarial validation of every platform backend.
+**Tasks:**
+- Test symlinks, junctions, TOCTOU, /proc, mount, ptrace and LD_PRELOAD.
+- Test the Docker socket, metadata IP, DNS exfiltration and environment leaks.
+- Test PowerShell and cmd bypasses.
+- Automate the corpus in CI.
+
+**Acceptance:**
+- Zero escapes across the eight platform combinations.
+- Every finding is fixed or explicitly waived by the owner with evidence.
+- The red-team report is committed.
+
+**Artifacts:** red-team suite, report, CI job.
 
 ### C3.6 — Audit and encryption
 
-- Hash chain, signed heads, export.
-- Encryption at rest.
-- Retention and deletion.
+**Status:** pending
+**Goal:** tamper-evident audit and encryption at rest.
+**Tasks:**
+- Add the audit hash chain and signed heads.
+- Add audit export.
+- Encrypt logs and blobs at rest.
+- Implement retention and deletion.
+
+**Acceptance:**
+- Tampering is detected on verification.
+- An export verifies end to end.
+- Deletion removes log, blob and index copies.
+- Keys never appear in the event log or traces.
+
+**Artifacts:** audit module, verification tests, retention runbook.
 
 ### C3.7 — Managed policy v1
 
-- Root-owned file, signature, key ID, expiry.
-- Lock mode and feature disables.
+**Status:** pending
+**Goal:** enforceable organization policy without a control plane.
+**Tasks:**
+- Load a root-owned policy file with signature, key ID and expiry.
+- Add lock mode and feature disables.
+- Record the policy hash in the session log.
+
+**Acceptance:**
+- Unsigned, expired or wrongly signed policy is rejected.
+- Lock mode cannot be overridden by project or user config.
+- The active policy hash is replayable from the log.
+
+**Artifacts:** policy schema, verifier, precedence tests.
 
 ### C3.8 — Platform matrix report
 
-- Windows 10 x64/ARM64, Win11 x64/ARM64, macOS Intel/ARM, Linux x64/ARM.
-- Exact support tiers.
+**Status:** pending
+**Goal:** an honest support matrix with no aspirational cells.
+**Tasks:**
+- Test Windows 10/11 x64/ARM64, macOS Intel/ARM and Linux x64/ARM.
+- Record the exact support tier per cell.
+- Publish the matrix used by CI and the release notes.
+
+**Acceptance:**
+- Every cell is tested or marked unsupported.
+- No unsupported platform is advertised.
+- The report is committed with commands and evidence.
+
+**Artifacts:** platform matrix report, CI runner list.
 
 **Phase 3 gate:** zero escapes across eight combinations; injection 95%; no critical/high review findings.
 
@@ -411,31 +514,123 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 **Goal:** parallel and delegated work as engine primitives.
 
 ### C4.1 — Subagents
-- In-process, fork, worktree, container.
-- Claude Code, Codex, DSH, ACP providers.
-- Budgets, result contract, background.
+
+**Status:** pending
+**Goal:** one delegation primitive with interchangeable providers.
+**Tasks:**
+- Implement in-process, fork, worktree and container subagents.
+- Add Claude Code, Codex, DeepSeek Harness and ACP providers.
+- Enforce parent budgets, a typed result contract and background execution.
+
+**Acceptance:**
+- Every provider passes the same contract test.
+- Cancelling a parent cancels every child and process group.
+- Results validate against the contract before reaching the parent.
+- Child policy is the intersection of parent and child; the tighter rule wins.
+
+**Artifacts:** subagent trait, provider adapters, contract suite.
 
 ### C4.2 — Worktrees and containers
-- Isolation, merge, cleanup, lost-edit tests.
+
+**Status:** pending
+**Goal:** isolated parallel edits with no lost work.
+**Tasks:**
+- Create, isolate, merge and clean up worktrees and containers.
+- Detect conflicting edits and uncommitted side effects.
+- Reap orphaned worktrees and containers.
+
+**Acceptance:**
+- 100 merge cases complete with no lost edits.
+- A failed merge leaves the original worktree intact.
+- Cleanup removes every artifact it created.
+- Paths stay confined to the worktree root.
+
+**Artifacts:** worktree manager, merge tests, cleanup job.
 
 ### C4.3 — Teams
-- Lead, teammates, shared task list, mailbox, file locks.
+
+**Status:** pending
+**Goal:** coordinated teammates with shared state.
+**Tasks:**
+- Add lead and teammate roles.
+- Add a shared task list, mailbox, direct messaging and file locks.
+- Persist team state across restarts.
+
+**Acceptance:**
+- Eight teammates run concurrently without lost task updates.
+- File locks are fair and released on crash.
+- A restart resumes the task list and mailbox.
+- No teammate acts above its permission ceiling.
+
+**Artifacts:** team runtime, lock tests, restart fixtures.
 
 ### C4.4 — Workflows
-- Native DAG + QuickJS.
-- Fan-out, map-reduce, plan-execute-verify, debate, pipeline, migration swarm.
-- Resumable runs.
+
+**Status:** pending
+**Goal:** repeatable multi-agent workflows with resumable runs.
+**Tasks:**
+- Implement the native DAG and the QuickJS workflow runtime.
+- Ship fan-out, map-reduce, plan-execute-verify, debate, pipeline and migration-swarm templates.
+- Make runs resumable and replayable.
+
+**Acceptance:**
+- Every template runs end to end on a fixture task.
+- A killed run resumes from the last durable step.
+- Replay produces the same event sequence.
+- A budget stop ends the run gracefully.
+
+**Artifacts:** workflow engine, templates, resume tests.
 
 ### C4.5 — 100+ agents
-- Fair scheduling, budgets, cancellation, no orphans.
-- 24-hour soak.
+
+**Status:** pending
+**Goal:** scale without starvation, orphans or runaway cost.
+**Tasks:**
+- Add fair scheduling, per-agent budgets and cancellation.
+- Add orphan detection and reaping.
+- Run the 24-hour soak with 50 sessions and 8 agents each.
+
+**Acceptance:**
+- A 100-agent workflow completes within its budget.
+- No orphan process or task remains after cancel or crash.
+- Scheduling p95 and peak memory are recorded.
+- The soak produces zero stuck sessions.
+
+**Artifacts:** scheduler, soak report, metrics.
 
 ### C4.6 — Best-of-N
-- Diversified attempts, verification filter, judge, merge, cost.
+
+**Status:** pending
+**Goal:** improve reliability by trying diverse attempts and filtering them.
+**Tasks:**
+- Diversify attempts across worktrees and profiles.
+- Add a verification filter and a judge.
+- Merge the winning result and record cost per attempt.
+
+**Acceptance:**
+- N=3 and N=5 runs produce a verified winner or a clean failure.
+- Verification rejects an attempt that fails its tests.
+- Merge conflicts are surfaced, never auto-discarded.
+- Cost per solved task is recorded for each N.
+
+**Artifacts:** best-of-N runner, judge prompt, cost report.
 
 ### C4.7 — Budget governor
-- Tokens, cost, wall time, steps.
-- Graceful stop.
+
+**Status:** pending
+**Goal:** no run exceeds its token, cost, time or step budget.
+**Tasks:**
+- Enforce token, cost, wall-time and step budgets.
+- Emit warnings before exhaustion.
+- Stop gracefully and persist state.
+
+**Acceptance:**
+- Each budget type triggers a stop in a test.
+- Overspend is limited to the in-flight step.
+- The stop reason is model-visible and logged.
+- Resume after a budget stop works.
+
+**Artifacts:** budget governor, tests, event kinds.
 
 **Phase 4 gate:** 100-agent workflow within budget; 24h soak; no lost edits.
 
@@ -448,27 +643,121 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 **Goal:** match the Claude Code/Codex ecosystem surface.
 
 ### C5.1 — MCP client/server
-- stdio, streamable HTTP, SSE, OAuth, resources, prompts, sampling, elicitation.
-- Latest two revisions.
+
+**Status:** pending
+**Goal:** MCP is a first-class extension plane, client and server.
+**Tasks:**
+- Implement stdio, streamable HTTP and SSE transports.
+- Add OAuth 2.1 PKCE, tools, resources, prompts, logging, progress, cancellation, sampling and elicitation.
+- Support the latest two protocol revisions.
+- Add enabled/disabled tools, timeouts, trust, lazy connect, reconnect and description pinning.
+
+**Acceptance:**
+- Public MCP servers work unmodified.
+- OAuth completes and tokens stay out of logs.
+- Cancellation stops in-flight work without killing the session.
+- A changed tool description is detected and gated.
+
+**Artifacts:** ram-mcp crate, conformance suite, OAuth fixture.
 
 ### C5.2 — Skills
-- SKILL.md, precedence, progressive loading, allowed-tools, scripts in sandbox.
+
+**Status:** pending
+**Goal:** compatible skills with progressive loading and scoped tools.
+**Tasks:**
+- Load SKILL.md with precedence and progressive disclosure.
+- Scope allowed tools per skill.
+- Run skill scripts inside the sandbox.
+- Add authoring and eval commands.
+
+**Acceptance:**
+- Existing Claude and Codex skills load unmodified.
+- A skill cannot exceed its allowed-tool ceiling.
+- Skill scripts run sandboxed.
+- Load cost and token overhead are measured.
+
+**Artifacts:** skill loader, precedence tests, sample skills.
 
 ### C5.3 — Hooks and commands
-- All lifecycle events, command/HTTP/prompt/agent/WASM.
-- Merge semantics, timeout, test command.
+
+**Status:** pending
+**Goal:** every lifecycle point is extensible without compromising policy.
+**Tasks:**
+- Implement command, HTTP, prompt, agent and WASM hooks for all lifecycle events.
+- Define merge semantics, timeout and fail-open/fail-closed behavior.
+- Add custom commands and namespacing.
+
+**Acceptance:**
+- Every event fires exactly once per occurrence.
+- A timeout kills the hook and reports a typed error.
+- Merge precedence matches the documented order.
+- Hooks cannot read secrets outside the registry.
+
+**Artifacts:** hook runtime, event matrix, timeout tests.
 
 ### C5.4 — Plugins
-- Manifest, sources, permissions, lockfile, signing, hot reload.
+
+**Status:** pending
+**Goal:** installable extensions with a verifiable supply chain.
+**Tasks:**
+- Add the manifest, sources, permissions and lockfile.
+- Implement install, update, remove and pin.
+- Add signing and hot reload at session boundaries.
+- Add compatibility import for Claude and Codex plugins where safe.
+
+**Acceptance:**
+- An unsigned or hash-mismatched plugin is rejected.
+- A permission diff is shown before enabling.
+- Every install is reproducible from the lockfile.
+- Rollback restores the previous version.
+
+**Artifacts:** plugin manager, signing tests, lockfile schema.
 
 ### C5.5 — ACP
-- Editor host adapter.
+
+**Status:** pending
+**Goal:** editor hosts can drive the engine.
+**Tasks:**
+- Implement the ACP host adapter with sessions, permissions and file operations.
+- Add cancellation and approval round-trips.
+
+**Acceptance:**
+- ACP works in at least one editor.
+- Approvals and cancellations round-trip correctly.
+- File edits preserve encoding and line endings.
+
+**Artifacts:** ACP adapter, editor demo, protocol tests.
 
 ### C5.6 — SDKs
-- TypeScript and Python, in-process tools, hooks, permission callback.
+
+**Status:** pending
+**Goal:** TypeScript and Python SDKs with full engine surface.
+**Tasks:**
+- Generate types from the protocol schema.
+- Add in-process tools, hooks, permission callbacks and structured output.
+- Ship examples and a conformance suite.
+
+**Acceptance:**
+- Both SDKs pass the same conformance suite.
+- Version negotiation rejects an incompatible engine cleanly.
+- Each SDK ships a working example.
+
+**Artifacts:** SDK packages, generated types, conformance suite.
 
 ### C5.7 — Compatibility
-- AGENTS.md, SKILL.md, Claude/Codex discovery; plugin import later.
+
+**Status:** pending
+**Goal:** existing project instructions work without conversion.
+**Tasks:**
+- Load AGENTS.md, SKILL.md and CLAUDE.md discovery with documented precedence.
+- Keep plugin import behind an explicit trust step.
+
+**Acceptance:**
+- A repository with existing AGENTS.md and skills works unmodified.
+- Precedence is deterministic and documented.
+- No project executable config runs before trust.
+
+**Artifacts:** discovery loader, precedence tests, migration note.
 
 **Phase 5 gate:** public MCP servers and skills work; ACP works; SDK conformance; injection 95%.
 
@@ -478,13 +767,109 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 
 **Duration:** 6–8 weeks solo + AI.
 **Entry:** Phase 5 gate.
+**Goal:** runtime tool creation, sandboxed code mode and a fully swappable retrieval stack.
 
 ### C6.1 — Forge core
+
+**Status:** pending
+**Goal:** turn a tool proposal into a tested, approved, registered tool.
+**Tasks:**
+- Add the tool manifest, lint and sandboxed test.
+- Add permission review, registration, versioning and rollback.
+- Require explicit approval before registration.
+
+**Acceptance:**
+- The proposal-to-registration flow completes end to end.
+- A tool cannot approve itself.
+- Rollback restores the previous registered version.
+- Every version records provenance and a hash.
+
+**Artifacts:** forge core, approval flow, registry tests.
+
 ### C6.2 — Forge backends
+
+**Status:** pending
+**Goal:** support safe tool backends with a common security model.
+**Tasks:**
+- Implement template, HTTP, script, WASM, MCP, workflow and prompt backends.
+- Enforce provenance, a permission ceiling, network allowlist, secret references and hash pinning.
+- Block self-escalation.
+
+**Acceptance:**
+- Every backend passes its contract test.
+- Secret references never resolve into tool output.
+- The network allowlist is enforced at call time.
+- A forged tool cannot raise its own ceiling.
+
+**Artifacts:** backend adapters, security tests, examples.
+
 ### C6.3 — Code mode
+
+**Status:** pending
+**Goal:** model-written code runs with hard resource and policy limits.
+**Tasks:**
+- Add the QuickJS runtime and async tool bridge.
+- Add approval suspension and typed tool declarations.
+- Enforce 120 s, 64 MB and 200-call limits.
+- Track taint across the bridge.
+
+**Acceptance:**
+- Code cannot escape QuickJS or reach the host.
+- Every limit is enforced and reported as a typed error.
+- Approval suspends and resumes the script correctly.
+- Tainted values are marked in the event log.
+
+**Artifacts:** code-mode runtime, limit tests, escape corpus.
+
 ### C6.4 — WASM host
+
+**Status:** pending
+**Goal:** run WASM extensions with capability-based access.
+**Tasks:**
+- Implement WIT v1 and wasmtime components.
+- Add fuel and memory limits.
+- Expose host functions only through the bridge.
+
+**Acceptance:**
+- Fuel or memory exhaustion fails cleanly.
+- No filesystem or network access without an explicit grant.
+- Host calls are logged with the caller component.
+
+**Artifacts:** WASM host, component fixtures, limit tests.
+
 ### C6.5 — Marketplace v1
+
+**Status:** pending
+**Goal:** discover and install verified extensions.
+**Tasks:**
+- Add the index, versions, hashes, signatures and revocation.
+- Support offline and pinned installs.
+
+**Acceptance:**
+- Install verifies signature and hash.
+- A revoked version cannot be installed.
+- The index works offline from cache.
+- Version resolution is deterministic.
+
+**Artifacts:** marketplace index, verifier, install tests.
+
 ### C6.6 — RAG provider expansion
+
+**Status:** pending
+**Goal:** swap retrieval providers without changing consumers.
+**Tasks:**
+- Add LanceDB, Qdrant and pgvector adapters.
+- Add Cohere and local rerankers, plus local ONNX embeddings.
+- Add index migration and parallel index generations.
+- Add the RAG eval suite: recall, MRR, faithfulness, citation, latency and cost.
+
+**Acceptance:**
+- A provider swap requires no consumer change.
+- Index migration is lossless and resumable.
+- Semantic search p95 stays under 150 ms on 100k files.
+- Every result carries source, path, range, hash and score.
+
+**Artifacts:** provider adapters, migration tool, eval report.
 
 **Phase 6 gate:** forge security review; code mode limits; RAG swaps without consumer changes.
 
@@ -494,14 +879,121 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 
 **Duration:** 8–10 weeks solo + AI.
 **Entry:** Phase 6 gate.
+**Goal:** long-horizon, scheduled, remote and browser-capable agent work.
 
 ### C7.1 — Goal mode
+
+**Status:** pending
+**Goal:** pursue an objective until verified or the budget ends.
+**Tasks:**
+- Add objective, acceptance criteria, budget, verification and evidence.
+- Add an independent verifier and progress reporting.
+- Add a kill switch.
+
+**Acceptance:**
+- A multi-hour task finishes with a criteria table and cost report.
+- The verifier is independent of the executor.
+- The kill switch stops every child and tool.
+- The engine never claims completion without evidence.
+
+**Artifacts:** goal runner, criteria schema, demo report.
+
 ### C7.2 — Schedules and triggers
+
+**Status:** pending
+**Goal:** durable scheduled and event-driven runs.
+**Tasks:**
+- Add cron, RRULE, file, git, webhook and CI triggers.
+- Add run history, catch-up and idempotency.
+
+**Acceptance:**
+- Each trigger type fires exactly once per event.
+- Catch-up is bounded and recorded.
+- A kill stops future runs until re-enabled.
+- Idempotency keys prevent duplicate side effects.
+
+**Artifacts:** scheduler, trigger adapters, run history.
+
 ### C7.3 — Remote OpenShell
+
+**Status:** pending
+**Goal:** hand work to a remote or container runtime without losing state.
+**Tasks:**
+- Integrate the OpenShell gateway.
+- Implement handoff, attach, file model, secret re-binding and conflict handling.
+- Record OCSF audit events.
+
+**Acceptance:**
+- Handoff preserves git state, event log and secret policy.
+- Reconnect resumes the same session.
+- Conflicts are detected and surfaced.
+- Remote credentials never reach the local log.
+
+**Artifacts:** OpenShell adapter, handoff tests, audit samples.
+
 ### C7.4 — Browser
+
+**Status:** pending
+**Goal:** safe web interaction for research and verification.
+**Tasks:**
+- Add CDP, accessibility snapshot, element refs, downloads, uploads and traces.
+- Enforce domain policy.
+
+**Acceptance:**
+- Domain policy blocks every host outside the allowlist.
+- Downloads land in the sandbox and are scanned.
+- A trace replays the session.
+- Cookies and credentials never cross sessions.
+
+**Artifacts:** browser tool, policy tests, trace fixtures.
+
 ### C7.5 — Computer use
+
+**Status:** pending
+**Goal:** GUI interaction only inside an isolated runtime.
+**Tasks:**
+- Add screenshot, click, type, scroll and coordinate scaling.
+- Require per-action approval.
+- Restrict to VM or container.
+
+**Acceptance:**
+- The tool refuses to run outside a VM or container.
+- Every action is approved and audited.
+- Coordinate scaling is correct across DPI settings.
+- A kill stops input immediately.
+
+**Artifacts:** computer-use driver, approval tests, VM harness.
+
 ### C7.6 — Review and security workflows
+
+**Status:** pending
+**Goal:** repeatable review workflows with evidence.
+**Tasks:**
+- Add code review, security review, TDD, verification, change impact and PR review.
+- Rank findings and attach evidence.
+
+**Acceptance:**
+- Every workflow produces a structured report with evidence.
+- Findings carry severity and location.
+- No auto-merge without explicit approval.
+
+**Artifacts:** workflow templates, report schema, fixtures.
+
 ### C7.7 — Git-native workflows
+
+**Status:** pending
+**Goal:** work directly with branches, PRs and CI.
+**Tasks:**
+- Add worktrees, PR creation, CI-fix, issue-to-PR, conflict assistance, release notes and bisect.
+- Bound retry loops.
+
+**Acceptance:**
+- Issue-to-PR completes end to end on a fixture repo.
+- A CI-fix loop stops after its configured attempts.
+- Conflict assistance never discards user work.
+- Release notes derive from the actual commit range.
+
+**Artifacts:** git workflows, fixture repo, command docs.
 
 **Phase 7 gate:** long-horizon eval; remote handoff; browser domain policy; 24h soak.
 
@@ -511,13 +1003,112 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 
 **Duration:** 8–10 weeks solo + AI.
 **Entry:** Phase 7 gate.
+**Goal:** beat the benchmark targets, pass security review and ship the engine.
 
 ### C8.1 — Harness Lab full suite
+
+**Status:** pending
+**Goal:** one reproducible suite for every public claim.
+**Tasks:**
+- Add Terminal-Bench 2.0, SWE-bench Verified, SWE-bench Pro/Multilingual, WinBench, macOS-native, long-horizon, orchestration, injection and RAG suites.
+- Write full trace bundles with cost, latency and failure taxonomy.
+
+**Acceptance:**
+- The suite runs reproducibly from a clean checkout.
+- Every result has a trace bundle.
+- Cost and latency are recorded per task.
+- Failures are classified, not lumped together.
+
+**Artifacts:** Harness Lab suite, runner docs, trace schema.
+
 ### C8.2 — Same-model benchmark runs
+
+**Status:** pending
+**Goal:** compare harnesses at the same model, without confounds.
+**Tasks:**
+- Run Ramya against Claude Code and Codex through the compatibility gateway.
+- Repeat across multiple seeds.
+- Publish confidence intervals and failure analysis.
+
+**Acceptance:**
+- Every comparison uses the same model and task set.
+- Results include confidence intervals.
+- No task is cherry-picked or dropped silently.
+- Traces support every published number.
+
+**Artifacts:** benchmark report, trace bundles, analysis notebook.
+
 ### C8.3 — Profile tuning
+
+**Status:** pending
+**Goal:** get the most from each provider without model-specific core code.
+**Tasks:**
+- Tune NIM, Anthropic, OpenAI, Google and local profiles.
+- Tune prompts, edit formats and compaction thresholds.
+- Record profile deltas.
+
+**Acceptance:**
+- Each tuned profile beats its baseline on the suite.
+- No profile regresses another provider.
+- The profile matrix is documented.
+- Defaults change only with a Harness Lab result.
+
+**Artifacts:** profile matrix, tuning report, defaults.
+
 ### C8.4 — Performance hardening
+
+**Status:** pending
+**Goal:** meet the PRD performance budgets.
+**Tasks:**
+- Measure cold start, RSS, event throughput, tool dispatch and binary size.
+- Remove measured bottlenecks.
+- Enforce budgets in CI.
+
+**Acceptance:**
+- Startup is under 150 ms engine-only warm.
+- Idle memory is under 60 MB.
+- Event log exceeds 50k events/s with turn fsync.
+- Tool dispatch is under 1 ms p50.
+- CI fails on a budget regression.
+
+**Artifacts:** benchmark scripts, CI budget gate, report.
+
 ### C8.5 — Security review and pen test
+
+**Status:** pending
+**Goal:** independent validation before GA.
+**Tasks:**
+- Run an external penetration test.
+- Update the threat model to v2.
+- Prepare bug-bounty scope and an incident runbook.
+- Verify every fix.
+
+**Acceptance:**
+- Zero open critical or high findings.
+- Every accepted risk has an owner and rationale.
+- The incident runbook is drilled once.
+- The threat model matches the shipped architecture.
+
+**Artifacts:** pen-test report, threat model v2, runbook.
+
 ### C8.6 — Packaging, docs and engine GA
+
+**Status:** pending
+**Goal:** a signed, documented, installable engine.
+**Tasks:**
+- Package Windows x64/ARM64, macOS universal and Linux x64/ARM64 with signed helpers.
+- Produce SBOM and update metadata.
+- Write install, config, protocol, SDK, sandbox, troubleshooting and migration docs.
+- Run the GA checklist.
+
+**Acceptance:**
+- A clean machine installs and runs on each supported platform.
+- Signatures and SBOM verify.
+- Docs cover every P0 and P1 feature.
+- The GA checklist is signed by the owner.
+- Every benchmark claim links to a trace.
+
+**Artifacts:** release artifacts, SBOM, docs, GA checklist.
 
 **Phase 8 gate:** 68%+ Terminal-Bench 2.0, 76%+ SWE-bench Verified, 0.9x cost, zero critical findings.
 
@@ -532,6 +1123,12 @@ Not in the current program. After engine GA:
 - Web
 - VS Code / JetBrains / Zed via ACP
 - Mobile / remote control
+
+Entry work before any UI code:
+
+1. Create Design.md: color, theme, typography, layout, interaction and accessibility.
+2. Reuse the engine protocol; do not add UI-only features to the engine.
+3. Keep the engine usable headless; the UI is a client, not a dependency.
 
 ---
 
@@ -610,14 +1207,23 @@ The AI lead proposes and implements. It does not self-approve.
 
 ## 18. Checkpoint status summary
 
-| Checkpoint | Status |
-| --- | --- |
-| C0.1 Environment and repo | done |
-| C0.2 Codex baseline build | pending |
-| C0.3 Chat Completions wire | pending |
-| C0.4 NIM provider | pending |
-| C0.5 MXC probe | pending |
-| C0.6 Harness Lab | pending |
-| C0.7 Fork gate | pending |
-| Phase 1–8 | pending |
-| Phase 9 UI | deferred |
+| Checkpoint | Count | Status |
+| --- | --- | --- |
+| C0.1 Environment and repo | 1 | done |
+| C0.2 Codex baseline build | 1 | pending |
+| C0.3 Chat Completions wire | 1 | pending |
+| C0.4 NIM provider and tool call | 1 | pending |
+| C0.5 MXC sandbox probe | 1 | pending |
+| C0.6 Harness Lab skeleton | 1 | pending |
+| C0.7 Fork gate report | 1 | pending |
+| Phase 1 Core skeleton | 6 | pending |
+| Phase 2 Tool/context/RAG | 8 | pending |
+| Phase 3 Platform/security | 8 | pending |
+| Phase 4 Orchestration | 7 | pending |
+| Phase 5 Ecosystem | 7 | pending |
+| Phase 6 Forge/code mode | 6 | pending |
+| Phase 7 Autonomy/remote | 7 | pending |
+| Phase 8 Harness/GA | 6 | pending |
+| Phase 9 UI | — | deferred |
+
+Total engine checkpoints: 62 (7 in Phase 0, 55 in Phases 1–8).
