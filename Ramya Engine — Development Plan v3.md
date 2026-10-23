@@ -4,6 +4,7 @@
 **Date:** 23 October 2026
 **Supersedes:** Development Plan v2
 **Based on:** Specification v0.2; Functional Baseline v0.1; Research & Decisions
+**Execution:** Phases.md and PROGRESS.md govern checkpoint execution; this document is the detailed phase/risk reference.
 **Base:** OpenAI Codex CLI fork, pinned and refactored into the Ramya seam kernel
 **Team:** 10–15 engineers funded; AI-assisted solo mode in 3.2
 **Timeline:** 15–18 months with a team; 24–30 months solo + AI

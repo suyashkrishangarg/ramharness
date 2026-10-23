@@ -4,12 +4,25 @@ Ramya is a model-agnostic agent engine built as a seam kernel: every capability 
 
 ## Source of truth
 
-Read in this order:
+Start here:
 
-1. [Ramya Engine — Specification v0.2](<Ramya Engine — Specification v0.2.md>) — architecture, seam catalog, providers, sandbox, RAG, security, Harness Lab.
-2. [Ramya Engine — Functional Baseline v0.1](<Ramya Engine — Functional Baseline v0.1.md>) — the detailed functional baseline: event kinds, tools, context rules, protocol, security controls. Normative where v0.2 does not contradict it.
-3. [Ramya Engine — Research & Decisions](<Ramya Engine — Research & Decisions.md>) — why NIM, MXC and seam-first; why Codex is the base fork; base-harness comparison; benchmarking.
-4. [Ramya Engine — Development Plan v3](<Ramya Engine — Development Plan v3.md>) — phases, gates, staffing, risks, first 90 days.
+1. [PRD.md](<PRD.md>) — what we are building, target users, features, success metrics.
+2. [Architecture.md](<Architecture.md>) — system flow, seams, platform, repo layout, stack.
+3. [Rules.md](<Rules.md>) — AI and engineering boundaries, testing, git, secrets, checkpoint protocol.
+4. [Phases.md](<Phases.md>) — phase and checkpoint plan with acceptance criteria and gates.
+5. [PROGRESS.md](<PROGRESS.md>) — live state, completed checkpoints, next action.
+
+Technical references:
+
+6. [Ramya Engine — Specification v0.2](<Ramya Engine — Specification v0.2.md>) — architecture, seam catalog, providers, sandbox, RAG, security, Harness Lab.
+7. [Ramya Engine — Functional Baseline v0.1](<Ramya Engine — Functional Baseline v0.1.md>) — the detailed functional baseline: event kinds, tools, context rules, protocol, security controls.
+8. [Ramya Engine — Research & Decisions](<Ramya Engine — Research & Decisions.md>) — why NIM, MXC and seam-first; why Codex is the base fork; benchmarking.
+9. [Ramya Engine — Development Plan v3](<Ramya Engine — Development Plan v3.md>) — detailed phase, staffing, risk and benchmark reference. Execution is governed by Phases.md.
+
+## Not created yet
+
+- **Design.md** — deferred with the UI phase; there is no UI in the engine program.
+- **Memory.md** — starts when coding begins; PROGRESS.md is the live tracker until then.
 
 ## Current status
 

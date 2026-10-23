@@ -39,3 +39,27 @@ re-read whole files.
 After big code changes, refresh the graph with `trail build` (deterministic,
 no API key, $0).
 <!-- trail:end -->
+
+<!-- ramya:start -->
+## Ramya project operating context
+
+Before doing any work:
+
+1. Read PROGRESS.md for the live checkpoint.
+2. Read the current checkpoint and acceptance criteria in Phases.md.
+3. Read the relevant boundaries in Rules.md.
+4. Run scripts/check-ready.ps1 if the environment is in doubt.
+5. Run trail status. If the graph has nodes, use trail map / trail ask before broad grep.
+
+Current program:
+
+- Phase 0 — Foundations and fork gate.
+- Base: pinned Codex CLI fork at f970f4be6783428af0d39527102917a5305c71d7.
+- Restore the Chat Completions wire path; do not add a NIM gateway to the engine path.
+- MXC is the primary sandbox; Windows 10 uses AppContainer.
+- NIM is for testing and development only.
+- Solo human + AI lead agent.
+- No TUI, desktop, web or IDE until engine GA.
+
+Do not start a checkpoint until the owner says go. Do not mark a checkpoint done without tests and evidence. Update PROGRESS.md at every checkpoint. Never commit .env.local or the NIM key.
+<!-- ramya:end -->

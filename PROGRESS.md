@@ -1,0 +1,204 @@
+# PROGRESS — Ramya Engine
+
+**Last updated:** 24 October 2026
+**Current phase:** 0 — Foundations and fork gate
+**Current checkpoint:** C0.2 — Codex baseline build (pending)
+**Next action:** owner says go; then build Codex baseline.
+**Do not start:** Phase 1 or any UI work.
+
+---
+
+## 1. Snapshot
+
+| Item | State |
+| --- | --- |
+| Product | Ramya Engine, seam-first model-agnostic agent harness |
+| Base | OpenAI Codex CLI fork, pinned at f970f4be6783428af0d39527102917a5305c71d7 |
+| Development model | NIM; Nemotron 3.5 Lightning operational, Super health-probed |
+| Sandbox | MXC primary; Windows 10 AppContainer fallback |
+| Toolchain | Visual Studio BuildTools 17.14, MSVC 14.44, Windows SDK 10.0.26100, Rust 1.99.1 |
+| OS | Windows 11 25H2 build 26200.9711 x64 |
+| GitHub | https://github.com/suyashkrishangarg/ramya-engine (private) |
+| Git branch | main, clean, pushed |
+| Trail | initialized; code map 0 nodes until source code lands |
+| UI | deferred to Phase 9 |
+
+## 2. Completed checkpoints
+
+### C0.1 — Environment and repo readiness — done
+
+Evidence:
+
+- Visual Studio BuildTools 17.14 installed with MSVC and Windows SDK.
+- Rust 1.99.1 installed; Cargo works through scripts/cargo.ps1.
+- scripts/check-ready.ps1 returns 0 failures.
+- .env.local stores the NIM key, is gitignored and has a user-only ACL.
+- GitHub private repo created and pushed.
+- Codex evaluation clone at vendor/codex, commit f970f4b.
+- Trail installed and initialized; docs and agent hooks committed.
+
+Commits:
+
+- 4ccabf0 docs: initialize Ramya engine specification and plan
+- 6b93699 docs: add phase 0 kickoff, Codex fork evaluation, and NIM probe results
+- 609e859 docs: adjust plan for AI-assisted mode and Codex wire constraint
+- 6519083 chore: add dev environment scripts and phase 0 readiness
+- e8deb4e docs: lock Chat Completions wire path and record Phase 0 readiness
+- f2761b7 chore: add Phase 0 readiness checker
+- 810fc79 chore: integrate Trail-code repo graph and agent hooks
+
+### Documentation checkpoint — done
+
+Created:
+
+- PRD.md
+- Architecture.md
+- Rules.md
+- Phases.md
+- PROGRESS.md
+- README.md index
+- Phase 0 Kickoff
+- Specification v0.2
+- Functional Baseline v0.1
+- Research & Decisions
+
+## 3. NIM probe results
+
+| Model | Status | Role |
+| --- | --- | --- |
+| nvidia/nemotron-3.5-super-vl-120b-a12b | HTTP 500 on this account | Preferred when healthy; health probe |
+| nvidia/nemotron-3.5-lightning-30b-a3b | Working, tool calls | Operational default |
+| nvidia/nemotron-3-ultra-550b-a55b | Working, slow | Planner fallback |
+| minimaxai/minimax-m3.1-flash | Working, fast | Fast fallback |
+| deepseek-ai/deepseek-v4.1-flash | Timeout | Pending |
+| nvidia/nemotron-3-embed-1b | Working, 2048 dims | Default embedding |
+| nvidia/nemotron-3.5-rerank-8b | Listed, route not found | Local rerank for now |
+
+NIM is for testing and development only. OpenAI and Anthropic are first-class production providers.
+
+## 4. Locked decisions
+
+1. Base: Codex CLI fork, pinned and refactored into the Ramya seam kernel.
+2. Restore the Chat Completions wire path in the fork; no NIM gateway in the engine path.
+3. MXC is the primary local sandbox.
+4. Windows 10 uses AppContainer with network off by default; elevated strict proxy optional.
+5. NIM is the development provider; production providers are OpenAI/Anthropic/Google/compatible/local.
+6. RAG is a seam pipeline; nemotron-3-embed-1b is the verified default; local rerank or none until NIM ranking is verified.
+7. Engine only; no UI until engine GA.
+8. Solo human + AI lead agent.
+9. Private GitHub repo until the owner says public.
+10. Trail is part of the workflow.
+
+## 5. Environment state
+
+### Ready
+
+- Windows 11 25H2 x64.
+- MSVC linker and compiler available through vcvars64.
+- Windows SDK 10.0.26100.
+- Rust 1.99.1.
+- Node 24.19, pnpm 11.7, Python 3.14, Git 2.55.
+- 311 GB free disk.
+
+### Commands
+
+~~~powershell
+cd C:/Users/suyash/Downloads/coding
+.scriptscheck-ready.ps1
+.scriptscargo.ps1 --version
+.scriptsload-env.ps1
+trail status
+~~~
+
+### Secrets
+
+- NIM key is in .env.local.
+- .env.local is gitignored and has a user-only ACL.
+- The key is not in git history.
+- Do not print or commit it.
+- Rotate it after development.
+
+## 6. Trail status
+
+Last checked: 24 October 2026
+
+~~~text
+code map    ✓ 0 nodes · in sync with the code
+learnings   0 added to this repo, in .trail/learnings/
+this week   nothing saved yet
+~~~
+
+Why 0 nodes: the repo currently contains docs and scripts, not indexed source code. After the Codex fork lands in engine/, run:
+
+~~~powershell
+trail build
+trail status
+trail map
+~~~
+
+Use Trail before broad grep when nodes exist. See Rules.md section 19.
+
+## 7. Next checkpoint — C0.2
+
+**Goal:** build unmodified Codex on this Windows machine and run one headless task.
+
+Steps:
+
+1. Run scripts/cargo.ps1 build -p codex-cli in vendor/codex/codex-rs.
+2. Run the core/exec/sandbox test subset.
+3. Run a headless task against a mock or local endpoint.
+4. Record build time, binary size, commands and failures.
+5. Update this file and commit with C0.2.
+
+Acceptance:
+
+- Build succeeds.
+- One headless task completes.
+- Exact commands and output are recorded.
+- No source changes yet.
+
+## 8. Checkpoint log
+
+| Date | Checkpoint | Status | Commit | Notes |
+| --- | --- | --- | --- | --- |
+| 24 Oct 2026 | C0.1 environment/repo | done | 4ccabf0..810fc79 | Toolchain, key, repo, Codex clone, Trail |
+| 24 Oct 2026 | Docs and phase plan | done | pending commit | PRD, Architecture, Rules, Phases, PROGRESS |
+| next | C0.2 Codex baseline build | pending | — | Awaiting owner go |
+
+## 9. Blockers
+
+- None for C0.2.
+- Platform GA needs macOS/Linux/Windows 10/ARM64 hardware or CI.
+- Super model returns 500; Lightning is the fallback.
+- Rerank hosted route is unconfirmed; local rerank or none.
+
+## 10. Open owner decisions
+
+1. Make GitHub repo public now or after engine alpha?
+2. Weekly review cadence and hours.
+3. Confirm Windows 10 network-off default.
+4. Confirm SQLite-vec first.
+5. Confirm LiteLLM for the Harness Lab.
+6. Access to non-Windows test hardware.
+
+## 11. How to update this file
+
+At every checkpoint:
+
+1. Move the checkpoint to Completed with evidence.
+2. Update Current checkpoint and Next action.
+3. Add a row to the checkpoint log with commit hash.
+4. Record tests, measurements, risks and blockers.
+5. Do not mark done without acceptance evidence.
+6. Commit this file with the checkpoint commit.
+
+## 12. Source of truth
+
+- PRD.md — what and for whom.
+- Architecture.md — how it is built.
+- Rules.md — boundaries and behavior.
+- Phases.md — checkpoints and gates.
+- PROGRESS.md — current state.
+- Specification v0.2 — architecture/provider detail.
+- Functional Baseline v0.1 — functional detail.
+- Research & Decisions — why.

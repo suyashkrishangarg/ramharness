@@ -39,3 +39,9 @@ re-read whole files.
 After big code changes, refresh the graph with `trail build` (deterministic,
 no API key, $0).
 <!-- trail:end -->
+
+<!-- ramya:start -->
+## Ramya project context
+
+Read PROGRESS.md, Phases.md, Rules.md and Architecture.md before work. The current checkpoint is C0.2. Do not start a checkpoint without the owner's go. NIM is for development only. Restore the Chat Completions wire path in the Codex fork. Never commit the NIM key.
+<!-- ramya:end -->
