@@ -5,7 +5,7 @@
 **Status:** Active execution plan
 **Owner:** Suyash
 **AI lead:** DeepSeek Harness agent
-**Revision:** 1.1 expands Phases 3–8 to checkpoint-level goals, tasks, acceptance criteria and artifacts.
+**Revision:** 1.1 gives all 62 checkpoints a uniform goal, task list, acceptance criteria and artifacts.
 **Related:** PRD.md, Architecture.md, Rules.md, PROGRESS.md
 
 ---
@@ -200,6 +200,8 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 - Owner signs off the decision.
 - PROGRESS.md records the decision and next phase.
 
+**Artifacts:** fork gate report, decision ADR, updated PROGRESS.md.
+
 **Exit gate for Phase 0:**
 - Codex builds and runs.
 - Chat Completions path works.
@@ -218,59 +220,113 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 
 ### C1.1 — Fork scaffold and rebrand
 
+**Status:** pending
+**Goal:** produce a buildable Ramya workspace from the pinned fork.
+**Tasks:**
 - Copy the pinned Codex workspace into engine/.
 - Rename binary, config paths and protocol names.
 - Preserve Apache-2.0 and NOTICE.
-- Add Ramya crates for seams, runtime, protocol, events.
-- CI builds the workspace.
+- Add Ramya crates for seams, runtime, protocol and events.
+- Make CI build the workspace.
 
-**Acceptance:** clean build, no OpenAI branding in user-facing paths, license intact.
+**Acceptance:**
+- Clean build on Windows 11 x64.
+- No OpenAI branding in user-facing paths.
+- License and NOTICE intact.
+- CI builds every commit.
+
+**Artifacts:** engine workspace, CI config, fork ADR.
 
 ### C1.2 — Event log and protocol
 
-- Segment log, blob store, SQLite index.
-- Event envelope with schema_version and event_uid.
-- JSON-RPC schema, error registry, version negotiation.
-- Torn-frame recovery and old-log corpus.
+**Status:** pending
+**Goal:** a durable, replayable event log and a versioned protocol.
+**Tasks:**
+- Add the segment log, blob store and SQLite index.
+- Add the event envelope with schema_version and event_uid.
+- Add the JSON-RPC schema, error registry and version negotiation.
+- Add torn-frame recovery and an old-log corpus.
 
-**Acceptance:** 50k events/s with turn fsync; replay works; schema drift check passes.
+**Acceptance:**
+- 50k events/s with turn fsync.
+- Replay reproduces state.
+- The schema drift check passes.
+- A torn frame recovers without data loss.
+
+**Artifacts:** ram-events, ram-protocol, old-log corpus.
 
 ### C1.3 — Session actor and turn loop
 
-- Bounded command queue, one writer per session.
-- Turn state machine, cancellation tree, budgets.
-- Event broadcast with slow-subscriber resync.
-- Fake provider and golden session.
+**Status:** pending
+**Goal:** one prompt becomes a replayable, cancellable turn.
+**Tasks:**
+- Add a bounded command queue and one writer per session.
+- Add the turn state machine, cancellation tree and budgets.
+- Add event broadcast with slow-subscriber resync.
+- Add a fake provider and a golden session.
 
-**Acceptance:** one prompt produces a replayable transcript; cancel drops all tasks.
+**Acceptance:**
+- One prompt produces a replayable transcript.
+- Cancel drops every task and process.
+- A slow subscriber resyncs without losing events.
+- The golden session matches exactly.
+
+**Artifacts:** ram-core actor, golden fixtures.
 
 ### C1.4 — Tools v1
 
-- read, glob, grep, list_dir, bash, pwsh.
-- Dispatch stages: parse, validate, normalize, classify, execute, reduce, log.
-- MXC backend for execution.
-- Path canonicalization and protected paths.
+**Status:** pending
+**Goal:** read, grep and shell work through MXC with model-visible denial.
+**Tasks:**
+- Implement read, glob, grep, list_dir, bash and pwsh.
+- Implement dispatch: parse, validate, normalize, classify, execute, reduce, log.
+- Use the MXC backend for execution.
+- Add path canonicalization and protected paths.
 
-**Acceptance:** read/grep/bash work through MXC; denial is model-visible.
+**Acceptance:**
+- read/grep/bash work through MXC.
+- A denial is model-visible with a remedy.
+- Protected paths are denied.
+- No tool path bypasses policy.
+
+**Artifacts:** ram-tools, MXC integration tests.
 
 ### C1.5 — CLI and daemon
 
-- Headless CLI with text and NDJSON output.
-- stdio and UDS server.
-- Resume and session list.
-- Version and doctor commands.
+**Status:** pending
+**Goal:** a headless control surface for scripts and clients.
+**Tasks:**
+- Add the headless CLI with text and NDJSON output.
+- Add the stdio and UDS server.
+- Add resume and session list.
+- Add version and doctor commands.
 
-**Acceptance:** a script can run a prompt and consume NDJSON; resume works.
+**Acceptance:**
+- A script can run a prompt and consume NDJSON.
+- Resume works.
+- Doctor reports environment and backend state.
+- Exit codes are stable and documented.
+
+**Artifacts:** ram-cli, ram-server, usage examples.
 
 ### C1.6 — Crash recovery
 
-- Kill -9 mid-turn.
-- Truncate torn frame.
+**Status:** pending
+**Goal:** resume safely after a hard kill.
+**Tasks:**
+- Kill the process mid-turn.
+- Truncate a torn frame.
 - Mark in-flight tools interrupted.
 - Reap orphans.
 - Resume in Idle with a system notice.
 
-**Acceptance:** 100% resume in 50 trials; no orphan processes.
+**Acceptance:**
+- 100% resume in 50 trials.
+- No orphan processes.
+- No duplicated tool side effects.
+- Interrupted tools are visible in the log.
+
+**Artifacts:** chaos tests, recovery report.
 
 **Phase 1 gate:** 20-task benchmark runs; NIM works; MXC works; crash recovery passes; no P0 data loss.
 
@@ -284,70 +340,142 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 
 ### C2.1 — Edit and patch
 
-- Exact, whitespace, indentation and fuzzy match.
-- Atomic write, EOL/BOM, symlink handling.
-- apply_patch across files with all-or-nothing.
-- Property and fuzz tests.
+**Status:** pending
+**Goal:** reliable, atomic edits across one or many files.
+**Tasks:**
+- Add exact, whitespace, indentation and fuzzy matching.
+- Add atomic write with EOL/BOM and symlink handling.
+- Add apply_patch across files with all-or-nothing semantics.
+- Add property and fuzz tests.
 
-**Acceptance:** edit failure rate baseline; no silent multi-match; patch atomicity passes.
+**Acceptance:**
+- Edit failure rate baseline is recorded.
+- No silent multi-match.
+- Patch atomicity passes.
+- EOL and BOM are preserved.
+
+**Artifacts:** edit tool, patch tests, failure baseline.
 
 ### C2.2 — Parallel scheduler
 
-- Typed resources, conflict detection, eager reads, ordered results.
-- 8 parallel calls; cancellation.
-- Path/symlink/case tests.
+**Status:** pending
+**Goal:** safe parallel tool execution with ordered results.
+**Tasks:**
+- Add typed resources, conflict detection, eager reads and ordered results.
+- Run eight parallel calls with cancellation.
+- Add path, symlink and case tests.
 
-**Acceptance:** conflict tests pass; results ordered; no deadlock.
+**Acceptance:**
+- Conflict tests pass.
+- Results return in call order.
+- No deadlock under load.
+- Cancel stops every in-flight call.
+
+**Artifacts:** scheduler, conflict matrix, tests.
 
 ### C2.3 — Policy and approvals
 
-- Modes, rules, protected paths, project trust.
-- Approval state machine, edited args, timeout.
-- Rule suggestions.
-- Multi-client resolution.
+**Status:** pending
+**Goal:** enforceable allow, ask and deny decisions.
+**Tasks:**
+- Add modes, rules, protected paths and project trust.
+- Add the approval state machine, edited args and timeout.
+- Add rule suggestions.
+- Add multi-client resolution.
 
-**Acceptance:** allow/ask/deny/edited/timeout tests pass.
+**Acceptance:**
+- allow/ask/deny/edited/timeout tests pass.
+- Deny beats ask beats allow.
+- Approval timeout fails closed.
+- Two clients resolve one approval once.
+
+**Artifacts:** policy engine, approval tests, rule schema.
 
 ### C2.4 — Checkpoints and git
 
-- Shadow git repo, worktree, rewind.
+**Status:** pending
+**Goal:** rewind a session without losing work or touching the user's index.
+**Tasks:**
+- Add the shadow git repo, worktree and rewind.
 - Restore byte-identical state.
-- Uncheckpointed side-effect warning.
+- Warn about uncheckpointed side effects.
 
-**Acceptance:** 100 restore cases pass.
+**Acceptance:**
+- 100 restore cases pass.
+- Restore is byte-identical.
+- Side effects are warned before rewind.
+- The user's git index is never mutated.
+
+**Artifacts:** checkpoint manager, restore suite.
 
 ### C2.5 — Context v1
 
-- Cache-stable layout, token ledger, reducers.
-- T0–T2 compaction, summary v0.
-- Memory and AGENTS.md chain.
+**Status:** pending
+**Goal:** cache-stable context with safe compaction.
+**Tasks:**
+- Add the cache-stable layout, token ledger and reducers.
+- Add T0–T2 compaction and summary v0.
+- Add the memory and AGENTS.md chain.
 
-**Acceptance:** prefix hash stable; constraint retention test passes.
+**Acceptance:**
+- The prefix hash is stable within a turn.
+- The constraint retention test passes.
+- The token ledger matches provider usage.
+- Compaction never drops a user constraint.
+
+**Artifacts:** context engine, retention tests, token report.
 
 ### C2.6 — RAG v1
 
-- Loader, tree-sitter chunker, NIM embedding.
-- SQLite-vec + FTS5 hybrid retrieval.
-- Local reranker or none.
-- Citations and index generation.
+**Status:** pending
+**Goal:** cited hybrid retrieval with a swappable embedding provider.
+**Tasks:**
+- Add the loader, tree-sitter chunker and NIM embedding.
+- Add SQLite-vec and FTS5 hybrid retrieval.
+- Add a local reranker or none.
+- Add citations and index generation.
 
-**Acceptance:** recall/faithfulness baseline; p95 under 150 ms on 100k files.
+**Acceptance:**
+- Recall and faithfulness baseline is recorded.
+- p95 is under 150 ms on 100k files.
+- Every result carries citation metadata.
+- An embedding change creates a new index generation.
+
+**Artifacts:** ram-rag, eval baseline, index tooling.
 
 ### C2.7 — Server and SDK skeleton
 
-- TCP/WS/HTTP+SSE.
-- Token auth, multi-client.
-- TS/Python generated types.
+**Status:** pending
+**Goal:** remote clients can attach to a live session.
+**Tasks:**
+- Add TCP, WS and HTTP+SSE transports.
+- Add token auth and multi-client support.
+- Generate TypeScript and Python types.
 
-**Acceptance:** two clients attach; approval resolves correctly; SDK ping works.
+**Acceptance:**
+- Two clients attach to one session.
+- Approval resolves correctly.
+- SDK ping works.
+- An unauthorized client is rejected.
+
+**Artifacts:** server transports, SDK stubs, auth tests.
 
 ### C2.8 — Phase 2 benchmark
 
-- 50-task benchmark.
-- Cost and latency.
-- Failure taxonomy.
+**Status:** pending
+**Goal:** measure Phase 2 against the Phase 1 baseline.
+**Tasks:**
+- Run the 50-task benchmark.
+- Record cost and latency.
+- Classify failures.
 
-**Acceptance:** no regression against Phase 1; baseline published internally.
+**Acceptance:**
+- No regression against Phase 1.
+- The baseline is published internally.
+- The failure taxonomy covers every failure.
+- Cost and latency are reported per task.
+
+**Artifacts:** benchmark report, trace bundles.
 
 **Phase 2 gate:** daily dogfood two weeks; 50-task benchmark; no data loss.
 

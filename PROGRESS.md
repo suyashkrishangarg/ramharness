@@ -64,7 +64,7 @@ Created:
 
 Updated:
 
-- Phases.md v1.1 — Phases 3–8 expanded to checkpoint-level goals, tasks, acceptance criteria and artifacts; 62 checkpoints total.
+- Phases.md v1.1 — all 62 checkpoints have a uniform goal, task list, acceptance criteria and artifacts.
 - PROGRESS.md, README.md, AGENTS.md and GEMINI.md — execution context and source-of-truth index.
 - Phase 0 Kickoff — corrected runnable Windows commands.
 
