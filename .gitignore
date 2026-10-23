@@ -1,0 +1,29 @@
+# Secrets - never commit real keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+.ramya/secrets/
+
+# Rust
+target/
+**/target/
+Cargo.lock.bak
+
+# Node
+node_modules/
+.pnpm-store/
+
+# Runtime data
+.ram/
+.ramya/
+*.log
+*.jsonl
+
+# Editors and OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

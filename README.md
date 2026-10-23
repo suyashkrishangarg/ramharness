@@ -1,0 +1,37 @@
+# Ramya Engine
+
+Ramya is a model-agnostic agent engine built as a seam kernel: every capability is a definition, one or more providers, and consumers. It starts as a pinned Codex CLI fork and is refactored into that kernel. It runs natively on Windows 10/11 x64/ARM64, macOS Intel/Apple Silicon, and Linux x64/ARM64. The first provider is NVIDIA NIM; the primary sandbox is Microsoft MXC.
+
+## Source of truth
+
+Read in this order:
+
+1. [Ramya Engine — Specification v0.2](<Ramya Engine — Specification v0.2.md>) — architecture, seam catalog, providers, sandbox, RAG, security, Harness Lab.
+2. [Ramya Engine — Functional Baseline v0.1](<Ramya Engine — Functional Baseline v0.1.md>) — the detailed functional baseline: event kinds, tools, context rules, protocol, security controls. Normative where v0.2 does not contradict it.
+3. [Ramya Engine — Research & Decisions](<Ramya Engine — Research & Decisions.md>) — why NIM, MXC and seam-first; why Codex is the base fork; base-harness comparison; benchmarking.
+4. [Ramya Engine — Development Plan v3](<Ramya Engine — Development Plan v3.md>) — phases, gates, staffing, risks, first 90 days.
+
+## Current status
+
+Pre-implementation. Phase 0 starts with the Codex fork gate, seam kernel, NIM probe, MXC spikes, Windows 10 AppContainer spike, and the Harness Lab.
+
+## Locked decisions
+
+- First provider: NVIDIA NIM free endpoint, for testing and development only.
+- Preferred when healthy: nvidia/nemotron-3.5-super-vl-120b-a12b (stronger; currently HTTP 500 on this account).
+- Operational default: nvidia/nemotron-3.5-lightning-30b-a3b.
+- Planner fallback: nvidia/nemotron-3-ultra-550b-a55b.
+- Fast fallback: minimaxai/minimax-m3.1-flash.
+- Pending: deepseek-ai/deepseek-v4.1-flash (times out on the free account).
+- Primary sandbox: Microsoft MXC SDK.
+- Windows 10 fallback: AppContainer + Job Object.
+- Remote/container: OpenShell.
+- Base: pinned Codex CLI fork, refactored into the Ramya seam kernel; the Phase 0 gate decides keep vs fallback.
+- Subagents: in-process, worktree, container, Claude Code, Codex, DeepSeek Harness, ACP.
+- RAG: fully swappable; nvidia/nemotron-3-embed-1b verified; local rerank or none until NIM ranking is verified.
+- UI: deferred until after engine GA.
+- Secrets: the NIM key is development-only; store it in env/keychain, never in the repo, and rotate it before shared use.
+
+## Removed documents
+
+The v1 and v2 plans, the older competitive research, and the standalone deep-analysis document were superseded and removed to keep one source of truth. Their content is folded into the four documents above.
