@@ -296,8 +296,9 @@ the tool result back on the second request and completed with usage.
 
 Fork base: `f970f4be6783428af0d39527102917a5305c71d7`. The fork lives in the
 gitignored `vendor/codex`; the change is delivered as
-`patches/0001-c0.3-chat-completions.patch` (90,387 bytes, 15 files; reverse-apply
-check passes) plus `docs/adr/0001-chat-completions-wire.md`.
+`patches/0001-c0.3-chat-completions.patch` (90,387 bytes, 15 files; applies
+cleanly to a pristine `f970f4b` checkout with `git apply --check`) plus
+`docs/adr/0001-chat-completions-wire.md`.
 
 ### What changed
 
@@ -377,6 +378,7 @@ Run with `sandbox_mode = "read-only"`:
 | 24 Oct 2026 | C0.1 environment/repo | done | 4ccabf0..810fc79 | Toolchain, key, repo, Codex clone, Trail |
 | 24 Oct 2026 | Docs and phase plan | done | febb1eb..c3424fb | PRD, Architecture, Rules, Phases v1.1 (62 checkpoints), PROGRESS |
 | 24 Oct 2026 | C0.2 Codex baseline build | done | 59120b1 | Build 10m02s; 327.24 MiB codex.exe; tests + mock headless task recorded |
+| 24 Oct 2026 | C0.3 Chat Completions wire | done | f507f44 | Chat wire + SSE + mapping; 198+6+8+37 tests, core 2693 pass; mock tool-call run; no sandbox/tool changes |
 
 ## 10. Blockers
 
