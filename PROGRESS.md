@@ -20,7 +20,7 @@
 | OS | Windows 11 25H2 build 26200.9711 x64 |
 | GitHub | https://github.com/suyashkrishangarg/ramya-engine (private) |
 | Git branch | main, clean, pushed |
-| Trail | initialized; code map 0 nodes until source code lands |
+| Trail | initialized; 0 code nodes until source lands; 1 learning recorded |
 | UI | deferred to Phase 9 |
 
 ## 2. Completed checkpoints
@@ -135,8 +135,8 @@ Last checked: 24 October 2026
 
 ~~~text
 code map    ✓ 0 nodes · in sync with the code
-learnings   0 added to this repo, in .trail/learnings/
-this week   nothing saved yet
+learnings   1 added to this repo, in .trail/learnings/
+this week   1 saved: documentation baseline and deferred docs
 ~~~
 
 Why 0 nodes: the repo currently contains docs and scripts, not indexed source code. After the Codex fork lands in engine/, run:
