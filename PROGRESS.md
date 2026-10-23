@@ -2,8 +2,8 @@
 
 **Last updated:** 24 October 2026
 **Current phase:** 0 — Foundations and fork gate
-**Current checkpoint:** C0.2 — Codex baseline build (pending)
-**Next action:** owner says go; then build Codex baseline.
+**Current checkpoint:** C0.2 — Codex baseline build (in progress; build done, tests pending reboot)
+**Next action:** reboot Windows, then run the test subset and headless task.
 **Do not start:** Phase 1 or any UI work.
 
 ---
@@ -149,13 +149,18 @@ trail map
 
 Use Trail before broad grep when nodes exist. See Rules.md section 19.
 
-## 7. Next checkpoint — C0.2
+## 7. C0.2 — Codex baseline build
 
 **Goal:** build unmodified Codex on this Windows machine and run one headless task.
 
+**Status:** build succeeded on 24 Oct 2026. The test subset and headless task are
+pending a reboot, because Smart App Control still blocks the freshly built
+`codex.exe` at runtime (Code Integrity policy `{0283ac0f-...}` is unloaded only
+at boot).
+
 Steps:
 
-1. Run scripts/cargo.ps1 build -p codex-cli in vendor/codex/codex-rs.
+1. Run scripts/cargo.ps1 build --package codex-cli in vendor/codex/codex-rs.
 2. Run the core/exec/sandbox test subset.
 3. Run a headless task against a mock or local endpoint.
 4. Record build time, binary size, commands and failures.
@@ -168,17 +173,66 @@ Acceptance:
 - Exact commands and output are recorded.
 - No source changes yet.
 
+### Build evidence
+
+Codex commit: `f970f4be6783428af0d39527102917a5305c71d7`.
+
+Command, from `vendor\codex\codex-rs`, with `CARGO_NET_GIT_FETCH_WITH_CLI=true`:
+
+~~~powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File ..\..\..\scripts\cargo.ps1 build --package codex-cli
+~~~
+
+Result: `EXIT=0`, cargo reported `Finished 'dev' profile [unoptimized + debuginfo] target(s) in 10m 02s`,
+wall clock `00:10:04.5495598`, 365 crates compiled.
+
+Binary: `vendor\codex\codex-rs\target\debug\codex.exe`
+- size 343,136,768 bytes (327.24 MiB)
+- SHA256 `C9681012FDCD5F6C6EB111768BB2976EE586D4833C2E38497C70A021A2E71ABB`
+
+### Failures encountered and resolutions
+
+1. `error[E0463]: can't find crate for cached_proc_macro` after 4m29s (exit 101).
+   Did not reproduce; later builds compiled the same crate cleanly. Left as a
+   one-off, not a known-good state.
+
+2. `An Application Control policy has blocked this file. (os error 4551)` while
+   executing freshly compiled build scripts (`windows_x86_64_msvc`, then
+   `codex-build-info`). CodeIntegrity log shows Smart App Control policy
+   `{0283ac0f-fff1-49ae-ada1-8a933130cad6}`. Owner approved turning Smart App
+   Control off; `HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy\VerifiedAndReputablePolicyState`
+   is now `0`. A reboot is still required before `codex.exe` will run.
+
+3. `glib-sys` failed with `The pkg-config command could not be found`. Root cause:
+   `scripts/cargo.ps1` silently drops single-dash flags, so `build -p codex-cli`
+   became a whole-workspace build that pulled in `codex-voice-host` and GStreamer.
+   Fixed by using `--package codex-cli`. Recorded in
+   `.trail/learnings/2026-10-23-windows-build-prerequisites-...md`.
+
+4. `cargo clean -p cached` removed 12,606 files / 5.1 GiB. Same flag-drop cause;
+   it ran a full `cargo clean`.
+
+### Pending evidence
+
+- `codex --version` (currently blocked by Smart App Control).
+- `cargo test --package codex-core --lib`, `--package codex-exec --lib`,
+  `--package codex-sandboxing --lib`.
+- Headless task through `c02_run_headless.ps1` against the local mock Responses
+  endpoint (fixed reply: "C0.2 baseline task completed by the mock Responses
+  endpoint.").
+
 ## 8. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
 | --- | --- | --- | --- | --- |
 | 24 Oct 2026 | C0.1 environment/repo | done | 4ccabf0..810fc79 | Toolchain, key, repo, Codex clone, Trail |
 | 24 Oct 2026 | Docs and phase plan | done | febb1eb..c3424fb | PRD, Architecture, Rules, Phases v1.1 (62 checkpoints), PROGRESS |
-| next | C0.2 Codex baseline build | pending | — | Awaiting owner go |
+| next | C0.2 Codex baseline build | in progress | — | Build exit 0 in 10m02s; 327.24 MiB codex.exe; tests pending SAC reboot |
 
 ## 9. Blockers
 
-- None for C0.2.
+- C0.2 only: reboot Windows so Smart App Control stops blocking the freshly
+  built `codex.exe`. Owner approved turning it off; registry value is already 0.
 - Platform GA needs macOS/Linux/Windows 10/ARM64 hardware or CI.
 - Super model returns 500; Lightning is the fallback.
 - Rerank hosted route is unconfirmed; local rerank or none.
