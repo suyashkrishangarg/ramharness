@@ -2,8 +2,8 @@
 
 **Last updated:** 24 October 2026
 **Current phase:** 0 — Foundations and fork gate
-**Current checkpoint:** C0.2 — Codex baseline build — done
-**Next action:** owner says go for C0.3.
+**Current checkpoint:** C0.3 — Chat Completions wire path — done
+**Next action:** owner says go for C0.4.
 **Do not start:** Phase 1 or any UI work.
 
 ---
@@ -20,7 +20,7 @@
 | OS | Windows 11 25H2 build 26200.9711 x64 |
 | GitHub | https://github.com/suyashkrishangarg/ramya-engine (private) |
 | Git branch | main, clean, pushed |
-| Trail | initialized; 0 code nodes until source lands; 1 learning recorded |
+| Trail | initialized; 0 code nodes (source lives in gitignored vendor/codex); 3 learnings recorded |
 | UI | deferred to Phase 9 |
 
 ## 2. Completed checkpoints
@@ -53,6 +53,16 @@ Evidence in section 7. Summary: unmodified Codex at `f970f4b` built in 10m02s;
 `codex.exe` 327.24 MiB, `codex-cli 0.0.0`; exec 64/64 and sandboxing 63/63 pass;
 core 2685 pass, 3 environment-only failures; one headless task completed against
 a local mock Responses endpoint with exit 0.
+
+### C0.3 — Chat Completions wire path — done
+
+Evidence in section 8. Summary: `wire_api = "chat"` restored on the fork base
+`f970f4b`; 198 codex-api lib tests + 6 Chat end-to-end tests, 8 core mapping
+tests and 37 provider-info tests pass; the full core lib suite is 2693 passed
+with only the same 3 environment failures as C0.2. A headless `codex exec` turn
+streamed text and an `exec_command` tool call, executed it and completed after
+the tool result. Delivered as `patches/0001-c0.3-chat-completions.patch` and
+`docs/adr/0001-chat-completions-wire.md`; no sandbox or tool code changed.
 
 ### Documentation checkpoint — done
 
@@ -142,11 +152,13 @@ Last checked: 24 October 2026
 
 ~~~text
 code map    ✓ 0 nodes · in sync with the code
-learnings   1 added to this repo, in .trail/learnings/
-this week   1 saved: documentation baseline and deferred docs
+learnings   3 added to this repo, in .trail/learnings/
+this week   nothing saved yet
 ~~~
 
-Why 0 nodes: the repo currently contains docs and scripts, not indexed source code. After the Codex fork lands in engine/, run:
+Why 0 nodes: the fork source lives in the gitignored `vendor/codex`, so there is
+no indexed source in this repo yet. At C1.1, when the fork is copied to `engine/`,
+run:
 
 ~~~powershell
 trail build
@@ -272,7 +284,93 @@ Event stream ended with:
 Note: the mock must send `response.output_item.added` before deltas; without it
 debug Codex panics with `OutputTextDelta without active item`.
 
-## 8. Checkpoint log
+## 8. C0.3 — Chat Completions wire path
+
+**Goal:** restore `wire_api = "chat"` in the fork without a gateway, keep the
+Responses path and the sandbox/tool layers unchanged, and record the change in
+an ADR.
+
+**Status:** done on 24 Oct 2026. A real `codex exec` turn against a local mock
+Chat Completions server streamed text and a tool call, executed the command, sent
+the tool result back on the second request and completed with usage.
+
+Fork base: `f970f4be6783428af0d39527102917a5305c71d7`. The fork lives in the
+gitignored `vendor/codex`; the change is delivered as
+`patches/0001-c0.3-chat-completions.patch` (90,387 bytes, 15 files; reverse-apply
+check passes) plus `docs/adr/0001-chat-completions-wire.md`.
+
+### What changed
+
+| Area | Change |
+| --- | --- |
+| `model-provider-info` | `WireApi::ChatCompletions` (`"chat"`, alias `"chat_completions"`); removal error deleted; parse, alias and round-trip tests |
+| `codex-api` | `chat.rs` wire types, `sse/chat.rs` streaming parser, `endpoint/chat.rs` client, module/re-exports |
+| `core` | `chat_completions.rs` prompt→messages/tools mapping with 8 tests; `ChatCompletionsHttpExecutor` + `WireApi::ChatCompletions` dispatch in `client.rs` |
+| config | `core/config.schema.json` regenerated; remote thread-config proto left frozen (test helper maps chat → `Unspecified`) |
+
+Not changed: `sandboxing`, `tools`, `protocol`, MCP, code mode, app-server,
+websocket or Responses request/response code. The read-only run below shows the
+policy engine still blocks command execution.
+
+Mapping: base instructions and system/developer messages become `system`
+messages; assistant text and tool calls are merged into one assistant message;
+function-call outputs become `role:"tool"` entries; `Function` tools pass through;
+`Freeform` tools are advertised as a single required `input` string and calls are
+converted back to `CustomToolCall`. Namespaces, tool search and hosted web search
+are skipped with a warning. Chat-only gaps are listed in the ADR as follow-ups
+(`response_format`, reasoning deltas, `service_tier`, namespaces, client
+metadata). A bare EOF without `finish_reason` is an error, not a completed turn.
+
+### Test evidence
+
+All commands run from `vendor\codex\codex-rs` with `CARGO_NET_GIT_FETCH_WITH_CLI=true`.
+
+| Suite | Command | Result |
+| --- | --- | --- |
+| `codex-api` | `scripts/cargo.ps1 test --package codex-api` | exit 0: 198 lib passed, 6 chat end-to-end passed, all other suites passed |
+| `codex-core` mapping | `RUST_MIN_STACK=33554432 scripts/cargo.ps1 test --package codex-core --lib chat_completions` | exit 0: 8 passed, 0 failed |
+| `codex-model-provider-info` | `scripts/cargo.ps1 test --package codex-model-provider-info` | exit 0: 37 passed, 0 failed |
+| `codex-core` full lib | `RUST_MIN_STACK=33554432 scripts/cargo.ps1 test --package codex-core --lib` | 2693 passed, 3 failed, 3 ignored — the same three environment failures as C0.2, so no new failures |
+| config schema fixture | part of `codex-core --lib` | `config_schema_matches_fixture` passes after regeneration |
+
+The three failures are unchanged from C0.2: `agents_md_paths_preserve_symlinked_cwd`
+(needs Developer Mode) and the two `code_mode_host` gRPC tests (need
+`codex-code-mode-host.exe`, blocked by the V8 v152.2.0 404). The pass count is
+C0.2's 2685 plus the 8 new mapping tests.
+
+The 6 chat end-to-end tests
+(`codex-api/tests/chat_completions_end_to_end.rs`) cover text + usage + completed,
+split tool-call argument fragments, freeform→custom conversion, the
+`/chat/completions` URL, provider error chunks and truncated streams.
+
+### Headless Chat Completions evidence
+
+Local mock Chat Completions server (`c03_mock_chat.py`, temp scaffolding, not in
+the repo), temporary `CODEX_HOME`, provider `c03-mock`, `wire_api = "chat"`,
+model `mock-model`. Turn 1 streams `"I will run the command."` plus an
+`exec_command` tool call whose arguments arrive in two fragments; turn 2 is sent
+after the tool result and streams the final text.
+
+Run with `sandbox_mode = "danger-full-access"` (so `echo` can run):
+
+- `EXIT=0`, wall clock `00:00:03.0392592`, exactly 2 POSTs to `/v1/chat/completions`.
+- Events: `agent_message` → `command_execution` started/completed with
+  `aggregated_output":"c03-chat-wire\r\n"`, `exit_code 0` → final `agent_message`.
+- Last message: `The command printed c03-chat-wire.`
+- `turn.completed` usage `106` input / `27` output tokens (sum of the mock's
+  per-turn usage: 42+64 input, 18+9 output).
+- Second request body contains the assistant message with
+  `tool_calls: [{"function":{"name":"exec_command","arguments":"{\"cmd\":\"echo c03-chat-wire\"}"}}]`
+  and a `role:"tool"`, `tool_call_id:"call_c03_chat_1"` message whose content
+  includes `Process exited with code 0` and `c03-chat-wire`.
+
+Run with `sandbox_mode = "read-only"`:
+
+- `EXIT=0`, 2 POSTs, tool call and tool result still round-trip; the command is
+  rejected by policy (`blocked by policy`) and that error is the tool result.
+  This is the sandbox layer behaving exactly as before; no sandbox code changed.
+
+## 9. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
 | --- | --- | --- | --- | --- |
@@ -280,16 +378,16 @@ debug Codex panics with `OutputTextDelta without active item`.
 | 24 Oct 2026 | Docs and phase plan | done | febb1eb..c3424fb | PRD, Architecture, Rules, Phases v1.1 (62 checkpoints), PROGRESS |
 | 24 Oct 2026 | C0.2 Codex baseline build | done | 59120b1 | Build 10m02s; 327.24 MiB codex.exe; tests + mock headless task recorded |
 
-## 9. Blockers
+## 10. Blockers
 
-- None for C0.2. Two core tests need Developer Mode (symlinks) or a V8 source
+- None for C0.3. Two core tests need Developer Mode (symlinks) or a V8 source
   build (code-mode-host); both are documented in section 7 and do not block the
   baseline.
 - Platform GA needs macOS/Linux/Windows 10/ARM64 hardware or CI.
 - Super model returns 500; Lightning is the fallback.
 - Rerank hosted route is unconfirmed; local rerank or none.
 
-## 10. Open owner decisions
+## 11. Open owner decisions
 
 1. Make GitHub repo public now or after engine alpha?
 2. Weekly review cadence and hours.
@@ -298,7 +396,7 @@ debug Codex panics with `OutputTextDelta without active item`.
 5. Confirm LiteLLM for the Harness Lab.
 6. Access to non-Windows test hardware.
 
-## 11. How to update this file
+## 12. How to update this file
 
 At every checkpoint:
 
@@ -309,7 +407,7 @@ At every checkpoint:
 5. Do not mark done without acceptance evidence.
 6. Commit this file with the checkpoint commit.
 
-## 12. Source of truth
+## 13. Source of truth
 
 - PRD.md — what and for whom.
 - Architecture.md — how it is built.

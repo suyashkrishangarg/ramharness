@@ -1,0 +1,2590 @@
+diff --git a/codex-rs/codex-api/src/chat.rs b/codex-rs/codex-api/src/chat.rs
+new file mode 100644
+index 0000000..f452971
+--- /dev/null
++++ b/codex-rs/codex-api/src/chat.rs
+@@ -0,0 +1,366 @@
++//! Wire types for the OpenAI-compatible Chat Completions API.
++//!
++//! Codex's primary wire protocol is the Responses API. Providers such as NIM
++//! speak Chat Completions instead, so the fork keeps a parallel wire path that
++//! produces the same [`crate::ResponseEvent`] stream. Keeping the wire types
++//! here means the engine never needs a translating gateway in its request path.
++
++use codex_protocol::protocol::TokenUsage;
++use serde::Deserialize;
++use serde::Serialize;
++use serde_json::Value;
++
++/// Request body for `POST /chat/completions` with `stream: true`.
++#[derive(Debug, Clone, PartialEq, Serialize)]
++pub struct ChatCompletionsRequest {
++    pub model: String,
++    pub messages: Vec<ChatMessage>,
++    pub stream: bool,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub stream_options: Option<ChatStreamOptions>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub tools: Option<Vec<ChatTool>>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub tool_choice: Option<String>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub parallel_tool_calls: Option<bool>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub response_format: Option<Value>,
++}
++
++impl ChatCompletionsRequest {
++    pub fn new(model: impl Into<String>, messages: Vec<ChatMessage>) -> Self {
++        Self {
++            model: model.into(),
++            messages,
++            stream: true,
++            stream_options: Some(ChatStreamOptions {
++                include_usage: true,
++            }),
++            tools: None,
++            tool_choice: None,
++            parallel_tool_calls: None,
++            response_format: None,
++        }
++    }
++}
++
++/// Ask the server to finish the stream with a usage-only chunk.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
++pub struct ChatStreamOptions {
++    pub include_usage: bool,
++}
++
++/// One entry in the `messages` array.
++#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
++pub struct ChatMessage {
++    pub role: String,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub content: Option<ChatContent>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub tool_calls: Option<Vec<ChatToolCall>>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub tool_call_id: Option<String>,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub name: Option<String>,
++}
++
++impl ChatMessage {
++    pub fn system(content: impl Into<String>) -> Self {
++        Self::text("system", content)
++    }
++
++    pub fn user(content: impl Into<String>) -> Self {
++        Self::text("user", content)
++    }
++
++    pub fn assistant(content: impl Into<String>) -> Self {
++        Self::text("assistant", content)
++    }
++
++    /// `role: "tool"` result for a previous `tool_calls` entry.
++    pub fn tool_result(call_id: impl Into<String>, content: impl Into<String>) -> Self {
++        Self {
++            role: "tool".to_string(),
++            content: Some(ChatContent::Text(content.into())),
++            tool_calls: None,
++            tool_call_id: Some(call_id.into()),
++            name: None,
++        }
++    }
++
++    pub fn with_parts(role: impl Into<String>, parts: Vec<ChatContentPart>) -> Self {
++        Self {
++            role: role.into(),
++            content: Some(ChatContent::Parts(parts)),
++            tool_calls: None,
++            tool_call_id: None,
++            name: None,
++        }
++    }
++
++    fn text(role: impl Into<String>, content: impl Into<String>) -> Self {
++        Self {
++            role: role.into(),
++            content: Some(ChatContent::Text(content.into())),
++            tool_calls: None,
++            tool_call_id: None,
++            name: None,
++        }
++    }
++}
++
++/// Chat content is either a plain string or a list of typed parts.
++#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
++#[serde(untagged)]
++pub enum ChatContent {
++    Text(String),
++    Parts(Vec<ChatContentPart>),
++}
++
++impl ChatContent {
++    pub fn into_text(self) -> Option<String> {
++        match self {
++            Self::Text(text) => Some(text),
++            Self::Parts(_) => None,
++        }
++    }
++}
++
++#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
++#[serde(tag = "type")]
++pub enum ChatContentPart {
++    #[serde(rename = "text")]
++    Text { text: String },
++    #[serde(rename = "image_url")]
++    ImageUrl { image_url: ChatImageUrl },
++}
++
++#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
++pub struct ChatImageUrl {
++    pub url: String,
++}
++
++/// A function exposed to a Chat Completions model.
++#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
++pub struct ChatTool {
++    #[serde(rename = "type")]
++    pub r#type: String,
++    pub function: ChatFunctionDefinition,
++}
++
++impl ChatTool {
++    pub fn function(definition: ChatFunctionDefinition) -> Self {
++        Self {
++            r#type: "function".to_string(),
++            function: definition,
++        }
++    }
++}
++
++#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
++pub struct ChatFunctionDefinition {
++    pub name: String,
++    pub description: String,
++    /// JSON Schema for the arguments object.
++    pub parameters: Value,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub strict: Option<bool>,
++}
++
++/// An assistant tool call echoed back in history.
++#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
++pub struct ChatToolCall {
++    pub id: String,
++    #[serde(rename = "type")]
++    pub r#type: String,
++    pub function: ChatFunctionCall,
++}
++
++impl ChatToolCall {
++    pub fn function(
++        id: impl Into<String>,
++        name: impl Into<String>,
++        arguments: impl Into<String>,
++    ) -> Self {
++        Self {
++            id: id.into(),
++            r#type: "function".to_string(),
++            function: ChatFunctionCall {
++                name: name.into(),
++                arguments: arguments.into(),
++            },
++        }
++    }
++}
++
++#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
++pub struct ChatFunctionCall {
++    pub name: String,
++    /// JSON encoded arguments, exactly as the model produced them.
++    pub arguments: String,
++}
++
++/// Usage reported by the final Chat Completions chunk.
++#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
++pub struct ChatUsage {
++    #[serde(default)]
++    pub prompt_tokens: i64,
++    #[serde(default)]
++    pub completion_tokens: i64,
++    #[serde(default)]
++    pub total_tokens: i64,
++    #[serde(default)]
++    pub prompt_tokens_details: Option<ChatPromptTokensDetails>,
++    #[serde(default)]
++    pub completion_tokens_details: Option<ChatCompletionTokensDetails>,
++}
++
++#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
++pub struct ChatPromptTokensDetails {
++    #[serde(default)]
++    pub cached_tokens: i64,
++}
++
++#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
++pub struct ChatCompletionTokensDetails {
++    #[serde(default)]
++    pub reasoning_tokens: i64,
++}
++
++impl From<ChatUsage> for TokenUsage {
++    fn from(usage: ChatUsage) -> Self {
++        // Some OpenAI-compatible servers omit `total_tokens`; report the sum
++        // rather than a misleading zero.
++        let total_tokens = if usage.total_tokens > 0 {
++            usage.total_tokens
++        } else {
++            usage.prompt_tokens + usage.completion_tokens
++        };
++        Self {
++            input_tokens: usage.prompt_tokens,
++            cached_input_tokens: usage
++                .prompt_tokens_details
++                .map(|details| details.cached_tokens)
++                .unwrap_or(0),
++            cache_write_input_tokens: 0,
++            output_tokens: usage.completion_tokens,
++            reasoning_output_tokens: usage
++                .completion_tokens_details
++                .map(|details| details.reasoning_tokens)
++                .unwrap_or(0),
++            total_tokens,
++            codex_rollout_budget_units: None,
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use pretty_assertions::assert_eq;
++    use serde_json::json;
++
++    #[test]
++    fn text_messages_serialize_content_as_a_string() {
++        let message = ChatMessage::user("hello");
++        let value = serde_json::to_value(message).expect("serialize message");
++
++        assert_eq!(value, json!({"role": "user", "content": "hello"}));
++    }
++
++    #[test]
++    fn tool_results_serialize_with_call_id_and_no_tool_calls() {
++        let message = ChatMessage::tool_result("call_1", "42");
++        let value = serde_json::to_value(message).expect("serialize message");
++
++        assert_eq!(
++            value,
++            json!({"role": "tool", "content": "42", "tool_call_id": "call_1"})
++        );
++    }
++
++    #[test]
++    fn image_parts_serialize_as_content_arrays() {
++        let message = ChatMessage::with_parts(
++            "user",
++            vec![
++                ChatContentPart::Text {
++                    text: "describe".to_string(),
++                },
++                ChatContentPart::ImageUrl {
++                    image_url: ChatImageUrl {
++                        url: "data:image/png;base64,AAA".to_string(),
++                    },
++                },
++            ],
++        );
++        let value = serde_json::to_value(message).expect("serialize message");
++
++        assert_eq!(
++            value,
++            json!({
++                "role": "user",
++                "content": [
++                    {"type": "text", "text": "describe"},
++                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAA"}},
++                ],
++            })
++        );
++    }
++
++    #[test]
++    fn chat_usage_maps_to_token_usage() {
++        let usage = ChatUsage {
++            prompt_tokens: 12,
++            completion_tokens: 7,
++            total_tokens: 19,
++            prompt_tokens_details: Some(ChatPromptTokensDetails { cached_tokens: 4 }),
++            completion_tokens_details: Some(ChatCompletionTokensDetails {
++                reasoning_tokens: 3,
++            }),
++        };
++
++        assert_eq!(
++            TokenUsage::from(usage),
++            TokenUsage {
++                input_tokens: 12,
++                cached_input_tokens: 4,
++                cache_write_input_tokens: 0,
++                output_tokens: 7,
++                reasoning_output_tokens: 3,
++                total_tokens: 19,
++                codex_rollout_budget_units: None,
++            }
++        );
++    }
++
++    #[test]
++    fn chat_usage_derives_total_when_the_server_omits_it() {
++        let usage = ChatUsage {
++            prompt_tokens: 5,
++            completion_tokens: 6,
++            total_tokens: 0,
++            prompt_tokens_details: None,
++            completion_tokens_details: None,
++        };
++
++        assert_eq!(TokenUsage::from(usage).total_tokens, 11);
++    }
++
++    #[test]
++    fn request_omits_empty_optional_fields() {
++        let request = ChatCompletionsRequest::new("nim", vec![ChatMessage::user("hi")]);
++        let value = serde_json::to_value(&request).expect("serialize request");
++
++        assert_eq!(
++            value,
++            json!({
++                "model": "nim",
++                "messages": [{"role": "user", "content": "hi"}],
++                "stream": true,
++                "stream_options": {"include_usage": true},
++            })
++        );
++    }
++}
+diff --git a/codex-rs/codex-api/src/endpoint/chat.rs b/codex-rs/codex-api/src/endpoint/chat.rs
+new file mode 100644
+index 0000000..530105e
+--- /dev/null
++++ b/codex-rs/codex-api/src/endpoint/chat.rs
+@@ -0,0 +1,107 @@
++use crate::auth::SharedAuthProvider;
++use crate::chat::ChatCompletionsRequest;
++use crate::common::ResponseStream;
++use crate::endpoint::session::EndpointSession;
++use crate::error::ApiError;
++use crate::provider::Provider;
++use crate::requests::headers::build_session_headers;
++use crate::requests::headers::insert_header;
++use crate::sse::spawn_chat_stream;
++use crate::telemetry::SseTelemetry;
++use codex_client::EncodedJsonBody;
++use codex_client::HttpTransport;
++use codex_client::RequestCompression;
++use codex_client::RequestTelemetry;
++use http::HeaderMap;
++use http::HeaderValue;
++use http::Method;
++use std::collections::HashSet;
++use std::sync::Arc;
++use tracing::instrument;
++
++/// Client for OpenAI-compatible `POST /chat/completions` streaming requests.
++pub struct ChatCompletionsClient<T: HttpTransport> {
++    session: EndpointSession<T>,
++    sse_telemetry: Option<Arc<dyn SseTelemetry>>,
++}
++
++#[derive(Default)]
++pub struct ChatCompletionsOptions {
++    pub session_id: Option<String>,
++    pub thread_id: Option<String>,
++    pub extra_headers: HeaderMap,
++    /// Tool names advertised as single-`input` function tools.
++    pub freeform_tools: Arc<HashSet<String>>,
++}
++
++impl<T: HttpTransport> ChatCompletionsClient<T> {
++    pub fn new(transport: T, provider: Provider, auth: SharedAuthProvider) -> Self {
++        Self {
++            session: EndpointSession::new(transport, provider, auth),
++            sse_telemetry: None,
++        }
++    }
++
++    pub fn with_telemetry(
++        self,
++        request: Option<Arc<dyn RequestTelemetry>>,
++        sse: Option<Arc<dyn SseTelemetry>>,
++    ) -> Self {
++        Self {
++            session: self.session.with_request_telemetry(request),
++            sse_telemetry: sse,
++        }
++    }
++
++    #[instrument(
++        name = "chat_completions.stream_request",
++        level = "info",
++        skip_all,
++        fields(
++            transport = "chat_completions_http",
++            http.method = "POST",
++            api.path = "/chat/completions"
++        )
++    )]
++    pub async fn stream_request(
++        &self,
++        request: ChatCompletionsRequest,
++        options: ChatCompletionsOptions,
++    ) -> Result<ResponseStream, ApiError> {
++        let body = EncodedJsonBody::encode(&request).map_err(|error| {
++            ApiError::Stream(format!(
++                "failed to encode chat completions request: {error}"
++            ))
++        })?;
++
++        let mut headers = options.extra_headers;
++        if let Some(ref thread_id) = options.thread_id {
++            insert_header(&mut headers, "x-client-request-id", thread_id);
++        }
++        headers.extend(build_session_headers(options.session_id, options.thread_id));
++
++        let stream_response = self
++            .session
++            .stream_encoded_json_with(
++                Method::POST,
++                "/chat/completions",
++                headers,
++                Some(body),
++                |request| {
++                    request.headers.insert(
++                        http::header::ACCEPT,
++                        HeaderValue::from_static("text/event-stream"),
++                    );
++                    request.compression = RequestCompression::None;
++                },
++            )
++            .await?;
++
++        Ok(spawn_chat_stream(
++            stream_response,
++            self.session.provider().stream_idle_timeout,
++            self.sse_telemetry.clone(),
++            options.freeform_tools,
++        ))
++    }
++}
+diff --git a/codex-rs/codex-api/src/endpoint/mod.rs b/codex-rs/codex-api/src/endpoint/mod.rs
+index 77b3054..a9aa9a4 100644
+--- a/codex-rs/codex-api/src/endpoint/mod.rs
++++ b/codex-rs/codex-api/src/endpoint/mod.rs
+@@ -1,3 +1,4 @@
++pub(crate) mod chat;
+ pub(crate) mod images;
+ pub(crate) mod memories;
+ pub(crate) mod models;
+@@ -8,6 +9,8 @@ pub(crate) mod responses_websocket;
+ pub(crate) mod search;
+ mod session;
+ 
++pub use chat::ChatCompletionsClient;
++pub use chat::ChatCompletionsOptions;
+ pub use images::ImageRequestError;
+ pub use images::ImagesClient;
+ pub use memories::MemoriesClient;
+diff --git a/codex-rs/codex-api/src/lib.rs b/codex-rs/codex-api/src/lib.rs
+index 9075210..3da29b0 100644
+--- a/codex-rs/codex-api/src/lib.rs
++++ b/codex-rs/codex-api/src/lib.rs
+@@ -1,5 +1,6 @@
+ pub(crate) mod api_bridge;
+ pub(crate) mod auth;
++pub(crate) mod chat;
+ pub(crate) mod common;
+ pub(crate) mod endpoint;
+ pub(crate) mod error;
+@@ -29,6 +30,19 @@ pub use crate::auth::AuthProviderFuture;
+ pub use crate::auth::AuthRefreshFuture;
+ pub use crate::auth::SharedAuthProvider;
+ pub use crate::auth::auth_header_telemetry;
++pub use crate::chat::ChatCompletionTokensDetails;
++pub use crate::chat::ChatCompletionsRequest;
++pub use crate::chat::ChatContent;
++pub use crate::chat::ChatContentPart;
++pub use crate::chat::ChatFunctionCall;
++pub use crate::chat::ChatFunctionDefinition;
++pub use crate::chat::ChatImageUrl;
++pub use crate::chat::ChatMessage;
++pub use crate::chat::ChatPromptTokensDetails;
++pub use crate::chat::ChatStreamOptions;
++pub use crate::chat::ChatTool;
++pub use crate::chat::ChatToolCall;
++pub use crate::chat::ChatUsage;
+ pub use crate::common::AccessPrograms;
+ pub use crate::common::MemorySummarizeInput;
+ pub use crate::common::MemorySummarizeOutput;
+@@ -52,6 +66,8 @@ pub use crate::common::WS_REQUEST_HEADER_TRACEPARENT_CLIENT_METADATA_KEY;
+ pub use crate::common::WS_REQUEST_HEADER_TRACESTATE_CLIENT_METADATA_KEY;
+ pub use crate::common::create_text_param_for_request;
+ pub use crate::common::response_create_client_metadata;
++pub use crate::endpoint::ChatCompletionsClient;
++pub use crate::endpoint::ChatCompletionsOptions;
+ pub use crate::endpoint::ImageRequestError;
+ pub use crate::endpoint::ImagesClient;
+ pub use crate::endpoint::MemoriesClient;
+diff --git a/codex-rs/codex-api/src/sse/chat.rs b/codex-rs/codex-api/src/sse/chat.rs
+new file mode 100644
+index 0000000..1b782b6
+--- /dev/null
++++ b/codex-rs/codex-api/src/sse/chat.rs
+@@ -0,0 +1,488 @@
++//! Streaming parser for the OpenAI-compatible Chat Completions API.
++//!
++//! The wire dialect differs from the Responses API: there is no `event:` name
++//! and no `type` field, text arrives under `choices[].delta.content`, tool
++//! arguments arrive as fragments under `choices[].delta.tool_calls[]`, usage
++//! arrives in a trailing chunk when `stream_options.include_usage` is set, and
++//! the stream terminates with `data: [DONE]`.
++//!
++//! The parser converts that dialect into the same [`ResponseEvent`] stream the
++//! Responses API produces, so the turn loop, interceptors, telemetry and
++//! `LastResponse` bookkeeping are shared by both wires.
++
++use crate::chat::ChatUsage;
++use crate::common::ResponseEvent;
++use crate::common::ResponseStream;
++use crate::error::ApiError;
++use crate::telemetry::SseTelemetry;
++use codex_client::ByteStream;
++use codex_client::StreamResponse;
++use codex_protocol::models::ContentItem;
++use codex_protocol::models::ResponseItem;
++use codex_protocol::protocol::TokenUsage;
++use eventsource_stream::Eventsource;
++use futures::StreamExt;
++use serde::Deserialize;
++use std::collections::BTreeMap;
++use std::collections::HashSet;
++use std::sync::Arc;
++use std::time::Duration;
++use tokio::sync::mpsc;
++use tokio::time::Instant;
++use tokio::time::timeout;
++use tracing::debug;
++use tracing::trace;
++use tracing::warn;
++use uuid::Uuid;
++
++const REQUEST_ID_HEADER: &str = "x-request-id";
++const OPENAI_MODEL_HEADER: &str = "openai-model";
++
++/// Streams a Chat Completions response as [`ResponseEvent`]s.
++///
++/// `freeform_tools` lists tool names that were advertised as single-`input`
++/// function tools. Calls to those tools are turned back into
++/// [`ResponseItem::CustomToolCall`] so freeform handlers receive raw input.
++pub fn spawn_chat_stream(
++    stream_response: StreamResponse,
++    idle_timeout: Duration,
++    telemetry: Option<Arc<dyn SseTelemetry>>,
++    freeform_tools: Arc<HashSet<String>>,
++) -> ResponseStream {
++    let server_model = stream_response
++        .headers
++        .get(OPENAI_MODEL_HEADER)
++        .and_then(|value| value.to_str().ok())
++        .map(ToString::to_string);
++    let upstream_request_id = stream_response
++        .headers
++        .get(REQUEST_ID_HEADER)
++        .and_then(|value| value.to_str().ok())
++        .map(str::to_string);
++
++    let (tx_event, rx_event) = mpsc::channel::<Result<ResponseEvent, ApiError>>(1600);
++    tokio::spawn(async move {
++        if let Some(model) = server_model {
++            let _ = tx_event.send(Ok(ResponseEvent::ServerModel(model))).await;
++        }
++        process_chat_sse(
++            stream_response.bytes,
++            tx_event,
++            idle_timeout,
++            telemetry,
++            freeform_tools,
++        )
++        .await;
++    });
++
++    ResponseStream {
++        rx_event,
++        upstream_request_id,
++        interrupt: None,
++    }
++}
++
++async fn process_chat_sse(
++    stream: ByteStream,
++    tx_event: mpsc::Sender<Result<ResponseEvent, ApiError>>,
++    idle_timeout: Duration,
++    telemetry: Option<Arc<dyn SseTelemetry>>,
++    freeform_tools: Arc<HashSet<String>>,
++) {
++    let mut stream = stream.eventsource();
++    let mut state = ChatStreamState::default();
++
++    loop {
++        let start = Instant::now();
++        let response = tokio::select! {
++            biased;
++            _ = tx_event.closed() => return,
++            response = timeout(idle_timeout, stream.next()) => response,
++        };
++        if let Some(telemetry) = telemetry.as_ref() {
++            telemetry.on_sse_poll(&response, start.elapsed());
++        }
++
++        let sse = match response {
++            Ok(Some(Ok(sse))) => sse,
++            Ok(Some(Err(error))) => {
++                debug!("chat completions SSE error: {error:#}");
++                let error = match error {
++                    eventsource_stream::EventStreamError::Transport(
++                        error @ codex_client::TransportError::Policy(_),
++                    ) => ApiError::Transport(error),
++                    error => ApiError::Stream(error.to_string()),
++                };
++                let _ = tx_event.send(Err(error)).await;
++                return;
++            }
++            Ok(None) => {
++                if state
++                    .finish(
++                        &tx_event,
++                        &freeform_tools,
++                        /*allow_incomplete_stream*/ false,
++                    )
++                    .await
++                {
++                    return;
++                }
++                let _ = tx_event
++                    .send(Err(ApiError::Stream(
++                        "chat completions stream closed before the response completed".into(),
++                    )))
++                    .await;
++                return;
++            }
++            Err(_) => {
++                let _ = tx_event
++                    .send(Err(ApiError::Stream(
++                        "idle timeout waiting for chat completions SSE".into(),
++                    )))
++                    .await;
++                return;
++            }
++        };
++
++        let data = sse.data.trim();
++        if data.is_empty() {
++            continue;
++        }
++        trace!("chat completions SSE event: {data}");
++        if data == "[DONE]" {
++            if !state
++                .finish(
++                    &tx_event,
++                    &freeform_tools,
++                    /*allow_incomplete_stream*/ true,
++                )
++                .await
++            {
++                let _ = tx_event
++                    .send(Err(ApiError::Stream(
++                        "chat completions stream ended before any response was produced".into(),
++                    )))
++                    .await;
++            }
++            return;
++        }
++
++        match serde_json::from_str::<ChatCompletionChunk>(data) {
++            Ok(chunk) => {
++                if let Err(error) = state.handle_chunk(chunk, &tx_event, &freeform_tools).await {
++                    let _ = tx_event.send(Err(error)).await;
++                    return;
++                }
++            }
++            Err(error) => {
++                debug!(
++                    error_category = ?error.classify(),
++                    payload_bytes = data.len(),
++                    "failed to parse chat completions SSE chunk"
++                );
++            }
++        }
++    }
++}
++
++#[derive(Debug, Deserialize)]
++struct ChatCompletionChunk {
++    #[serde(default)]
++    id: Option<String>,
++    #[serde(default)]
++    choices: Vec<ChatChunkChoice>,
++    #[serde(default)]
++    usage: Option<ChatUsage>,
++    #[serde(default)]
++    error: Option<ChatError>,
++}
++
++#[derive(Debug, Deserialize)]
++struct ChatChunkChoice {
++    #[serde(default)]
++    index: u32,
++    #[serde(default)]
++    delta: Option<ChatDelta>,
++    #[serde(default)]
++    finish_reason: Option<String>,
++}
++
++#[derive(Debug, Default, Deserialize)]
++struct ChatDelta {
++    #[serde(default)]
++    content: Option<String>,
++    #[serde(default)]
++    tool_calls: Option<Vec<ChatDeltaToolCall>>,
++}
++
++#[derive(Debug, Deserialize)]
++struct ChatDeltaToolCall {
++    #[serde(default)]
++    index: u32,
++    #[serde(default)]
++    id: Option<String>,
++    #[serde(default)]
++    function: Option<ChatDeltaFunction>,
++}
++
++#[derive(Debug, Deserialize)]
++struct ChatDeltaFunction {
++    #[serde(default)]
++    name: Option<String>,
++    #[serde(default)]
++    arguments: Option<String>,
++}
++
++#[derive(Debug, Deserialize)]
++struct ChatError {
++    #[serde(default)]
++    message: Option<String>,
++    #[serde(default)]
++    code: Option<serde_json::Value>,
++}
++
++#[derive(Debug, Default)]
++struct PendingToolCall {
++    id: Option<String>,
++    name: String,
++    arguments: String,
++}
++
++#[derive(Debug, Default)]
++struct ChatStreamState {
++    response_id: Option<String>,
++    created_sent: bool,
++    saw_chunk: bool,
++    message_open: bool,
++    message_closed: bool,
++    text: String,
++    tool_calls: BTreeMap<u32, PendingToolCall>,
++    finish_reason: Option<String>,
++    usage: Option<TokenUsage>,
++}
++
++impl ChatStreamState {
++    async fn handle_chunk(
++        &mut self,
++        chunk: ChatCompletionChunk,
++        tx_event: &mpsc::Sender<Result<ResponseEvent, ApiError>>,
++        freeform_tools: &HashSet<String>,
++    ) -> Result<(), ApiError> {
++        if let Some(error) = chunk.error {
++            let message = error
++                .message
++                .or_else(|| error.code.map(|code| code.to_string()))
++                .unwrap_or_else(|| "unknown error".to_string());
++            return Err(ApiError::Stream(format!(
++                "chat completions error: {message}"
++            )));
++        }
++
++        self.saw_chunk = true;
++
++        if let Some(id) = chunk.id
++            && self.response_id.is_none()
++            && !id.is_empty()
++        {
++            self.response_id = Some(id.clone());
++            self.created_sent = true;
++            let _ = tx_event
++                .send(Ok(ResponseEvent::Created {
++                    response_id: Some(id),
++                }))
++                .await;
++        }
++
++        if let Some(usage) = chunk.usage {
++            self.usage = Some(TokenUsage::from(usage));
++        }
++
++        for choice in chunk.choices {
++            // Codex asks for a single choice; ignore any extra ones rather than
++            // interleaving their deltas into one assistant message.
++            if choice.index != 0 {
++                continue;
++            }
++            if let Some(delta) = choice.delta {
++                if let Some(content) = delta.content
++                    && !content.is_empty()
++                {
++                    self.push_text(&content, tx_event).await;
++                }
++                if let Some(tool_calls) = delta.tool_calls {
++                    for tool_call in tool_calls {
++                        self.push_tool_call(tool_call);
++                    }
++                }
++            }
++            if let Some(finish_reason) = choice.finish_reason {
++                self.finish_reason = Some(finish_reason);
++                self.flush_items(tx_event, freeform_tools).await;
++            }
++        }
++
++        Ok(())
++    }
++
++    async fn push_text(
++        &mut self,
++        delta: &str,
++        tx_event: &mpsc::Sender<Result<ResponseEvent, ApiError>>,
++    ) {
++        if !self.message_open {
++            self.message_open = true;
++            let _ = tx_event
++                .send(Ok(ResponseEvent::OutputItemAdded(assistant_message(
++                    Vec::new(),
++                ))))
++                .await;
++        }
++        self.text.push_str(delta);
++        let _ = tx_event
++            .send(Ok(ResponseEvent::OutputTextDelta(delta.to_string())))
++            .await;
++    }
++
++    fn push_tool_call(&mut self, tool_call: ChatDeltaToolCall) {
++        let entry = self.tool_calls.entry(tool_call.index).or_default();
++        if let Some(id) = tool_call.id.filter(|id| !id.is_empty()) {
++            entry.id = Some(id);
++        }
++        if let Some(function) = tool_call.function {
++            if let Some(name) = function.name.filter(|name| !name.is_empty()) {
++                // The name is delivered once; keep the first non-empty value.
++                if entry.name.is_empty() {
++                    entry.name = name;
++                }
++            }
++            if let Some(arguments) = function.arguments {
++                entry.arguments.push_str(&arguments);
++            }
++        }
++    }
++
++    /// Emits the completed assistant message and any tool calls.
++    ///
++    /// Safe to call more than once; already emitted items are not repeated.
++    async fn flush_items(
++        &mut self,
++        tx_event: &mpsc::Sender<Result<ResponseEvent, ApiError>>,
++        freeform_tools: &HashSet<String>,
++    ) {
++        if self.message_open && !self.message_closed {
++            self.message_closed = true;
++            let text = std::mem::take(&mut self.text);
++            let _ = tx_event
++                .send(Ok(ResponseEvent::OutputItemDone(assistant_message(vec![
++                    ContentItem::OutputText {
++                        text,
++                        annotations: None,
++                        logprobs: None,
++                    },
++                ]))))
++                .await;
++        }
++
++        let tool_calls = std::mem::take(&mut self.tool_calls);
++        for (index, tool_call) in tool_calls {
++            if tool_call.name.is_empty() {
++                warn!(index, "chat completions tool call without a function name");
++                continue;
++            }
++            let call_id = tool_call
++                .id
++                .unwrap_or_else(|| format!("call_{}", Uuid::new_v4()));
++            let arguments = if tool_call.arguments.trim().is_empty() {
++                "{}".to_string()
++            } else {
++                tool_call.arguments
++            };
++            let item = if freeform_tools.contains(&tool_call.name) {
++                ResponseItem::CustomToolCall {
++                    encrypted_content: None,
++                    id: None,
++                    status: None,
++                    call_id,
++                    name: tool_call.name,
++                    namespace: None,
++                    input: freeform_input_from_arguments(&arguments),
++                    internal_chat_message_metadata_passthrough: None,
++                }
++            } else {
++                ResponseItem::FunctionCall {
++                    encrypted_content: None,
++                    status: None,
++                    id: None,
++                    name: tool_call.name,
++                    namespace: None,
++                    arguments,
++                    encrypted_function_args: None,
++                    call_id,
++                    internal_chat_message_metadata_passthrough: None,
++                }
++            };
++            let _ = tx_event.send(Ok(ResponseEvent::OutputItemDone(item))).await;
++        }
++    }
++
++    /// Completes the stream. Returns false when no completion can be reported.
++    ///
++    /// `allow_incomplete_stream` is true for an explicit `[DONE]`, which some
++    /// servers send without a `finish_reason`. A bare EOF is only accepted when
++    /// the provider already reported a `finish_reason`.
++    async fn finish(
++        &mut self,
++        tx_event: &mpsc::Sender<Result<ResponseEvent, ApiError>>,
++        freeform_tools: &HashSet<String>,
++        allow_incomplete_stream: bool,
++    ) -> bool {
++        if self.finish_reason.is_none() && !allow_incomplete_stream {
++            return false;
++        }
++        // An explicit terminator with no chunks at all is a protocol error.
++        if !self.saw_chunk {
++            return false;
++        }
++        self.flush_items(tx_event, freeform_tools).await;
++
++        let response_id = self
++            .response_id
++            .clone()
++            .unwrap_or_else(|| format!("chatcmpl-{}", Uuid::new_v4()));
++        let token_usage = self.usage.take();
++        let _ = tx_event
++            .send(Ok(ResponseEvent::Completed {
++                response_id,
++                token_usage,
++                usage_metadata: None,
++                end_turn: None,
++            }))
++            .await;
++        true
++    }
++}
++
++fn assistant_message(content: Vec<ContentItem>) -> ResponseItem {
++    ResponseItem::Message {
++        encrypted_content: None,
++        status: None,
++        id: None,
++        role: "assistant".to_string(),
++        content,
++        phase: None,
++        internal_chat_message_metadata_passthrough: None,
++    }
++}
++
++/// Freeform tools are advertised with a single `input` string argument.
++fn freeform_input_from_arguments(arguments: &str) -> String {
++    let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(arguments)
++    else {
++        return arguments.to_string();
++    };
++    match map.get("input") {
++        Some(serde_json::Value::String(input)) => input.clone(),
++        Some(other) => other.to_string(),
++        None => arguments.to_string(),
++    }
++}
+diff --git a/codex-rs/codex-api/src/sse/mod.rs b/codex-rs/codex-api/src/sse/mod.rs
+index b4872ba..0be4e0d 100644
+--- a/codex-rs/codex-api/src/sse/mod.rs
++++ b/codex-rs/codex-api/src/sse/mod.rs
+@@ -1,6 +1,8 @@
++pub(crate) mod chat;
+ pub(crate) mod responses;
+ mod responses_error;
+ 
++pub use chat::spawn_chat_stream;
+ pub(crate) use responses::ResponsesStreamEvent;
+ pub(crate) use responses::process_responses_event;
+ pub use responses::spawn_response_stream;
+diff --git a/codex-rs/codex-api/tests/chat_completions_end_to_end.rs b/codex-rs/codex-api/tests/chat_completions_end_to_end.rs
+new file mode 100644
+index 0000000..2e0f97d
+--- /dev/null
++++ b/codex-rs/codex-api/tests/chat_completions_end_to_end.rs
+@@ -0,0 +1,426 @@
++#![allow(clippy::expect_used)]
++//! End-to-end tests for the Chat Completions wire path.
++//!
++//! These drive the real `ChatCompletionsClient` (endpoint session, auth, SSE
++//! parser) against an in-memory transport that returns a recorded Chat
++//! Completions stream. No network and no gateway are involved.
++
++use std::collections::HashSet;
++use std::sync::Arc;
++use std::sync::Mutex;
++use std::time::Duration;
++
++use anyhow::Result;
++use assert_matches::assert_matches;
++use bytes::Bytes;
++use codex_api::AuthProvider;
++use codex_api::ChatCompletionsClient;
++use codex_api::ChatCompletionsOptions;
++use codex_api::ChatCompletionsRequest;
++use codex_api::ChatMessage;
++use codex_api::Provider;
++use codex_api::ResponseEvent;
++use codex_client::HttpTransport;
++use codex_client::Request;
++use codex_client::Response;
++use codex_client::StreamResponse;
++use codex_client::TransportError;
++use codex_protocol::models::ContentItem;
++use codex_protocol::models::ResponseItem;
++use futures::StreamExt;
++use http::HeaderMap;
++use http::Method;
++use http::StatusCode;
++use pretty_assertions::assert_eq;
++
++#[derive(Clone)]
++struct ChatFixtureTransport {
++    body: String,
++    requests: Arc<Mutex<Vec<(Method, String)>>>,
++}
++
++impl ChatFixtureTransport {
++    fn new(body: String) -> Self {
++        Self {
++            body,
++            requests: Arc::new(Mutex::new(Vec::new())),
++        }
++    }
++
++    fn requests(&self) -> Vec<(Method, String)> {
++        self.requests.lock().expect("lock requests").clone()
++    }
++}
++
++impl HttpTransport for ChatFixtureTransport {
++    async fn execute(&self, _req: Request) -> Result<Response, TransportError> {
++        Err(TransportError::Build("execute should not run".to_string()))
++    }
++
++    async fn stream(&self, req: Request) -> Result<StreamResponse, TransportError> {
++        self.requests
++            .lock()
++            .expect("lock requests")
++            .push((req.method.clone(), req.url.clone()));
++        let stream = futures::stream::iter(vec![Ok::<Bytes, TransportError>(Bytes::from(
++            self.body.clone(),
++        ))]);
++        Ok(StreamResponse {
++            status: StatusCode::OK,
++            headers: HeaderMap::new(),
++            bytes: Box::pin(stream),
++        })
++    }
++}
++
++#[derive(Clone, Default)]
++struct NoAuth;
++
++impl AuthProvider for NoAuth {
++    fn add_auth_headers(&self, _headers: &mut HeaderMap) -> Result<(), codex_api::AuthError> {
++        Ok(())
++    }
++}
++
++fn provider() -> Provider {
++    Provider {
++        name: "nim".to_string(),
++        base_url: "https://nim.example.com/v1".to_string(),
++        query_params: None,
++        headers: HeaderMap::new(),
++        retry: codex_api::RetryConfig {
++            max_attempts: 1,
++            base_delay: Duration::from_millis(1),
++            retry_429: false,
++            retry_5xx: false,
++            retry_transport: true,
++        },
++        stream_idle_timeout: Duration::from_millis(500),
++    }
++}
++
++fn build_chat_body(chunks: &[serde_json::Value]) -> String {
++    let mut body = String::new();
++    for chunk in chunks {
++        body.push_str(&format!("data: {chunk}\n\n"));
++    }
++    body.push_str("data: [DONE]\n\n");
++    body
++}
++
++async fn collect_events(
++    body: String,
++    options: ChatCompletionsOptions,
++) -> Result<Vec<ResponseEvent>> {
++    let transport = ChatFixtureTransport::new(body);
++    let client = ChatCompletionsClient::new(transport, provider(), Arc::new(NoAuth));
++    let request = ChatCompletionsRequest::new("nim-model", vec![ChatMessage::user("hello")]);
++    let mut stream = client.stream_request(request, options).await?;
++
++    let mut events = Vec::new();
++    while let Some(event) = stream.next().await {
++        events.push(event?);
++    }
++    Ok(events)
++}
++
++#[tokio::test]
++async fn chat_stream_parses_text_usage_and_completed_end_to_end() -> Result<()> {
++    let body = build_chat_body(&[
++        serde_json::json!({
++            "id": "chatcmpl-1",
++            "object": "chat.completion.chunk",
++            "choices": [{"index": 0, "delta": {"role": "assistant", "content": "Hel"}}],
++        }),
++        serde_json::json!({
++            "id": "chatcmpl-1",
++            "object": "chat.completion.chunk",
++            "choices": [{"index": 0, "delta": {"content": "lo"}}],
++        }),
++        serde_json::json!({
++            "id": "chatcmpl-1",
++            "object": "chat.completion.chunk",
++            "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
++        }),
++        serde_json::json!({
++            "id": "chatcmpl-1",
++            "object": "chat.completion.chunk",
++            "choices": [],
++            "usage": {
++                "prompt_tokens": 9,
++                "completion_tokens": 2,
++                "total_tokens": 11,
++                "prompt_tokens_details": {"cached_tokens": 3},
++            },
++        }),
++    ]);
++
++    let events = collect_events(body, ChatCompletionsOptions::default()).await?;
++
++    assert_eq!(events.len(), 6, "unexpected event stream: {events:?}");
++    assert_matches!(
++        &events[0],
++        ResponseEvent::Created {
++            response_id: Some(id)
++        } if id == "chatcmpl-1"
++    );
++    assert_matches!(
++        &events[1],
++        ResponseEvent::OutputItemAdded(ResponseItem::Message { role, content, .. })
++            if role == "assistant" && content.is_empty()
++    );
++    assert_matches!(&events[2], ResponseEvent::OutputTextDelta(delta) if delta == "Hel");
++    assert_matches!(&events[3], ResponseEvent::OutputTextDelta(delta) if delta == "lo");
++    let ResponseEvent::OutputItemDone(message) = &events[4] else {
++        panic!("expected completed message, got {:?}", events[4]);
++    };
++    assert_eq!(
++        message,
++        &ResponseItem::Message {
++            encrypted_content: None,
++            status: None,
++            id: None,
++            role: "assistant".to_string(),
++            content: vec![ContentItem::OutputText {
++                text: "Hello".to_string(),
++                annotations: None,
++                logprobs: None,
++            }],
++            phase: None,
++            internal_chat_message_metadata_passthrough: None,
++        }
++    );
++
++    let ResponseEvent::Completed {
++        response_id,
++        token_usage,
++        usage_metadata,
++        end_turn,
++    } = &events[5]
++    else {
++        panic!("expected Completed, got {:?}", events[5]);
++    };
++    assert_eq!(response_id, "chatcmpl-1");
++    let usage = token_usage.as_ref().expect("usage should be reported");
++    assert_eq!(usage.input_tokens, 9);
++    assert_eq!(usage.cached_input_tokens, 3);
++    assert_eq!(usage.output_tokens, 2);
++    assert_eq!(usage.total_tokens, 11);
++    assert!(usage_metadata.is_none());
++    assert!(end_turn.is_none());
++    Ok(())
++}
++
++#[tokio::test]
++async fn chat_stream_parses_streamed_tool_call_arguments() -> Result<()> {
++    let body = build_chat_body(&[
++        serde_json::json!({
++            "id": "chatcmpl-tool",
++            "choices": [{
++                "index": 0,
++                "delta": {
++                    "role": "assistant",
++                    "tool_calls": [{
++                        "index": 0,
++                        "id": "call_abc",
++                        "type": "function",
++                        "function": {"name": "shell", "arguments": "{\"cmd\":"},
++                    }],
++                },
++            }],
++        }),
++        serde_json::json!({
++            "id": "chatcmpl-tool",
++            "choices": [{
++                "index": 0,
++                "delta": {
++                    "tool_calls": [{
++                        "index": 0,
++                        "function": {"arguments": "\"dir\"}"},
++                    }],
++                },
++            }],
++        }),
++        serde_json::json!({
++            "id": "chatcmpl-tool",
++            "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
++        }),
++        serde_json::json!({
++            "id": "chatcmpl-tool",
++            "choices": [],
++            "usage": {"prompt_tokens": 4, "completion_tokens": 6, "total_tokens": 10},
++        }),
++    ]);
++
++    let events = collect_events(body, ChatCompletionsOptions::default()).await?;
++
++    let done_items = output_items(&events);
++    assert_eq!(
++        done_items,
++        vec![ResponseItem::FunctionCall {
++            encrypted_content: None,
++            status: None,
++            id: None,
++            name: "shell".to_string(),
++            namespace: None,
++            arguments: "{\"cmd\":\"dir\"}".to_string(),
++            encrypted_function_args: None,
++            call_id: "call_abc".to_string(),
++            internal_chat_message_metadata_passthrough: None,
++        }]
++    );
++    assert_matches!(
++        events.last(),
++        Some(ResponseEvent::Completed {
++            response_id,
++            token_usage: Some(usage),
++            ..
++        }) if response_id == "chatcmpl-tool" && usage.output_tokens == 6
++    );
++    Ok(())
++}
++
++#[tokio::test]
++async fn chat_stream_maps_freeform_tools_to_custom_tool_calls() -> Result<()> {
++    let body = build_chat_body(&[
++        serde_json::json!({
++            "id": "chatcmpl-freeform",
++            "choices": [{
++                "index": 0,
++                "delta": {
++                    "tool_calls": [{
++                        "index": 0,
++                        "id": "call_patch",
++                        "function": {
++                            "name": "apply_patch",
++                            "arguments": "{\"input\":\"*** Begin Patch\\n*** End Patch\"}",
++                        },
++                    }],
++                },
++            }],
++        }),
++        serde_json::json!({
++            "id": "chatcmpl-freeform",
++            "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
++        }),
++    ]);
++
++    let mut options = ChatCompletionsOptions::default();
++    options.freeform_tools = Arc::new(HashSet::from(["apply_patch".to_string()]));
++
++    let events = collect_events(body, options).await?;
++
++    let done_items = output_items(&events);
++    assert_eq!(
++        done_items,
++        vec![ResponseItem::CustomToolCall {
++            encrypted_content: None,
++            id: None,
++            status: None,
++            call_id: "call_patch".to_string(),
++            name: "apply_patch".to_string(),
++            namespace: None,
++            input: "*** Begin Patch\n*** End Patch".to_string(),
++            internal_chat_message_metadata_passthrough: None,
++        }]
++    );
++    Ok(())
++}
++
++fn output_items(events: &[ResponseEvent]) -> Vec<ResponseItem> {
++    events
++        .iter()
++        .filter_map(|event| match event {
++            ResponseEvent::OutputItemDone(item) => Some(item.clone()),
++            _ => None,
++        })
++        .collect()
++}
++
++#[tokio::test]
++async fn chat_stream_requests_the_chat_completions_endpoint() -> Result<()> {
++    let transport = ChatFixtureTransport::new(build_chat_body(&[serde_json::json!({
++        "id": "chatcmpl-url",
++        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
++    })]));
++    let client = ChatCompletionsClient::new(transport.clone(), provider(), Arc::new(NoAuth));
++    let request = ChatCompletionsRequest::new("nim-model", vec![ChatMessage::user("hello")]);
++
++    let mut stream = client
++        .stream_request(request, ChatCompletionsOptions::default())
++        .await?;
++    while let Some(event) = stream.next().await {
++        event?;
++    }
++
++    assert_eq!(
++        transport.requests(),
++        vec![(
++            Method::POST,
++            "https://nim.example.com/v1/chat/completions".to_string()
++        )]
++    );
++    Ok(())
++}
++
++#[tokio::test]
++async fn chat_stream_surfaces_provider_errors() -> Result<()> {
++    let body = build_chat_body(&[serde_json::json!({
++        "error": {"message": "model is overloaded", "code": "server_error"},
++    })]);
++
++    let transport = ChatFixtureTransport::new(body);
++    let client = ChatCompletionsClient::new(transport, provider(), Arc::new(NoAuth));
++    let request = ChatCompletionsRequest::new("nim-model", vec![ChatMessage::user("hello")]);
++    let mut stream = client
++        .stream_request(request, ChatCompletionsOptions::default())
++        .await?;
++
++    let mut errors = Vec::new();
++    while let Some(event) = stream.next().await {
++        if let Err(error) = event {
++            errors.push(error.to_string());
++        }
++    }
++    assert_eq!(errors.len(), 1);
++    assert!(
++        errors[0].contains("model is overloaded"),
++        "unexpected error: {}",
++        errors[0]
++    );
++    Ok(())
++}
++
++#[tokio::test]
++async fn chat_stream_rejects_truncated_streams_without_a_finish_reason() -> Result<()> {
++    // No finish_reason and no `[DONE]`: a dropped connection must not be
++    // reported as a completed response.
++    let body = format!(
++        "data: {}\n\n",
++        serde_json::json!({
++            "id": "chatcmpl-truncated",
++            "choices": [{"index": 0, "delta": {"content": "partial"}}],
++        })
++    );
++
++    let transport = ChatFixtureTransport::new(body);
++    let client = ChatCompletionsClient::new(transport, provider(), Arc::new(NoAuth));
++    let request = ChatCompletionsRequest::new("nim-model", vec![ChatMessage::user("hello")]);
++    let mut stream = client
++        .stream_request(request, ChatCompletionsOptions::default())
++        .await?;
++
++    let mut saw_completed = false;
++    let mut errors = Vec::new();
++    while let Some(event) = stream.next().await {
++        match event {
++            Ok(ResponseEvent::Completed { .. }) => saw_completed = true,
++            Ok(_) => {}
++            Err(error) => errors.push(error.to_string()),
++        }
++    }
++    assert!(!saw_completed, "truncated stream must not complete");
++    assert_eq!(errors.len(), 1);
++    assert!(errors[0].contains("closed before the response completed"));
++    Ok(())
++}
+diff --git a/codex-rs/config/src/thread_config/remote.rs b/codex-rs/config/src/thread_config/remote.rs
+index 0f2a436..5a7ea45 100644
+--- a/codex-rs/config/src/thread_config/remote.rs
++++ b/codex-rs/config/src/thread_config/remote.rs
+@@ -315,6 +315,9 @@ fn proto_string_map(values: HashMap<String, RedactedString>) -> proto::StringMap
+ fn proto_wire_api(wire_api: WireApi) -> proto::WireApi {
+     match wire_api {
+         WireApi::Responses => proto::WireApi::Responses,
++        // The remote thread-config protocol is a Codex-backend contract and has
++        // no value for Chat Completions; chat providers are local-only.
++        WireApi::ChatCompletions => proto::WireApi::Unspecified,
+     }
+ }
+ 
+diff --git a/codex-rs/core/config.schema.json b/codex-rs/core/config.schema.json
+index 811de91..44cd7d2 100644
+--- a/codex-rs/core/config.schema.json
++++ b/codex-rs/core/config.schema.json
+@@ -7101,6 +7101,13 @@
+             "responses"
+           ],
+           "type": "string"
++        },
++        {
++          "description": "The Chat Completions API exposed by OpenAI-compatible providers at `/v1/chat/completions`.\n\nRestored for the Ramya engine so that NIM and other OpenAI-compatible providers can be reached directly, without a gateway in the engine path.",
++          "enum": [
++            "chat"
++          ],
++          "type": "string"
+         }
+       ]
+     },
+diff --git a/codex-rs/core/src/chat_completions.rs b/codex-rs/core/src/chat_completions.rs
+new file mode 100644
+index 0000000..efe82ff
+--- /dev/null
++++ b/codex-rs/core/src/chat_completions.rs
+@@ -0,0 +1,339 @@
++//! Mapping from Codex's wire-agnostic prompt to the Chat Completions dialect.
++//!
++//! The Responses API accepts Codex's internal [`ResponseItem`] list almost
++//! verbatim. Chat Completions does not: it has a flat `messages` array where
++//! assistant text and tool calls share one message, tool results are separate
++//! `role: "tool"` entries, and the system prompt is hoisted out of the input.
++//!
++//! This module owns that translation so the rest of the turn loop stays
++//! wire-agnostic and sees the same [`crate::ResponseEvent`] stream either way.
++
++use crate::client_common::Prompt;
++use codex_api::ChatCompletionsRequest;
++use codex_api::ChatContent;
++use codex_api::ChatContentPart;
++use codex_api::ChatFunctionDefinition;
++use codex_api::ChatImageUrl;
++use codex_api::ChatMessage;
++use codex_api::ChatStreamOptions;
++use codex_api::ChatTool;
++use codex_api::ChatToolCall;
++use codex_protocol::models::ContentItem;
++use codex_protocol::models::ImageReference;
++use codex_protocol::models::ResponseItem;
++use codex_tools::ToolSpec;
++use serde_json::json;
++use std::collections::HashSet;
++use tracing::debug;
++use tracing::warn;
++
++/// A Chat Completions request plus the local metadata needed to read it back.
++pub(crate) struct ChatRequest {
++    pub request: ChatCompletionsRequest,
++    /// Tools advertised as single-`input` functions; their calls become
++    /// [`ResponseItem::CustomToolCall`] on the way back.
++    pub freeform_tools: HashSet<String>,
++}
++
++/// Builds a Chat Completions request for one model turn.
++pub(crate) fn build_chat_completions_request(prompt: &Prompt, model_slug: &str) -> ChatRequest {
++    let (tools, freeform_tools) = convert_tools(&prompt.tools);
++    let has_tools = tools.is_some();
++
++    ChatRequest {
++        request: ChatCompletionsRequest {
++            model: model_slug.to_string(),
++            messages: convert_messages(prompt),
++            stream: true,
++            stream_options: Some(ChatStreamOptions {
++                include_usage: true,
++            }),
++            tools,
++            tool_choice: has_tools.then(|| "auto".to_string()),
++            parallel_tool_calls: has_tools.then_some(prompt.parallel_tool_calls),
++            response_format: None,
++        },
++        freeform_tools,
++    }
++}
++
++/// Converts prompt items into Chat Completions messages.
++pub(crate) fn convert_messages(prompt: &Prompt) -> Vec<ChatMessage> {
++    let mut messages = Vec::new();
++    if !prompt.base_instructions.text.is_empty() {
++        messages.push(ChatMessage::system(prompt.base_instructions.text.clone()));
++    }
++
++    // Chat requires tool calls to be attached to the assistant message that
++    // introduced them, so assistant text and calls are buffered together and
++    // flushed when the next non-assistant item appears.
++    let mut assistant: Option<ChatMessage> = None;
++
++    for item in &prompt.input {
++        match item {
++            ResponseItem::Message { role, content, .. } => match role.as_str() {
++                "assistant" => {
++                    let text = content_text(content);
++                    if text.is_empty() {
++                        continue;
++                    }
++                    let message = assistant.get_or_insert_with(empty_assistant_message);
++                    append_assistant_text(message, &text);
++                }
++                "system" | "developer" => {
++                    flush_assistant(&mut messages, &mut assistant);
++                    let text = content_text(content);
++                    if !text.is_empty() {
++                        messages.push(ChatMessage::system(text));
++                    }
++                }
++                "user" => {
++                    flush_assistant(&mut messages, &mut assistant);
++                    push_user_message(&mut messages, content);
++                }
++                other => {
++                    debug!(role = other, "skipping unsupported chat message role");
++                }
++            },
++            ResponseItem::FunctionCall {
++                name,
++                namespace,
++                arguments,
++                call_id,
++                ..
++            } => {
++                if namespace.is_some() {
++                    debug!(
++                        namespace = namespace.as_deref(),
++                        "chat completions does not carry tool namespaces"
++                    );
++                }
++                let message = assistant.get_or_insert_with(empty_assistant_message);
++                message
++                    .tool_calls
++                    .get_or_insert_with(Vec::new)
++                    .push(ChatToolCall::function(call_id, name, arguments));
++            }
++            ResponseItem::CustomToolCall {
++                call_id,
++                name,
++                input,
++                ..
++            } => {
++                // Freeform tools are advertised with a single `input` string.
++                let arguments = json!({ "input": input }).to_string();
++                let message = assistant.get_or_insert_with(empty_assistant_message);
++                message
++                    .tool_calls
++                    .get_or_insert_with(Vec::new)
++                    .push(ChatToolCall::function(call_id, name, arguments));
++            }
++            ResponseItem::FunctionCallOutput {
++                call_id, output, ..
++            } => {
++                let Some(call_id) = call_id.clone() else {
++                    debug!("skipping function call output without a call id");
++                    continue;
++                };
++                flush_assistant(&mut messages, &mut assistant);
++                let content = output.body.to_text().unwrap_or_default();
++                messages.push(ChatMessage::tool_result(call_id, content));
++            }
++            ResponseItem::CustomToolCallOutput {
++                call_id, output, ..
++            } => {
++                flush_assistant(&mut messages, &mut assistant);
++                let content = output.body.to_text().unwrap_or_default();
++                messages.push(ChatMessage::tool_result(call_id.clone(), content));
++            }
++            ResponseItem::Reasoning { .. }
++            | ResponseItem::LocalShellCall { .. }
++            | ResponseItem::ToolSearchCall { .. }
++            | ResponseItem::WebSearchCall { .. }
++            | ResponseItem::ImageGenerationCall { .. }
++            | ResponseItem::Compaction { .. }
++            | ResponseItem::ContextCompaction { .. }
++            | ResponseItem::CompactionTrigger {}
++            | ResponseItem::ConfigurationUpdate { .. }
++            | ResponseItem::AdditionalTools { .. }
++            | ResponseItem::ToolSearchOutput { .. }
++            | ResponseItem::AgentMessage { .. }
++            | ResponseItem::Other => {
++                debug!("skipping response item that chat completions cannot express");
++            }
++        }
++    }
++
++    flush_assistant(&mut messages, &mut assistant);
++    messages
++}
++
++fn empty_assistant_message() -> ChatMessage {
++    ChatMessage {
++        role: "assistant".to_string(),
++        content: None,
++        tool_calls: None,
++        tool_call_id: None,
++        name: None,
++    }
++}
++
++fn append_assistant_text(message: &mut ChatMessage, text: &str) {
++    match message.content.as_mut() {
++        Some(ChatContent::Text(existing)) => {
++            if !existing.is_empty() {
++                existing.push('\n');
++            }
++            existing.push_str(text);
++        }
++        Some(ChatContent::Parts(parts)) => parts.push(ChatContentPart::Text {
++            text: text.to_string(),
++        }),
++        None => {
++            message.content = Some(ChatContent::Text(text.to_string()));
++        }
++    }
++}
++
++fn flush_assistant(messages: &mut Vec<ChatMessage>, assistant: &mut Option<ChatMessage>) {
++    let Some(message) = assistant.take() else {
++        return;
++    };
++    // An assistant message with neither text nor calls carries no information.
++    if message.content.is_none() && message.tool_calls.is_none() {
++        return;
++    }
++    messages.push(message);
++}
++
++fn push_user_message(messages: &mut Vec<ChatMessage>, content: &[ContentItem]) {
++    let mut parts = Vec::new();
++    let mut has_image = false;
++    let mut skipped_image = false;
++
++    for item in content {
++        match item {
++            ContentItem::InputText { text } | ContentItem::OutputText { text, .. } => {
++                parts.push(ChatContentPart::Text { text: text.clone() });
++            }
++            ContentItem::InputImage { image, .. } => match image {
++                ImageReference::Inline { image_url } => {
++                    has_image = true;
++                    parts.push(ChatContentPart::ImageUrl {
++                        image_url: ChatImageUrl {
++                            url: image_url.clone(),
++                        },
++                    });
++                }
++                ImageReference::File { .. } => {
++                    // `file_id` references are a Responses-only file store.
++                    skipped_image = true;
++                }
++            },
++            ContentItem::InputAudio { .. } => {
++                debug!("skipping audio attachment on chat completions wire");
++            }
++        }
++    }
++
++    if skipped_image {
++        warn!(
++            "chat completions wire cannot reference uploaded image files; dropping them from this request"
++        );
++    }
++
++    if !has_image {
++        let text = parts
++            .iter()
++            .filter_map(|part| match part {
++                ChatContentPart::Text { text } => Some(text.as_str()),
++                ChatContentPart::ImageUrl { .. } => None,
++            })
++            .collect::<Vec<_>>()
++            .join("\n");
++        if !text.is_empty() {
++            messages.push(ChatMessage::user(text));
++        }
++        return;
++    }
++
++    if !parts.is_empty() {
++        messages.push(ChatMessage::with_parts("user", parts));
++    }
++}
++
++fn content_text(content: &[ContentItem]) -> String {
++    content
++        .iter()
++        .filter_map(|item| match item {
++            ContentItem::InputText { text } | ContentItem::OutputText { text, .. } => {
++                Some(text.as_str())
++            }
++            ContentItem::InputImage { .. } | ContentItem::InputAudio { .. } => None,
++        })
++        .collect::<Vec<_>>()
++        .join("\n")
++}
++
++/// Converts Codex tool specs into Chat function tools.
++///
++/// Chat Completions has no equivalent for Codex namespaces, tool search or
++/// hosted web search; those specs are skipped for this wire.
++pub(crate) fn convert_tools(tools: &[ToolSpec]) -> (Option<Vec<ChatTool>>, HashSet<String>) {
++    let mut converted = Vec::new();
++    let mut freeform_tools = HashSet::new();
++
++    for tool in tools {
++        match tool {
++            ToolSpec::Function(function) => {
++                let parameters = serde_json::to_value(&function.parameters)
++                    .unwrap_or_else(|_| json!({"type": "object", "properties": {}}));
++                converted.push(ChatTool::function(ChatFunctionDefinition {
++                    name: function.name.clone(),
++                    description: function.description.clone(),
++                    parameters,
++                    strict: Some(function.strict),
++                }));
++            }
++            ToolSpec::Freeform(function) => {
++                freeform_tools.insert(function.name.clone());
++                converted.push(ChatTool::function(ChatFunctionDefinition {
++                    name: function.name.clone(),
++                    description: format!(
++                        "{}\n\nPass the raw tool input in the `input` field.",
++                        function.description
++                    ),
++                    parameters: json!({
++                        "type": "object",
++                        "properties": {
++                            "input": {
++                                "type": "string",
++                                "description": "Raw tool input, passed through unchanged.",
++                            }
++                        },
++                        "required": ["input"],
++                        "additionalProperties": false,
++                    }),
++                    strict: Some(false),
++                }));
++            }
++            ToolSpec::Namespace(_) | ToolSpec::ToolSearch { .. } | ToolSpec::WebSearch { .. } => {
++                warn!(
++                    tool = tool.name(),
++                    "chat completions wire cannot express this tool; skipping it"
++                );
++            }
++        }
++    }
++
++    let tools = if converted.is_empty() {
++        None
++    } else {
++        Some(converted)
++    };
++    (tools, freeform_tools)
++}
++
++#[cfg(test)]
++#[path = "chat_completions_tests.rs"]
++mod tests;
+diff --git a/codex-rs/core/src/chat_completions_tests.rs b/codex-rs/core/src/chat_completions_tests.rs
+new file mode 100644
+index 0000000..b54857a
+--- /dev/null
++++ b/codex-rs/core/src/chat_completions_tests.rs
+@@ -0,0 +1,414 @@
++use super::build_chat_completions_request;
++use super::convert_messages;
++use super::convert_tools;
++use crate::client_common::Prompt;
++use codex_api::ChatContent;
++use codex_api::ChatContentPart;
++use codex_api::ChatMessage;
++use codex_protocol::models::BaseInstructions;
++use codex_protocol::models::ContentItem;
++use codex_protocol::models::FunctionCallOutputPayload;
++use codex_protocol::models::ResponseItem;
++use codex_tools::FreeformTool;
++use codex_tools::FreeformToolFormat;
++use codex_tools::JsonSchema;
++use codex_tools::ResponsesApiTool;
++use codex_tools::ToolSpec;
++use pretty_assertions::assert_eq;
++use serde_json::json;
++
++fn function_tool(name: &str) -> ToolSpec {
++    ToolSpec::Function(ResponsesApiTool {
++        name: name.to_string(),
++        description: "run a command".to_string(),
++        strict: false,
++        defer_loading: None,
++        parameters: JsonSchema::default(),
++        output_schema: None,
++    })
++}
++
++fn freeform_tool(name: &str) -> ToolSpec {
++    ToolSpec::Freeform(FreeformTool {
++        name: name.to_string(),
++        description: "raw patch input".to_string(),
++        defer_loading: None,
++        format: FreeformToolFormat {
++            r#type: "grammar".to_string(),
++            syntax: "lark".to_string(),
++            definition: "start: patch".to_string(),
++        },
++    })
++}
++
++fn prompt_with(input: Vec<ResponseItem>, tools: Vec<ToolSpec>) -> Prompt {
++    Prompt {
++        input,
++        tools: tools.into(),
++        parallel_tool_calls: true,
++        base_instructions: BaseInstructions {
++            text: "be helpful".to_string(),
++            ..Default::default()
++        },
++        ..Prompt::default()
++    }
++}
++
++#[test]
++fn messages_hoist_instructions_and_merge_assistant_tool_calls() {
++    let prompt = prompt_with(
++        vec![
++            ResponseItem::Message {
++                encrypted_content: None,
++                status: None,
++                id: None,
++                role: "user".to_string(),
++                content: vec![ContentItem::InputText {
++                    text: "list files".to_string(),
++                }],
++                phase: None,
++                internal_chat_message_metadata_passthrough: None,
++            },
++            ResponseItem::Message {
++                encrypted_content: None,
++                status: None,
++                id: None,
++                role: "assistant".to_string(),
++                content: vec![ContentItem::OutputText {
++                    text: "on it".to_string(),
++                    annotations: None,
++                    logprobs: None,
++                }],
++                phase: None,
++                internal_chat_message_metadata_passthrough: None,
++            },
++            ResponseItem::FunctionCall {
++                encrypted_content: None,
++                status: None,
++                id: None,
++                name: "shell".to_string(),
++                namespace: None,
++                arguments: "{\"cmd\":\"dir\"}".to_string(),
++                encrypted_function_args: None,
++                call_id: "call_1".to_string(),
++                internal_chat_message_metadata_passthrough: None,
++            },
++            ResponseItem::FunctionCallOutput {
++                id: None,
++                call_id: Some("call_1".to_string()),
++                name: None,
++                namespace: None,
++                output: FunctionCallOutputPayload::from_text("file.txt".to_string()),
++                internal_chat_message_metadata_passthrough: None,
++            },
++            ResponseItem::Message {
++                encrypted_content: None,
++                status: None,
++                id: None,
++                role: "assistant".to_string(),
++                content: vec![ContentItem::OutputText {
++                    text: "done".to_string(),
++                    annotations: None,
++                    logprobs: None,
++                }],
++                phase: None,
++                internal_chat_message_metadata_passthrough: None,
++            },
++        ],
++        vec![function_tool("shell")],
++    );
++
++    let messages = convert_messages(&prompt);
++
++    assert_eq!(
++        messages,
++        vec![
++            ChatMessage::system("be helpful"),
++            ChatMessage::user("list files"),
++            ChatMessage {
++                role: "assistant".to_string(),
++                content: Some(ChatContent::Text("on it".to_string())),
++                tool_calls: Some(vec![codex_api::ChatToolCall::function(
++                    "call_1",
++                    "shell",
++                    "{\"cmd\":\"dir\"}",
++                )]),
++                tool_call_id: None,
++                name: None,
++            },
++            ChatMessage::tool_result("call_1", "file.txt"),
++            ChatMessage::assistant("done"),
++        ]
++    );
++}
++
++#[test]
++fn assistant_tool_calls_without_text_are_still_sent() {
++    let prompt = prompt_with(
++        vec![
++            ResponseItem::FunctionCall {
++                encrypted_content: None,
++                status: None,
++                id: None,
++                name: "shell".to_string(),
++                namespace: None,
++                arguments: "{}".to_string(),
++                encrypted_function_args: None,
++                call_id: "call_1".to_string(),
++                internal_chat_message_metadata_passthrough: None,
++            },
++            ResponseItem::FunctionCallOutput {
++                id: None,
++                call_id: Some("call_1".to_string()),
++                name: None,
++                namespace: None,
++                output: FunctionCallOutputPayload::from_text("ok".to_string()),
++                internal_chat_message_metadata_passthrough: None,
++            },
++        ],
++        vec![function_tool("shell")],
++    );
++
++    let messages = convert_messages(&prompt);
++
++    assert_eq!(messages.len(), 3);
++    assert!(messages[1].tool_calls.is_some());
++    assert_eq!(messages[2], ChatMessage::tool_result("call_1", "ok"));
++}
++
++#[test]
++fn custom_tool_calls_round_trip_through_the_input_field() {
++    let prompt = prompt_with(
++        vec![
++            ResponseItem::CustomToolCall {
++                encrypted_content: None,
++                id: None,
++                status: None,
++                call_id: "call_patch".to_string(),
++                name: "apply_patch".to_string(),
++                namespace: None,
++                input: "*** Begin Patch\n*** End Patch".to_string(),
++                internal_chat_message_metadata_passthrough: None,
++            },
++            ResponseItem::CustomToolCallOutput {
++                id: None,
++                call_id: "call_patch".to_string(),
++                name: Some("apply_patch".to_string()),
++                output: FunctionCallOutputPayload::from_text("applied".to_string()),
++                internal_chat_message_metadata_passthrough: None,
++            },
++        ],
++        vec![freeform_tool("apply_patch")],
++    );
++
++    let messages = convert_messages(&prompt);
++
++    assert_eq!(messages.len(), 3);
++    let call = &messages[1]
++        .tool_calls
++        .as_ref()
++        .expect("assistant tool call")[0];
++    assert_eq!(call.function.name, "apply_patch");
++    assert_eq!(
++        call.function.arguments,
++        json!({"input": "*** Begin Patch\n*** End Patch"}).to_string()
++    );
++    assert_eq!(
++        messages[2],
++        ChatMessage::tool_result("call_patch", "applied")
++    );
++}
++
++#[test]
++fn user_images_become_image_url_parts() {
++    let prompt = prompt_with(
++        vec![ResponseItem::Message {
++            encrypted_content: None,
++            status: None,
++            id: None,
++            role: "user".to_string(),
++            content: vec![
++                ContentItem::InputText {
++                    text: "what is this".to_string(),
++                },
++                ContentItem::InputImage {
++                    image: codex_protocol::models::ImageReference::Inline {
++                        image_url: "data:image/png;base64,AAA".to_string(),
++                    },
++                    detail: None,
++                },
++            ],
++            phase: None,
++            internal_chat_message_metadata_passthrough: None,
++        }],
++        Vec::new(),
++    );
++
++    let messages = convert_messages(&prompt);
++
++    assert_eq!(
++        messages.last(),
++        Some(&ChatMessage::with_parts(
++            "user",
++            vec![
++                ChatContentPart::Text {
++                    text: "what is this".to_string()
++                },
++                ChatContentPart::ImageUrl {
++                    image_url: codex_api::ChatImageUrl {
++                        url: "data:image/png;base64,AAA".to_string()
++                    }
++                },
++            ],
++        ))
++    );
++}
++
++#[test]
++fn unsupported_items_are_skipped_without_failing_the_request() {
++    let prompt = prompt_with(
++        vec![
++            ResponseItem::Reasoning {
++                id: None,
++                summary: Vec::new(),
++                content: None,
++                encrypted_content: None,
++                internal_chat_message_metadata_passthrough: None,
++            },
++            ResponseItem::Message {
++                encrypted_content: None,
++                status: None,
++                id: None,
++                role: "user".to_string(),
++                content: vec![ContentItem::InputText {
++                    text: "still here".to_string(),
++                }],
++                phase: None,
++                internal_chat_message_metadata_passthrough: None,
++            },
++        ],
++        Vec::new(),
++    );
++
++    let messages = convert_messages(&prompt);
++
++    assert_eq!(
++        messages,
++        vec![
++            ChatMessage::system("be helpful"),
++            ChatMessage::user("still here")
++        ]
++    );
++}
++
++#[test]
++fn function_and_freeform_tools_are_exposed_and_others_skipped() {
++    let tools = vec![
++        function_tool("shell"),
++        freeform_tool("apply_patch"),
++        ToolSpec::WebSearch {
++            external_web_access: None,
++            indexed_web_access: None,
++            filters: None,
++            user_location: None,
++            search_context_size: None,
++            search_content_types: None,
++        },
++    ];
++
++    let (converted, freeform_tools) = convert_tools(&tools);
++
++    let converted = converted.expect("function tools should be exposed");
++    assert_eq!(converted.len(), 2);
++    assert_eq!(converted[0].r#type, "function");
++    assert_eq!(converted[0].function.name, "shell");
++    assert_eq!(converted[1].function.name, "apply_patch");
++    assert_eq!(
++        converted[1].function.parameters,
++        json!({
++            "type": "object",
++            "properties": {
++                "input": {
++                    "type": "string",
++                    "description": "Raw tool input, passed through unchanged.",
++                }
++            },
++            "required": ["input"],
++            "additionalProperties": false,
++        })
++    );
++    assert_eq!(
++        freeform_tools,
++        std::collections::HashSet::from(["apply_patch".to_string()])
++    );
++}
++
++#[test]
++fn request_keeps_responses_only_fields_out_of_the_chat_body() {
++    let prompt = prompt_with(
++        vec![ResponseItem::Message {
++            encrypted_content: None,
++            status: None,
++            id: None,
++            role: "user".to_string(),
++            content: vec![ContentItem::InputText {
++                text: "hi".to_string(),
++            }],
++            phase: None,
++            internal_chat_message_metadata_passthrough: None,
++        }],
++        vec![function_tool("shell")],
++    );
++
++    let built = build_chat_completions_request(&prompt, "nim-model");
++    let value = serde_json::to_value(&built.request).expect("serialize chat request");
++
++    assert_eq!(
++        value,
++        json!({
++            "model": "nim-model",
++            "messages": [
++                {"role": "system", "content": "be helpful"},
++                {"role": "user", "content": "hi"},
++            ],
++            "stream": true,
++            "stream_options": {"include_usage": true},
++            "tools": [{
++                "type": "function",
++                "function": {
++                    "name": "shell",
++                    "description": "run a command",
++                    "parameters": {},
++                    "strict": false,
++                },
++            }],
++            "tool_choice": "auto",
++            "parallel_tool_calls": true,
++        })
++    );
++    assert!(built.freeform_tools.is_empty());
++    // Nothing Responses-specific leaked into the chat body.
++    assert!(!value.as_object().expect("object").contains_key("input"));
++    assert!(
++        !value
++            .as_object()
++            .expect("object")
++            .contains_key("client_metadata")
++    );
++}
++
++#[test]
++fn prompt_without_tools_omits_tool_fields() {
++    let prompt = prompt_with(Vec::new(), Vec::new());
++    let built = build_chat_completions_request(&prompt, "nim-model");
++    let value = serde_json::to_value(&built.request).expect("serialize chat request");
++
++    let object = value.as_object().expect("object");
++    assert!(!object.contains_key("tools"));
++    assert!(!object.contains_key("tool_choice"));
++    assert!(!object.contains_key("parallel_tool_calls"));
++    assert_eq!(
++        built.request.messages,
++        vec![ChatMessage::system("be helpful")]
++    );
++}
+diff --git a/codex-rs/core/src/client.rs b/codex-rs/core/src/client.rs
+index 99550cb..f764a8b 100644
+--- a/codex-rs/core/src/client.rs
++++ b/codex-rs/core/src/client.rs
+@@ -42,6 +42,8 @@ use async_channel::Sender;
+ use codex_api::AgentIdentityTelemetry;
+ use codex_api::ApiError;
+ use codex_api::AuthProvider;
++use codex_api::ChatCompletionsClient as ApiChatCompletionsClient;
++use codex_api::ChatCompletionsOptions as ApiChatCompletionsOptions;
+ use codex_api::Compression;
+ use codex_api::MemoriesClient as ApiMemoriesClient;
+ use codex_api::MemorySummarizeInput as ApiMemorySummarizeInput;
+@@ -1980,6 +1982,165 @@ impl ResponsesHttpExecutor<'_> {
+     }
+ }
+ 
++/// Streams a turn via the OpenAI-compatible Chat Completions API over HTTP.
++///
++/// This is the Chat Completions twin of
++/// [`ResponsesHttpExecutor::stream_responses_http`]. It deliberately mirrors
++/// that method's auth-recovery loop, telemetry wiring and post-processing so
++/// both wires hand the turn loop the same [`ResponseStream`] contract. Only the
++/// request mapping and the SSE dialect differ.
++pub(crate) struct ChatCompletionsHttpExecutor<'a> {
++    client: &'a ModelClient,
++}
++
++impl<'a> ChatCompletionsHttpExecutor<'a> {
++    pub(crate) fn new(client: &'a ModelClient) -> Self {
++        Self { client }
++    }
++
++    #[allow(clippy::too_many_arguments)]
++    #[instrument(
++        name = "model_client.stream_chat_completions_api",
++        level = "info",
++        skip_all,
++        fields(
++            model = %model_info.slug,
++            wire_api = %self.client.state.provider.info().wire_api,
++            transport = "chat_completions_http",
++            http.method = "POST",
++            api.path = "/chat/completions"
++        )
++    )]
++    pub(crate) async fn stream_chat_completions_http(
++        &self,
++        event_sender: Option<&Sender<ProtocolEvent>>,
++        prompt: &Prompt,
++        model_info: &ModelInfo,
++        session_telemetry: &SessionTelemetry,
++        responses_metadata: &CodexResponsesMetadata,
++        inference_trace: &InferenceTraceContext,
++    ) -> Result<ResponseStream> {
++        let auth_manager = self.client.state.provider.auth_manager();
++        let mut auth_recovery = auth_manager
++            .as_ref()
++            .map(AuthManager::unauthorized_recovery);
++        let mut provider_auth_recovery_attempted = false;
++        let mut pending_retry = PendingUnauthorizedRetry::default();
++        loop {
++            let client_setup = self
++                .client
++                .current_client_setup(ClientRouting::Workspace)
++                .await?;
++            let transport = self.client.build_api_transport(
++                &client_setup.api_provider,
++                "/chat/completions",
++                client_setup.redirect_policy,
++            )?;
++            let request_auth_context = AuthRequestTelemetryContext::new(
++                client_setup.auth.as_ref().map(CodexAuth::auth_mode),
++                client_setup.api_auth.as_ref(),
++                client_setup.agent_identity_telemetry.clone(),
++                pending_retry,
++            )
++            .map_err(|error| self.client.state.provider.map_api_error(error))?;
++            let (request_telemetry, sse_telemetry) = ModelClientSession::build_streaming_telemetry(
++                session_telemetry,
++                request_auth_context,
++                RequestRouteTelemetry::for_endpoint("/chat/completions"),
++                self.client.state.auth_env_telemetry.clone(),
++            );
++
++            let crate::chat_completions::ChatRequest {
++                request,
++                freeform_tools,
++            } = crate::chat_completions::build_chat_completions_request(prompt, &model_info.slug);
++
++            // Chat Completions has no client-metadata channel, but contributors
++            // may still install response interceptors; keep that behavior.
++            let mut client_metadata = None;
++            let interceptors = crate::model_request::prepare(
++                &self.client.request_contributors,
++                &self.client.state.thread_id.to_string(),
++                &model_info.slug,
++                codex_extension_api::ModelRequestKind::Generation,
++                &mut client_metadata,
++            );
++
++            let mut extra_headers = ApiHeaderMap::new();
++            add_originator_header(&mut extra_headers, self.client.state.originator.as_str());
++            let mut options = ApiChatCompletionsOptions {
++                session_id: Some(self.client.responses_session_id(responses_metadata)),
++                thread_id: Some(responses_metadata.thread_id.to_string()),
++                extra_headers,
++                freeform_tools: Arc::new(freeform_tools),
++            };
++
++            let inference_trace_attempt = inference_trace.start_attempt();
++            inference_trace_attempt.add_request_headers(&mut options.extra_headers);
++
++            let client = ApiChatCompletionsClient::new(
++                transport,
++                client_setup.api_provider,
++                client_setup.api_auth,
++            )
++            .with_telemetry(Some(request_telemetry), Some(sse_telemetry));
++            let stream_result = client.stream_request(request, options).await;
++
++            match stream_result {
++                Ok(stream) => {
++                    let (stream, _) = map_response_stream(
++                        stream,
++                        session_telemetry.clone(),
++                        inference_trace_attempt,
++                        Arc::clone(&self.client.state.provider),
++                        interceptors,
++                    );
++                    return Ok(stream);
++                }
++                Err(ApiError::Transport(unauthorized_transport))
++                    if self
++                        .client
++                        .state
++                        .provider
++                        .is_recoverable_auth_error(&unauthorized_transport) =>
++                {
++                    let response_debug_context =
++                        extract_response_debug_context(&unauthorized_transport);
++                    inference_trace_attempt.record_failed(
++                        &unauthorized_transport,
++                        response_debug_context.request_id.as_deref(),
++                        /*output_items*/ &[],
++                    );
++                    pending_retry = PendingUnauthorizedRetry::from_recovery(
++                        handle_unauthorized(
++                            unauthorized_transport,
++                            &mut auth_recovery,
++                            &mut provider_auth_recovery_attempted,
++                            session_telemetry,
++                            &self.client.state.provider,
++                            event_sender,
++                            responses_metadata.turn_id.as_deref(),
++                        )
++                        .await?,
++                    );
++                    continue;
++                }
++                Err(err) => {
++                    let response_debug_context =
++                        extract_response_debug_context_from_api_error(&err);
++                    let err = self.client.state.provider.map_api_error(err);
++                    inference_trace_attempt.record_failed(
++                        &err,
++                        response_debug_context.request_id.as_deref(),
++                        /*output_items*/ &[],
++                    );
++                    return Err(err);
++                }
++            }
++        }
++    }
++}
++
+ impl ModelClientSession {
+     /// Streams a turn via the Responses API over WebSocket transport.
+     #[allow(clippy::too_many_arguments)]
+@@ -2443,6 +2604,18 @@ impl ModelClientSession {
+                     )
+                     .await
+             }
++            WireApi::ChatCompletions => {
++                ChatCompletionsHttpExecutor::new(&self.client)
++                    .stream_chat_completions_http(
++                        self.client.event_sender.as_ref(),
++                        prompt,
++                        model_info,
++                        session_telemetry,
++                        responses_metadata,
++                        inference_trace,
++                    )
++                    .await
++            }
+         }
+     }
+ 
+diff --git a/codex-rs/core/src/lib.rs b/codex-rs/core/src/lib.rs
+index 2c91c8e..b4f9981 100644
+--- a/codex-rs/core/src/lib.rs
++++ b/codex-rs/core/src/lib.rs
+@@ -7,6 +7,7 @@
+ 
+ mod apply_patch;
+ mod apps;
++mod chat_completions;
+ mod client;
+ mod client_common;
+ mod model_request;
+diff --git a/codex-rs/model-provider-info/src/lib.rs b/codex-rs/model-provider-info/src/lib.rs
+index 177d7c5..df65a12 100644
+--- a/codex-rs/model-provider-info/src/lib.rs
++++ b/codex-rs/model-provider-info/src/lib.rs
+@@ -101,7 +101,6 @@ pub const AMAZON_BEDROCK_DEFAULT_BASE_URL: &str =
+     "https://bedrock-mantle.us-east-1.api.aws/openai/v1";
+ const AMAZON_BEDROCK_MANTLE_CLIENT_AGENT_HEADER: &str = "x-amzn-mantle-client-agent";
+ const AMAZON_BEDROCK_MANTLE_CLIENT_AGENT_VALUE: &str = "codex";
+-const CHAT_WIRE_API_REMOVED_ERROR: &str = "`wire_api = \"chat\"` is no longer supported.\nHow to fix: set `wire_api = \"responses\"` in your provider config.\nMore info: https://github.com/openai/codex/discussions/7782";
+ pub const LEGACY_OLLAMA_CHAT_PROVIDER_ID: &str = "ollama-chat";
+ pub const OLLAMA_CHAT_PROVIDER_REMOVED_ERROR: &str = "`ollama-chat` is no longer supported.\nHow to fix: replace `ollama-chat` with `ollama` in `model_provider`, `oss_provider`, or `--local-provider`.\nMore info: https://github.com/openai/codex/discussions/7782";
+ 
+@@ -112,12 +111,20 @@ pub enum WireApi {
+     /// The Responses API exposed by OpenAI at `/v1/responses`.
+     #[default]
+     Responses,
++    /// The Chat Completions API exposed by OpenAI-compatible providers at
++    /// `/v1/chat/completions`.
++    ///
++    /// Restored for the Ramya engine so that NIM and other OpenAI-compatible
++    /// providers can be reached directly, without a gateway in the engine path.
++    #[serde(rename = "chat")]
++    ChatCompletions,
+ }
+ 
+ impl fmt::Display for WireApi {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+         let value = match self {
+             Self::Responses => "responses",
++            Self::ChatCompletions => "chat",
+         };
+         f.write_str(value)
+     }
+@@ -131,8 +138,13 @@ impl<'de> Deserialize<'de> for WireApi {
+         let value = String::deserialize(deserializer)?;
+         match value.as_str() {
+             "responses" => Ok(Self::Responses),
+-            "chat" => Err(serde::de::Error::custom(CHAT_WIRE_API_REMOVED_ERROR)),
+-            _ => Err(serde::de::Error::unknown_variant(&value, &["responses"])),
++            // `chat` is the historical spelling; `chat_completions` matches the
++            // enum variant and is accepted for readability.
++            "chat" | "chat_completions" => Ok(Self::ChatCompletions),
++            _ => Err(serde::de::Error::unknown_variant(
++                &value,
++                &["responses", "chat"],
++            )),
+         }
+     }
+ }
+diff --git a/codex-rs/model-provider-info/src/model_provider_info_tests.rs b/codex-rs/model-provider-info/src/model_provider_info_tests.rs
+index 10a70b6..a428edc 100644
+--- a/codex-rs/model-provider-info/src/model_provider_info_tests.rs
++++ b/codex-rs/model-provider-info/src/model_provider_info_tests.rs
+@@ -187,7 +187,7 @@ supports_standalone_web_search = true
+ }
+ 
+ #[test]
+-fn test_deserialize_chat_wire_api_shows_helpful_error() {
++fn test_deserialize_chat_wire_api() {
+     let provider_toml = r#"
+ name = "OpenAI using Chat Completions"
+ base_url = "https://api.openai.com/v1"
+@@ -195,8 +195,36 @@ env_key = "OPENAI_API_KEY"
+ wire_api = "chat"
+         "#;
+ 
+-    let err = toml::from_str::<ModelProviderInfo>(provider_toml).unwrap_err();
+-    assert!(err.to_string().contains(CHAT_WIRE_API_REMOVED_ERROR));
++    let provider: ModelProviderInfo = toml::from_str(provider_toml).unwrap();
++    assert_eq!(provider.wire_api, WireApi::ChatCompletions);
++    assert_eq!(provider.wire_api.to_string(), "chat");
++}
++
++#[test]
++fn test_deserialize_chat_completions_wire_api_alias() {
++    let provider_toml = r#"
++name = "OpenAI using Chat Completions"
++base_url = "https://api.openai.com/v1"
++env_key = "OPENAI_API_KEY"
++wire_api = "chat_completions"
++        "#;
++
++    let provider: ModelProviderInfo = toml::from_str(provider_toml).unwrap();
++    assert_eq!(provider.wire_api, WireApi::ChatCompletions);
++}
++
++#[test]
++fn test_wire_api_round_trips_through_serialization() {
++    #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
++    struct ProviderToml {
++        wire_api: WireApi,
++    }
++
++    for wire_api in [WireApi::Responses, WireApi::ChatCompletions] {
++        let serialized = toml::to_string(&ProviderToml { wire_api }).expect("serialize wire api");
++        let deserialized: ProviderToml = toml::from_str(&serialized).expect("deserialize wire api");
++        assert_eq!(deserialized.wire_api, wire_api);
++    }
+ }
+ 
+ #[test]
