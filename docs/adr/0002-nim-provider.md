@@ -136,7 +136,7 @@ All commands run from `vendor\codex\codex-rs` unless noted.
 | Real NIM tool run (`nim` preset, Super) | `exec_command` executed `echo c04-nim-tool` (exit 0, output `c04-nim-tool`), final message `c04-nim-tool`; usage 14414 in / 82 out / 42 reasoning |
 | Streaming and stop reasons | logging proxy trace: turn 1 `finish_reason: tool_calls`, usage 7163/60/7223; turn 2 `finish_reason: stop`, usage 7257/42/7299; `[DONE]` on both |
 | Super 500 fallback | local mock returned HTTP 500 for Super and HTTP 200 for Lightning; script selected Lightning, reply `lightning fallback ok`, usage 24/5/29 |
-| Key hygiene | 970 temp log files and 44 repo files scanned for the key: no match; `.env.local` gitignored and untracked |
+| Key hygiene | 7,892 temp files and 46 repo files scanned for the key: no match; `.env.local` gitignored and untracked |
 
 The real health probe against Super returned HTTP 200 in 0.66s with
 `finish_reason: stop` and usage 24/34/58.

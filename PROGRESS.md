@@ -509,7 +509,7 @@ built because the V8 v152.2.0 prebuilt binding URL returns HTTP 404.
 
 ### Key hygiene
 
-- 970 files under `%TEMP%\opencode` and 44 repo files (excluding `vendor/`,
+- 7,892 files under `%TEMP%\opencode` and 46 repo files (excluding `vendor/`,
   `.git/` and `.env*`) scanned with `Select-String -SimpleMatch` for the key:
   no match.
 - `.env.local` is gitignored and untracked; `vendor/codex` is gitignored.
