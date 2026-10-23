@@ -20,7 +20,7 @@
 | OS | Windows 11 25H2 build 26200.9711 x64 |
 | GitHub | https://github.com/suyashkrishangarg/ramya-engine (private) |
 | Git branch | main, clean, pushed |
-| Trail | initialized; 0 code nodes (source lives in gitignored vendor/codex); 5 learnings recorded |
+| Trail | initialized; 93 code nodes (C0.5 probe crate; fork source is gitignored); 5 learnings recorded |
 | UI | deferred to Phase 9 |
 
 ## 2. Completed checkpoints
@@ -176,14 +176,14 @@ trail status
 Last checked: 24 October 2026
 
 ~~~text
-code map    ✓ 0 nodes · in sync with the code
+code map    ✓ 93 nodes · in sync with the code
 learnings   5 added to this repo, in .trail/learnings/
 this week   nothing saved yet
 ~~~
 
-Why 0 nodes: the fork source lives in the gitignored `vendor/codex`, so there is
-no indexed source in this repo yet. At C1.1, when the fork is copied to `engine/`,
-run:
+The graph now indexes the C0.5 probe crate (`probes/mxc-probe/src`, 93 nodes,
+82 edges). The fork itself still lives in the gitignored `vendor/codex`, so it
+is not indexed. At C1.1, when the fork is copied to `engine/`, run:
 
 ~~~powershell
 trail build
@@ -191,7 +191,7 @@ trail status
 trail map
 ~~~
 
-Use Trail before broad grep when nodes exist. See Rules.md section 19.
+Use `trail ask` before broad grep now that nodes exist. See Rules.md section 19.
 
 ## 7. C0.2 — Codex baseline build
 
@@ -635,7 +635,7 @@ with no GPL or AGPL.
 | 24 Oct 2026 | C0.2 Codex baseline build | done | 59120b1 | Build 10m02s; 327.24 MiB codex.exe; tests + mock headless task recorded |
 | 24 Oct 2026 | C0.3 Chat Completions wire | done | f507f44 | Chat wire + SSE + mapping; 198+6+8+37 tests, core 2693 pass; mock tool-call run; no sandbox/tool changes |
 | 24 Oct 2026 | C0.4 NIM provider | done | 1a97827 | Built-in `nim` preset + health script; NIM text + tool call; Super 500 fallback; no key in logs |
-| 24 Oct 2026 | C0.5 MXC sandbox probe | done | pending | ProcessContainer base-container without elevation; write-root allowed; two denied writes with structured violations; 14 tests |
+| 24 Oct 2026 | C0.5 MXC sandbox probe | done | 600bfd2 | ProcessContainer base-container without elevation; write-root allowed; two denied writes with structured violations; 14 tests |
 
 ## 12. Blockers
 
