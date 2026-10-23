@@ -27,15 +27,17 @@ Technical references:
 
 ## Current status
 
-Phase 0. C0.1 and C0.2 are done, and C0.3 restored the Chat Completions wire
-path in the fork; C0.4 (NIM provider and tool call) is next on the owner's go.
-See `PROGRESS.md` for evidence. GitHub: https://github.com/suyashkrishangarg/ramya-engine (private).
+Phase 0. C0.1 and C0.2 are done, C0.3 restored the Chat Completions wire path
+in the fork, and C0.4 exercised it against NVIDIA NIM with a real tool call and
+a Super→Lightning health fallback. C0.5 (MXC sandbox probe) is next on the
+owner's go. See `PROGRESS.md` for evidence. GitHub:
+https://github.com/suyashkrishangarg/ramya-engine (private).
 
 ## Locked decisions
 
 - First provider: NVIDIA NIM free endpoint, for testing and development only.
-- Preferred when healthy: nvidia/nemotron-3.5-super-vl-120b-a12b (stronger; currently HTTP 500 on this account).
-- Operational default: nvidia/nemotron-3.5-lightning-30b-a3b.
+- Preferred when healthy: nvidia/nemotron-3.5-super-vl-120b-a12b (health-probe primary; answering as of 24 Oct 2026).
+- Fallback and operational default: nvidia/nemotron-3.5-lightning-30b-a3b (working, tool calls).
 - Planner fallback: nvidia/nemotron-3-ultra-550b-a55b.
 - Fast fallback: minimaxai/minimax-m3.1-flash.
 - Pending: deepseek-ai/deepseek-v4.1-flash (times out on the free account).

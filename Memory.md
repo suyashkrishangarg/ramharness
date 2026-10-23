@@ -5,16 +5,19 @@ say by themselves. `PROGRESS.md` stays the live status file; this file holds
 working knowledge, gotchas and in-flight state. Append at the end of a session;
 do not duplicate checkpoint status here beyond a pointer.
 
-**Last updated:** 24 October 2026 (C0.3).
+**Last updated:** 24 October 2026 (C0.4).
 
 ## Where things stand
 
-- Phase 0, checkpoint C0.3 — Chat Completions wire path restored in the pinned
-  Codex fork. See `PROGRESS.md` §7 and `docs/adr/0001-chat-completions-wire.md`.
+- Phase 0, checkpoint C0.4 — NIM provider preset and a real NIM tool call. See
+  `PROGRESS.md` §9, `docs/adr/0002-nim-provider.md` and
+  `scripts/nim-health.ps1`.
 - Fork base: `f970f4be6783428af0d39527102917a5305c71d7` in `vendor/codex`
-  (gitignored). Fork edits are delivered as `patches/0001-c0.3-chat-completions.patch`
-  plus the ADR; the `engine/` copy happens at C1.1.
-- Next: C0.4 — NIM provider and tool call, after the owner says go.
+  (gitignored). Fork edits are delivered as
+  `patches/0001-c0.3-chat-completions.patch` and
+  `patches/0002-c0.4-nim-provider.patch` plus the ADRs; the `engine/` copy
+  happens at C1.1.
+- Next: C0.5 — MXC sandbox probe, after the owner says go.
 
 ## How to resume a session
 
@@ -22,8 +25,9 @@ do not duplicate checkpoint status here beyond a pointer.
    relevant `Rules.md` boundaries.
 2. `trail status`; use `trail ask` before broad grep once nodes exist.
 3. Check `vendor/codex` is at the pinned commit and carries the applied fork
-   patches: `git -C vendor/codex status` should show the C0.3 changes. If it is
-   clean, re-apply `patches/0001-c0.3-chat-completions.patch`. Never commit
+   patches: `git -C vendor/codex status` should show the C0.3 and C0.4 changes.
+   If it is clean, apply `patches/0001-c0.3-chat-completions.patch` and then
+   `patches/0002-c0.4-nim-provider.patch` in that order. Never commit
    `vendor/codex` itself.
 4. Re-read this file's "Gotchas" before running builds.
 
@@ -32,8 +36,29 @@ do not duplicate checkpoint status here beyond a pointer.
 - `scripts/cargo.ps1` drops single-dash flags. `-p codex-cli` silently becomes a
   whole-workspace build (pulls GStreamer/V8). Always use `--package`. A dropped
   flag once turned `cargo clean -p cached` into a full clean.
-- Cargo writes progress to stderr. Merge with `*>&1 | Out-File $log` and read
-  `$LASTEXITCODE`; a direct `2>&1` pipe can report exit 1 on success.
+- Cargo writes progress to stderr. `scripts/cargo.ps1` sets
+  `$ErrorActionPreference = 'Stop'`, so piping its output (`*>&1 | Out-File`)
+  can abort on the first "Compiling ..." line with a false exit 1. Wrap the
+  script in `cmd /c "powershell -NoProfile -File scripts\cargo.ps1 ... > log 2>&1"`
+  or call `%USERPROFILE%\.cargo\bin\cargo.exe` directly and read
+  `$LASTEXITCODE`.
+- Dot-sourcing `scripts/load-env.ps1` defines `$root`, overwriting a caller's
+  `$root` variable. Use a different name (`$runRoot`) in ad-hoc scripts.
+- NIM Super is a reasoning model: it streams `reasoning_content` first and
+  commonly starts with `content: null`. A tiny `max_tokens` can spend everything
+  on reasoning and return `finish_reason: "length"`, so the health probe uses
+  1024. The Chat wire ignores reasoning deltas as text, but they count as output
+  and usage tokens.
+- NIM can accept a request and then send no SSE bytes. The `nim` preset bounds
+  this with `stream_max_retries = 2` and `stream_idle_timeout_ms = 60_000`
+  instead of Codex's 5-minute default; a real run once stalled for 10 minutes
+  before that change.
+- `nim` is a reserved built-in provider ID, so `[model_providers.nim]` is
+  rejected. Use a different provider ID with `wire_api = "chat"` for a
+  self-hosted NIM endpoint.
+- `nvidia/nemotron-3.5-*` is not in Codex's model catalog, so runs log
+  "Model metadata ... not found. Defaulting to fallback metadata". Expected
+  until the C1 provider seam.
 - `codex-core` tests need `RUST_MIN_STACK=33554432` on Windows; two
   `agent::control` tests overflow the default test stack.
 - Two core tests cannot pass on this machine without extra setup:
@@ -73,5 +98,8 @@ do not duplicate checkpoint status here beyond a pointer.
 - Chat endpoint: `codex-api/src/endpoint/chat.rs`
 - Prompt→messages mapping: `core/src/chat_completions.rs`
 - Wire dispatch: `core/src/client.rs` (`ModelClientSession::stream`)
+- NIM preset: `model-provider-info/src/lib.rs` (`create_nim_provider`, `NIM_*`)
+- NIM health probe: `scripts/nim-health.ps1`
 - Test scaffolding (temp, not committed):
-  `%TEMP%\opencode\c03_mock_chat.py`, `c03_run_chat_headless.ps1`
+  `%TEMP%\opencode\c03_mock_chat.py`, `c03_run_chat_headless.ps1`,
+  `c04_proxy.py`, `c04_nim_mock.py`, `c04-nim-*`

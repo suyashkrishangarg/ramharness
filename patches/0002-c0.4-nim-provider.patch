@@ -1,0 +1,161 @@
+diff --git a/codex-rs/config/src/config_toml.rs b/codex-rs/config/src/config_toml.rs
+index c3ac3e0..27871d2 100644
+--- a/codex-rs/config/src/config_toml.rs
++++ b/codex-rs/config/src/config_toml.rs
+@@ -39,6 +39,7 @@ use codex_model_provider_info::GCP_PROVIDER_ID;
+ use codex_model_provider_info::LEGACY_OLLAMA_CHAT_PROVIDER_ID;
+ use codex_model_provider_info::LMSTUDIO_OSS_PROVIDER_ID;
+ use codex_model_provider_info::ModelProviderInfo;
++use codex_model_provider_info::NIM_PROVIDER_ID;
+ use codex_model_provider_info::OLLAMA_CHAT_PROVIDER_REMOVED_ERROR;
+ use codex_model_provider_info::OLLAMA_OSS_PROVIDER_ID;
+ use codex_model_provider_info::OPENAI_PROVIDER_ID;
+@@ -65,10 +66,11 @@ use serde::Serialize;
+ use serde::de::Error as SerdeError;
+ use serde_json::Value as JsonValue;
+ 
+-const RESERVED_MODEL_PROVIDER_IDS: [&str; 6] = [
++const RESERVED_MODEL_PROVIDER_IDS: [&str; 7] = [
+     AMAZON_BEDROCK_PROVIDER_ID,
+     AMAZON_BEDROCK_RUNTIME_PROVIDER_ID,
+     GCP_PROVIDER_ID,
++    NIM_PROVIDER_ID,
+     OPENAI_PROVIDER_ID,
+     OLLAMA_OSS_PROVIDER_ID,
+     LMSTUDIO_OSS_PROVIDER_ID,
+@@ -1032,6 +1034,18 @@ mod tests {
+     const WORKSPACE_ID_A: &str = "123e4567-e89b-42d3-a456-426614174000";
+     const WORKSPACE_ID_B: &str = "123e4567-e89b-42d3-a456-426614174001";
+ 
++    #[test]
++    fn nim_is_a_reserved_model_provider_id() {
++        let model_providers = HashMap::from([(
++            NIM_PROVIDER_ID.to_string(),
++            ModelProviderInfo::default(),
++        )]);
++
++        let error = validate_reserved_model_provider_ids(&model_providers)
++            .expect_err("NIM should be reserved as a built-in provider");
++        assert!(error.contains(NIM_PROVIDER_ID), "{error}");
++    }
++
+     #[test]
+     fn sandbox_mode_uses_executor_platform_and_sandbox_level() {
+         use Platform::Linux;
+diff --git a/codex-rs/model-provider-info/src/lib.rs b/codex-rs/model-provider-info/src/lib.rs
+index df65a12..9af7b4f 100644
+--- a/codex-rs/model-provider-info/src/lib.rs
++++ b/codex-rs/model-provider-info/src/lib.rs
+@@ -86,6 +86,16 @@ const AMAZON_BEDROCK_RUNTIME_PROVIDER_NAME: &str = "Amazon Bedrock Runtime";
+ pub const AMAZON_BEDROCK_RUNTIME_PROVIDER_ID: &str = "amazon-bedrock-runtime";
+ const GCP_PROVIDER_NAME: &str = "Google Cloud Vertex AI";
+ pub const GCP_PROVIDER_ID: &str = "gcp";
++const NIM_PROVIDER_NAME: &str = "NVIDIA NIM";
++pub const NIM_PROVIDER_ID: &str = "nim";
++/// NIM is used for development and testing only; it is not a production engine
++/// path. Requests go straight to the provider over Chat Completions.
++pub const NIM_BASE_URL: &str = "https://integrate.api.nvidia.com/v1";
++pub const NIM_ENV_KEY: &str = "NVIDIA_API_KEY";
++/// Primary development model: Nemotron 3.5 Super.
++pub const NIM_NEMOTRON_3_5_SUPER_MODEL_ID: &str = "nvidia/nemotron-3.5-super-vl-120b-a12b";
++/// Fallback development model used when Super is unavailable: Nemotron 3.5 Lightning.
++pub const NIM_NEMOTRON_3_5_LIGHTNING_MODEL_ID: &str = "nvidia/nemotron-3.5-lightning-30b-a3b";
+ pub const AMAZON_BEDROCK_GPT_5_5_MODEL_ID: &str = "openai.gpt-5.5";
+ pub const AMAZON_BEDROCK_GPT_5_6_SOL_MODEL_ID: &str = "openai.gpt-5.6-sol";
+ pub const AMAZON_BEDROCK_GPT_6_1_SOL_MODEL_ID: &str = "openai.gpt-6.1-sol";
+@@ -657,6 +667,40 @@ other non-default provider fields are not supported"
+         }
+     }
+ 
++    /// NIM provider preset: OpenAI-compatible Chat Completions endpoint reached
++    /// directly, with the API key taken from the environment.
++    pub fn create_nim_provider() -> ModelProviderInfo {
++        ModelProviderInfo {
++            name: NIM_PROVIDER_NAME.into(),
++            base_url: Some(NIM_BASE_URL.into()),
++            model_catalog_url: None,
++            env_key: Some(NIM_ENV_KEY.into()),
++            env_key_instructions: Some(
++                "Set NVIDIA_API_KEY to your NVIDIA NIM API key. NIM is for development and testing only."
++                    .into(),
++            ),
++            experimental_bearer_token: None,
++            auth: None,
++            gateway_oauth: None,
++            aws: None,
++            wire_api: WireApi::ChatCompletions,
++            capabilities: None,
++            query_params: None,
++            http_headers: None,
++            env_http_headers: None,
++            request_max_retries: None,
++            // Fail fast on a stalled development stream instead of waiting for
++            // the 5-minute default; two reconnects cover a transient NIM hiccup.
++            stream_max_retries: Some(2),
++            stream_idle_timeout_ms: Some(60_000),
++            websocket_connect_timeout_ms: None,
++            requires_openai_auth: false,
++            supports_websockets: false,
++            supports_standalone_web_search: false,
++            include_internal_metadata: false,
++        }
++    }
++
+     pub fn is_openai(&self) -> bool {
+         self.name == OPENAI_PROVIDER_NAME
+     }
+@@ -714,13 +758,16 @@ pub fn built_in_model_providers(
+     let amazon_bedrock_runtime_provider =
+         P::create_amazon_bedrock_runtime_provider(/*aws*/ None);
+     let gcp_provider = P::create_gcp_provider();
++    let nim_provider = P::create_nim_provider();
+ 
+-    // Bundle OpenAI, supported cloud-hosted OpenAI backends, and local OSS providers.
++    // Bundle OpenAI, supported cloud-hosted OpenAI backends, local OSS providers,
++    // and the development-only NVIDIA NIM preset.
+     // Other compatible providers can be added through `model_providers` in config.toml.
+     [
+         (OPENAI_PROVIDER_ID, openai_provider),
+         (AMAZON_BEDROCK_PROVIDER_ID, amazon_bedrock_provider),
+         (GCP_PROVIDER_ID, gcp_provider),
++        (NIM_PROVIDER_ID, nim_provider),
+         (
+             AMAZON_BEDROCK_RUNTIME_PROVIDER_ID,
+             amazon_bedrock_runtime_provider,
+diff --git a/codex-rs/model-provider-info/src/model_provider_info_tests.rs b/codex-rs/model-provider-info/src/model_provider_info_tests.rs
+index a428edc..c61ad6e 100644
+--- a/codex-rs/model-provider-info/src/model_provider_info_tests.rs
++++ b/codex-rs/model-provider-info/src/model_provider_info_tests.rs
+@@ -519,6 +519,32 @@ fn test_built_in_model_providers_include_amazon_bedrock_runtime() {
+     );
+ }
+ 
++#[test]
++fn test_built_in_model_providers_include_nim_chat_provider() {
++    let providers = built_in_model_providers(/*openai_base_url*/ None);
++    let nim = providers
++        .get(NIM_PROVIDER_ID)
++        .expect("NIM provider should be built in");
++
++    assert_eq!(nim.name, "NVIDIA NIM");
++    assert_eq!(nim.base_url.as_deref(), Some(NIM_BASE_URL));
++    assert_eq!(nim.env_key.as_deref(), Some(NIM_ENV_KEY));
++    assert_eq!(nim.wire_api, WireApi::ChatCompletions);
++    assert!(!nim.requires_openai_auth);
++    assert!(!nim.supports_websockets);
++    assert_eq!(nim.stream_max_retries, Some(2));
++    assert_eq!(nim.stream_idle_timeout_ms, Some(60_000));
++    assert!(
++        nim.env_key_instructions
++            .as_deref()
++            .is_some_and(|instructions| instructions.contains("development and testing only"))
++    );
++    assert_ne!(
++        NIM_NEMOTRON_3_5_SUPER_MODEL_ID,
++        NIM_NEMOTRON_3_5_LIGHTNING_MODEL_ID
++    );
++}
++
+ #[test]
+ fn test_merge_configured_model_providers_adds_custom_provider() {
+     let custom_provider = ModelProviderInfo {

@@ -2,8 +2,8 @@
 
 **Last updated:** 24 October 2026
 **Current phase:** 0 — Foundations and fork gate
-**Current checkpoint:** C0.3 — Chat Completions wire path — done
-**Next action:** owner says go for C0.4.
+**Current checkpoint:** C0.4 — NIM provider and tool call — done
+**Next action:** owner says go for C0.5 (MXC sandbox probe).
 **Do not start:** Phase 1 or any UI work.
 
 ---
@@ -14,13 +14,13 @@
 | --- | --- |
 | Product | Ramya Engine, seam-first model-agnostic agent harness |
 | Base | OpenAI Codex CLI fork, pinned at f970f4be6783428af0d39527102917a5305c71d7 |
-| Development model | NIM; Nemotron 3.5 Lightning operational, Super health-probed |
+| Development model | NIM; Nemotron 3.5 Super health-probed and answering, Lightning fallback |
 | Sandbox | MXC primary; Windows 10 AppContainer fallback |
 | Toolchain | Visual Studio BuildTools 17.14, MSVC 14.44, Windows SDK 10.0.26100, Rust 1.99.1 |
 | OS | Windows 11 25H2 build 26200.9711 x64 |
 | GitHub | https://github.com/suyashkrishangarg/ramya-engine (private) |
 | Git branch | main, clean, pushed |
-| Trail | initialized; 0 code nodes (source lives in gitignored vendor/codex); 3 learnings recorded |
+| Trail | initialized; 0 code nodes (source lives in gitignored vendor/codex); 4 learnings recorded |
 | UI | deferred to Phase 9 |
 
 ## 2. Completed checkpoints
@@ -64,6 +64,16 @@ streamed text and an `exec_command` tool call, executed it and completed after
 the tool result. Delivered as `patches/0001-c0.3-chat-completions.patch` and
 `docs/adr/0001-chat-completions-wire.md`; no sandbox or tool code changed.
 
+### C0.4 — NIM provider and tool call — done
+
+Evidence in section 9. Summary: built-in `nim` Chat provider preset (Super and
+Lightning model IDs, `NVIDIA_API_KEY`, a 60-second stream idle timeout and two
+reconnects) plus `scripts/nim-health.ps1`. Super answered text, and a real
+`codex exec` run streamed a tool call, executed `echo c04-nim-tool` and finished
+with usage. A mock returning HTTP 500 for Super proved the Lightning fallback,
+and a scan of logs found no key. Delivered as
+`patches/0002-c0.4-nim-provider.patch` and `docs/adr/0002-nim-provider.md`.
+
 ### Documentation checkpoint — done
 
 Created:
@@ -94,13 +104,16 @@ Deferred on purpose:
 
 | Model | Status | Role |
 | --- | --- | --- |
-| nvidia/nemotron-3.5-super-vl-120b-a12b | HTTP 500 on this account | Preferred when healthy; health probe |
-| nvidia/nemotron-3.5-lightning-30b-a3b | Working, tool calls | Operational default |
+| nvidia/nemotron-3.5-super-vl-120b-a12b | Working: HTTP 200, text and tool calls | Health-probe primary |
+| nvidia/nemotron-3.5-lightning-30b-a3b | Working, tool calls | Fallback |
 | nvidia/nemotron-3-ultra-550b-a55b | Working, slow | Planner fallback |
 | minimaxai/minimax-m3.1-flash | Working, fast | Fast fallback |
 | deepseek-ai/deepseek-v4.1-flash | Timeout | Pending |
 | nvidia/nemotron-3-embed-1b | Working, 2048 dims | Default embedding |
 | nvidia/nemotron-3.5-rerank-8b | Listed, route not found | Local rerank for now |
+
+Super returned HTTP 500 at the C0.1 probe; it answered normally at C0.4. The
+health script still probes Lightning as the fallback.
 
 NIM is for testing and development only. OpenAI and Anthropic are first-class production providers.
 
@@ -133,6 +146,7 @@ NIM is for testing and development only. OpenAI and Anthropic are first-class pr
 ~~~powershell
 cd C:/Users/suyash/Downloads/coding
 .\scripts\check-ready.ps1
+.\scripts\nim-health.ps1
 .\scripts\cargo.ps1 --version
 .\scripts\load-env.ps1
 trail status
@@ -152,8 +166,8 @@ Last checked: 24 October 2026
 
 ~~~text
 code map    ✓ 0 nodes · in sync with the code
-learnings   3 added to this repo, in .trail/learnings/
-this week   nothing saved yet
+learnings   4 added to this repo, in .trail/learnings/
+this week   C0.4 NIM preset: reasoning streams, stalls, and Windows script traps
 ~~~
 
 Why 0 nodes: the fork source lives in the gitignored `vendor/codex`, so there is
@@ -371,7 +385,148 @@ Run with `sandbox_mode = "read-only"`:
   rejected by policy (`blocked by policy`) and that error is the tool result.
   This is the sandbox layer behaving exactly as before; no sandbox code changed.
 
-## 9. Checkpoint log
+## 9. C0.4 — NIM provider and tool call
+
+**Goal:** use NIM through the restored Chat path: text, a valid tool call,
+Super→Lightning fallback, streaming, usage, stop reasons and no key in logs.
+
+**Status:** done on 24 Oct 2026. NIM answered text, returned a valid
+`exec_command` call that Codex executed, streamed reasoning plus content, and
+reported usage and finish reasons. A mock 500 on Super selected Lightning. No
+log contains the key.
+
+Fork base: `f970f4be6783428af0d39527102917a5305c71d7`. The change is
+`patches/0002-c0.4-nim-provider.patch` (7,247 bytes, 3 files) applied on top of
+patch 0001, plus `docs/adr/0002-nim-provider.md`. The patch applies cleanly to a
+0001 tree and the re-generated diff hash matches the patch
+(`9B4FD51FA0038D2CA2AD50F87A8476A589EC8337A62A6EAA8C61E7900067F605`).
+
+### What changed
+
+| Area | Change |
+| --- | --- |
+| `model-provider-info` | `nim` preset: `https://integrate.api.nvidia.com/v1`, `NVIDIA_API_KEY`, `wire_api = "chat"`, Super and Lightning model-ID constants, 60s idle timeout + 2 reconnects |
+| `config` | `nim` added to the reserved built-in provider IDs so `[model_providers.nim]` fails clearly instead of shadowing or being ignored |
+| scripts | `scripts/nim-health.ps1`: Super probe with Lightning fallback, `-Json`, key-safe output, exit codes 0/1/2 |
+| tests | Provider preset test (38 provider-info tests) and reserved-ID test (377 config tests) |
+
+The 60-second timeout replaces Codex's 5-minute default after a real NIM run
+stalled silently for 10 minutes on a follow-up stream. Two reconnects recovered
+a later transient stall on the first retry. The timeout is measured on raw SSE
+reads, so reasoning chunks keep a healthy stream alive.
+
+NIM model IDs are not in Codex's model catalog, so every run logs a visible
+`Model metadata ... not found. Defaulting to fallback metadata` warning. The
+turn still works; adding NIM model metadata belongs to the Phase 1 provider
+seam and is an accepted C0.4 limitation (ADR 0002).
+
+### Health probe evidence
+
+Real probe against NVIDIA NIM:
+
+~~~text
+NIM health
+  primary: nvidia/nemotron-3.5-super-vl-120b-a12b -> HTTP 200 in 0.66s (ok)
+  fallback: not needed
+  selected: nvidia/nemotron-3.5-super-vl-120b-a12b
+  reply: ready
+  finish_reason: stop
+  usage: prompt=24 completion=34 total=58
+  health: OK
+~~~
+
+Fallback proof with a local mock returning HTTP 500 for Super and HTTP 200 for
+Lightning:
+
+~~~text
+NIM health
+  primary: nvidia/nemotron-3.5-super-vl-120b-a12b -> HTTP 500 in 0.39s (unavailable, falling back)
+  fallback: nvidia/nemotron-3.5-lightning-30b-a3b -> HTTP 200 in 0.01s (ok)
+  selected: nvidia/nemotron-3.5-lightning-30b-a3b
+  reply: lightning fallback ok
+  finish_reason: stop
+  usage: prompt=24 completion=5 total=29
+  health: OK
+~~~
+
+The mock recorded both requests with `has_auth: true` and only the model name,
+never the Authorization value. `-Json` returns the same data for scripting.
+
+### Text and tool-call evidence
+
+Temporary `CODEX_HOME`, no custom provider block: `model_provider = "nim"`,
+`model = "nvidia/nemotron-3.5-super-vl-120b-a12b"`, `sandbox_mode =
+"danger-full-access"`, key from `.env.local`.
+
+Text run (`codex exec --json`): `EXIT=0`, last message `nim-c04-ready`,
+`turn.completed` usage 7157 input / 28 output / 20 reasoning tokens.
+
+Tool run, prompt "Use the exec_command tool to run `echo c04-nim-tool`, then
+reply with exactly what the command printed":
+
+- `item.started`/`item.completed` for `command_execution`:
+  `powershell.exe -Command 'echo c04-nim-tool'`, `aggregated_output` =
+  `c04-nim-tool\r\n`, `exit_code` 0.
+- Final `agent_message`: `c04-nim-tool`.
+- `turn.completed` usage 14414 input / 82 output / 42 reasoning tokens.
+- The run bounded one stalled first attempt at 60s and completed in 64.4s after
+  the reconnect.
+
+A logging proxy (`c04_proxy.py`, temp scaffolding) recorded the raw upstream SSE
+and request bodies without logging headers. The two requests carried 4 then 6
+messages (`system,system,user,user` then `+assistant,tool`) and 7 tools; the
+second request replayed the assistant tool call and the `role:"tool"` result.
+
+### Streaming, usage and stop reasons
+
+Proxy trace, turn 1: 13 SSE data events with `reasoning_content` deltas, one
+`tool_calls` delta, `finish_reason: tool_calls`, usage chunk
+`7163/60/7223`, then `[DONE]`.
+
+Proxy trace, turn 2: `reasoning_content` deltas, `content` deltas, then
+`finish_reason: stop`, usage chunk `7257/42/7299`, then `[DONE]`.
+
+Both turns used `stream: true` with `stream_options.include_usage`. The Chat
+wire still ignores `reasoning_content` as text (ADR 0001 follow-up), but the
+deltas keep the stream alive and the reasoning token count appears in usage.
+
+### Test evidence
+
+All commands from `vendor\codex\codex-rs`.
+
+| Suite | Command | Result |
+| --- | --- | --- |
+| `codex-model-provider-info` | `cargo test --package codex-model-provider-info` | exit 0: 38 passed, 0 failed |
+| `codex-config` | `cargo test --package codex-config --lib` | exit 0: 377 passed, 0 failed |
+| `codex-core` targeted | `config::tests::load_config_applies_gcp_transport_overrides`, `config::schema::tests::config_schema_matches_fixture` | exit 0: both pass |
+| `codex-core` full lib | `RUST_MIN_STACK=33554432 cargo test --package codex-core --lib` | 2693 passed, 3 failed, 3 ignored — same three environment failures as C0.3, no new failures |
+| `codex-cli` build | `cargo build --package codex-cli` | exit 0 |
+
+The three core failures are unchanged from C0.2/C0.3:
+`agents_md_paths_preserve_symlinked_cwd` needs Developer Mode, and the two
+`code_mode_host` gRPC tests need `codex-code-mode-host.exe`, which cannot be
+built because the V8 v152.2.0 prebuilt binding URL returns HTTP 404.
+
+### Key hygiene
+
+- 970 files under `%TEMP%\opencode` and 44 repo files (excluding `vendor/`,
+  `.git/` and `.env*`) scanned with `Select-String -SimpleMatch` for the key:
+  no match.
+- `.env.local` is gitignored and untracked; `vendor/codex` is gitignored.
+- The health script prints key presence implicitly through its result only; it
+  never prints the key or its length.
+- The proxy logged request bodies and SSE lines, never request headers.
+
+### Limitations and follow-ups
+
+- NIM can stall a stream; two retries and a 60s idle timeout bound the wait but
+  do not eliminate the provider behavior.
+- NIM model metadata is missing until the C1 provider seam.
+- Reasoning deltas are not surfaced as text (ADR 0001 follow-up).
+- `nim` is reserved, so a different NIM endpoint must use another provider ID
+  with `wire_api = "chat"`.
+
+## 10. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
 | --- | --- | --- | --- | --- |
@@ -379,17 +534,20 @@ Run with `sandbox_mode = "read-only"`:
 | 24 Oct 2026 | Docs and phase plan | done | febb1eb..c3424fb | PRD, Architecture, Rules, Phases v1.1 (62 checkpoints), PROGRESS |
 | 24 Oct 2026 | C0.2 Codex baseline build | done | 59120b1 | Build 10m02s; 327.24 MiB codex.exe; tests + mock headless task recorded |
 | 24 Oct 2026 | C0.3 Chat Completions wire | done | f507f44 | Chat wire + SSE + mapping; 198+6+8+37 tests, core 2693 pass; mock tool-call run; no sandbox/tool changes |
+| 24 Oct 2026 | C0.4 NIM provider | done | pending | Built-in `nim` preset + health script; NIM text + tool call; Super 500 fallback; no key in logs |
 
-## 10. Blockers
+## 11. Blockers
 
-- None for C0.3. Two core tests need Developer Mode (symlinks) or a V8 source
-  build (code-mode-host); both are documented in section 7 and do not block the
+- None for C0.4. NIM can stall a stream; the preset bounds this with two
+  reconnects and a 60-second idle timeout. NIM model metadata is missing until
+  the C1 provider seam, so runs show a fallback-metadata warning.
+- Two core tests need Developer Mode (symlinks) or a V8 source build
+  (code-mode-host); both are documented in section 7 and do not block the
   baseline.
 - Platform GA needs macOS/Linux/Windows 10/ARM64 hardware or CI.
-- Super model returns 500; Lightning is the fallback.
 - Rerank hosted route is unconfirmed; local rerank or none.
 
-## 11. Open owner decisions
+## 12. Open owner decisions
 
 1. Make GitHub repo public now or after engine alpha?
 2. Weekly review cadence and hours.
@@ -398,7 +556,7 @@ Run with `sandbox_mode = "read-only"`:
 5. Confirm LiteLLM for the Harness Lab.
 6. Access to non-Windows test hardware.
 
-## 12. How to update this file
+## 13. How to update this file
 
 At every checkpoint:
 
@@ -409,7 +567,7 @@ At every checkpoint:
 5. Do not mark done without acceptance evidence.
 6. Commit this file with the checkpoint commit.
 
-## 13. Source of truth
+## 14. Source of truth
 
 - PRD.md — what and for whom.
 - Architecture.md — how it is built.
