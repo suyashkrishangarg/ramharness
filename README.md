@@ -13,7 +13,7 @@ Read in this order:
 
 ## Current status
 
-Pre-implementation. Phase 0 starts with the Codex fork gate, seam kernel, NIM probe, MXC spikes, Windows 10 AppContainer spike, and the Harness Lab.
+Pre-implementation; readiness work complete. GitHub: https://github.com/suyashkrishangarg/ramya-engine (private). Phase 0 starts with the Codex fork gate, restoring the Chat Completions wire path, the seam kernel, NIM, MXC spikes, and the Harness Lab.
 
 ## Locked decisions
 

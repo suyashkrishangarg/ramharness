@@ -13,10 +13,10 @@
 | --- | --- | --- |
 | OS | Windows 11 25H2, build 26200.9711, x64 | Meets the MXC processcontainer minimum for 25H2 (26200.9278) |
 | CPU arch | AMD64 | Windows 11 x64 path first; ARM64 needs a separate runner |
-| Rust | 1.99.1 MSVC at C:/Users/suyash/.cargo/bin | Installed, but not on PATH |
-| Cargo | 1.99.1 | Installed, not on PATH |
-| Visual Studio C++ tools | Not found | Blocker for MSVC linking and Codex Windows builds |
-| Windows 11 SDK | Not found | Blocker for Windows native builds |
+| Rust | 1.99.1 MSVC at C:/Users/suyash/.cargo/bin | Installed; use scripts/cargo.ps1 to load MSVC |
+| Cargo | 1.99.1 | Installed; wrapper verified |
+| Visual Studio C++ tools | BuildTools 17.14.37806.7, MSVC 14.44.35207 | Installed |
+| Windows 11 SDK | 10.0.26100.0 | Installed |
 | Git | 2.55.0 | Ready |
 | Node | 24.19.0 | Ready |
 | pnpm | 11.7.0 | Ready |
@@ -26,9 +26,9 @@
 | Git repo | Not initialized | Need git init |
 | Free disk | 311 GB | Plenty |
 
-The machine can run Node, Python, Git and Rust, but cannot link a Windows Rust binary yet because the MSVC C++ toolchain and Windows SDK are missing. That is the first thing to fix.
+The Windows toolchain is now installed and verified: Visual Studio BuildTools 17.14 with MSVC 14.44 and Windows SDK 10.0.26100.0. Rust is not globally on PATH, so scripts/cargo.ps1 loads vcvars64 and invokes cargo with the right environment. A cargo metadata check against the Codex workspace completed successfully.
 
-MXC's Windows processcontainer also requires an enabled native PSEC contract. The build number is new enough; actual availability must be probed with the MXC SDK after the toolchain is installed. wxc-exec.exe is only needed for standalone executor use; the Rust SDK builds the engine in-process.
+MXC's Windows processcontainer also requires an enabled native PSEC contract. The build number is new enough; actual availability must be probed with the MXC SDK. wxc-exec.exe is only needed for standalone executor use; the Rust SDK builds the engine in-process.
 
 ---
 
@@ -40,51 +40,38 @@ MXC's Windows processcontainer also requires an enabled native PSEC contract. Th
 - Development Plan v3: phases, gates, risks, first 90 days.
 - NIM probe: Nemotron 3.5 Lightning, Nemotron 3 Ultra, MiniMax 3.1 Flash and nemotron-3-embed-1b work; Nemotron 3.5 Super is listed but returns HTTP 500; DeepSeek V4.1 Flash times out.
 - .gitignore and .env.example for secret hygiene.
-- Git repository initialized with first commit 4ccabf0.
+- Git repository initialized and pushed to a private GitHub repo: https://github.com/suyashkrishangarg/ramya-engine
 - Codex evaluation clone at vendor/codex, commit f970f4be6783428af0d39527102917a5305c71d7. It is ignored by git.
+- Windows C++ build tools and Windows 11 SDK installed; scripts/cargo.ps1 loads vcvars64 and runs cargo.
+- NIM key stored in .env.local (gitignored, user-only ACL); scripts/load-env.ps1 loads it without printing it.
+- Decision locked: restore a Chat Completions wire path in the Codex fork; the gateway is only for benchmarking other harnesses.
 
 ## 3. What is missing
 
-1. MSVC C++ build tools and Windows 11 SDK.
-2. Rust and Cargo on PATH.
-3. The Codex fork gate: build it, run a NIM path, then decide keep vs fallback.
-4. A secure NIM key for test runs.
-5. Test access to macOS, Linux, Windows 10 and ARM64.
-6. A decision on the base: Codex fork (recommended) or a different harness.
-7. A realistic team/time commitment: solo plus AI, or a funded team.
+1. The Codex fork gate: baseline build, Chat Completions wire path, NIM tool-call task, keep vs fallback.
+2. MXC PSEC probe: confirm processcontainer is available on this Windows 11 build.
+3. Harness Lab gateway for Claude Code/Codex comparison.
+4. Test access to macOS, Linux, Windows 10 and ARM64.
+5. A weekly time budget and review cadence for solo + AI development.
+6. Rotation of the NIM key after the development phase.
 
 ---
 
 ## 4. Step-by-step start
 
-### Step 0 — Install the Windows native toolchain (admin)
+### Step 0 — Install the Windows native toolchain (done)
 
-Run in an elevated PowerShell:
+Visual Studio BuildTools 17.14 with MSVC 14.44 and Windows SDK 10.0.26100.0 are installed. Rust 1.99.1 is installed at C:/Users/suyash/.cargo/bin.
 
-~~~powershell
-winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--wait --quiet --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
-~~~
-
-If the Windows SDK is not included, add:
+Verify the wrapper:
 
 ~~~powershell
-winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--wait --quiet --add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.Windows11SDK.26100 --includeRecommended"
+cd C:/Users/suyash/Downloads/coding
+.scriptscargo.ps1 --version
+.scriptscargo.ps1 metadata --no-deps --manifest-path vendor/codex/codex-rs/Cargo.toml
 ~~~
 
-Open a new terminal and verify:
-
-~~~powershell
-where.exe link
-where.exe cl
-rustc --version
-cargo --version
-~~~
-
-If Rust is not on PATH:
-
-~~~powershell
-setx PATH "$env:PATH;C:/Users/suyash/.cargo/bin"
-~~~
+The wrapper loads vcvars64 and finds link.exe/cl.exe. No global PATH change is required.
 
 Open a new terminal again.
 
@@ -119,12 +106,11 @@ Run its tests and one headless task. This gives a baseline.
 
 ### Step 4 — Add a NIM provider behind a flag
 
-Important finding from the Codex checkout: current Codex only supports the OpenAI Responses wire API. The Chat Completions wire API was removed. NIM is Chat Completions. The Phase 0 options are:
+Important finding from the Codex checkout: current Codex only supports the OpenAI Responses wire API. The Chat Completions wire API was removed. NIM is Chat Completions.
 
-1. Put a local Responses-to-Chat gateway in front of NIM (fastest).
-2. Restore a Chat Completions wire path in the fork (more control, more work).
+Decision: restore a Chat Completions wire path in the fork. Do not put a gateway in front of the engine for NIM. The compatibility gateway is only for running Claude Code/Codex as comparison harnesses in the Harness Lab.
 
-This is a fork-gate signal, not a blocker. Record which path you choose and why.
+This is the main fork-gate work item. Record the changed files and the test results.
 
 Do not rewrite the whole model layer yet. Add a minimal provider path that:
 
@@ -175,14 +161,11 @@ Decision: keep and refactor, or fall back to a new kernel plus vendored Apache-2
 
 ### Required now
 
-1. Install the Visual Studio C++ build tools and Windows 11 SDK. This requires admin. I cannot complete an MSVC build without them.
-2. Confirm the base. I recommend the Codex fork. If you want DeepSeek Harness or another base, say so before the clone.
-3. Confirm the repository layout. I recommend docs at the current root, Codex evaluation at vendor/codex, and the real fork later at engine/.
-4. Rotate the NIM key you pasted in chat. Then make it available to test runs in one of these ways:
-   - set NVIDIA_API_KEY in your user environment and restart the session; or
-   - create a gitignored .env.local with NVIDIA_API_KEY=... (less secure, but practical);
-   - never put it in a tracked file.
-5. Tell me your weekly time budget. Are you solo with me, or is there a team? The 12–14 person plan is not a solo timeline.
+1. Nothing is blocking the baseline build now. The toolchain, key file, repo, and Codex clone are ready.
+2. Confirm the repository visibility. The GitHub repo is private today; say when you want it public.
+3. Tell me your weekly time budget and review cadence. Solo + AI is the planning assumption now.
+4. Rotate the NIM key after the development phase. It is stored in .env.local with a user-only ACL and is gitignored; do not paste it again.
+5. Approve the defaults: Windows 10 network-off by default, SQLite-vec first, pinned LiteLLM for the Harness Lab.
 
 ### Needed for platform GA
 

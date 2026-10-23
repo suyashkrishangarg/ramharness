@@ -214,7 +214,7 @@ This is not a downgrade of ambition; it is an honest execution model. The seam k
 - Workspace, CI, lint, cargo-deny/vet/audit, license, ADR template.
 - ADRs: Codex fork policy, seam kernel, runtime generation, event schema, protocol, MXC, Windows 10 fallback, RAG pipeline, plugin ABI, telemetry.
 - Spikes:
-  - S0 Codex fork: pin a commit, build, run, add a NIM path, map coupling in core/model/context/policy/plugins, decide Responses-to-Chat gateway vs restoring a Chat wire path, and decide keep-and-refactor or fall back to a new kernel.
+  - S0 Codex fork: pin a commit, build, run, restore the Chat Completions wire path, add the NIM path, map coupling in core/model/context/policy/plugins, and decide keep-and-refactor or fall back to a new kernel.
   - S1 NIM: endpoint and key; probe Nemotron 3.5 Super, Nemotron 3.5 Lightning, Nemotron 3 Ultra, MiniMax 3.1 Flash and DeepSeek V4.1 Flash; streaming, tool calls, parallel calls, reasoning, context, rate limits.
   - S2 MXC Windows 11 x64/ARM64: processcontainer, filesystem, proxy, PTY, lifecycle.
   - S3 MXC macOS Intel/Apple Silicon: Seatbelt, proxy, PTY.

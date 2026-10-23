@@ -216,7 +216,7 @@ The full provider matrix and capability flags live in the provider registry sche
 - Free tier: phone verification, roughly 40 RPM, model access and context limits vary by account
 - Key handling: env or OS keychain only; never commit or log; rotate after development
 - NIM is for testing and development. OpenAI and Anthropic are first-class production providers from the same seam; NIM is not the production dependency.
-- Codex fork constraint: current Codex only supports the OpenAI Responses wire API. NIM is Chat Completions, so Phase 0 uses a Responses-to-Chat gateway or restores a Chat wire path. Anthropic Messages needs an adapter.
+- Codex fork constraint: current Codex only supports the OpenAI Responses wire API. NIM is Chat Completions. Decision: restore a Chat Completions wire path in the fork; use a gateway only in the Harness Lab to run Claude Code against NIM. Anthropic Messages needs an adapter.
 
 The NIM adapter speaks OpenAI Chat Completions and translates to the internal message model. It supports streaming, tool calls, parallel tool calls, reasoning content, usage, stop reasons and images where the model supports them.
 
