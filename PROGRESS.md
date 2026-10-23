@@ -167,7 +167,7 @@ Last checked: 24 October 2026
 ~~~text
 code map    ✓ 0 nodes · in sync with the code
 learnings   4 added to this repo, in .trail/learnings/
-this week   C0.4 NIM preset: reasoning streams, stalls, and Windows script traps
+this week   nothing saved yet
 ~~~
 
 Why 0 nodes: the fork source lives in the gitignored `vendor/codex`, so there is
