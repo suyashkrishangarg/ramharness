@@ -550,7 +550,7 @@ Not in the current program. After engine GA:
 | 8 Harness/GA | 8–10 weeks | 6 |
 | 9 UI | later | — |
 
-Total engine: roughly 64–84 weeks of work, 18–24 months calendar with review and rework. This is tighter than the earlier 24–30 month estimate because the Codex fork and MXC reduce platform work; it is still a solo effort, so treat the lower bound as optimistic.
+Total engine: roughly 64–84 weeks of full-time work, 24–30 months calendar for solo + AI with review, context switching and rework. The Codex fork and MXC reduce platform work, but solo capacity is the binding constraint. Treat the lower bound as optimistic.
 
 ## 15. Critical path
 
