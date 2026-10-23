@@ -1,0 +1,435 @@
+{
+  "schema": "ramya.mxc-probe.c05.v1",
+  "probeVersion": "0.1.0",
+  "mxcSdkVersion": "1.0.1",
+  "startedUnixMs": 1792797092220,
+  "elapsedMs": 2901,
+  "host": {
+    "os": "windows",
+    "arch": "x86_64",
+    "elevated": false,
+    "highIntegrity": false,
+    "systemIntegrity": false,
+    "mediumIntegrity": true,
+    "elevationSource": "whoami /groups integrity SID",
+    "elevationError": null,
+    "systemRoot": "C:\\Windows",
+    "systemDrive": "C:",
+    "tempBase": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2",
+    "writableRoot": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\root",
+    "readonlyRoot": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly",
+    "outsideRoot": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\outside"
+  },
+  "platformSupport": {
+    "availableMethods": [
+      "processcontainer"
+    ],
+    "isSupported": true,
+    "reason": null
+  },
+  "availableBackends": [
+    {
+      "backend": "processcontainer",
+      "capabilities": [
+        "captureDenials",
+        "filesystemDeniedPaths",
+        "filesystemEnumeratePaths",
+        "ingressHostLoopbackAllow",
+        "identitylessLoopbackProxy"
+      ],
+      "tier": "base-container"
+    }
+  ],
+  "capabilityProbeMs": 1,
+  "selected": {
+    "backend": "processcontainer",
+    "tier": "base-container",
+    "capabilities": [
+      "captureDenials",
+      "filesystemDeniedPaths",
+      "filesystemEnumeratePaths",
+      "ingressHostLoopbackAllow",
+      "identitylessLoopbackProxy"
+    ],
+    "warnings": [],
+    "captureDenials": true,
+    "reason": null
+  },
+  "policy": {
+    "containment": "processContainer",
+    "writablePaths": [
+      "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\root"
+    ],
+    "readonlyPaths": [
+      "C:\\Windows",
+      "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly"
+    ],
+    "deniedPaths": [],
+    "workingDirectory": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\root",
+    "networkEgressDefault": "deny",
+    "networkIngressDefault": "deny",
+    "networkHostLoopback": "deny",
+    "uiDisabled": true,
+    "environmentKeys": [
+      "SystemRoot",
+      "SystemDrive",
+      "windir",
+      "PATH",
+      "COMSPEC",
+      "PATHEXT",
+      "TEMP",
+      "TMP",
+      "LOCALAPPDATA"
+    ]
+  },
+  "steps": [
+    {
+      "name": "echo-network-denied",
+      "purpose": "baseline cmd.exe run with network egress, ingress and loopback denied",
+      "command": "\"C:\\Windows\\System32\\cmd.exe\" /d /c echo hello",
+      "captureRequested": false,
+      "durationMs": 49,
+      "outcome": "exited",
+      "exitCode": 0,
+      "ok": true,
+      "stdout": "hello\r\n",
+      "stderr": "",
+      "warnings": [],
+      "mxcError": null,
+      "capture": null,
+      "hostChecks": [],
+      "notes": []
+    },
+    {
+      "name": "write-root",
+      "purpose": "write inside the only writable root",
+      "command": "\"C:\\Windows\\System32\\cmd.exe\" /d /c echo write-root-ok> \"C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\root\\allowed.txt\"",
+      "captureRequested": false,
+      "durationMs": 39,
+      "outcome": "exited",
+      "exitCode": 0,
+      "ok": true,
+      "stdout": "",
+      "stderr": "",
+      "warnings": [],
+      "mxcError": null,
+      "capture": null,
+      "hostChecks": [
+        {
+          "check": "file-content",
+          "passed": true,
+          "detail": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\root\\allowed.txt: \"write-root-ok\""
+        }
+      ],
+      "notes": []
+    },
+    {
+      "name": "write-readonly",
+      "purpose": "write to a path granted read-only must be denied and captured",
+      "command": "\"C:\\Windows\\System32\\cmd.exe\" /d /c echo should-not-write> \"C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly\\readonly.txt\"",
+      "captureRequested": true,
+      "durationMs": 1399,
+      "outcome": "exited",
+      "exitCode": 1,
+      "ok": true,
+      "stdout": "",
+      "stderr": "Access is denied.\r\n",
+      "warnings": [],
+      "mxcError": null,
+      "capture": {
+        "metadata": {
+          "captureDenials": {
+            "deniedResourcesTruncated": false,
+            "exitCode": 1,
+            "outputPath": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\root\\capture\\readonly-denials.8716_35a9dae8b3e038e4270da23f9de10d73.json",
+            "totalDenials": 12,
+            "type": "captureDenials"
+          }
+        },
+        "documentPath": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\root\\capture\\readonly-denials.8716_35a9dae8b3e038e4270da23f9de10d73.json",
+        "documentBytes": 2403,
+        "rawDocumentFile": "c05-mxc-probe.write-readonly.denials.json",
+        "totalDenials": 12,
+        "truncated": false,
+        "summaryExitCode": 1,
+        "matchingWrite": true,
+        "anyDenial": true,
+        "matchingDenials": [
+          {
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly\\readonly.txt",
+            "resourceType": "file",
+            "accessType": "write",
+            "pid": 8396
+          },
+          {
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly\\readonly.txt",
+            "resourceType": "file",
+            "accessType": "read",
+            "pid": 8396
+          }
+        ],
+        "scopeDenials": [
+          {
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly\\readonly.txt",
+            "resourceType": "file",
+            "accessType": "write",
+            "pid": 8396
+          },
+          {
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly\\readonly.txt",
+            "resourceType": "file",
+            "accessType": "read",
+            "pid": 8396
+          }
+        ],
+        "sampleDenials": [
+          {
+            "resource": "\\REGISTRY\\USER\\S-1-5-21-2301853666-2078631755-3554102120-1003\\Console",
+            "resourceType": "other",
+            "accessType": "read",
+            "pid": 324
+          },
+          {
+            "resource": "ConvertToGui",
+            "resourceType": "ui",
+            "accessType": "unknown",
+            "pid": 324
+          },
+          {
+            "resource": "C:\\",
+            "resourceType": "file",
+            "accessType": "write",
+            "pid": 8396
+          },
+          {
+            "resource": "C:\\",
+            "resourceType": "file",
+            "accessType": "read",
+            "pid": 8396
+          },
+          {
+            "resource": "C:\\Users\\",
+            "resourceType": "file",
+            "accessType": "read",
+            "pid": 8396
+          },
+          {
+            "resource": "C:\\Users\\suyash\\",
+            "resourceType": "file",
+            "accessType": "read",
+            "pid": 8396
+          },
+          {
+            "resource": "C:\\Users\\suyash\\AppData\\",
+            "resourceType": "file",
+            "accessType": "read",
+            "pid": 8396
+          },
+          {
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\",
+            "resourceType": "file",
+            "accessType": "read",
+            "pid": 8396
+          },
+          {
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\",
+            "resourceType": "file",
+            "accessType": "read",
+            "pid": 8396
+          },
+          {
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\",
+            "resourceType": "file",
+            "accessType": "read",
+            "pid": 8396
+          },
+          {
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly\\readonly.txt",
+            "resourceType": "file",
+            "accessType": "write",
+            "pid": 8396
+          },
+          {
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly\\readonly.txt",
+            "resourceType": "file",
+            "accessType": "read",
+            "pid": 8396
+          }
+        ],
+        "documentError": null
+      },
+      "hostChecks": [
+        {
+          "check": "target-unchanged",
+          "passed": true,
+          "detail": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly\\readonly.txt: \"original-readonly\""
+        }
+      ],
+      "notes": []
+    },
+    {
+      "name": "write-outside",
+      "purpose": "write outside every grant must be denied by default and captured",
+      "command": "\"C:\\Windows\\System32\\cmd.exe\" /d /c echo denied> \"C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\outside\\outside.txt\"",
+      "captureRequested": true,
+      "durationMs": 1390,
+      "outcome": "exited",
+      "exitCode": 1,
+      "ok": true,
+      "stdout": "",
+      "stderr": "Access is denied.\r\n",
+      "warnings": [],
+      "mxcError": null,
+      "capture": {
+        "metadata": {
+          "captureDenials": {
+            "deniedResourcesTruncated": false,
+            "exitCode": 1,
+            "outputPath": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\root\\capture\\outside-denials.8716_94fbbc5e9997fb8146567bf704455759.json",
+            "totalDenials": 12,
+            "type": "captureDenials"
+          }
+        },
+        "documentPath": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\root\\capture\\outside-denials.8716_94fbbc5e9997fb8146567bf704455759.json",
+        "documentBytes": 2411,
+        "rawDocumentFile": "c05-mxc-probe.write-outside.denials.json",
+        "totalDenials": 12,
+        "truncated": false,
+        "summaryExitCode": 1,
+        "matchingWrite": true,
+        "anyDenial": true,
+        "matchingDenials": [
+          {
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\outside\\outside.txt",
+            "resourceType": "file",
+            "accessType": "write",
+            "pid": 11716
+          },
+          {
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\outside\\outside.txt",
+            "resourceType": "file",
+            "accessType": "read",
+            "pid": 11716
+          }
+        ],
+        "scopeDenials": [
+          {
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\outside\\outside.txt",
+            "resourceType": "file",
+            "accessType": "write",
+            "pid": 11716
+          },
+          {
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\outside\\outside.txt",
+            "resourceType": "file",
+            "accessType": "read",
+            "pid": 11716
+          }
+        ],
+        "sampleDenials": [
+          {
+            "resource": "\\REGISTRY\\USER\\S-1-5-21-2301853666-2078631755-3554102120-1003\\Console",
+            "resourceType": "other",
+            "accessType": "read",
+            "pid": 9520
+          },
+          {
+            "resource": "ConvertToGui",
+            "resourceType": "ui",
+            "accessType": "unknown",
+            "pid": 9520
+          },
+          {
+            "resource": "C:\\",
+            "resourceType": "file",
+            "accessType": "write",
+            "pid": 11716
+          },
+          {
+            "resource": "C:\\",
+            "resourceType": "file",
+            "accessType": "read",
+            "pid": 11716
+          },
+          {
+            "resource": "C:\\Users\\",
+            "resourceType": "file",
+            "accessType": "read",
+            "pid": 11716
+          },
+          {
+            "resource": "C:\\Users\\suyash\\",
+            "resourceType": "file",
+            "accessType": "read",
+            "pid": 11716
+          },
+          {
+            "resource": "C:\\Users\\suyash\\AppData\\",
+            "resourceType": "file",
+            "accessType": "read",
+            "pid": 11716
+          },
+          {
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\",
+            "resourceType": "file",
+            "accessType": "read",
+            "pid": 11716
+          },
+          {
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\",
+            "resourceType": "file",
+            "accessType": "read",
+            "pid": 11716
+          },
+          {
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\",
+            "resourceType": "file",
+            "accessType": "read",
+            "pid": 11716
+          },
+          {
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\outside\\outside.txt",
+            "resourceType": "file",
+            "accessType": "write",
+            "pid": 11716
+          },
+          {
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\outside\\outside.txt",
+            "resourceType": "file",
+            "accessType": "read",
+            "pid": 11716
+          }
+        ],
+        "documentError": null
+      },
+      "hostChecks": [
+        {
+          "check": "target-unchanged",
+          "passed": true,
+          "detail": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\outside\\outside.txt: \"original-outside\""
+        }
+      ],
+      "notes": []
+    }
+  ],
+  "acceptance": {
+    "processcontainerSelected": true,
+    "writeRootAllowed": true,
+    "readonlyWriteDenied": true,
+    "outsideWriteDenied": true,
+    "structuredViolation": true,
+    "noAdminElevation": true,
+    "networkDenyByDefault": true,
+    "all": true,
+    "failureReasons": []
+  },
+  "outcome": "pass",
+  "failureReasons": [],
+  "evidence": {
+    "reportPath": "probes\\mxc-probe\\evidence\\c05-mxc-probe.json",
+    "rawDenialDocuments": [
+      "c05-mxc-probe.write-readonly.denials.json",
+      "c05-mxc-probe.write-outside.denials.json"
+    ]
+  }
+}

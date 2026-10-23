@@ -1,0 +1,93 @@
+{
+  "denials": [
+    {
+      "resource": "\\REGISTRY\\USER\\S-1-5-21-2301853666-2078631755-3554102120-1003\\Console",
+      "resourceType": "other",
+      "accessType": "read",
+      "pid": 324,
+      "filetime": "134372706923702880"
+    },
+    {
+      "resource": "ConvertToGui",
+      "resourceType": "ui",
+      "accessType": "unknown",
+      "pid": 324,
+      "filetime": "134372706923721446"
+    },
+    {
+      "resource": "C:\\",
+      "resourceType": "file",
+      "accessType": "write",
+      "pid": 8396,
+      "filetime": "134372706923769439"
+    },
+    {
+      "resource": "C:\\",
+      "resourceType": "file",
+      "accessType": "read",
+      "pid": 8396,
+      "filetime": "134372706923769540"
+    },
+    {
+      "resource": "C:\\Users\\",
+      "resourceType": "file",
+      "accessType": "read",
+      "pid": 8396,
+      "filetime": "134372706923770310"
+    },
+    {
+      "resource": "C:\\Users\\suyash\\",
+      "resourceType": "file",
+      "accessType": "read",
+      "pid": 8396,
+      "filetime": "134372706923770720"
+    },
+    {
+      "resource": "C:\\Users\\suyash\\AppData\\",
+      "resourceType": "file",
+      "accessType": "read",
+      "pid": 8396,
+      "filetime": "134372706923771117"
+    },
+    {
+      "resource": "C:\\Users\\suyash\\AppData\\Local\\",
+      "resourceType": "file",
+      "accessType": "read",
+      "pid": 8396,
+      "filetime": "134372706923771495"
+    },
+    {
+      "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\",
+      "resourceType": "file",
+      "accessType": "read",
+      "pid": 8396,
+      "filetime": "134372706923771878"
+    },
+    {
+      "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\",
+      "resourceType": "file",
+      "accessType": "read",
+      "pid": 8396,
+      "filetime": "134372706923772282"
+    },
+    {
+      "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly\\readonly.txt",
+      "resourceType": "file",
+      "accessType": "write",
+      "pid": 8396,
+      "filetime": "134372706923779875"
+    },
+    {
+      "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly\\readonly.txt",
+      "resourceType": "file",
+      "accessType": "read",
+      "pid": 8396,
+      "filetime": "134372706923779911"
+    }
+  ],
+  "summary": {
+    "exitCode": 1,
+    "totalDenials": 12,
+    "deniedResourcesTruncated": false
+  }
+}

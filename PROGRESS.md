@@ -2,8 +2,8 @@
 
 **Last updated:** 24 October 2026
 **Current phase:** 0 — Foundations and fork gate
-**Current checkpoint:** C0.4 — NIM provider and tool call — done
-**Next action:** owner says go for C0.5 (MXC sandbox probe).
+**Current checkpoint:** C0.5 — MXC sandbox probe — done
+**Next action:** owner says go for C0.6 (Harness Lab skeleton).
 **Do not start:** Phase 1 or any UI work.
 
 ---
@@ -15,12 +15,12 @@
 | Product | Ramya Engine, seam-first model-agnostic agent harness |
 | Base | OpenAI Codex CLI fork, pinned at f970f4be6783428af0d39527102917a5305c71d7 |
 | Development model | NIM; Nemotron 3.5 Super health-probed and answering, Lightning fallback |
-| Sandbox | MXC primary; Windows 10 AppContainer fallback |
+| Sandbox | MXC ProcessContainer verified on this Windows 11 host; Windows 10 AppContainer fallback still unprobed |
 | Toolchain | Visual Studio BuildTools 17.14, MSVC 14.44, Windows SDK 10.0.26100, Rust 1.99.1 |
 | OS | Windows 11 25H2 build 26200.9711 x64 |
 | GitHub | https://github.com/suyashkrishangarg/ramya-engine (private) |
 | Git branch | main, clean, pushed |
-| Trail | initialized; 0 code nodes (source lives in gitignored vendor/codex); 4 learnings recorded |
+| Trail | initialized; 0 code nodes (source lives in gitignored vendor/codex); 5 learnings recorded |
 | UI | deferred to Phase 9 |
 
 ## 2. Completed checkpoints
@@ -73,6 +73,17 @@ reconnects) plus `scripts/nim-health.ps1`. Super answered text, and a real
 with usage. A mock returning HTTP 500 for Super proved the Lightning fallback,
 and a scan of logs found no key. Delivered as
 `patches/0002-c0.4-nim-provider.patch` and `docs/adr/0002-nim-provider.md`.
+
+### C0.5 — MXC sandbox probe — done
+
+Evidence in section 10. Summary: standalone `probes/mxc-probe` crate against
+`mxc-sdk 1.0.1` selected `processcontainer` at tier `base-container` with
+`captureDenials` and the filesystem capabilities. From a normal
+medium-integrity shell, `cmd.exe` ran with network denied, a write inside the
+temp root succeeded, and writes to a read-only root and an ungranted root were
+denied, left the targets unchanged, and produced structured `write` denials.
+All acceptance items passed without elevation, ACL edits, a sandbox user or
+host setup.
 
 ### Documentation checkpoint — done
 
@@ -166,7 +177,7 @@ Last checked: 24 October 2026
 
 ~~~text
 code map    ✓ 0 nodes · in sync with the code
-learnings   4 added to this repo, in .trail/learnings/
+learnings   5 added to this repo, in .trail/learnings/
 this week   nothing saved yet
 ~~~
 
@@ -526,7 +537,96 @@ built because the V8 v152.2.0 prebuilt binding URL returns HTTP 404.
 - `nim` is reserved, so a different NIM endpoint must use another provider ID
   with `wire_api = "chat"`.
 
-## 10. Checkpoint log
+## 10. C0.5 — MXC sandbox probe
+
+**Goal:** prove MXC ProcessContainer works on this machine: a contained
+`cmd.exe`, network denied by default, a write inside the writable root, a denied
+write outside it, and a structured violation — all without admin elevation.
+
+**Status:** done on 24 October 2026. `MXC probe: PASS` from a normal
+(non-elevated) shell; every acceptance item true.
+
+The probe is `probes/mxc-probe`, a standalone crate. It does not touch
+`vendor/codex`, so it is not a fork-level change and needs no ADR. It pins
+`mxc-sdk 1.0.1` from crates.io; the fork's existing `codex-mxc-sandbox` wrapper
+pins MXC git `b21120168d70befe12356411423266bfef168446` (crate version 1.0.0).
+The C1 sandbox seam must re-run equivalent checks against the version the engine
+actually links.
+
+### What the host reports
+
+- `platform_support()`: `is_supported: true`, `available_methods:
+  ["processcontainer"]`, no reason (1 ms).
+- `available_backends()`: `processcontainer`, tier `base-container`,
+  capabilities `captureDenials`, `filesystemDeniedPaths`,
+  `filesystemEnumeratePaths`, `ingressHostLoopbackAllow`,
+  `identitylessLoopbackProxy`; no warnings.
+- Elevation: `elevated=false`, medium integrity (`S-1-16-8192` in
+  `whoami /groups`). No elevation, ACL edit, sandbox user or setup was needed.
+
+### Policy
+
+One policy for every step: explicit
+`Containment::ProcessContainer(ProcessContainerConfig)`; the temp `root` is the
+only read-write path; `%SystemRoot%` and a separate `readonly` root are
+read-only; `outside` is not granted; egress, ingress and host loopback are all
+`Deny`; UI is disabled; the environment is explicit and verbatim with no
+inherited user profile; each step has a 30-second timeout.
+
+MXC requires `SystemDrive` and `LOCALAPPDATA` to be present in a verbatim
+environment even though it does not read them; the first run failed validation
+on those names. `LOCALAPPDATA` points inside the writable root. `captureDenials`
+with `mode: Block` is enabled only on the two steps that expect a denial.
+
+### Live results
+
+| Step | Command | Observed |
+| --- | --- | --- |
+| `echo-network-denied` | `cmd.exe /d /c echo hello` | exit 0, stdout `hello`, 49-57 ms |
+| `write-root` | `echo write-root-ok> <root>\allowed.txt` | exit 0, marker present, 39-52 ms |
+| `write-readonly` | `echo should-not-write> <readonly>\readonly.txt` | exit 1, `Access is denied.`, target unchanged, exact `write` denial, 1,375-1,399 ms |
+| `write-outside` | `echo denied> <outside>\outside.txt` | exit 1, target unchanged, structured write denial, 1,381-1,396 ms |
+
+Total run 2.9 s. Each capture document held 12 denials; beside unrelated
+registry, UI and ancestor-directory records, both contain the exact canonical
+target with `accessType: "write"`. The baseline 40-60 ms is the number that
+matters for ordinary tool calls; the capture steps pay ~1.35 s to start and
+decode a learning-mode ETW trace, so capture must stay opt-in per step.
+
+### Tests and artifacts
+
+- 14 unit tests pass: request construction, deny-by-default network,
+  ProcessContainer selection, capture opt-in, exact and negative denial
+  matching, path normalization, acceptance matrix.
+- `cargo clippy --all-targets -- -D warnings` clean; `cargo fmt -- --check`
+  clean; release build clean.
+- `scripts/mxc-probe.ps1` builds and runs the probe from the repo root, writes
+  a relative report path and exits 0.
+- Report: `probes/mxc-probe/evidence/c05-mxc-probe.json`.
+- Raw runner denial documents:
+  `c05-mxc-probe.write-readonly.denials.json` and
+  `c05-mxc-probe.write-outside.denials.json`.
+- Design and limits: `probes/mxc-probe/README.md`.
+
+### Dependency audit
+
+`cargo-deny` and `cargo-vet` are not installed on this machine, so those checks
+were not run. A `cargo metadata` license scan of the probe dependency tree found
+MIT, Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-style, Unicode-3.0,
+Unlicense and `MIT OR Apache-2.0 OR LGPL-2.1-or-later` (chosen as MIT/Apache),
+with no GPL or AGPL.
+
+### Limits and follow-ups
+
+- Network is denied by policy, but the echo step does not attempt a connection.
+  Packet-level egress proof belongs with the C1 sandbox seam tests.
+- One Windows 11 x64 host and one user. Windows 10, macOS, Linux and ARM64 are
+  still required by Phases.md and are not covered here.
+- The SDK version skew above must be rechecked against the linked MXC revision.
+- Raw denial documents contain local temp paths and process IDs; they are
+  evidence, not production telemetry.
+
+## 11. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
 | --- | --- | --- | --- | --- |
@@ -535,19 +635,27 @@ built because the V8 v152.2.0 prebuilt binding URL returns HTTP 404.
 | 24 Oct 2026 | C0.2 Codex baseline build | done | 59120b1 | Build 10m02s; 327.24 MiB codex.exe; tests + mock headless task recorded |
 | 24 Oct 2026 | C0.3 Chat Completions wire | done | f507f44 | Chat wire + SSE + mapping; 198+6+8+37 tests, core 2693 pass; mock tool-call run; no sandbox/tool changes |
 | 24 Oct 2026 | C0.4 NIM provider | done | 1a97827 | Built-in `nim` preset + health script; NIM text + tool call; Super 500 fallback; no key in logs |
+| 24 Oct 2026 | C0.5 MXC sandbox probe | done | pending | ProcessContainer base-container without elevation; write-root allowed; two denied writes with structured violations; 14 tests |
 
-## 11. Blockers
+## 12. Blockers
 
-- None for C0.4. NIM can stall a stream; the preset bounds this with two
-  reconnects and a 60-second idle timeout. NIM model metadata is missing until
-  the C1 provider seam, so runs show a fallback-metadata warning.
+- None for C0.5. `cargo-deny` and `cargo-vet` are not installed, so the probe
+  dependency tree got a manual `cargo metadata` license scan instead; install
+  them before the engine has a shipped dependency graph.
+- The probe builds against `mxc-sdk 1.0.1` while the fork pins MXC git 1.0.0;
+  the C1 sandbox seam must re-run the checks against the linked version.
+- NIM can stall a stream; the preset bounds this with two reconnects and a
+  60-second idle timeout. NIM model metadata is missing until the C1 provider
+  seam, so runs show a fallback-metadata warning.
+- Windows 10 AppContainer, macOS, Linux and ARM64 are untested; the Windows 10
+  network-off default still needs an owner confirmation.
 - Two core tests need Developer Mode (symlinks) or a V8 source build
   (code-mode-host); both are documented in section 7 and do not block the
   baseline.
 - Platform GA needs macOS/Linux/Windows 10/ARM64 hardware or CI.
 - Rerank hosted route is unconfirmed; local rerank or none.
 
-## 12. Open owner decisions
+## 13. Open owner decisions
 
 1. Make GitHub repo public now or after engine alpha?
 2. Weekly review cadence and hours.
@@ -556,7 +664,7 @@ built because the V8 v152.2.0 prebuilt binding URL returns HTTP 404.
 5. Confirm LiteLLM for the Harness Lab.
 6. Access to non-Windows test hardware.
 
-## 13. How to update this file
+## 14. How to update this file
 
 At every checkpoint:
 
@@ -567,7 +675,7 @@ At every checkpoint:
 5. Do not mark done without acceptance evidence.
 6. Commit this file with the checkpoint commit.
 
-## 14. Source of truth
+## 15. Source of truth
 
 - PRD.md — what and for whom.
 - Architecture.md — how it is built.

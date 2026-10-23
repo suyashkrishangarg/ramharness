@@ -5,19 +5,18 @@ say by themselves. `PROGRESS.md` stays the live status file; this file holds
 working knowledge, gotchas and in-flight state. Append at the end of a session;
 do not duplicate checkpoint status here beyond a pointer.
 
-**Last updated:** 24 October 2026 (C0.4).
+**Last updated:** 24 October 2026 (C0.5).
 
 ## Where things stand
 
-- Phase 0, checkpoint C0.4 — NIM provider preset and a real NIM tool call. See
-  `PROGRESS.md` §9, `docs/adr/0002-nim-provider.md` and
-  `scripts/nim-health.ps1`.
+- Phase 0, checkpoint C0.5 — MXC ProcessContainer probe. See `PROGRESS.md` §10,
+  `probes/mxc-probe/README.md` and `probes/mxc-probe/evidence/`.
 - Fork base: `f970f4be6783428af0d39527102917a5305c71d7` in `vendor/codex`
   (gitignored). Fork edits are delivered as
   `patches/0001-c0.3-chat-completions.patch` and
   `patches/0002-c0.4-nim-provider.patch` plus the ADRs; the `engine/` copy
   happens at C1.1.
-- Next: C0.5 — MXC sandbox probe, after the owner says go.
+- Next: C0.6 — Harness Lab skeleton, after the owner says go.
 
 ## How to resume a session
 
@@ -80,6 +79,22 @@ do not duplicate checkpoint status here beyond a pointer.
 - Config schema fixture is generated: `just write-config-schema` (i.e.
   `cargo run -p codex-config-schema --bin codex-write-config-schema`). The
   `config_schema_matches_fixture` test fails until it is regenerated.
+- MXC `ProcessContainer` with `process.inheritDefaultEnv = false` still requires
+  `SystemDrive` and `LOCALAPPDATA` to be present in `process.env`. It validates
+  presence only, never reads the values. Point `LOCALAPPDATA` inside the
+  writable root instead of inheriting the user profile, which would leak the
+  user environment into the sandbox.
+- `captureDenials` with `mode: Block` costs ~1.35 s per invocation because it
+  starts and decodes a learning-mode ETW trace; a plain contained run is
+  ~40-60 ms. Keep capture opt-in per step, never on the default tool path.
+- A denial document also records unrelated denials (registry `Console` read,
+  UI `ConvertToGui`, reads of `C:\`, `C:\Users\...`). Assert the exact
+  canonical target plus `accessType: "write"`, not merely that the document is
+  non-empty.
+- The probe builds against crates.io `mxc-sdk 1.0.1`; the fork's
+  `codex-mxc-sandbox` pins MXC git `b21120168d70befe12356411423266bfef168446`
+  (crate 1.0.0). Re-run the checks against the linked version at the C1 seam.
+  `mxc-sdk` default features download no NanVix binaries.
 
 ## Working agreements
 
@@ -100,6 +115,8 @@ do not duplicate checkpoint status here beyond a pointer.
 - Wire dispatch: `core/src/client.rs` (`ModelClientSession::stream`)
 - NIM preset: `model-provider-info/src/lib.rs` (`create_nim_provider`, `NIM_*`)
 - NIM health probe: `scripts/nim-health.ps1`
+- MXC probe crate: `probes/mxc-probe` (README, evidence)
+- MXC probe runner: `scripts/mxc-probe.ps1`
 - Test scaffolding (temp, not committed):
   `%TEMP%\opencode\c03_mock_chat.py`, `c03_run_chat_headless.ps1`,
   `c04_proxy.py`, `c04_nim_mock.py`, `c04-nim-*`

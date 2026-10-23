@@ -20,6 +20,7 @@ Technical references:
 9. [Ramya Engine — Functional Baseline v0.1](<Ramya Engine — Functional Baseline v0.1.md>) — the detailed functional baseline: event kinds, tools, context rules, protocol, security controls.
 10. [Ramya Engine — Research & Decisions](<Ramya Engine — Research & Decisions.md>) — why NIM, MXC and seam-first; why Codex is the base fork; benchmarking.
 11. [Ramya Engine — Development Plan v3](<Ramya Engine — Development Plan v3.md>) — detailed phase, staffing, risk and benchmark reference. Execution is governed by Phases.md.
+12. [probes/mxc-probe](<probes/mxc-probe/README.md>) — C0.5 evidence that MXC ProcessContainer runs unprivileged on this host, with policy, timings and limits.
 
 ## Not created yet
 
@@ -28,9 +29,11 @@ Technical references:
 ## Current status
 
 Phase 0. C0.1 and C0.2 are done, C0.3 restored the Chat Completions wire path
-in the fork, and C0.4 exercised it against NVIDIA NIM with a real tool call and
-a Super→Lightning health fallback. C0.5 (MXC sandbox probe) is next on the
-owner's go. See `PROGRESS.md` for evidence. GitHub:
+in the fork, C0.4 exercised it against NVIDIA NIM with a real tool call and a
+Super→Lightning health fallback, and C0.5 proved MXC ProcessContainer works
+unprivileged: write-root allowed, two denied writes with structured violations,
+no elevation. C0.6 (Harness Lab skeleton) is next on the owner's go. See
+`PROGRESS.md` for evidence. GitHub:
 https://github.com/suyashkrishangarg/ramya-engine (private).
 
 ## Locked decisions

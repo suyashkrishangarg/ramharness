@@ -1,0 +1,93 @@
+{
+  "denials": [
+    {
+      "resource": "\\REGISTRY\\USER\\S-1-5-21-2301853666-2078631755-3554102120-1003\\Console",
+      "resourceType": "other",
+      "accessType": "read",
+      "pid": 9520,
+      "filetime": "134372706937704517"
+    },
+    {
+      "resource": "ConvertToGui",
+      "resourceType": "ui",
+      "accessType": "unknown",
+      "pid": 9520,
+      "filetime": "134372706937724539"
+    },
+    {
+      "resource": "C:\\",
+      "resourceType": "file",
+      "accessType": "write",
+      "pid": 11716,
+      "filetime": "134372706937772908"
+    },
+    {
+      "resource": "C:\\",
+      "resourceType": "file",
+      "accessType": "read",
+      "pid": 11716,
+      "filetime": "134372706937773005"
+    },
+    {
+      "resource": "C:\\Users\\",
+      "resourceType": "file",
+      "accessType": "read",
+      "pid": 11716,
+      "filetime": "134372706937773634"
+    },
+    {
+      "resource": "C:\\Users\\suyash\\",
+      "resourceType": "file",
+      "accessType": "read",
+      "pid": 11716,
+      "filetime": "134372706937774034"
+    },
+    {
+      "resource": "C:\\Users\\suyash\\AppData\\",
+      "resourceType": "file",
+      "accessType": "read",
+      "pid": 11716,
+      "filetime": "134372706937774420"
+    },
+    {
+      "resource": "C:\\Users\\suyash\\AppData\\Local\\",
+      "resourceType": "file",
+      "accessType": "read",
+      "pid": 11716,
+      "filetime": "134372706937774803"
+    },
+    {
+      "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\",
+      "resourceType": "file",
+      "accessType": "read",
+      "pid": 11716,
+      "filetime": "134372706937775189"
+    },
+    {
+      "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\",
+      "resourceType": "file",
+      "accessType": "read",
+      "pid": 11716,
+      "filetime": "134372706937775662"
+    },
+    {
+      "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\outside\\outside.txt",
+      "resourceType": "file",
+      "accessType": "write",
+      "pid": 11716,
+      "filetime": "134372706937782888"
+    },
+    {
+      "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\outside\\outside.txt",
+      "resourceType": "file",
+      "accessType": "read",
+      "pid": 11716,
+      "filetime": "134372706937782914"
+    }
+  ],
+  "summary": {
+    "exitCode": 1,
+    "totalDenials": 12,
+    "deniedResourcesTruncated": false
+  }
+}
