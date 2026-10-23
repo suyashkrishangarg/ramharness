@@ -14,7 +14,7 @@ Ramya is a model-agnostic agent engine built as a **seam kernel**. Every capabil
 
 The engine is assembled from a profile. A profile selects providers and configuration as data. A session pins a runtime generation, so a provider change never mutates a running turn. The session log is the source of truth; everything the model saw is reconstructable from it.
 
-The codebase starts as a pinned **OpenAI Codex CLI fork** and is refactored into the seam kernel: keep its native MXC/Windows/Linux/macOS sandboxes, protocol, tools, MCP, code mode and subagents; replace its model, context, policy and plugin layers. The first provider is **NVIDIA NIM** (OpenAI-compatible free endpoint) with Nemotron 3.5 Lightning as the reliable development default, Nemotron 3 Ultra as the planner fallback and MiniMax 3.1 Flash as the fast fallback. DeepSeek V4.1 Flash is configured but currently times out on the free account. The primary sandbox is **Microsoft MXC** (MIT, Rust, Windows/Linux/macOS), with a Windows 10 AppContainer fallback and OpenShell for remote/container policy. RAG is a swappable pipeline with NIM embeddings as the verified default, local rerank or none until NIM ranking is confirmed, and local/ONNX alternatives.
+The codebase starts as a pinned **OpenAI Codex CLI fork** and is refactored into the seam kernel: keep its native MXC/Windows/Linux/macOS sandboxes, protocol, tools, MCP, code mode and subagents; replace its model, context, policy and plugin layers. The first provider is **NVIDIA NIM** (OpenAI-compatible free endpoint) with Nemotron 3.5 Super as the preferred primary when its endpoint is healthy, Nemotron 3.5 Lightning as the operational development default, Nemotron 3 Ultra as the planner fallback and MiniMax 3.1 Flash as the fast fallback. DeepSeek V4.1 Flash is configured but currently times out on the free account. The primary sandbox is **Microsoft MXC** (MIT, Rust, Windows/Linux/macOS), with a Windows 10 AppContainer fallback and OpenShell for remote/container policy. RAG is a swappable pipeline with NIM embeddings as the verified default, local rerank or none until NIM ranking is confirmed, and local/ONNX alternatives.
 
 UI is out of scope until the engine is complete. The product surface is a headless CLI, a JSON-RPC daemon, and TypeScript and Python SDKs.
 
@@ -216,6 +216,7 @@ The full provider matrix and capability flags live in the provider registry sche
 - Free tier: phone verification, roughly 40 RPM, model access and context limits vary by account
 - Key handling: env or OS keychain only; never commit or log; rotate after development
 - NIM is for testing and development. OpenAI and Anthropic are first-class production providers from the same seam; NIM is not the production dependency.
+- Codex fork constraint: current Codex only supports the OpenAI Responses wire API. NIM is Chat Completions, so Phase 0 uses a Responses-to-Chat gateway or restores a Chat wire path. Anthropic Messages needs an adapter.
 
 The NIM adapter speaks OpenAI Chat Completions and translates to the internal message model. It supports streaming, tool calls, parallel tool calls, reasoning content, usage, stop reasons and images where the model supports them.
 

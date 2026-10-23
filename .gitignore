@@ -12,6 +12,9 @@ target/
 **/target/
 Cargo.lock.bak
 
+# Evaluation clones
+vendor/
+
 # Node
 node_modules/
 .pnpm-store/

@@ -15,7 +15,7 @@
 
 1. The base is a pinned Codex CLI fork. Keep its sandbox, protocol, tools, MCP, code mode and subagents; replace its model, context, policy and plugin layers.
 2. MXC is the primary local sandbox on Windows 11, Linux and macOS. Windows 10 keeps an AppContainer fallback.
-3. NIM is the first provider. Development default is Nemotron 3.5 Lightning; Nemotron 3 Ultra is the planner fallback; MiniMax 3.1 Flash is the fast fallback; DeepSeek V4.1 Flash is pending because it times out.
+3. NIM is the first provider. Nemotron 3.5 Super is preferred when healthy; Nemotron 3.5 Lightning is the operational default; Nemotron 3 Ultra is the planner fallback; MiniMax 3.1 Flash is the fast fallback; DeepSeek V4.1 Flash is pending because it times out.
 4. The seam kernel is the architecture. Every capability is a definition, provider and consumer. Profiles assemble the runtime.
 5. RAG is a seam pipeline. Embedding, vector store, lexical index, reranker and chunker are all swappable; nemotron-3-embed-1b is the verified default; rerank is local or none until NIM ranking is verified.
 6. Other harnesses become subagents. Claude Code, Codex and DeepSeek Harness are providers behind the subagent seam.
@@ -214,8 +214,8 @@ This is not a downgrade of ambition; it is an honest execution model. The seam k
 - Workspace, CI, lint, cargo-deny/vet/audit, license, ADR template.
 - ADRs: Codex fork policy, seam kernel, runtime generation, event schema, protocol, MXC, Windows 10 fallback, RAG pipeline, plugin ABI, telemetry.
 - Spikes:
-  - S0 Codex fork: pin a commit, build, run, add a NIM provider, map coupling in core/model/context/policy/plugins, and decide keep-and-refactor or fall back to a new kernel.
-  - S1 NIM: endpoint and key; probe Nemotron 3.5 Lightning, Nemotron 3 Ultra, MiniMax 3.1 Flash and DeepSeek V4.1 Flash; streaming, tool calls, parallel calls, reasoning, context, rate limits.
+  - S0 Codex fork: pin a commit, build, run, add a NIM path, map coupling in core/model/context/policy/plugins, decide Responses-to-Chat gateway vs restoring a Chat wire path, and decide keep-and-refactor or fall back to a new kernel.
+  - S1 NIM: endpoint and key; probe Nemotron 3.5 Super, Nemotron 3.5 Lightning, Nemotron 3 Ultra, MiniMax 3.1 Flash and DeepSeek V4.1 Flash; streaming, tool calls, parallel calls, reasoning, context, rate limits.
   - S2 MXC Windows 11 x64/ARM64: processcontainer, filesystem, proxy, PTY, lifecycle.
   - S3 MXC macOS Intel/Apple Silicon: Seatbelt, proxy, PTY.
   - S4 MXC Linux x64/ARM64: bubblewrap, proxy, cgroups.
@@ -696,7 +696,7 @@ Cut browser, computer use, teams, enterprise. Keep native platforms, NIM, subage
 
 ### Locked
 
-- NIM first; Nemotron 3.5 Lightning is the development default; Nemotron 3 Ultra is the planner fallback; MiniMax 3.1 Flash is the fast fallback; DeepSeek V4.1 Flash is pending because it times out.
+- NIM first; Nemotron 3.5 Super is preferred when healthy; Nemotron 3.5 Lightning is the operational default; Nemotron 3 Ultra is the planner fallback; MiniMax 3.1 Flash is the fast fallback; DeepSeek V4.1 Flash is pending because it times out.
 - MXC primary; Windows 10 AppContainer fallback; OpenShell remote.
 - Base is a pinned Codex CLI fork, refactored into the Ramya seam kernel. Fall back to a new kernel plus vendored sandbox crates if the Phase 0 gate fails.
 - Claude Code, Codex and DSH as subagent providers.

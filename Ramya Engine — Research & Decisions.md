@@ -217,6 +217,8 @@ Why not another base:
 - OpenCode is TypeScript and provider-agnostic; useful as a reference, not a Rust base.
 - OpenHands is a Python platform.
 
+Codex caveat: current Codex only supports the OpenAI Responses wire API; Chat Completions was removed. NIM is Chat Completions. Phase 0 must either run a local Responses-to-Chat gateway or restore a Chat wire path. Anthropic Messages also needs a provider adapter. This is expected work in the model-layer refactor, but it is the main fork-gate risk.
+
 This is the pragmatic compromise: inherit the platform and protocol work from Codex, then replace its model and agent layers with the Ramya seam design.
 
 ---
@@ -225,7 +227,7 @@ This is the pragmatic compromise: inherit the platform and protocol work from Co
 
 ### 5.1 The problem
 
-NIM's hosted endpoint is OpenAI Chat Completions. Claude Code expects Anthropic Messages; Codex prefers OpenAI Responses. Running Claude Code against a NIM model requires a translation gateway. Without it, same-model comparisons are impossible.
+NIM's hosted endpoint is OpenAI Chat Completions. Claude Code expects Anthropic Messages; Codex only supports OpenAI Responses. Running either against a NIM model requires a translation gateway. Without it, same-model comparisons are impossible.
 
 ### 5.2 The solution
 

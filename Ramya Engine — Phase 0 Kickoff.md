@@ -13,7 +13,7 @@
 | --- | --- | --- |
 | OS | Windows 11 25H2, build 26200.9711, x64 | Meets the MXC processcontainer minimum for 25H2 (26200.9278) |
 | CPU arch | AMD64 | Windows 11 x64 path first; ARM64 needs a separate runner |
-| Rust | 1.99.1 MSVC at C:Userssuyash.cargoin | Installed, but not on PATH |
+| Rust | 1.99.1 MSVC at C:/Users/suyash/.cargo/bin | Installed, but not on PATH |
 | Cargo | 1.99.1 | Installed, not on PATH |
 | Visual Studio C++ tools | Not found | Blocker for MSVC linking and Codex Windows builds |
 | Windows 11 SDK | Not found | Blocker for Windows native builds |
@@ -40,12 +40,14 @@ MXC's Windows processcontainer also requires an enabled native PSEC contract. Th
 - Development Plan v3: phases, gates, risks, first 90 days.
 - NIM probe: Nemotron 3.5 Lightning, Nemotron 3 Ultra, MiniMax 3.1 Flash and nemotron-3-embed-1b work; Nemotron 3.5 Super is listed but returns HTTP 500; DeepSeek V4.1 Flash times out.
 - .gitignore and .env.example for secret hygiene.
+- Git repository initialized with first commit 4ccabf0.
+- Codex evaluation clone at vendor/codex, commit f970f4be6783428af0d39527102917a5305c71d7. It is ignored by git.
 
 ## 3. What is missing
 
 1. MSVC C++ build tools and Windows 11 SDK.
 2. Rust and Cargo on PATH.
-3. A git repository and a pinned Codex fork.
+3. The Codex fork gate: build it, run a NIM path, then decide keep vs fallback.
 4. A secure NIM key for test runs.
 5. Test access to macOS, Linux, Windows 10 and ARM64.
 6. A decision on the base: Codex fork (recommended) or a different harness.
@@ -81,25 +83,26 @@ cargo --version
 If Rust is not on PATH:
 
 ~~~powershell
-setx PATH "$env:PATH;C:Userssuyash.cargoin"
+setx PATH "$env:PATH;C:/Users/suyash/.cargo/bin"
 ~~~
 
 Open a new terminal again.
 
-### Step 1 — Initialize the repository
+### Step 1 — Initialize the repository (already done)
+
+The repository is initialized with commit 4ccabf0. Verify:
 
 ~~~powershell
-cd C:UserssuyashDownloadscoding
-git init -b main
-git add .
-git commit -m "docs: initialize Ramya engine specification and plan"
+cd C:/Users/suyash/Downloads/coding
+git log --oneline -1
 ~~~
 
-### Step 2 — Clone Codex as the evaluation base
+### Step 2 — Clone Codex as the evaluation base (already done)
+
+Codex is cloned at vendor/codex, commit f970f4be6783428af0d39527102917a5305c71d7. The next step is the build:
 
 ~~~powershell
-git clone --depth 1 https://github.com/openai/codex.git vendor/codex
-cd vendor/codex
+cd C:/Users/suyash/Downloads/coding/vendor/codex
 git rev-parse HEAD
 cargo check -p codex-core
 ~~~
@@ -116,7 +119,14 @@ Run its tests and one headless task. This gives a baseline.
 
 ### Step 4 — Add a NIM provider behind a flag
 
-Do not rewrite the model layer yet. Add a minimal OpenAI-compatible provider that:
+Important finding from the Codex checkout: current Codex only supports the OpenAI Responses wire API. The Chat Completions wire API was removed. NIM is Chat Completions. The Phase 0 options are:
+
+1. Put a local Responses-to-Chat gateway in front of NIM (fastest).
+2. Restore a Chat Completions wire path in the fork (more control, more work).
+
+This is a fork-gate signal, not a blocker. Record which path you choose and why.
+
+Do not rewrite the whole model layer yet. Add a minimal provider path that:
 
 - reads NVIDIA_API_KEY from env;
 - calls https://integrate.api.nvidia.com/v1;
@@ -272,7 +282,7 @@ The NIM key was pasted in chat. It is not in the repository. Rotate it before sh
 First commands after the toolchain is ready:
 
 ~~~powershell
-cd C:UserssuyashDownloadscoding
+cd C:/Users/suyash/Downloads/coding
 git init -b main
 git add .
 git commit -m "docs: initialize Ramya engine specification and plan"
