@@ -534,7 +534,7 @@ built because the V8 v152.2.0 prebuilt binding URL returns HTTP 404.
 | 24 Oct 2026 | Docs and phase plan | done | febb1eb..c3424fb | PRD, Architecture, Rules, Phases v1.1 (62 checkpoints), PROGRESS |
 | 24 Oct 2026 | C0.2 Codex baseline build | done | 59120b1 | Build 10m02s; 327.24 MiB codex.exe; tests + mock headless task recorded |
 | 24 Oct 2026 | C0.3 Chat Completions wire | done | f507f44 | Chat wire + SSE + mapping; 198+6+8+37 tests, core 2693 pass; mock tool-call run; no sandbox/tool changes |
-| 24 Oct 2026 | C0.4 NIM provider | done | pending | Built-in `nim` preset + health script; NIM text + tool call; Super 500 fallback; no key in logs |
+| 24 Oct 2026 | C0.4 NIM provider | done | 1a97827 | Built-in `nim` preset + health script; NIM text + tool call; Super 500 fallback; no key in logs |
 
 ## 11. Blockers
 
