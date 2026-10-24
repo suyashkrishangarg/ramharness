@@ -750,7 +750,7 @@ inside the trace `result` event. The report de-duplicates re-runs by
 | 24 Oct 2026 | C0.3 Chat Completions wire | done | f507f44 | Chat wire + SSE + mapping; 198+6+8+37 tests, core 2693 pass; mock tool-call run; no sandbox/tool changes |
 | 24 Oct 2026 | C0.4 NIM provider | done | 1a97827 | Built-in `nim` preset + health script; NIM text + tool call; Super 500 fallback; no key in logs |
 | 24 Oct 2026 | C0.5 MXC sandbox probe | done | 600bfd2 | ProcessContainer base-container without elevation; write-root allowed; two denied writes with structured violations; 14 tests |
-| 24 Oct 2026 | C0.6 Harness Lab skeleton | done | pending | 20 tasks × Ramya/Codex/Claude; gateway to NIM; 55/60 passed; 21 tests; report and evidence committed |
+| 24 Oct 2026 | C0.6 Harness Lab skeleton | done | 8b59cdb | 20 tasks × Ramya/Codex/Claude; gateway to NIM; 55/60 passed; 21 tests; report and evidence committed |
 
 ## 13. Blockers
 
