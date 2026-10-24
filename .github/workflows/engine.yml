@@ -1,0 +1,49 @@
+name: engine
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+defaults:
+  run:
+    working-directory: engine
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  engine:
+    name: engine (windows x64)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust 1.99.1
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+          components: clippy, rustfmt
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine -> target
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Build the engine binary
+        run: cargo build -p ramya-cli --locked
+
+      - name: Test the Ramya crates
+        run: cargo test -p ram-protocol -p ram-events -p ram-seams -p ram-runtime -p ramya-cli --locked
+
+      - name: Clippy the Ramya crates
+        run: cargo clippy -p ram-protocol -p ram-events -p ram-seams -p ram-runtime -p ramya-cli --all-targets --locked -- -D warnings
+
+      - name: Branding audit
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\branding-audit.ps1

@@ -1,0 +1,106 @@
+# Audits user-facing engine surfaces for branding leaks.
+#
+# Usage: powershell -NoProfile -File engine\scripts\branding-audit.ps1 [-Exe path\to\ramya.exe]
+#
+# Fails when `ramya --version`, `--help`, `exec --help` or `doctor` mentions a
+# previous brand. Also prints a residual report of brand tokens in the source
+# files that own user-facing strings, which is informational: provider names
+# such as "openai" in configuration are legitimate.
+param(
+    [string]$Exe
+)
+
+$ErrorActionPreference = 'Stop'
+
+$engineRoot = Split-Path -Parent $PSScriptRoot
+if (-not $Exe) {
+    $Exe = Join-Path $engineRoot 'target\debug\ramya.exe'
+}
+if (-not (Test-Path -LiteralPath $Exe)) {
+    throw "ramya binary not found at $Exe; run: cargo build -p ramya-cli"
+}
+
+$brandPattern = '(?i)\b(codex|openai)\b'
+$failures = New-Object System.Collections.Generic.List[string]
+
+function Invoke-Ramya {
+    param([string[]]$Arguments)
+    $output = & $Exe @Arguments 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) {
+        throw "ramya $($Arguments -join ' ') exited with $LASTEXITCODE`n$output"
+    }
+    return $output
+}
+
+$version = (Invoke-Ramya @('--version')).Trim()
+$help = Invoke-Ramya @('--help')
+$execHelp = Invoke-Ramya @('exec', '--help')
+$doctor = Invoke-Ramya @('doctor')
+
+if ($version -notmatch '^ramya \d+\.\d+\.\d+$') {
+    $failures.Add("unexpected --version output: $version")
+}
+
+$surfaces = @(
+    [pscustomobject]@{ Name = '--version'; Text = $version },
+    [pscustomobject]@{ Name = '--help'; Text = $help },
+    [pscustomobject]@{ Name = 'exec --help'; Text = $execHelp }
+)
+foreach ($surface in $surfaces) {
+    if ($surface.Text -match $brandPattern) {
+        $found = ([regex]::Matches($surface.Text, $brandPattern) | ForEach-Object { $_.Value } | Sort-Object -Unique) -join ', '
+        $failures.Add("$($surface.Name) leaks a previous brand: $found")
+    }
+}
+
+# `doctor` prints the resolved home directory, which a developer may legitimately
+# point at a legacy path, so only the identity lines are checked.
+$doctorIdentity = ($doctor -split "`n" | Where-Object { $_ -notmatch '^\s*home' }) -join "`n"
+if ($doctorIdentity -match $brandPattern) {
+    $failures.Add("doctor identity output leaks a previous brand")
+}
+
+Write-Host "ramya:   $version"
+Write-Host "home:    $(($doctor -split "`n" | Where-Object { $_ -match '^\s*home ' } | Select-Object -First 1).Trim())"
+Write-Host ''
+
+Write-Host 'Residual brand-token report (informational):'
+$owners = @(
+    'crates\ram-cli\src',
+    'crates\ram-events\src',
+    'crates\ram-protocol\src',
+    'crates\ram-runtime\src',
+    'crates\ram-seams\src',
+    'exec\src\cli.rs',
+    'utils\cli\src',
+    'utils\home-dir\src\lib.rs',
+    'login\src\auth\default_client.rs'
+)
+foreach ($owner in $owners) {
+    $path = Join-Path $engineRoot $owner
+    if (-not (Test-Path -LiteralPath $path)) {
+        continue
+    }
+    $files = if (Test-Path -LiteralPath $path -PathType Container) {
+        Get-ChildItem -LiteralPath $path -Recurse -File -Filter *.rs
+    } else {
+        Get-Item -LiteralPath $path
+    }
+    $count = 0
+    foreach ($entry in $files) {
+        $count += [regex]::Matches([System.IO.File]::ReadAllText($entry.FullName), $brandPattern).Count
+    }
+    Write-Host ("  {0,-42} {1}" -f $owner, $count)
+}
+Write-Host ''
+
+if ($failures.Count -gt 0) {
+    Write-Host 'FAIL: user-facing branding audit' -ForegroundColor Red
+    foreach ($failure in $failures) {
+        Write-Host "  - $failure" -ForegroundColor Red
+    }
+    exit 1
+}
+
+Write-Host 'PASS: no previous brand in user-facing engine surfaces'
+exit 0

@@ -1,0 +1,16 @@
+[package]
+name = "ram-seams"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Seam registry for the Ramya engine"
+publish = false
+
+[dependencies]
+thiserror = { workspace = true }
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }
+
+[lints]
+workspace = true

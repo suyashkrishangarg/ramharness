@@ -1,10 +1,10 @@
 # PROGRESS — Ramya Engine
 
 **Last updated:** 24 October 2026
-**Current phase:** 0 — Foundations and fork gate (complete)
-**Current checkpoint:** C0.7 — Fork gate report — done
-**Next action:** owner says go for Phase 1 (C1.1 Fork scaffold and rebrand).
-**Do not start:** Phase 1 or any UI work without owner go.
+**Current phase:** 1 — Core engine skeleton
+**Current checkpoint:** C1.1 — Fork scaffold and rebrand — done
+**Next action:** owner says go for C1.2 (Event log and protocol).
+**Do not start:** C1.2 or any UI work without owner go.
 
 ---
 
@@ -13,7 +13,8 @@
 | Item | State |
 | --- | --- |
 | Product | Ramya Engine, seam-first model-agnostic agent harness |
-| Base | OpenAI Codex CLI fork, pinned at f970f4be6783428af0d39527102917a5305c71d7 |
+| Base | OpenAI Codex CLI fork, pinned at f970f4be6783428af0d39527102917a5305c71d7; copied to `engine/` at C1.1 with the C0.3/C0.4 patches applied; all fork edits now happen in `engine/` |
+| Engine workspace | `engine/`: 140 packages (135 fork + 5 Ramya), Cargo-only, binary `ramya` 0.1.0; prune contract in `engine/ENGINE_ALLOWLIST.md` |
 | Development model | NIM; Nemotron 3.5 Super health-probed and answering, Lightning fallback |
 | Sandbox | MXC ProcessContainer verified on this Windows 11 host; Windows 10 AppContainer fallback still unprobed |
 | Toolchain | Visual Studio BuildTools 17.14, MSVC 14.44, Windows SDK 10.0.26100, Rust 1.99.1 |
@@ -106,6 +107,18 @@ weeks to a headless agent versus 20–28 weeks for a new kernel. Owner approved
 keep-and-refactor with five conditions and fallback triggers reviewed at C1.4.
 Delivered `docs/fork-gate/report.md`, `docs/fork-gate/metrics.json`,
 `scripts/fork-metrics.ps1` and ADR 0003. Phase 0 exit gate passed.
+
+### C1.1 — Fork scaffold and rebrand — done
+
+Evidence in section 13. Summary: the pinned fork (with the C0.3/C0.4 patches)
+was copied to `engine/`, pruned to the closure of `codex-exec` plus five Ramya
+crates (140 packages, 33 pruned; contract in `engine/ENGINE_ALLOWLIST.md`),
+and stripped of the upstream Bazel/Nix build. `ramya` 0.1.0 builds clean on
+Windows 11 x64, exposes no previous brand in `--version`, `--help`,
+`exec --help` or `doctor` (branding audit), uses `RAMYA_HOME` defaulting to
+`~/.ramya` with deprecated `CODEX_HOME` fallback, and CI builds every commit
+(`.github/workflows/engine.yml`). 21 tests pass; `cargo fmt` and `clippy
+-D warnings` clean. Delivered with ADR 0004.
 
 ### Documentation checkpoint — done
 
@@ -856,7 +869,81 @@ as the fallback if a trigger fires.
 - The Harness Lab uses its own gateway, so the earlier "confirm LiteLLM" owner
   decision is closed: no LiteLLM dependency was added to the Lab or the engine.
 
-## 13. Checkpoint log
+## 13. C1.1 — Fork scaffold and rebrand
+
+**Goal:** produce a buildable Ramya workspace from the pinned fork.
+
+**Status:** done on 24 October 2026. Owner said go for Phase 1. Decision recorded in
+`docs/adr/0004-engine-workspace.md`.
+
+### What was built
+
+- **Copy.** `vendor/codex` at `f970f4b` (with the C0.3/C0.4 patches applied) was
+  copied to `engine/`, excluding `target`, `.git`, `vendor` and `node_modules`.
+  `LICENSE` and `NOTICE` are preserved at the engine root. Fork edits now happen
+  in `engine/`; `vendor/codex` stays the pinned, gitignored evaluation clone.
+- **Prune.** 33 product packages (TUI, interactive CLI, cloud tasks, voice
+  host, realtime, code-mode host/runtime, V8 PoC and unused utils) were deleted
+  with their `members` and `[workspace.dependencies]` entries; the TUI-only
+  `crossterm`/`ratatui`/`syntect` dependencies and the crossterm fork patch are
+  gone. The engine keeps the dependency closure of `codex-exec` (135 fork
+  packages) plus 5 Ramya crates: 140 packages. Contract:
+  `engine/ENGINE_ALLOWLIST.md`.
+- **Ramya crates.** `ram-protocol` (schema version, negotiation, JSON-RPC
+  error registry), `ram-events` (event envelope, append-only JSONL log with
+  replay and torn-tail recovery), `ram-seams` (typed seam registry:
+  definitions, providers, lookup), `ram-runtime` (profile compilation,
+  content-addressed generations, session pinning), and `ramya-cli`
+  (the `ramya` binary: `exec`, `doctor`).
+- **Rebrand (user-facing only).** Binary `ramya` 0.1.0 wrapping
+  `codex_exec::run_main`; `RAMYA_HOME` primary with deprecated `CODEX_HOME`
+  fallback (when both are set, `RAMYA_HOME` wins), default `~/.ramya`;
+  `DEFAULT_ORIGINATOR = "ramya_cli"`; help, usage and config strings say
+  `ramya`. Internal `codex_*` identifiers stay until the seam checkpoints
+  (C1.2–C1.5); this is recorded in ADR 0004.
+- **Build system.** Upstream Bazel/Nix files (138 files), `docs/bazel.md` and
+  `docs/protocol_v1.md` removed; the engine is Cargo-only.
+  `default-members = ["crates/ram-cli"]`, so a bare `cargo build` in `engine/`
+  builds the engine binary.
+
+### Evidence
+
+| Item | Result |
+| --- | --- |
+| Clean build, Windows 11 x64 | `cargo build -p ramya-cli` exit 0 (12m16s cold; incremental rebuild clean) |
+| Bare `cargo build` | exit 0 (default-members selects `ramya-cli`) |
+| `ramya --version` | `ramya 0.1.0` |
+| `ramya doctor` | `protocol ramya-engine/1.0`, `home C:\Users\suyash\.ramya`, `home exists true` |
+| Tests | 21 passed, 0 failed: ram-events 5, ram-protocol 4, ram-runtime 4, ram-seams 5, ramya-cli 3 |
+| `cargo fmt --all -- --check` | clean |
+| `cargo clippy ... --all-targets -- -D warnings` | clean |
+| Branding audit | PASS: no previous brand in `--version`, `--help`, `exec --help`, `doctor` |
+| CI | `.github/workflows/engine.yml` builds, tests, clippies and audits every commit (windows-latest, Rust 1.99.1, `--locked`) |
+| License | Apache-2.0 `LICENSE` and `NOTICE` intact in `engine/` |
+
+### Tests and artifacts
+
+- `engine/scripts/branding-audit.ps1` fails on brand leaks in the user-facing
+  surfaces and prints an informational residual-token report for the source
+  files that own those strings (provider names such as "openai" in
+  configuration code are legitimate).
+- The audit and the clippy selector run only the Ramya crates plus the fork
+  crates in their compile closure, so the acceptance stays fast while the
+  engine is still large.
+
+### Limits and follow-ups
+
+- Crates that `codex-core` links directly (guardian, marketplace,
+  ChatGPT/backend auth, analytics, otel, app-server) remain compiled; their
+  removal is seam work tracked to C1.4 and Phase 2.
+- `codex-code-mode-host` cannot build on this host (V8 prebuilt URL 404) —
+  resolved for the engine by pruning the code-mode crates; not in CI.
+- `agents_md` symlink test still needs Developer Mode/elevation; not in the
+  CI selector.
+- Two core tests still need Developer Mode (symlinks) or a V8 source build;
+  both are documented in section 7 and do not block.
+
+## 14. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
 | --- | --- | --- | --- | --- |
@@ -868,12 +955,16 @@ as the fallback if a trigger fires.
 | 24 Oct 2026 | C0.5 MXC sandbox probe | done | 600bfd2 | ProcessContainer base-container without elevation; write-root allowed; two denied writes with structured violations; 14 tests |
 | 24 Oct 2026 | C0.6 Harness Lab skeleton | done | 8b59cdb | 20 tasks × Ramya/Codex/Claude; gateway to NIM; 55/60 passed; 21 tests; report and evidence committed |
 | 24 Oct 2026 | C0.7 Fork gate report | done | 822eb69 | Keep-and-refactor approved; 168 packages / 2.15M LOC; coupling map, cost estimate, ADR 0003; Phase 0 exit gate passed |
+| 24 Oct 2026 | C1.1 Fork scaffold and rebrand | done | (see below) | engine/ 140 packages, 33 pruned; ramya 0.1.0; branding audit pass; 21 tests; ADR 0004 |
 
-## 14. Blockers
+## 15. Blockers
 
-- None for C0.7. The fork is kept; the largest execution risk is pruning the
-  product surface and extracting the session/context seams. Fallback triggers
-  are reviewed at C1.4.
+- None for C1.1. The largest execution risk remains the seam extraction
+  (session, context, model) in C1.2–C1.5; fallback triggers are reviewed at
+  C1.4.
+- The engine still compiles the `codex-core`-linked product surface (guardian,
+  marketplace, ChatGPT/backend auth, analytics, otel, app-server); removal is
+  tracked to C1.4 and Phase 2.
 - `cargo-deny` and `cargo-vet` are not installed, so the probe, Lab and fork
   dependency trees got manual `cargo metadata` license scans instead; install
   them before the engine ships a dependency graph.
@@ -893,7 +984,7 @@ as the fallback if a trigger fires.
 - Platform GA needs macOS/Linux/Windows 10/ARM64 hardware or CI.
 - Rerank hosted route is unconfirmed; local rerank or none.
 
-## 15. Open owner decisions
+## 16. Open owner decisions
 
 1. Make GitHub repo public now or after engine alpha?
 2. Weekly review cadence and hours.
@@ -901,7 +992,7 @@ as the fallback if a trigger fires.
 4. Confirm SQLite-vec first.
 5. Access to non-Windows test hardware.
 
-## 16. How to update this file
+## 17. How to update this file
 
 At every checkpoint:
 
@@ -912,7 +1003,7 @@ At every checkpoint:
 5. Do not mark done without acceptance evidence.
 6. Commit this file with the checkpoint commit.
 
-## 17. Source of truth
+## 18. Source of truth
 
 - PRD.md — what and for whom.
 - Architecture.md — how it is built.

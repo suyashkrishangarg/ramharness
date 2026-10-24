@@ -12,7 +12,7 @@ Start here:
 4. [Phases.md](<Phases.md>) — phase and checkpoint plan with acceptance criteria and gates.
 5. [PROGRESS.md](<PROGRESS.md>) — live state, completed checkpoints, next action.
 6. [Memory.md](<Memory.md>) — cross-session handoff: gotchas and in-flight state.
-7. [docs/adr/](<docs/adr>) — architecture decision records for fork-level changes, including ADR 0003 (keep and refactor the fork).
+7. [docs/adr/](<docs/adr>) — architecture decision records for fork-level changes, including ADR 0003 (keep and refactor the fork) and ADR 0004 (engine workspace).
 
 Technical references:
 
@@ -30,16 +30,20 @@ Technical references:
 
 ## Current status
 
-Phase 0 is complete. C0.3 restored the Chat Completions wire path in the fork,
-C0.4 exercised it against NVIDIA NIM with a real tool call and a Super→Lightning
-health fallback, C0.5 proved MXC ProcessContainer works unprivileged with
-structured denials, and C0.6 built the Harness Lab: 20 tasks run through Ramya,
-Codex and headless Claude Code, with trace bundles, a compatibility gateway and
-a first report (55/60 passed). C0.7 measured the fork at 168 packages and 2.15M
-Rust lines, mapped the coupling in its session, model, context, policy and
-plugin layers, and the owner approved **keep and refactor** (ADR 0003). Phase 1
-(C1.1 fork scaffold and rebrand) is next on the owner's go. See `PROGRESS.md`
-for evidence. GitHub: https://github.com/suyashkrishangarg/ramya-engine
+Phase 0 is complete and C1.1 (fork scaffold and rebrand) is done. C0.3 restored
+the Chat Completions wire path in the fork, C0.4 exercised it against NVIDIA
+NIM with a real tool call and a Super→Lightning health fallback, C0.5 proved
+MXC ProcessContainer works unprivileged with structured denials, C0.6 built the
+Harness Lab: 20 tasks run through Ramya, Codex and headless Claude Code, with
+trace bundles, a compatibility gateway and a first report (55/60 passed). C0.7
+measured the fork at 168 packages and 2.15M Rust lines, mapped the coupling in
+its session, model, context, policy and plugin layers, and the owner approved
+**keep and refactor** (ADR 0003). C1.1 copied the fork to `engine/`, pruned it
+to 140 packages (33 pruned, contract in `engine/ENGINE_ALLOWLIST.md`), and
+rebranded the user-facing surface: `ramya` 0.1.0, `RAMYA_HOME` defaulting to
+`~/.ramya`, with a branding audit in CI (ADR 0004). C1.2 (Event log and
+protocol) is next on the owner's go. See `PROGRESS.md` for evidence.
+GitHub: https://github.com/suyashkrishangarg/ramya-engine
 (private).
 
 ## Locked decisions

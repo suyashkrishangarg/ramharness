@@ -1,0 +1,26 @@
+[package]
+name = "ramya-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Ramya Engine headless command-line interface"
+publish = false
+
+[[bin]]
+name = "ramya"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true }
+codex-arg0 = { workspace = true }
+codex-exec = { workspace = true }
+codex-utils-cli = { workspace = true }
+codex-utils-home-dir = { workspace = true }
+ram-protocol = { workspace = true }
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }
+
+[lints]
+workspace = true

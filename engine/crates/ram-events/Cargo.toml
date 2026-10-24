@@ -1,0 +1,21 @@
+[package]
+name = "ram-events"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Append-only event envelope and log skeleton for the Ramya engine"
+publish = false
+
+[dependencies]
+ram-protocol = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true, features = ["v7"] }
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

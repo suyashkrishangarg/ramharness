@@ -221,7 +221,7 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 
 ### C1.1 — Fork scaffold and rebrand
 
-**Status:** pending
+**Status:** done on 24 October 2026. Evidence: `PROGRESS.md` §13, ADR 0004.
 **Goal:** produce a buildable Ramya workspace from the pinned fork.
 **Tasks:**
 - Copy the pinned Codex workspace into engine/.

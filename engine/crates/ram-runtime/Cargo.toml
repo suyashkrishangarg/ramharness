@@ -1,0 +1,19 @@
+[package]
+name = "ram-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Runtime generations and session pinning for the Ramya engine"
+publish = false
+
+[dependencies]
+ram-protocol = { workspace = true }
+ram-seams = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true, features = ["v7"] }
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }
+
+[lints]
+workspace = true

@@ -5,20 +5,21 @@ say by themselves. `PROGRESS.md` stays the live status file; this file holds
 working knowledge, gotchas and in-flight state. Append at the end of a session;
 do not duplicate checkpoint status here beyond a pointer.
 
-**Last updated:** 24 October 2026 (C0.7).
+**Last updated:** 24 October 2026 (C1.1).
 
 ## Where things stand
 
 - Phase 0 complete; owner approved **keep and refactor** at C0.7. See
   `PROGRESS.md` §12, `docs/fork-gate/report.md` and ADR 0003.
-- Fork base: `f970f4be6783428af0d39527102917a5305c71d7` in `vendor/codex`
-  (gitignored). Fork edits are delivered as
-  `patches/0001-c0.3-chat-completions.patch` and
-  `patches/0002-c0.4-nim-provider.patch` plus the ADRs; the `engine/` copy
-  happens at C1.1.
-- Next: Phase 1, C1.1 — fork scaffold and rebrand, after the owner says go.
-  C1.1 must prune to an engine allowlist before rebranding (TUI, cloud, guardian,
-  voice and marketplace code are not compiled into the engine).
+- C1.1 done: the fork (with C0.3/C0.4 patches) is copied to `engine/`, pruned
+  to 140 packages (contract: `engine/ENGINE_ALLOWLIST.md`), rebranded
+  (`ramya` 0.1.0, `RAMYA_HOME` default `~/.ramya` with deprecated
+  `CODEX_HOME` fallback). ADR 0004 records the prune, rebrand scope and
+  Cargo-only build.
+- Fork edits now happen in `engine/`; `vendor/codex` stays the pinned,
+  gitignored evaluation clone. `patches/0001` and `patches/0002` are already
+  applied inside the `engine/` copy.
+- Next: C1.2 — Event log and protocol, after the owner says go.
 
 ## How to resume a session
 
@@ -29,11 +30,25 @@ do not duplicate checkpoint status here beyond a pointer.
    patches: `git -C vendor/codex status` should show the C0.3 and C0.4 changes.
    If it is clean, apply `patches/0001-c0.3-chat-completions.patch` and then
    `patches/0002-c0.4-nim-provider.patch` in that order. Never commit
-   `vendor/codex` itself.
+   `vendor/codex` itself. From C1.1 on, fork edits happen in `engine/`, not
+   `vendor/codex`.
 4. Re-read this file's "Gotchas" before running builds.
 
 ## Gotchas learned the hard way
 
+- All engine builds run from `engine/`, calling `%USERPROFILE%\.cargo\bin\cargo.exe`
+  directly (see the cargo.ps1 notes below). A bare `cargo build` builds only
+  `crates/ram-cli` (`default-members`); use `-p ramya-cli` explicitly in CI.
+- `cargo fmt --all -- --check` prints "can't set `imports_granularity = Item`,
+  unstable features are only available in nightly channel" warnings for every
+  crate. Harmless stderr noise; the exit code is what matters.
+- `cargo clippy -p <ram crates> --all-targets -- -D warnings` also lints every
+  fork crate in the compile closure (workspace `[lints]` are inherited), so a
+  fork edit like the `let_and_return` fix in `app-server/src/message_processor.rs`
+  can be required before the ram-crate selection goes green.
+- `cargo test` compiles `[dev-dependencies]` eagerly: `pretty_assertions` used
+  only in a crate's tests must be declared in that crate's `Cargo.toml`
+  (E0432 otherwise), even when `cargo check` alone passes.
 - `scripts/cargo.ps1` drops single-dash flags. `-p codex-cli` silently becomes a
   whole-workspace build (pulls GStreamer/V8). Always use `--package`. A dropped
   flag once turned `cargo clean -p cached` into a full clean.
