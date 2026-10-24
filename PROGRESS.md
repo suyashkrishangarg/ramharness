@@ -867,7 +867,7 @@ as the fallback if a trigger fires.
 | 24 Oct 2026 | C0.4 NIM provider | done | 1a97827 | Built-in `nim` preset + health script; NIM text + tool call; Super 500 fallback; no key in logs |
 | 24 Oct 2026 | C0.5 MXC sandbox probe | done | 600bfd2 | ProcessContainer base-container without elevation; write-root allowed; two denied writes with structured violations; 14 tests |
 | 24 Oct 2026 | C0.6 Harness Lab skeleton | done | 8b59cdb | 20 tasks × Ramya/Codex/Claude; gateway to NIM; 55/60 passed; 21 tests; report and evidence committed |
-| 24 Oct 2026 | C0.7 Fork gate report | done | pending | Keep-and-refactor approved; 168 packages / 2.15M LOC; coupling map, cost estimate, ADR 0003; Phase 0 exit gate passed |
+| 24 Oct 2026 | C0.7 Fork gate report | done | 822eb69 | Keep-and-refactor approved; 168 packages / 2.15M LOC; coupling map, cost estimate, ADR 0003; Phase 0 exit gate passed |
 
 ## 14. Blockers
 
