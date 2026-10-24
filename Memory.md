@@ -5,19 +5,20 @@ say by themselves. `PROGRESS.md` stays the live status file; this file holds
 working knowledge, gotchas and in-flight state. Append at the end of a session;
 do not duplicate checkpoint status here beyond a pointer.
 
-**Last updated:** 24 October 2026 (C0.6).
+**Last updated:** 24 October 2026 (C0.7).
 
 ## Where things stand
 
-- Phase 0, checkpoint C0.6 — Harness Lab skeleton. See `PROGRESS.md` §11,
-  `harness/README.md`, `harness/reports/c06.md` and
-  `harness/reports/c06/evidence/`.
+- Phase 0 complete; owner approved **keep and refactor** at C0.7. See
+  `PROGRESS.md` §12, `docs/fork-gate/report.md` and ADR 0003.
 - Fork base: `f970f4be6783428af0d39527102917a5305c71d7` in `vendor/codex`
   (gitignored). Fork edits are delivered as
   `patches/0001-c0.3-chat-completions.patch` and
   `patches/0002-c0.4-nim-provider.patch` plus the ADRs; the `engine/` copy
   happens at C1.1.
-- Next: C0.7, after the owner says go.
+- Next: Phase 1, C1.1 — fork scaffold and rebrand, after the owner says go.
+  C1.1 must prune to an engine allowlist before rebranding (TUI, cloud, guardian,
+  voice and marketplace code are not compiled into the engine).
 
 ## How to resume a session
 
@@ -123,6 +124,13 @@ do not duplicate checkpoint status here beyond a pointer.
 - A single NIM stall can stretch a Lab run past 100 s (0007 once took 104.9 s)
   and still pass; use the 60 s idle timeout plus reconnects, and do not lower
   per-task timeouts below 180 s.
+- When measuring per-crate LOC in the fork, match the package directory with a
+  trailing separator. `StartsWith("...\core")` also matches `core-api` and
+  `core-plugins`, which inflated `codex-core` by ~50k lines in the first metrics
+  draft. `scripts/fork-metrics.ps1` does this correctly.
+- Prefer `[System.IO.File]::ReadAllLines(...).Count` over
+  `Get-Content | Measure-Object -Line` when counting LOC at this scale;
+  `Get-Content` undercounted the 2.1M-line fork by about 7%.
 
 ## Working agreements
 
@@ -152,6 +160,9 @@ do not duplicate checkpoint status here beyond a pointer.
 - Lab report and evidence: `harness/reports/c06.md`,
   `harness/reports/c06/evidence/`
 - Lab wrapper: `scripts/harness.ps1`
+- Fork gate report: `docs/fork-gate/report.md`, `docs/fork-gate/metrics.json`
+- Fork metrics script: `scripts/fork-metrics.ps1`
+- Fork gate ADR: `docs/adr/0003-fork-gate.md`
 - Test scaffolding (temp, not committed):
   `%TEMP%\opencode\c03_mock_chat.py`, `c03_run_chat_headless.ps1`,
   `c04_proxy.py`, `c04_nim_mock.py`, `c04-nim-*`

@@ -12,7 +12,7 @@ Start here:
 4. [Phases.md](<Phases.md>) — phase and checkpoint plan with acceptance criteria and gates.
 5. [PROGRESS.md](<PROGRESS.md>) — live state, completed checkpoints, next action.
 6. [Memory.md](<Memory.md>) — cross-session handoff: gotchas and in-flight state.
-7. [docs/adr/](<docs/adr>) — architecture decision records for fork-level changes.
+7. [docs/adr/](<docs/adr>) — architecture decision records for fork-level changes, including ADR 0003 (keep and refactor the fork).
 
 Technical references:
 
@@ -22,6 +22,7 @@ Technical references:
 11. [Ramya Engine — Development Plan v3](<Ramya Engine — Development Plan v3.md>) — detailed phase, staffing, risk and benchmark reference. Execution is governed by Phases.md.
 12. [probes/mxc-probe](<probes/mxc-probe/README.md>) — C0.5 evidence that MXC ProcessContainer runs unprivileged on this host, with policy, timings and limits.
 13. [harness/README.md](<harness/README.md>) — C0.6 Harness Lab: task contract, adapters, gateway, commands, results and limits.
+14. [docs/fork-gate/report.md](<docs/fork-gate/report.md>) — C0.7 fork gate: measured coupling, refactor versus new-kernel cost, decision and fallback triggers.
 
 ## Not created yet
 
@@ -29,15 +30,17 @@ Technical references:
 
 ## Current status
 
-Phase 0. C0.1 and C0.2 are done, C0.3 restored the Chat Completions wire path
-in the fork, C0.4 exercised it against NVIDIA NIM with a real tool call and a
-Super→Lightning health fallback, C0.5 proved MXC ProcessContainer works
-unprivileged: write-root allowed, two denied writes with structured violations,
-no elevation, and C0.6 built the Harness Lab: 20 tasks run through Ramya, Codex
-and headless Claude Code, with trace bundles, a Responses/Anthropic gateway and
-a first report (55/60 passed). C0.7 is next on the owner's go. See
-`PROGRESS.md` for evidence. GitHub:
-https://github.com/suyashkrishangarg/ramya-engine (private).
+Phase 0 is complete. C0.3 restored the Chat Completions wire path in the fork,
+C0.4 exercised it against NVIDIA NIM with a real tool call and a Super→Lightning
+health fallback, C0.5 proved MXC ProcessContainer works unprivileged with
+structured denials, and C0.6 built the Harness Lab: 20 tasks run through Ramya,
+Codex and headless Claude Code, with trace bundles, a compatibility gateway and
+a first report (55/60 passed). C0.7 measured the fork at 168 packages and 2.15M
+Rust lines, mapped the coupling in its session, model, context, policy and
+plugin layers, and the owner approved **keep and refactor** (ADR 0003). Phase 1
+(C1.1 fork scaffold and rebrand) is next on the owner's go. See `PROGRESS.md`
+for evidence. GitHub: https://github.com/suyashkrishangarg/ramya-engine
+(private).
 
 ## Locked decisions
 

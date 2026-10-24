@@ -1,0 +1,272 @@
+{
+    "schema":  "ramya.fork-gate.metrics.v1",
+    "generatedAtUtc":  "2026-10-24T00:40:47.1675767Z",
+    "forkCommit":  "f970f4be6783428af0d39527102917a5305c71d7",
+    "forkDirtyLines":  16,
+    "workspace":  {
+                      "packages":  168,
+                      "crates":  168,
+                      "rustFiles":  5504,
+                      "rustLoc":  2146686,
+                      "prodFiles":  3291,
+                      "prodLoc":  1150150,
+                      "internalEdges":  1096,
+                      "coreDirectDependencies":  83,
+                      "cratesDependingOnCore":  29
+                  },
+    "topCrates":  [
+                      {
+                          "name":  "codex-core",
+                          "files":  880,
+                          "loc":  473372,
+                          "prodLoc":  149118
+                      },
+                      {
+                          "name":  "codex-tui",
+                          "files":  1160,
+                          "loc":  465618,
+                          "prodLoc":  302099
+                      },
+                      {
+                          "name":  "codex-app-server",
+                          "files":  365,
+                          "loc":  202971,
+                          "prodLoc":  54436
+                      },
+                      {
+                          "name":  "codex-exec-server",
+                          "files":  200,
+                          "loc":  70567,
+                          "prodLoc":  37930
+                      },
+                      {
+                          "name":  "codex-core-plugins",
+                          "files":  98,
+                          "loc":  50608,
+                          "prodLoc":  26256
+                      },
+                      {
+                          "name":  "codex-cli",
+                          "files":  116,
+                          "loc":  44986,
+                          "prodLoc":  29323
+                      },
+                      {
+                          "name":  "codex-rmcp-client",
+                          "files":  114,
+                          "loc":  41139,
+                          "prodLoc":  20861
+                      },
+                      {
+                          "name":  "codex-thread-store",
+                          "files":  73,
+                          "loc":  36903,
+                          "prodLoc":  24160
+                      },
+                      {
+                          "name":  "codex-app-server-protocol",
+                          "files":  70,
+                          "loc":  36405,
+                          "prodLoc":  35284
+                      },
+                      {
+                          "name":  "codex-network-proxy",
+                          "files":  71,
+                          "loc":  33963,
+                          "prodLoc":  24304
+                      },
+                      {
+                          "name":  "codex-protocol",
+                          "files":  83,
+                          "loc":  33419,
+                          "prodLoc":  29571
+                      },
+                      {
+                          "name":  "codex-config",
+                          "files":  101,
+                          "loc":  32433,
+                          "prodLoc":  23953
+                      },
+                      {
+                          "name":  "codex-windows-sandbox",
+                          "files":  121,
+                          "loc":  30368,
+                          "prodLoc":  25346
+                      },
+                      {
+                          "name":  "codex-skills-extension",
+                          "files":  99,
+                          "loc":  28952,
+                          "prodLoc":  13319
+                      },
+                      {
+                          "name":  "codex-state",
+                          "files":  66,
+                          "loc":  28918,
+                          "prodLoc":  22476
+                      }
+                  ],
+    "coreDirectDependencies":  [
+                                   "codex-agent-graph-store",
+                                   "codex-agent-message-board-client",
+                                   "codex-agent-message-board-extension",
+                                   "codex-agent-roles",
+                                   "codex-analytics",
+                                   "codex-api",
+                                   "codex-apply-patch",
+                                   "codex-app-server-protocol",
+                                   "codex-async-utils",
+                                   "codex-attachment-store",
+                                   "codex-client",
+                                   "codex-code-mode",
+                                   "codex-config",
+                                   "codex-connectors",
+                                   "codex-context-fragments",
+                                   "codex-core-plugins",
+                                   "codex-diagnostics",
+                                   "codex-execpolicy",
+                                   "codex-exec-server",
+                                   "codex-exec-server-test-support",
+                                   "codex-extension-api",
+                                   "codex-extension-items",
+                                   "codex-features",
+                                   "codex-feedback",
+                                   "codex-file-system",
+                                   "codex-git-utils",
+                                   "codex-guardian-context",
+                                   "codex-guardian-reviewer",
+                                   "codex-history",
+                                   "codex-home",
+                                   "codex-hooks",
+                                   "codex-http-client",
+                                   "codex-image-generation-extension",
+                                   "codex-install-context",
+                                   "codex-login",
+                                   "codex-mcp",
+                                   "codex-mcp-extension",
+                                   "codex-memories-read",
+                                   "codex-message-board",
+                                   "codex-model-provider",
+                                   "codex-model-provider-info",
+                                   "codex-models-manager",
+                                   "codex-network-proxy",
+                                   "codex-otel",
+                                   "codex-otel",
+                                   "codex-plugin",
+                                   "codex-prompts",
+                                   "codex-protocol",
+                                   "codex-protocol-test-support",
+                                   "codex-response-debug-context",
+                                   "codex-rmcp-client",
+                                   "codex-rollout",
+                                   "codex-rollout-trace",
+                                   "codex-sandboxing",
+                                   "codex-shell-command",
+                                   "codex-skills",
+                                   "codex-skills-extension",
+                                   "codex-state",
+                                   "codex-terminal-detection",
+                                   "codex-test-binary-support",
+                                   "codex-thread-store",
+                                   "codex-tools",
+                                   "codex-utils-absolute-path",
+                                   "codex-utils-audio",
+                                   "codex-utils-cache",
+                                   "codex-utils-cargo-bin",
+                                   "codex-utils-git-discovery",
+                                   "codex-utils-head-tail-buffer",
+                                   "codex-utils-home-dir",
+                                   "codex-utils-image",
+                                   "codex-utils-output-truncation",
+                                   "codex-utils-path",
+                                   "codex-utils-path-uri",
+                                   "codex-utils-plugins",
+                                   "codex-utils-process",
+                                   "codex-utils-pty",
+                                   "codex-utils-redacted-string",
+                                   "codex-utils-stream-parser",
+                                   "codex-utils-string",
+                                   "codex-web-search-extension",
+                                   "codex-windows-sandbox",
+                                   "codex-windows-sandbox-test-support",
+                                   "core_test_support"
+                               ],
+    "cratesDependingOnCore":  [
+                                  "app_test_support",
+                                  "codex-agent-extension",
+                                  "codex-app-server",
+                                  "codex-app-server-client",
+                                  "codex-app-server-test-client",
+                                  "codex-app-server-transport",
+                                  "codex-chatgpt",
+                                  "codex-cli",
+                                  "codex-cloud-config",
+                                  "codex-cloud-tasks",
+                                  "codex-core-api",
+                                  "codex-exec",
+                                  "codex-external-agent-migration",
+                                  "codex-goal-extension",
+                                  "codex-guardian-v2",
+                                  "codex-history-notes-extension",
+                                  "codex-image-generation-extension",
+                                  "codex-linux-sandbox",
+                                  "codex-lmstudio",
+                                  "codex-mcp-extension",
+                                  "codex-memories-extension",
+                                  "codex-memories-write",
+                                  "codex-multi-env-copy-file",
+                                  "codex-ollama",
+                                  "codex-queue-extension",
+                                  "codex-utils-oss",
+                                  "codex-web-search-extension",
+                                  "codex-windows-sandbox-service",
+                                  "core_test_support"
+                              ],
+    "coupling":  [
+                     {
+                         "marker":  "openai",
+                         "matches":  581,
+                         "files":  133
+                     },
+                     {
+                         "marker":  "ResponseItem",
+                         "matches":  1636,
+                         "files":  125
+                     },
+                     {
+                         "marker":  "chatgpt",
+                         "matches":  210,
+                         "files":  30
+                     },
+                     {
+                         "marker":  "openai_models",
+                         "matches":  148,
+                         "files":  87
+                     },
+                     {
+                         "marker":  "ReasoningEffort",
+                         "matches":  209,
+                         "files":  41
+                     },
+                     {
+                         "marker":  "ModelPreset",
+                         "matches":  19,
+                         "files":  7
+                     },
+                     {
+                         "marker":  "ModelsManager",
+                         "matches":  57,
+                         "files":  14
+                     },
+                     {
+                         "marker":  "AskForApproval",
+                         "matches":  347,
+                         "files":  52
+                     },
+                     {
+                         "marker":  "ExtensionRegistry",
+                         "matches":  60,
+                         "files":  21
+                     }
+                 ]
+}

@@ -76,6 +76,7 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 **Duration:** 4–6 weeks for solo + AI.
 **Entry:** repo, toolchain and docs ready.
 **Goal:** prove the Codex fork is a viable base, restore the Chat Completions wire path, connect NIM, probe MXC, and stand up the Harness Lab.
+**Status:** complete — signed off 24 October 2026; keep-and-refactor decision in ADR 0003.
 
 ### C0.1 — Environment and repo readiness
 
@@ -93,7 +94,7 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 
 ### C0.2 — Codex baseline build
 
-**Status:** pending
+**Status:** done
 **Goal:** build unmodified Codex on this Windows machine and run one headless task.
 **Tasks:**
 - Run scripts/cargo.ps1 build -p codex-cli.
@@ -111,7 +112,7 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 
 ### C0.3 — Restore Chat Completions wire path
 
-**Status:** pending
+**Status:** done
 **Goal:** add the Chat Completions wire API back to the fork.
 **Tasks:**
 - Add WireApi::ChatCompletions.
@@ -130,7 +131,7 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 
 ### C0.4 — NIM provider and tool call
 
-**Status:** pending
+**Status:** done
 **Goal:** use NIM through the restored Chat path.
 **Tasks:**
 - Add NIM provider config: base URL, env key, model IDs.
@@ -148,7 +149,7 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 
 ### C0.5 — MXC sandbox probe
 
-**Status:** pending
+**Status:** done
 **Goal:** prove MXC processcontainer works on this machine.
 **Tasks:**
 - Build a minimal Rust probe against mxc-sdk.
@@ -168,7 +169,7 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 
 ### C0.6 — Harness Lab skeleton
 
-**Status:** pending
+**Status:** done
 **Goal:** a minimal runner that compares Ramya, Claude Code and Codex.
 **Tasks:**
 - Task manifest: repo, prompt, verify script, timeout.
@@ -187,7 +188,7 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 
 ### C0.7 — Fork gate report
 
-**Status:** pending
+**Status:** done
 **Goal:** decide keep-and-refactor vs fallback.
 **Tasks:**
 - Summarize build, Chat path, NIM, MXC and Harness Lab results.
