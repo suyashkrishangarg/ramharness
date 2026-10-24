@@ -21,6 +21,7 @@ Technical references:
 10. [Ramya Engine — Research & Decisions](<Ramya Engine — Research & Decisions.md>) — why NIM, MXC and seam-first; why Codex is the base fork; benchmarking.
 11. [Ramya Engine — Development Plan v3](<Ramya Engine — Development Plan v3.md>) — detailed phase, staffing, risk and benchmark reference. Execution is governed by Phases.md.
 12. [probes/mxc-probe](<probes/mxc-probe/README.md>) — C0.5 evidence that MXC ProcessContainer runs unprivileged on this host, with policy, timings and limits.
+13. [harness/README.md](<harness/README.md>) — C0.6 Harness Lab: task contract, adapters, gateway, commands, results and limits.
 
 ## Not created yet
 
@@ -30,9 +31,11 @@ Technical references:
 
 Phase 0. C0.1 and C0.2 are done, C0.3 restored the Chat Completions wire path
 in the fork, C0.4 exercised it against NVIDIA NIM with a real tool call and a
-Super→Lightning health fallback, and C0.5 proved MXC ProcessContainer works
+Super→Lightning health fallback, C0.5 proved MXC ProcessContainer works
 unprivileged: write-root allowed, two denied writes with structured violations,
-no elevation. C0.6 (Harness Lab skeleton) is next on the owner's go. See
+no elevation, and C0.6 built the Harness Lab: 20 tasks run through Ramya, Codex
+and headless Claude Code, with trace bundles, a Responses/Anthropic gateway and
+a first report (55/60 passed). C0.7 is next on the owner's go. See
 `PROGRESS.md` for evidence. GitHub:
 https://github.com/suyashkrishangarg/ramya-engine (private).
 

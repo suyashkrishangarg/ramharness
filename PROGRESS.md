@@ -2,8 +2,8 @@
 
 **Last updated:** 24 October 2026
 **Current phase:** 0 — Foundations and fork gate
-**Current checkpoint:** C0.5 — MXC sandbox probe — done
-**Next action:** owner says go for C0.6 (Harness Lab skeleton).
+**Current checkpoint:** C0.6 — Harness Lab skeleton — done
+**Next action:** owner says go for C0.7; no further checkpoint starts without it.
 **Do not start:** Phase 1 or any UI work.
 
 ---
@@ -20,7 +20,8 @@
 | OS | Windows 11 25H2 build 26200.9711 x64 |
 | GitHub | https://github.com/suyashkrishangarg/ramya-engine (private) |
 | Git branch | main, clean, pushed |
-| Trail | initialized; 93 code nodes (C0.5 probe crate; fork source is gitignored); 5 learnings recorded |
+| Trail | initialized; 251 code nodes (Lab + probe crates; fork source is gitignored); 6 learnings recorded |
+| Harness Lab | `harness/ram-harness`; 20 tasks × 3 harnesses, 55/60 passed; gateway and traces in `harness/` |
 | UI | deferred to Phase 9 |
 
 ## 2. Completed checkpoints
@@ -84,6 +85,16 @@ temp root succeeded, and writes to a read-only root and an ungranted root were
 denied, left the targets unchanged, and produced structured `write` denials.
 All acceptance items passed without elevation, ACL edits, a sandbox user or
 host setup.
+
+### C0.6 — Harness Lab skeleton — done
+
+Evidence in section 11. Summary: standalone `harness/ram-harness` crate with a
+20-task manifest, isolated fixtures, trace bundles, a local Responses/Anthropic
+to Chat Completions gateway, adapters for the fork (Ramya), the fork through the
+gateway (Codex) and headless Claude Code, and a report command. All three
+harnesses passed task 0001 end to end; the full sweep was 60 runs with 55
+passed (Claude 17/20, Codex 19/20, Ramya 19/20), 255 gateway translations, 0 USD
+NIM dev cost, and no key material in the committed evidence.
 
 ### Documentation checkpoint — done
 
@@ -626,7 +637,110 @@ with no GPL or AGPL.
 - Raw denial documents contain local temp paths and process IDs; they are
   evidence, not production telemetry.
 
-## 11. Checkpoint log
+## 11. C0.6 — Harness Lab skeleton
+
+**Goal:** a minimal runner that compares Ramya, Codex and Claude Code on the same
+tasks, with trace bundles, cost and latency, and a compatibility gateway for the
+two non-Chat protocols.
+
+**Status:** done on 24 October 2026. Three harnesses ran task 0001 end to end,
+the 20-task suite was swept for all three, and the first report is generated.
+
+The Lab is `harness/ram-harness`, a standalone crate. It does not touch
+`vendor/codex` and is not on the engine path, so it is not a fork-level change
+and needs no ADR. The `ramya` adapter uses the fork's restored Chat Completions
+wire against the built-in `nim` provider; the engine copy of the fork still
+happens at C1.1.
+
+### Layout
+
+- `harness/ram-harness` — one binary with `gateway`, `run`, `run-all` and
+  `report`.
+- `scripts/harness.ps1` — builds the crate, loads `.env.local` if needed and
+  forwards the command.
+- `harness/tasks/manifest.json` — schema `ramya.harness.tasks.v1`: 20 tasks,
+  each with fixture, exact prompt, verification script and timeout.
+- `harness/tasks/verify.ps1` — case-driven verification; it reads UTF-8,
+  UTF-16 with or without a BOM and mixed encodings, and ignores trailing
+  whitespace, so Windows tool output does not create false failures.
+- `harness/fixtures/workspace/` — a tiny repository copied for every run.
+- `harness/reports/c06.md` — generated report.
+- `harness/reports/c06/evidence/0001-<harness>/` — committed trace and summary
+  bundles plus the gateway log for the two proxied harnesses.
+- `harness/README.md` — design, commands, policy note and limits.
+
+Each run copies the fixture into `%TEMP%\ramya-harness\<run-id>\workspace`
+(override `RAM_HARNESS_WORK_ROOT`) and runs `git init` there. A workspace nested
+in this repo made Claude Code walk up to the repo's `AGENTS.md` and git root and
+write outside the fixture.
+
+### Harnesses
+
+| Harness | How it runs | Wire |
+| --- | --- | --- |
+| `ramya` | fork's `codex.exe exec`, fresh `CODEX_HOME` | `model_provider = "nim"`, Chat Completions |
+| `codex` | fork's `codex.exe exec`, fresh `CODEX_HOME` | Responses to the local gateway → Chat to NIM |
+| `claude` | `claude -p --output-format stream-json --max-turns 16` | Anthropic Messages to the local gateway → Chat to NIM |
+
+The gateway listens on an ephemeral `127.0.0.1` port and translates both OpenAI
+Responses and Anthropic Messages to Chat Completions, streaming back the shape
+each client expects. Anthropic events carry both `event:` and `data:` lines,
+which the Claude client requires. It fails closed on unknown input items and
+image blocks, and skips hosted tools such as `web_search` with a recorded
+warning. Each request appends a redacted record to `gateway.jsonl`: protocol,
+model, duration, translation summary, finish reason, tool-call count and usage.
+The key is never logged.
+
+Codex runs use `danger-full-access` by default because `codex exec` has no
+approval channel and `workspace-write` classifies ordinary commands as
+needing approval, which policy then rejects on this host. `--sandboxed` opts
+into `workspace-write` for experiments. Every trace and summary records
+`sandbox` and `unsandboxed`; this is Lab plumbing, not the engine's sandbox
+policy.
+
+### First sweep
+
+60 runs (20 tasks × 3 harnesses), 55 passed, model
+`nvidia/nemotron-3.5-lightning-30b-a3b`:
+
+| Harness | Passed | Rate | Median | Total tokens | Cost USD |
+| --- | --- | --- | --- | --- | --- |
+| `claude` | 17/20 | 85% | 15.7 s | 1,481,943 | 0 |
+| `codex` | 19/20 | 95% | 14.6 s | 1,173,400 | 0 |
+| `ramya` | 19/20 | 95% | 15.3 s | 1,830,015 | 0 |
+
+255 gateway translations were logged (122 Anthropic, 133 Responses). The five
+failures are model behavior, not plumbing: 0006 Claude answered 21 instead of
+15; 0010 Ramya wrote `data/unique.txt` and sorted; 0014 Claude and Codex
+produced no `combined.txt`; 0015 Claude copied instead of moving. Cost is the
+NIM development cost (0 USD); Claude Code's own `total_cost_usd` estimate stays
+inside the trace `result` event. The report de-duplicates re-runs by
+`(task, harness)`, keeping the newest.
+
+### Tests and quality gates
+
+- 21 unit tests pass (translation, SSE emitters, redaction, summary schema,
+  error shapes).
+- `cargo clippy --all-targets -- -D warnings` clean; `cargo fmt -- --check`
+  clean.
+- Task 0001 completed end to end for all three harnesses before the sweep, and
+  again with the isolated workspaces for the committed evidence.
+- Secret scan over the evidence bundles found no key material.
+
+### Limits and follow-ups
+
+- NIM is a development backend; this report compares harness plumbing on one
+  small model, not the eventual engine.
+- Claude Code's Bash tool is the MSYS shell, so Windows path and encoding
+  differences show up in its failures.
+- NIM can stall a stream; the fork's 60-second idle timeout and two reconnects
+  bound it. One Ramya run took 104.9 s because of a stall and still passed.
+- Windows 11 x64 only. The gateway handles text and tool calls; images and
+  hosted tools are out of scope for Phase 0.
+- Sandbox enforcement, approvals and audit for agent runs are C1 concerns; the
+  Lab's `danger-full-access` default must not be copied into the engine.
+
+## 12. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
 | --- | --- | --- | --- | --- |
@@ -636,17 +750,21 @@ with no GPL or AGPL.
 | 24 Oct 2026 | C0.3 Chat Completions wire | done | f507f44 | Chat wire + SSE + mapping; 198+6+8+37 tests, core 2693 pass; mock tool-call run; no sandbox/tool changes |
 | 24 Oct 2026 | C0.4 NIM provider | done | 1a97827 | Built-in `nim` preset + health script; NIM text + tool call; Super 500 fallback; no key in logs |
 | 24 Oct 2026 | C0.5 MXC sandbox probe | done | 600bfd2 | ProcessContainer base-container without elevation; write-root allowed; two denied writes with structured violations; 14 tests |
+| 24 Oct 2026 | C0.6 Harness Lab skeleton | done | pending | 20 tasks × Ramya/Codex/Claude; gateway to NIM; 55/60 passed; 21 tests; report and evidence committed |
 
-## 12. Blockers
+## 13. Blockers
 
-- None for C0.5. `cargo-deny` and `cargo-vet` are not installed, so the probe
-  dependency tree got a manual `cargo metadata` license scan instead; install
-  them before the engine has a shipped dependency graph.
+- None for C0.6. `cargo-deny` and `cargo-vet` are not installed, so the probe
+  and Lab dependency trees got manual `cargo metadata` license scans instead;
+  install them before the engine has a shipped dependency graph.
 - The probe builds against `mxc-sdk 1.0.1` while the fork pins MXC git 1.0.0;
   the C1 sandbox seam must re-run the checks against the linked version.
 - NIM can stall a stream; the preset bounds this with two reconnects and a
   60-second idle timeout. NIM model metadata is missing until the C1 provider
   seam, so runs show a fallback-metadata warning.
+- The Harness Lab is not an engine component: the gateway, the
+  `danger-full-access` Codex default and the NIM cost model must not be copied
+  into the engine. Sandbox, approvals and audit for agent runs are C1 work.
 - Windows 10 AppContainer, macOS, Linux and ARM64 are untested; the Windows 10
   network-off default still needs an owner confirmation.
 - Two core tests need Developer Mode (symlinks) or a V8 source build
@@ -655,7 +773,7 @@ with no GPL or AGPL.
 - Platform GA needs macOS/Linux/Windows 10/ARM64 hardware or CI.
 - Rerank hosted route is unconfirmed; local rerank or none.
 
-## 13. Open owner decisions
+## 14. Open owner decisions
 
 1. Make GitHub repo public now or after engine alpha?
 2. Weekly review cadence and hours.
@@ -664,7 +782,7 @@ with no GPL or AGPL.
 5. Confirm LiteLLM for the Harness Lab.
 6. Access to non-Windows test hardware.
 
-## 14. How to update this file
+## 15. How to update this file
 
 At every checkpoint:
 
@@ -675,7 +793,7 @@ At every checkpoint:
 5. Do not mark done without acceptance evidence.
 6. Commit this file with the checkpoint commit.
 
-## 15. Source of truth
+## 16. Source of truth
 
 - PRD.md — what and for whom.
 - Architecture.md — how it is built.

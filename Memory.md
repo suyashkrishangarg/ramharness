@@ -5,18 +5,19 @@ say by themselves. `PROGRESS.md` stays the live status file; this file holds
 working knowledge, gotchas and in-flight state. Append at the end of a session;
 do not duplicate checkpoint status here beyond a pointer.
 
-**Last updated:** 24 October 2026 (C0.5).
+**Last updated:** 24 October 2026 (C0.6).
 
 ## Where things stand
 
-- Phase 0, checkpoint C0.5 — MXC ProcessContainer probe. See `PROGRESS.md` §10,
-  `probes/mxc-probe/README.md` and `probes/mxc-probe/evidence/`.
+- Phase 0, checkpoint C0.6 — Harness Lab skeleton. See `PROGRESS.md` §11,
+  `harness/README.md`, `harness/reports/c06.md` and
+  `harness/reports/c06/evidence/`.
 - Fork base: `f970f4be6783428af0d39527102917a5305c71d7` in `vendor/codex`
   (gitignored). Fork edits are delivered as
   `patches/0001-c0.3-chat-completions.patch` and
   `patches/0002-c0.4-nim-provider.patch` plus the ADRs; the `engine/` copy
   happens at C1.1.
-- Next: C0.6 — Harness Lab skeleton, after the owner says go.
+- Next: C0.7, after the owner says go.
 
 ## How to resume a session
 
@@ -95,6 +96,33 @@ do not duplicate checkpoint status here beyond a pointer.
   `codex-mxc-sandbox` pins MXC git `b21120168d70befe12356411423266bfef168446`
   (crate 1.0.0). Re-run the checks against the linked version at the C1 seam.
   `mxc-sdk` default features download no NanVix binaries.
+- The Harness Lab gateway must emit Anthropic SSE with both `event: <type>` and
+  `data:` lines; Claude Code ignores data-only streams. Responses clients only
+  need `data:` lines.
+- Never put an agent workspace inside this repository. Claude Code walks parent
+  directories for project context and will read the repo's `AGENTS.md` and git
+  root, then write files outside the fixture. The runner now copies fixtures to
+  `%TEMP%\ramya-harness\<run-id>\workspace` and runs `git init` there.
+- `codex exec` has no approval channel: with `workspace-write`, ordinary
+  commands are classified as needing approval and rejected by policy
+  (`approval policy is Never ... blocked by policy`). The Lab defaults Codex
+  runs to `danger-full-access` and records `sandbox`/`unsandboxed` in every
+  summary. `--sandboxed` is only for experiments.
+- Claude Code failed three tasks purely on the 8-turn cap; 16 turns fixed them.
+  Its headless result event carries `total_cost_usd`, which is Claude's own
+  estimate, not NIM's cost; the Lab reports 0 USD NIM dev cost.
+- Hosted tools (`web_search`) cannot be translated to Chat Completions. The
+  gateway skips them, records a warning in `gateway.jsonl`, and continues
+  rather than failing the request.
+- The verifier must tolerate Windows encodings: UTF-8, UTF-16 with or without a
+  BOM, and mixed files. `Get-Text` in `harness/tasks/verify.ps1` decodes bytes
+  and trims trailing whitespace per line.
+- Task 0011 originally let the model choose the word separator and failed on a
+  multi-line result; the prompt now requires a single line. When a task fails,
+  first check whether the prompt is ambiguous before blaming the harness.
+- A single NIM stall can stretch a Lab run past 100 s (0007 once took 104.9 s)
+  and still pass; use the 60 s idle timeout plus reconnects, and do not lower
+  per-task timeouts below 180 s.
 
 ## Working agreements
 
@@ -117,6 +145,13 @@ do not duplicate checkpoint status here beyond a pointer.
 - NIM health probe: `scripts/nim-health.ps1`
 - MXC probe crate: `probes/mxc-probe` (README, evidence)
 - MXC probe runner: `scripts/mxc-probe.ps1`
+- Harness Lab crate: `harness/ram-harness` (`src/runner.rs`, `src/gateway.rs`,
+  `src/translate.rs`, `src/trace.rs`)
+- Lab tasks and verifier: `harness/tasks/manifest.json`,
+  `harness/tasks/verify.ps1`
+- Lab report and evidence: `harness/reports/c06.md`,
+  `harness/reports/c06/evidence/`
+- Lab wrapper: `scripts/harness.ps1`
 - Test scaffolding (temp, not committed):
   `%TEMP%\opencode\c03_mock_chat.py`, `c03_run_chat_headless.ps1`,
   `c04_proxy.py`, `c04_nim_mock.py`, `c04-nim-*`

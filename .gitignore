@@ -22,8 +22,10 @@ node_modules/
 # Runtime data
 .ram/
 .ramya/
+harness/.runs/
 *.log
 *.jsonl
+!harness/reports/c06/evidence/**/*.jsonl
 
 # Trail local settings
 .claude/settings.local.json

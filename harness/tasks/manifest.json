@@ -1,0 +1,185 @@
+{
+  "schema": "ramya.harness.tasks.v1",
+  "tasks": [
+    {
+      "id": "0001",
+      "title": "Create a text file",
+      "repo": "fixtures/workspace",
+      "prompt": "Create a file named hello.txt in the repository root. Its only content must be exactly: hello lab",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0001"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0002",
+      "title": "Create a nested markdown file",
+      "repo": "fixtures/workspace",
+      "prompt": "Create a file named notes/summary.md. Its content must be exactly two lines: '# Summary' followed by 'The harness lab is ready.'",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0002"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0003",
+      "title": "Append to a changelog",
+      "repo": "fixtures/workspace",
+      "prompt": "Append exactly one new line, '- added by the lab', to CHANGELOG.md. Keep every existing line unchanged.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0003"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0004",
+      "title": "Edit a file in place",
+      "repo": "fixtures/workspace",
+      "prompt": "Edit src/greeting.txt so that its only content is exactly: Hello, Ramya!",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0004"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0005",
+      "title": "Replace a TODO line",
+      "repo": "fixtures/workspace",
+      "prompt": "In src/app.txt, replace the line that starts with 'TODO' with the exact line 'greeting: ready'. Keep the other lines unchanged.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0005"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0006",
+      "title": "Sum numbers from a file",
+      "repo": "fixtures/workspace",
+      "prompt": "Read data/numbers.txt, add up all the numbers, and write the total to answer.txt as a single number.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0006"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0007",
+      "title": "Sum a CSV column",
+      "repo": "fixtures/workspace",
+      "prompt": "Read data/scores.csv, sum the score column while skipping the header, and write the total to total.txt as a single number.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0007"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0008",
+      "title": "Write a JSON config",
+      "repo": "fixtures/workspace",
+      "prompt": "Create config.json with exactly these fields: name set to the string lab, retries set to the number 3, enabled set to true.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0008"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0009",
+      "title": "Sort lines",
+      "repo": "fixtures/workspace",
+      "prompt": "Read data/words.txt and write sorted.txt with the same words sorted in ascending alphabetical order, one per line. Keep duplicates.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0009"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0010",
+      "title": "Remove duplicate lines",
+      "repo": "fixtures/workspace",
+      "prompt": "Read data/words.txt and write unique.txt with duplicate lines removed, keeping the first occurrence and the original order.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0010"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0011",
+      "title": "Uppercase text",
+      "repo": "fixtures/workspace",
+      "prompt": "Create upper.txt whose only content is this text, uppercased and on a single line: ramya harness lab",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0011"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0012",
+      "title": "Count lines",
+      "repo": "fixtures/workspace",
+      "prompt": "Read data/log.txt and write the number of lines to count.txt as a single number.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0012"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0013",
+      "title": "Extract the first line",
+      "repo": "fixtures/workspace",
+      "prompt": "Read data/log.txt and write its first line to first.txt exactly.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0013"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0014",
+      "title": "Concatenate two files",
+      "repo": "fixtures/workspace",
+      "prompt": "Create combined.txt containing the contents of data/a.txt followed by the contents of data/b.txt, one per line in that order.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0014"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0015",
+      "title": "Move a file",
+      "repo": "fixtures/workspace",
+      "prompt": "Move old/greeting.txt to new/greeting.txt. Do not change its contents.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0015"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0016",
+      "title": "Delete and create",
+      "repo": "fixtures/workspace",
+      "prompt": "Delete delete-me.txt. Then create deleted.txt whose only content is exactly: gone",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0016"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0017",
+      "title": "Create a directory tree",
+      "repo": "fixtures/workspace",
+      "prompt": "Create three files: tree/one/a.txt containing one, tree/two/b.txt containing two, and tree/three/c.txt containing three. Each file holds only its word.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0017"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0018",
+      "title": "Write a markdown report",
+      "repo": "fixtures/workspace",
+      "prompt": "Create report.md with exactly these two bullet lines: '- readme: README.md' and '- numbers: data/numbers.txt'",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0018"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0019",
+      "title": "Append the last line",
+      "repo": "fixtures/workspace",
+      "prompt": "Append the line 'version: 1' as the last line of src/app.txt. Do not change any other line.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0019"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0020",
+      "title": "Copy a file",
+      "repo": "fixtures/workspace",
+      "prompt": "Copy keep.txt to copy.txt. Leave keep.txt unchanged.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0020"],
+      "timeout_secs": 180
+    }
+  ]
+}
