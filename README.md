@@ -12,7 +12,7 @@ Start here:
 4. [Phases.md](<Phases.md>) — phase and checkpoint plan with acceptance criteria and gates.
 5. [PROGRESS.md](<PROGRESS.md>) — live state, completed checkpoints, next action.
 6. [Memory.md](<Memory.md>) — cross-session handoff: gotchas and in-flight state.
-7. [docs/adr/](<docs/adr>) — architecture decision records for fork-level changes, including ADR 0003 (keep and refactor the fork), ADR 0004 (engine workspace), ADR 0005 (event log, protocol and GA cut ladder), ADR 0006 (session actor and turn loop) and ADR 0007 (tools v1 and the sandbox seam).
+7. [docs/adr/](<docs/adr>) — architecture decision records for fork-level changes, including ADR 0003 (keep and refactor the fork), ADR 0004 (engine workspace), ADR 0005 (event log, protocol and GA cut ladder), ADR 0006 (session actor and turn loop), ADR 0007 (tools v1 and the sandbox seam) and ADR 0008 (CLI and daemon).
 
 Technical references:
 
@@ -23,6 +23,7 @@ Technical references:
 12. [probes/mxc-probe](<probes/mxc-probe/README.md>) — C0.5 evidence that MXC ProcessContainer runs unprivileged on this host, with policy, timings and limits.
 13. [harness/README.md](<harness/README.md>) — C0.6 Harness Lab: task contract, adapters, gateway, commands, results and limits.
 14. [docs/fork-gate/report.md](<docs/fork-gate/report.md>) — C0.7 fork gate: measured coupling, refactor versus new-kernel cost, decision and fallback triggers.
+15. [docs/cli.md](<docs/cli.md>) — the CLI and daemon contract: commands, NDJSON schema, exit codes, JSON-RPC methods and errors.
 
 ## Not created yet
 
@@ -60,7 +61,15 @@ log barrier structural). The same `SandboxPolicy` governs file tools and the
 container; denials are model-visible with remedies. Git Bash cannot start
 inside an MXC ProcessContainer on this host, so `pwsh` is the working Windows
 shell and `bash` returns a remedy that names the limitation (ADR 0007). C1.5
-(CLI and daemon) is next. See `PROGRESS.md` for evidence.
+added the headless control surface: `ram-server`, a fork-free JSON-RPC 2.0
+plane over stdio and Unix domain sockets, with a session registry, resume from
+the durable log, session list, doctor, and `echo` plus NIM Chat Completions
+providers; `ramya run` streams text or NDJSON (`session`, `event`, `result`),
+`ramya serve` hosts the plane, `ramya sessions`/`log`/`version`/`doctor`
+complete the CLI, and exit codes 0-6 are documented in `docs/cli.md`. Resume
+records `session.resumed` and continues sequence and turn numbering. `ramya
+exec` keeps the fork exec path. C1.6 (crash recovery) is next. See
+`PROGRESS.md` for evidence.
 GitHub: https://github.com/suyashkrishangarg/ramya-engine
 (private).
 

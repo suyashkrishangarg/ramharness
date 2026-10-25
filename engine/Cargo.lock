@@ -10211,6 +10211,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "ram-server"
+version = "0.1.0"
+dependencies = [
+ "eventsource-stream",
+ "futures",
+ "pretty_assertions",
+ "ram-core",
+ "ram-events",
+ "ram-protocol",
+ "ram-sandbox",
+ "ram-tools",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tiny_http",
+ "tokio",
+ "tokio-util",
+ "uds_windows",
+ "uuid",
+]
+
+[[package]]
 name = "ram-tools"
 version = "0.1.0"
 dependencies = [
@@ -10541,15 +10565,20 @@ name = "ramya-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "assert_cmd",
  "clap",
  "codex-arg0",
  "codex-exec",
  "codex-utils-cli",
  "codex-utils-home-dir",
  "pretty_assertions",
+ "ram-core",
  "ram-events",
  "ram-protocol",
+ "ram-server",
  "serde_json",
+ "tempfile",
+ "uds_windows",
 ]
 
 [[package]]

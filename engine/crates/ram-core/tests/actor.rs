@@ -486,6 +486,14 @@ async fn resuming_a_session_continues_the_log_and_replays_history() {
     expected.sort_unstable();
     expected.dedup();
     assert_eq!(seqs, expected, "resume must not reuse a sequence number");
+
+    // Turn numbering continues across the resume: the second turn of the
+    // session is index 2 even though the new actor started with no turns.
+    let turn_indexes: Vec<u64> = replay
+        .events_of_kind(kinds::TURN_STARTED)
+        .filter_map(|event| event.payload["turn_index"].as_u64())
+        .collect();
+    assert_eq!(turn_indexes, vec![1, 2]);
 }
 
 /// The actor is the writer of the session index too, so `ramya sessions` sees

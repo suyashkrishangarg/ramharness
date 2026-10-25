@@ -1,0 +1,435 @@
+//! End-to-end tests for the `ramya` binary.
+//!
+//! They run the real executable, so the contract they check is the one a script
+//! sees: NDJSON on stdout, stable exit codes, and a JSON-RPC control plane on
+//! stdio and on a Unix domain socket. The provider is always `echo`, so no test
+//! needs a network or a key.
+
+use assert_cmd::Command;
+use pretty_assertions::assert_eq;
+use serde_json::Value;
+use serde_json::json;
+use std::io::BufRead;
+use std::io::BufReader;
+use std::io::Write;
+use std::path::Path;
+use std::process::Child;
+use std::process::ChildStdin;
+use std::process::ChildStdout;
+use std::process::Stdio;
+use std::time::Duration;
+
+fn ramya() -> Command {
+    assert_cmd::cargo::cargo_bin_cmd!("ramya")
+}
+
+/// Parses every non-empty stdout line as one JSON object.
+fn json_lines(stdout: &str) -> Vec<Value> {
+    stdout
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| match serde_json::from_str(line) {
+            Ok(value) => value,
+            Err(err) => panic!("stdout line is not JSON: {err}\nline: {line}"),
+        })
+        .collect()
+}
+
+fn stdout(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn run_json_emits_session_events_and_a_result() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let output = ramya()
+        .args([
+            "run",
+            "hello",
+            "--json",
+            "--provider",
+            "echo",
+            "--session-id",
+            "demo",
+        ])
+        .arg("--root")
+        .arg(temp.path())
+        .output()
+        .expect("run");
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+
+    let lines = json_lines(&stdout(&output));
+    assert_eq!(lines[0]["type"], "session");
+    assert_eq!(lines[0]["session_id"], "demo");
+    assert_eq!(lines[0]["resumed"], false);
+    assert_eq!(lines[0]["provider"], "echo");
+
+    let events: Vec<&Value> = lines
+        .iter()
+        .filter(|line| line["type"] == "event")
+        .collect();
+    assert!(events.len() >= 4, "expected a stream, got {events:?}");
+    let kinds: Vec<&str> = events
+        .iter()
+        .filter_map(|line| line["event"]["kind"].as_str())
+        .collect();
+    assert!(kinds.contains(&"turn.started"));
+    assert!(kinds.contains(&"item.delta"));
+    assert!(kinds.contains(&"item.completed"));
+    assert_eq!(kinds.last().copied(), Some("turn.completed"));
+
+    let result = lines.last().expect("result line");
+    assert_eq!(result["type"], "result");
+    assert_eq!(result["status"], "completed");
+    assert_eq!(result["message"], "echo: hello");
+}
+
+#[test]
+fn run_without_json_prints_only_the_reply() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let output = ramya()
+        .args(["run", "plain", "--provider", "echo"])
+        .arg("--root")
+        .arg(temp.path())
+        .output()
+        .expect("run");
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output).trim(), "echo: plain");
+}
+
+#[test]
+fn resume_continues_the_same_durable_session() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let first = ramya()
+        .args(["run", "first", "--json", "--session-id", "resumed"])
+        .arg("--root")
+        .arg(temp.path())
+        .output()
+        .expect("first run");
+    assert!(first.status.success(), "stderr: {}", stderr(&first));
+    let first_lines = json_lines(&stdout(&first));
+    let first_last_seq = first_lines
+        .iter()
+        .filter_map(|line| line["event"]["seq"].as_u64())
+        .max()
+        .expect("a durable event");
+
+    let second = ramya()
+        .args([
+            "run",
+            "second",
+            "--json",
+            "--session-id",
+            "resumed",
+            "--resume",
+        ])
+        .arg("--root")
+        .arg(temp.path())
+        .output()
+        .expect("second run");
+    assert!(second.status.success(), "stderr: {}", stderr(&second));
+    let second_lines = json_lines(&stdout(&second));
+
+    let session = &second_lines[0];
+    assert_eq!(session["type"], "session");
+    assert_eq!(session["resumed"], true);
+    assert_eq!(session["turns"], 1);
+    assert_eq!(session["messages"], 2);
+
+    let resumed_seq = second_lines
+        .iter()
+        .filter_map(|line| line["event"]["seq"].as_u64())
+        .min()
+        .expect("a resumed event");
+    assert!(
+        resumed_seq > first_last_seq,
+        "resume reused a sequence number: {resumed_seq} <= {first_last_seq}"
+    );
+    assert_eq!(
+        second_lines.last().expect("result")["message"],
+        "echo: second"
+    );
+}
+
+#[test]
+fn resuming_an_unknown_session_exits_with_the_session_code() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let output = ramya()
+        .args(["run", "hi", "--resume", "--session-id", "absent"])
+        .arg("--root")
+        .arg(temp.path())
+        .output()
+        .expect("run");
+    assert_eq!(output.status.code(), Some(5), "stderr: {}", stderr(&output));
+    assert!(
+        stderr(&output).contains("absent"),
+        "stderr: {}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn an_unknown_provider_exits_with_the_provider_code() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let output = ramya()
+        .args(["run", "hi", "--provider", "openai"])
+        .arg("--root")
+        .arg(temp.path())
+        .output()
+        .expect("run");
+    assert_eq!(output.status.code(), Some(6), "stderr: {}", stderr(&output));
+}
+
+#[test]
+fn version_json_names_the_protocol() {
+    let output = ramya()
+        .args(["version", "--json"])
+        .output()
+        .expect("version");
+    assert!(output.status.success());
+    let value: Value = serde_json::from_str(stdout(&output).trim()).expect("one JSON object");
+    assert_eq!(value["name"], "ramya");
+    assert_eq!(value["protocol"], "ramya-engine");
+    assert_eq!(value["schema_version"]["major"], 1);
+    assert_eq!(value["server"]["name"], "ramya-engine");
+}
+
+#[test]
+fn doctor_json_reports_paths_provider_and_shells() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let output = ramya()
+        .args(["doctor", "--json", "--provider", "echo"])
+        .arg("--root")
+        .arg(temp.path())
+        .output()
+        .expect("doctor");
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    let value: Value = serde_json::from_str(stdout(&output).trim()).expect("one JSON object");
+    assert_eq!(value["engine"]["protocol"], "ramya-engine");
+    assert_eq!(value["provider"]["name"], "echo");
+    assert_eq!(value["provider"]["configured"], true);
+    assert_eq!(value["paths"]["root_writable"], true);
+    assert!(value["sandbox"]["backends"].is_array());
+    assert!(value["shells"].is_array());
+}
+
+#[test]
+fn sessions_lists_what_run_recorded() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let run = ramya()
+        .args(["run", "listed", "--session-id", "listed", "--json"])
+        .arg("--root")
+        .arg(temp.path())
+        .output()
+        .expect("run");
+    assert!(run.status.success(), "stderr: {}", stderr(&run));
+
+    let output = ramya()
+        .args(["sessions", "--json"])
+        .arg("--root")
+        .arg(temp.path())
+        .output()
+        .expect("sessions");
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    let rows: Value = serde_json::from_str(stdout(&output).trim()).expect("one JSON array");
+    let rows = rows.as_array().expect("an array");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["session_id"], "listed");
+    assert_eq!(rows[0]["status"], "closed");
+}
+
+/// One `ramya serve --stdio` child, addressed line by line.
+struct StdioServer {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    stdout: std::io::Lines<BufReader<ChildStdout>>,
+}
+
+impl StdioServer {
+    fn start(root: &Path) -> Self {
+        let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin!("ramya"))
+            .args(["serve", "--stdio", "--provider", "echo"])
+            .arg("--root")
+            .arg(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap_or_else(|err| panic!("spawn ramya serve: {err}"));
+        let stdin = child.stdin.take();
+        let stdout = match child.stdout.take() {
+            Some(stdout) => BufReader::new(stdout).lines(),
+            None => panic!("serve child has no stdout"),
+        };
+        Self {
+            child,
+            stdin,
+            stdout,
+        }
+    }
+
+    /// Sends one request and reads until its response arrives, returning the
+    /// response and every notification that preceded it.
+    fn call(&mut self, id: u64, method: &str, params: Option<Value>) -> (Value, Vec<Value>) {
+        let mut request = json!({"jsonrpc": "2.0", "id": id, "method": method});
+        if let Some(params) = params {
+            request["params"] = params;
+        }
+        let stdin = match self.stdin.as_mut() {
+            Some(stdin) => stdin,
+            None => panic!("serve stdin is closed"),
+        };
+        writeln!(stdin, "{request}").unwrap_or_else(|err| panic!("write request: {err}"));
+        stdin
+            .flush()
+            .unwrap_or_else(|err| panic!("flush request: {err}"));
+
+        let mut notifications = Vec::new();
+        loop {
+            let line = match self.stdout.next() {
+                Some(Ok(line)) => line,
+                Some(Err(err)) => panic!("read response: {err}"),
+                None => panic!("serve exited before answering {method}"),
+            };
+            if line.trim().is_empty() {
+                continue;
+            }
+            let value: Value = match serde_json::from_str(&line) {
+                Ok(value) => value,
+                Err(err) => panic!("serve wrote a non-JSON line: {err}\nline: {line}"),
+            };
+            if value.get("id").and_then(Value::as_u64) == Some(id) {
+                return (value, notifications);
+            }
+            notifications.push(value);
+        }
+    }
+
+    /// Closes stdin and waits for a clean exit.
+    fn finish(mut self) -> i32 {
+        drop(self.stdin.take());
+        match self.child.wait() {
+            Ok(status) => status.code().unwrap_or(-1),
+            Err(err) => panic!("wait for serve: {err}"),
+        }
+    }
+}
+
+impl Drop for StdioServer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn serve_stdio_answers_json_rpc_and_streams_prompt_events() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let mut server = StdioServer::start(temp.path());
+
+    let (init, _) = server.call(1, "initialize", None);
+    assert_eq!(init["result"]["protocol"], "ramya-engine");
+    assert_eq!(init["result"]["capabilities"]["event_streaming"], true);
+
+    let (start, _) = server.call(2, "session/start", Some(json!({"session_id": "stdio"})));
+    assert_eq!(start["result"]["session_id"], "stdio");
+
+    let (prompt, notifications) = server.call(
+        3,
+        "session/prompt",
+        Some(json!({"session_id": "stdio", "prompt": "hi"})),
+    );
+    assert_eq!(prompt["result"]["status"], "completed");
+    assert_eq!(prompt["result"]["message"], "echo: hi");
+    assert!(!notifications.is_empty(), "prompt must stream events");
+    assert!(
+        notifications.iter().all(|value| value["method"] == "event"),
+        "unexpected notification: {notifications:?}"
+    );
+    let last_kind = notifications
+        .last()
+        .and_then(|value| value["params"]["event"]["kind"].as_str());
+    assert_eq!(last_kind, Some("turn.completed"));
+
+    let (end, _) = server.call(4, "session/end", Some(json!({"session_id": "stdio"})));
+    assert_eq!(end["result"]["ended"], true);
+
+    let (after, _) = server.call(
+        5,
+        "session/prompt",
+        Some(json!({"session_id": "stdio", "prompt": "again"})),
+    );
+    assert_eq!(after["error"]["code"], -32004);
+    assert_eq!(after["error"]["data"]["kind"], "session_not_found");
+
+    assert_eq!(server.finish(), 0);
+}
+
+#[cfg(windows)]
+type SocketStream = uds_windows::UnixStream;
+#[cfg(unix)]
+type SocketStream = std::os::unix::net::UnixStream;
+
+fn connect_with_retry(path: &Path) -> SocketStream {
+    let mut last = String::new();
+    for _ in 0..100 {
+        match SocketStream::connect(path) {
+            Ok(stream) => return stream,
+            Err(err) => {
+                last = err.to_string();
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+    panic!("could not connect to {}: {last}", path.display());
+}
+
+#[test]
+fn serve_uds_answers_over_a_unix_domain_socket() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let socket = temp.path().join("ramya.sock");
+    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin!("ramya"))
+        .args(["serve", "--uds"])
+        .arg(&socket)
+        .args(["--provider", "echo"])
+        .arg("--root")
+        .arg(temp.path())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap_or_else(|err| panic!("spawn ramya serve --uds: {err}"));
+
+    let stream = connect_with_retry(&socket);
+    let mut writer = match stream.try_clone() {
+        Ok(stream) => stream,
+        Err(err) => panic!("clone socket: {err}"),
+    };
+    let mut reader = BufReader::new(stream);
+
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "version"});
+    writeln!(writer, "{request}").unwrap_or_else(|err| panic!("write request: {err}"));
+    writer
+        .flush()
+        .unwrap_or_else(|err| panic!("flush request: {err}"));
+
+    let mut line = String::new();
+    reader
+        .read_line(&mut line)
+        .unwrap_or_else(|err| panic!("read response: {err}"));
+    let response: Value = match serde_json::from_str(&line) {
+        Ok(value) => value,
+        Err(err) => panic!("socket wrote a non-JSON line: {err}\nline: {line}"),
+    };
+    assert_eq!(response["id"], 1);
+    assert_eq!(response["result"]["protocol"], "ramya-engine");
+
+    drop(writer);
+    drop(reader);
+    let _ = child.kill();
+    let _ = child.wait();
+}

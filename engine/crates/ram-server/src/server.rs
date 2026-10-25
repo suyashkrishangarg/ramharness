@@ -1,0 +1,713 @@
+//! The headless control plane.
+//!
+//! [`Server`] owns the session root, the live session registry and the provider
+//! configuration. It exposes one method per JSON-RPC operation; transports
+//! (stdio, Unix domain socket) only move lines and never hold session state.
+//!
+//! Streaming is a notification, not a response extension: `session/prompt`
+//! emits one `event` notification per durable event of the turn and then returns
+//! the terminal summary as its response. A script that only reads responses can
+//! ignore notifications; a script that wants live output reads both.
+
+use std::future::Future;
+use std::path::Path;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use ram_core::CoreError;
+use ram_core::SessionActor;
+use ram_core::SessionConfig;
+use ram_core::SessionHandle;
+use ram_core::TurnMessage;
+use ram_core::TurnProvider;
+use ram_core::history_from_log;
+use ram_events::EventEnvelope;
+use ram_events::index::SessionIndex;
+use ram_events::kinds;
+use ram_events::segment::replay_session;
+use ram_events::validate_session_id;
+use ram_protocol::CURRENT_SCHEMA_VERSION;
+use ram_protocol::PROTOCOL_NAME;
+use ram_protocol::jsonrpc::Capabilities;
+use ram_protocol::jsonrpc::Welcome;
+use ram_protocol::jsonrpc::negotiate_handshake;
+use serde_json::Value;
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::doctor;
+use crate::error::ServerError;
+use crate::params::EventsParams;
+use crate::params::InitializeParams;
+use crate::params::ListParams;
+use crate::params::PromptParams;
+use crate::params::SessionParams;
+use crate::params::StartParams;
+use crate::params::decode;
+use crate::provider::ProviderSpec;
+use crate::registry::Registry;
+
+/// Future returned by [`Notifier::notify`].
+pub type NotifyFuture<'a> = Pin<Box<dyn Future<Output = Result<(), ServerError>> + Send + 'a>>;
+
+/// Where a control surface writes notifications and responses.
+///
+/// A transport implements [`Notifier::send`] over its write half; tests use
+/// [`NullNotifier`] or a capture. The trait is object-safe without `async-trait`.
+pub trait Notifier: Send + Sync {
+    /// Writes one complete JSON value as one line.
+    fn send(&self, value: Value) -> NotifyFuture<'_>;
+
+    /// Writes a JSON-RPC notification.
+    fn notify(&self, method: &str, params: Value) -> NotifyFuture<'_> {
+        let notification = ram_protocol::jsonrpc::JsonRpcNotification {
+            jsonrpc: ram_protocol::jsonrpc::JSONRPC_VERSION.to_string(),
+            method: method.to_string(),
+            params: Some(params),
+        };
+        Box::pin(async move {
+            let value = serde_json::to_value(notification)?;
+            self.send(value).await
+        })
+    }
+}
+
+/// A notifier that drops every message.
+pub struct NullNotifier;
+
+impl Notifier for NullNotifier {
+    fn send(&self, _value: Value) -> NotifyFuture<'_> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// Everything one server process needs.
+#[derive(Debug, Clone)]
+pub struct ServerConfig {
+    /// Root that holds one directory per session.
+    pub root: PathBuf,
+    /// Workspace the engine is allowed to touch once tools are wired in.
+    pub workspace: PathBuf,
+    /// Agent identity recorded in every event.
+    pub agent_id: String,
+    /// Provider a session uses unless it asks for another.
+    pub provider: ProviderSpec,
+    /// Model override applied when a client names another provider.
+    pub model: Option<String>,
+}
+
+impl ServerConfig {
+    pub fn new(root: impl Into<PathBuf>, workspace: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            workspace: workspace.into(),
+            agent_id: ram_events::DEFAULT_AGENT_ID.to_string(),
+            provider: ProviderSpec::Echo,
+            model: None,
+        }
+    }
+
+    pub fn with_provider(mut self, provider: ProviderSpec) -> Self {
+        self.provider = provider;
+        self
+    }
+
+    pub fn with_model(mut self, model: Option<String>) -> Self {
+        self.model = model;
+        self
+    }
+
+    pub fn with_agent_id(mut self, agent_id: impl Into<String>) -> Self {
+        self.agent_id = agent_id.into();
+        self
+    }
+}
+
+/// The control plane: sessions, providers and the methods clients call.
+pub struct Server {
+    config: ServerConfig,
+    registry: Registry,
+}
+
+impl Server {
+    /// Creates the session root if it does not exist yet.
+    pub fn new(config: ServerConfig) -> Result<Self, ServerError> {
+        std::fs::create_dir_all(&config.root)?;
+        Ok(Self {
+            config,
+            registry: Registry::new(),
+        })
+    }
+
+    pub fn config(&self) -> &ServerConfig {
+        &self.config
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.config.root
+    }
+
+    /// Ids of sessions that are live in this process.
+    pub fn live_sessions(&self) -> Vec<String> {
+        self.registry.ids()
+    }
+
+    /// Dispatches one method. `params` is the request's `params` value.
+    pub async fn handle(
+        &self,
+        method: &str,
+        params: Option<Value>,
+        notifier: &dyn Notifier,
+    ) -> Result<Value, ServerError> {
+        match method {
+            "initialize" => self.initialize(params),
+            "version" => Ok(self.version()),
+            "doctor" => Ok(doctor::report(&self.config, self.registry.len())),
+            "session/list" => self.session_list(params).await,
+            "session/start" => self.session_start(params).await,
+            "session/resume" => self.session_resume(params).await,
+            "session/prompt" => self.session_prompt(params, notifier).await,
+            "session/cancel" => self.session_cancel(params).await,
+            "session/end" => self.session_end(params).await,
+            "session/events" => self.session_events(params).await,
+            other => Err(ServerError::UnknownMethod(other.to_string())),
+        }
+    }
+
+    /// Shuts down every live session, recording a clean end in each log.
+    pub async fn shutdown(&self) {
+        for session_id in self.registry.ids() {
+            if let Some(handle) = self.registry.remove(&session_id) {
+                let _ = handle.shutdown().await;
+            }
+        }
+    }
+
+    fn initialize(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: InitializeParams = decode(params)?;
+        let welcome = match params.into_hello()? {
+            None => Welcome {
+                schema_version: CURRENT_SCHEMA_VERSION,
+                capabilities: Capabilities::ENGINE,
+            },
+            Some(hello) => negotiate_handshake(&hello)
+                .map_err(|err| ServerError::InvalidParams(err.to_string()))?,
+        };
+        Ok(json!({
+            "protocol": PROTOCOL_NAME,
+            "schema_version": welcome.schema_version,
+            "capabilities": welcome.capabilities,
+            "server": {
+                "name": "ramya-engine",
+                "version": env!("CARGO_PKG_VERSION"),
+            },
+        }))
+    }
+
+    fn version(&self) -> Value {
+        json!({
+            "name": "ramya-engine",
+            "version": env!("CARGO_PKG_VERSION"),
+            "protocol": PROTOCOL_NAME,
+            "schema_version": CURRENT_SCHEMA_VERSION,
+            "capabilities": Capabilities::ENGINE,
+            "root": self.config.root,
+        })
+    }
+
+    async fn session_list(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: ListParams = decode(params)?;
+        let index = SessionIndex::open(&self.config.root).await?;
+        let rows = index.list_recent(params.limit).await?;
+        index.close().await;
+        let sessions: Vec<Value> = rows
+            .iter()
+            .map(|row| {
+                json!({
+                    "session_id": row.session_id,
+                    "agent_id": row.agent_id,
+                    "status": row.status.as_str(),
+                    "last_seq": row.last_seq,
+                    "event_count": row.event_count,
+                    "started_at_ms": row.started_at_ms,
+                    "updated_at_ms": row.updated_at_ms,
+                    "session_dir": row.session_dir,
+                    "live": self.registry.contains(&row.session_id),
+                })
+            })
+            .collect();
+        Ok(json!({ "sessions": sessions }))
+    }
+
+    async fn session_start(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: StartParams = decode(params)?;
+        let session_id = params
+            .session_id
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        validate_session_id(&session_id)
+            .map_err(|err| ServerError::InvalidParams(err.to_string()))?;
+        if self.registry.contains(&session_id) {
+            return Err(ServerError::SessionExists(session_id));
+        }
+        if has_segments(&self.config.root.join(&session_id)) {
+            return Err(ServerError::SessionExists(session_id));
+        }
+        let provider = self.provider_for(params.provider.as_deref())?;
+        let agent_id = params
+            .agent_id
+            .unwrap_or_else(|| self.config.agent_id.clone());
+        let handle = self.spawn_session(&session_id, &agent_id, provider, Vec::new())?;
+        let session_dir = handle.session_dir().to_string_lossy().into_owned();
+        self.registry.insert(handle);
+        Ok(json!({
+            "session_id": session_id,
+            "session_dir": session_dir,
+            "agent_id": agent_id,
+            "provider": provider_name(&self.config, params.provider.as_deref()),
+        }))
+    }
+
+    async fn session_resume(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: SessionParams = decode(params)?;
+        validate_session_id(&params.session_id)
+            .map_err(|err| ServerError::InvalidParams(err.to_string()))?;
+        if self.registry.contains(&params.session_id) {
+            return Err(ServerError::SessionExists(params.session_id));
+        }
+        let history = history_from_log(&self.config.root, &params.session_id)?;
+        let session_dir = self.config.root.join(&params.session_id);
+        if !session_dir.is_dir() || (history.is_empty() && !has_segments(&session_dir)) {
+            return Err(ServerError::SessionNotFound(params.session_id));
+        }
+        let messages = history.messages.len();
+        let provider = self.provider_for(None)?;
+        let handle = self.spawn_session(
+            &params.session_id,
+            &self.config.agent_id,
+            provider,
+            history.messages,
+        )?;
+        self.registry.insert(handle);
+        Ok(json!({
+            "session_id": params.session_id,
+            "session_dir": session_dir.to_string_lossy(),
+            "agent_id": self.config.agent_id,
+            "turns": history.turns,
+            "messages": messages,
+            "last_seq": history.last_seq,
+        }))
+    }
+
+    async fn session_prompt(
+        &self,
+        params: Option<Value>,
+        notifier: &dyn Notifier,
+    ) -> Result<Value, ServerError> {
+        let params: PromptParams = decode(params)?;
+        if params.prompt.trim().is_empty() {
+            return Err(ServerError::InvalidParams(
+                "prompt must not be empty".to_string(),
+            ));
+        }
+        let handle = self
+            .registry
+            .get(&params.session_id)
+            .ok_or_else(|| ServerError::SessionNotFound(params.session_id.clone()))?;
+        let mut stream = handle.subscribe_from_current();
+        let turn_id = handle.submit(params.prompt).await?;
+
+        loop {
+            let event = stream.next().await.map_err(|err| match err {
+                CoreError::SessionClosed(_) => {
+                    ServerError::SessionClosed(params.session_id.clone())
+                }
+                other => ServerError::Core(other),
+            })?;
+            if event.payload.get("turn_id").and_then(Value::as_str) != Some(turn_id.as_str()) {
+                continue;
+            }
+            notifier
+                .notify(
+                    "event",
+                    json!({
+                        "session_id": params.session_id,
+                        "event": event_json(&event),
+                    }),
+                )
+                .await?;
+            let status = match event.kind.as_str() {
+                kinds::TURN_COMPLETED => "completed",
+                kinds::TURN_FAILED => "failed",
+                kinds::TURN_CANCELLED => "cancelled",
+                _ => continue,
+            };
+            return Ok(json!({
+                "session_id": params.session_id,
+                "turn_id": turn_id,
+                "status": status,
+                "message": event.payload.get("message").cloned().unwrap_or(Value::Null),
+                "reason": event.payload.get("reason").cloned().unwrap_or(Value::Null),
+                "error": event.payload.get("error").cloned().unwrap_or(Value::Null),
+                "usage": event.payload.get("usage").cloned().unwrap_or_else(|| json!({})),
+            }));
+        }
+    }
+
+    async fn session_cancel(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: SessionParams = decode(params)?;
+        let handle = self
+            .registry
+            .get(&params.session_id)
+            .ok_or_else(|| ServerError::SessionNotFound(params.session_id.clone()))?;
+        handle.cancel().await?;
+        Ok(json!({ "session_id": params.session_id, "cancelled": true }))
+    }
+
+    async fn session_end(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: SessionParams = decode(params)?;
+        let handle = self
+            .registry
+            .remove(&params.session_id)
+            .ok_or_else(|| ServerError::SessionNotFound(params.session_id.clone()))?;
+        handle.shutdown().await?;
+        Ok(json!({ "session_id": params.session_id, "ended": true }))
+    }
+
+    async fn session_events(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: EventsParams = decode(params)?;
+        let since = params.since.unwrap_or(0);
+        let session_dir = self.config.root.join(&params.session_id);
+        let (events, last_seq) = if session_dir.is_dir() {
+            let replay = replay_session(&session_dir, true)?;
+            let last_seq = replay.events.last().map(|event| event.seq);
+            let events: Vec<Value> = replay
+                .events
+                .iter()
+                .filter(|event| event.seq >= since)
+                .map(event_json)
+                .collect();
+            (events, last_seq)
+        } else if let Some(handle) = self.registry.get(&params.session_id) {
+            let events = handle.events_since(since)?;
+            let last_seq = events.last().map(|event| event.seq);
+            (
+                events.iter().map(|event| event_json(event)).collect(),
+                last_seq,
+            )
+        } else {
+            return Err(ServerError::SessionNotFound(params.session_id));
+        };
+        Ok(json!({
+            "session_id": params.session_id,
+            "events": events,
+            "last_seq": last_seq,
+        }))
+    }
+
+    fn provider_for(&self, name: Option<&str>) -> Result<Arc<dyn TurnProvider>, ServerError> {
+        let spec = match name {
+            Some(name) if name != self.config.provider.name() => {
+                ProviderSpec::parse(name, self.config.model.as_deref())?
+            }
+            _ => self.config.provider.clone(),
+        };
+        Ok(spec.build()?)
+    }
+
+    fn spawn_session(
+        &self,
+        session_id: &str,
+        agent_id: &str,
+        provider: Arc<dyn TurnProvider>,
+        history: Vec<TurnMessage>,
+    ) -> Result<Arc<SessionHandle>, ServerError> {
+        let config = SessionConfig::new(&self.config.root, provider)
+            .with_session_id(session_id)
+            .with_agent_id(agent_id)
+            .with_history(history);
+        match SessionActor::spawn(config) {
+            Ok(handle) => Ok(Arc::new(handle)),
+            Err(CoreError::SessionAlreadyOpen(id)) => Err(ServerError::SessionExists(id)),
+            Err(err) => Err(ServerError::Core(err)),
+        }
+    }
+}
+
+fn provider_name(config: &ServerConfig, requested: Option<&str>) -> String {
+    requested
+        .map(str::to_string)
+        .unwrap_or_else(|| config.provider.name().to_string())
+}
+
+fn event_json(event: &EventEnvelope) -> Value {
+    json!({
+        "seq": event.seq,
+        "kind": event.kind,
+        "recorded_at_ms": event.recorded_at_ms,
+        "payload": event.payload,
+    })
+}
+
+/// Whether a session directory already holds durable segments.
+fn has_segments(session_dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(session_dir) else {
+        return false;
+    };
+    entries.filter_map(Result::ok).any(|entry| {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        name.starts_with("segment-") && (name.ends_with(".jsonl") || name.ends_with(".jsonl.gz"))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Capture {
+        notifications: Mutex<Vec<(String, Value)>>,
+    }
+
+    impl Notifier for Capture {
+        fn send(&self, value: Value) -> NotifyFuture<'_> {
+            let method = value["method"].as_str().unwrap_or("").to_string();
+            self.notifications
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push((method, value));
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn server() -> (tempfile::TempDir, Server) {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = ServerConfig::new(temp.path().join("root"), temp.path());
+        let server = Server::new(config).expect("server");
+        (temp, server)
+    }
+
+    async fn start(server: &Server, id: &str) -> Value {
+        server
+            .handle(
+                "session/start",
+                Some(json!({"session_id": id})),
+                &NullNotifier,
+            )
+            .await
+            .expect("start")
+    }
+
+    #[tokio::test]
+    async fn initialize_reports_the_protocol_and_capabilities() {
+        let (_temp, server) = server();
+        let result = server
+            .handle("initialize", None, &NullNotifier)
+            .await
+            .expect("initialize");
+        assert_eq!(result["protocol"], PROTOCOL_NAME);
+        assert_eq!(result["schema_version"]["major"], 1);
+        assert_eq!(result["capabilities"]["event_streaming"], true);
+        assert_eq!(result["server"]["name"], "ramya-engine");
+    }
+
+    #[tokio::test]
+    async fn initialize_rejects_an_incompatible_major_version() {
+        let (_temp, server) = server();
+        let err = server
+            .handle(
+                "initialize",
+                Some(json!({"schema_version": {"major": 2, "minor": 0}})),
+                &NullNotifier,
+            )
+            .await
+            .expect_err("major mismatch");
+        assert_eq!(err.kind(), "invalid_params");
+    }
+
+    #[tokio::test]
+    async fn an_unknown_method_is_method_not_found() {
+        let (_temp, server) = server();
+        let err = server
+            .handle("session/teleport", None, &NullNotifier)
+            .await
+            .expect_err("unknown method");
+        assert_eq!(err.code(), ram_protocol::error_codes::METHOD_NOT_FOUND);
+        assert_eq!(err.kind(), "method_not_found");
+    }
+
+    #[tokio::test]
+    async fn a_prompt_streams_events_and_returns_the_terminal_summary() {
+        let (_temp, server) = server();
+        start(&server, "streamed").await;
+        let capture = Capture::default();
+        let result = server
+            .handle(
+                "session/prompt",
+                Some(json!({"session_id": "streamed", "prompt": "hello"})),
+                &capture,
+            )
+            .await
+            .expect("prompt");
+        assert_eq!(result["status"], "completed");
+        assert_eq!(result["message"], "echo: hello");
+
+        let notifications = capture
+            .notifications
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        assert!(!notifications.is_empty());
+        assert!(notifications.iter().all(|(method, _)| method == "event"));
+        let kinds: Vec<String> = notifications
+            .iter()
+            .map(|(_, params)| {
+                params["params"]["event"]["kind"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string()
+            })
+            .collect();
+        assert!(kinds.contains(&kinds::TURN_STARTED.to_string()));
+        assert!(kinds.contains(&kinds::ITEM_DELTA.to_string()));
+        assert_eq!(
+            kinds.last().map(String::as_str),
+            Some(kinds::TURN_COMPLETED)
+        );
+    }
+
+    #[tokio::test]
+    async fn prompting_an_unknown_session_is_session_not_found() {
+        let (_temp, server) = server();
+        let err = server
+            .handle(
+                "session/prompt",
+                Some(json!({"session_id": "absent", "prompt": "hi"})),
+                &NullNotifier,
+            )
+            .await
+            .expect_err("unknown session");
+        assert_eq!(err.kind(), "session_not_found");
+    }
+
+    #[tokio::test]
+    async fn starting_an_existing_session_is_rejected() {
+        let (_temp, server) = server();
+        start(&server, "twice").await;
+        let err = server
+            .handle(
+                "session/start",
+                Some(json!({"session_id": "twice"})),
+                &NullNotifier,
+            )
+            .await
+            .expect_err("duplicate start");
+        assert_eq!(err.kind(), "session_exists");
+    }
+
+    #[tokio::test]
+    async fn resume_after_end_replays_the_conversation() {
+        let (_temp, server) = server();
+        start(&server, "resumable").await;
+        server
+            .handle(
+                "session/prompt",
+                Some(json!({"session_id": "resumable", "prompt": "first"})),
+                &NullNotifier,
+            )
+            .await
+            .expect("first prompt");
+        server
+            .handle(
+                "session/end",
+                Some(json!({"session_id": "resumable"})),
+                &NullNotifier,
+            )
+            .await
+            .expect("end");
+
+        let resumed = server
+            .handle(
+                "session/resume",
+                Some(json!({"session_id": "resumable"})),
+                &NullNotifier,
+            )
+            .await
+            .expect("resume");
+        assert_eq!(resumed["turns"], 1);
+        assert_eq!(resumed["messages"], 2);
+
+        let events = server
+            .handle(
+                "session/events",
+                Some(json!({"session_id": "resumable", "since": 0})),
+                &NullNotifier,
+            )
+            .await
+            .expect("events");
+        let resumed = events["events"]
+            .as_array()
+            .expect("array")
+            .iter()
+            .any(|event| event["kind"] == kinds::SESSION_RESUMED);
+        assert!(resumed);
+    }
+
+    #[tokio::test]
+    async fn list_reports_the_sessions_the_actor_indexed() {
+        let (_temp, server) = server();
+        start(&server, "listed").await;
+        server
+            .handle(
+                "session/prompt",
+                Some(json!({"session_id": "listed", "prompt": "index"})),
+                &NullNotifier,
+            )
+            .await
+            .expect("prompt");
+        let result = server
+            .handle("session/list", None, &NullNotifier)
+            .await
+            .expect("list");
+        let sessions = result["sessions"].as_array().expect("sessions");
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0]["session_id"], "listed");
+        assert_eq!(sessions[0]["live"], true);
+    }
+
+    #[tokio::test]
+    async fn doctor_reports_the_provider_and_paths() {
+        let (_temp, server) = server();
+        let result = server
+            .handle("doctor", None, &NullNotifier)
+            .await
+            .expect("doctor");
+        assert_eq!(result["provider"]["name"], "echo");
+        assert_eq!(result["paths"]["root_writable"], true);
+        assert_eq!(result["live_sessions"], 0);
+    }
+
+    #[tokio::test]
+    async fn shutdown_ends_every_live_session() {
+        let (_temp, server) = server();
+        start(&server, "a").await;
+        start(&server, "b").await;
+        assert_eq!(server.live_sessions().len(), 2);
+        server.shutdown().await;
+        assert!(server.live_sessions().is_empty());
+        for id in ["a", "b"] {
+            let err = server
+                .handle(
+                    "session/prompt",
+                    Some(json!({"session_id": id, "prompt": "after"})),
+                    &NullNotifier,
+                )
+                .await
+                .expect_err("closed session");
+            assert_eq!(err.kind(), "session_not_found");
+        }
+    }
+}

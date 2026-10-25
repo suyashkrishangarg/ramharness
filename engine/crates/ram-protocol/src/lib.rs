@@ -96,6 +96,10 @@ pub mod error_codes {
     pub const ENGINE_UNAVAILABLE: i32 = -32001;
     pub const POLICY_DENIED: i32 = -32002;
     pub const CANCELLED: i32 = -32003;
+    /// The named session does not exist under the engine's session root.
+    pub const SESSION_NOT_FOUND: i32 = -32004;
+    /// The configured model provider cannot run (missing key, unreachable host).
+    pub const PROVIDER_UNAVAILABLE: i32 = -32005;
 }
 
 pub const ERROR_REGISTRY: &[ErrorSpec] = &[
@@ -138,6 +142,16 @@ pub const ERROR_REGISTRY: &[ErrorSpec] = &[
         code: error_codes::CANCELLED,
         name: "cancelled",
         description: "the operation was cancelled by the caller",
+    },
+    ErrorSpec {
+        code: error_codes::SESSION_NOT_FOUND,
+        name: "session_not_found",
+        description: "the named session does not exist",
+    },
+    ErrorSpec {
+        code: error_codes::PROVIDER_UNAVAILABLE,
+        name: "provider_unavailable",
+        description: "the configured model provider cannot run",
     },
 ];
 

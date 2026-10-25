@@ -5,7 +5,7 @@ say by themselves. `PROGRESS.md` stays the live status file; this file holds
 working knowledge, gotchas and in-flight state. Append at the end of a session;
 do not duplicate checkpoint status here beyond a pointer.
 
-**Last updated:** 25 October 2026 (C1.4).
+**Last updated:** 25 October 2026 (C1.5).
 
 ## Where things stand
 
@@ -32,10 +32,19 @@ do not duplicate checkpoint status here beyond a pointer.
   the design and the Windows shell limitation: Git Bash cannot start inside an
   MXC ProcessContainer on this host, so `pwsh` is the working shell and `bash`
   returns a model-visible remedy.
+- C1.5 done: `ram-server` is the fork-free control plane (line-delimited
+  JSON-RPC 2.0 over stdio and UDS, session registry, resume, list, doctor,
+  `echo` and NIM Chat Completions providers). `ramya run` streams text or
+  NDJSON, `ramya serve` hosts the control plane, `ramya sessions`/`log`/
+  `version`/`doctor` complete the surface, and exit codes 0-6 are documented
+  in `docs/cli.md`. Resume rebuilds the conversation from the log and records
+  `session.resumed`. `ramya exec` still uses the fork path. ADR 0008 records
+  the design and the text-only limit: the C1.4 tool dispatcher is not yet
+  driven by the actor; the multi-step tool loop moves to C2.2/C2.3.
 - Fork edits now happen in `engine/`; `vendor/codex` stays the pinned,
   gitignored evaluation clone. `patches/0001` and `patches/0002` are already
   applied inside the `engine/` copy.
-- Next: C1.5 — CLI and daemon. Owner directed autonomous continuation through
+- Next: C1.6 - Crash recovery. Owner directed autonomous continuation through
   Phase 1; do not stop between checkpoints and do not start UI work.
 
 ## How to resume a session
@@ -250,6 +259,41 @@ do not duplicate checkpoint status here beyond a pointer.
   future before the first poll; aborting an unpolled task otherwise drops no
   guard.
 
+- `std::os::windows::net::UnixListener` is behind the unstable
+  `windows_unix_domain_sockets` feature on Rust 1.99. `ram-server` uses
+  blocking `uds_windows` on a `spawn_blocking` thread on Windows and
+  `tokio::net::UnixListener` on Unix.
+- A `tokio::sync::MutexGuard` held across an await trips
+  `await_holding_invalid_type` (workspace denies it). The line writer is a
+  dedicated task fed by a channel; each `send` waits for a flush
+  acknowledgement, which serializes whole lines and guarantees the response is
+  on the wire before the request returns.
+- clap usage errors are handled before `arg0_dispatch_or_else`: `try_parse`
+  plus `err.print()` gives exit 2 for usage and 0 for help/version, matching
+  the documented codes.
+- `SessionHandle` is shareable: `commands` and `join` live behind
+  `std::sync::Mutex`, `shutdown(&self)` is idempotent, and `Drop` keeps the
+  sender alive until the actor thread joins. `Server` stores
+  `Arc<SessionHandle>`.
+- Resume seeds `TurnRequest.history` from `history_from_log`; the actor appends
+  each prompt and completed reply. Failed/cancelled turns contribute the
+  prompt only. Turn numbering starts from the number of seeded user messages,
+  so a resumed turn continues the session's numbering.
+- Opening a session that already has events records `session.resumed` with
+  `last_seq`/`events`; `session.started` keeps its old payload so the C1.3
+  golden fixture still matches.
+- Adding an error code to `ram-protocol` makes the committed schema stale.
+  Regenerate it with
+  `cargo test -p ram-protocol write_the_committed_schema -- --ignored`.
+- `futures-util` is not a workspace dependency; use
+  `futures = { workspace = true, features = ["std"] }` for `StreamExt`.
+- `ram-server` buffers request lines per connection without a bound. That is
+  deliberate for C1.5 (a client may send a large prompt) but is a hardening
+  item, not a guarantee.
+- `ramya run --json` emits `session` first, `event` lines next and `result`
+  last. `serve` handles requests per connection concurrently, so a client must
+  wait for `session/start`'s response before sending `session/prompt`.
+
 ## Working agreements
 
 - The owner directed autonomous continuation through Phase 1 on 25 October
@@ -296,6 +340,13 @@ do not duplicate checkpoint status here beyond a pointer.
 - Tool dispatch and semantics: `engine/crates/ram-tools/src/{dispatch,path,shell,read,glob,grep,list_dir}.rs`
 - Tool MXC evidence: `engine/crates/ram-tools/tests/{dispatch,mxc}.rs`
 - Tools ADR: `docs/adr/0007-tools-v1-and-sandbox-seam.md`
+- Control plane: `engine/crates/ram-server/src/{server,transport,registry,params,error,doctor}.rs`
+- Providers: `engine/crates/ram-server/src/provider/{mod,echo,openai}.rs`
+- Chat Completions tests: `engine/crates/ram-server/tests/chat_completions.rs`
+- CLI commands and NDJSON: `engine/crates/ram-cli/src/main.rs` (`run`, `serve`, `Printer`)
+- CLI integration tests: `engine/crates/ram-cli/tests/cli.rs`
+- CLI contract: `docs/cli.md`; CLI/daemon ADR: `docs/adr/0008-cli-and-daemon.md`
+- Conversation resume: `engine/crates/ram-core/src/history.rs`
 - Test scaffolding (temp, not committed):
   `%TEMP%\opencode\c03_mock_chat.py`, `c03_run_chat_headless.ps1`,
   `c04_proxy.py`, `c04_nim_mock.py`, `c04-nim-*`

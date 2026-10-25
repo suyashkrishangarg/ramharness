@@ -2,8 +2,8 @@
 
 **Last updated:** 25 October 2026
 **Current phase:** 1 — Core engine skeleton
-**Current checkpoint:** C1.4 — Tools v1 — done, with a documented Windows shell limitation
-**Next action:** C1.5 — CLI and daemon (owner directed autonomous continuation through Phase 1).
+**Current checkpoint:** C1.5 — CLI and daemon — done
+**Next action:** C1.6 — Crash recovery (owner directed autonomous continuation through Phase 1).
 **Do not start:** any UI, TUI, desktop, web or IDE work without owner go.
 
 ---
@@ -14,7 +14,7 @@
 | --- | --- |
 | Product | Ramya Engine, seam-first model-agnostic agent harness |
 | Base | OpenAI Codex CLI fork, pinned at f970f4be6783428af0d39527102917a5305c71d7; copied to `engine/` at C1.1 with the C0.3/C0.4 patches applied; all fork edits now happen in `engine/` |
-| Engine workspace | `engine/`: 143 packages (135 fork + 8 Ramya), Cargo-only, binary `ramya` 0.1.0; prune contract in `engine/ENGINE_ALLOWLIST.md` |
+| Engine workspace | `engine/`: 144 packages (135 fork + 9 Ramya), Cargo-only, binary `ramya` 0.1.0; prune contract in `engine/ENGINE_ALLOWLIST.md` |
 | Development model | NIM; Nemotron 3.5 Super health-probed and answering, Lightning fallback |
 | Sandbox | MXC ProcessContainer verified on this Windows 11 host; `pwsh` and `read`/`grep` run through it; Git Bash cannot start inside the container (ADR 0007); Windows 10 AppContainer fallback still unprobed |
 | Toolchain | Visual Studio BuildTools 17.14, MSVC 14.44, Windows SDK 10.0.26100, Rust 1.99.1 |
@@ -27,6 +27,7 @@
 | Event log | `ram-events` segments + BLAKE3 blobs + SQLite WAL index; `ramya exec` writes a durable segment; `ramya sessions`/`ramya log` replay it |
 | Session actor | `ram-core`: one actor thread and one log writer per session; bounded command queue; turn state machine with budgets; root/child cancellation; broadcast fan-out with log-backed resync |
 | Tools | `ram-tools`: `read`, `glob`, `grep`, `list_dir`, `bash`, `pwsh`; prepare/execute split; exact argv; protected paths and model-visible remedies. `ram-sandbox`: policy, backend seam, `LocalBackend`, `MxcBackend` |
+| Control plane | `ram-server`: line-delimited JSON-RPC 2.0 over stdio and UDS; `echo` and NIM Chat Completions providers; session registry; doctor. `ramya run/serve/sessions/log/version/doctor`; `ramya exec` keeps the fork path |
 | UI | deferred to Phase 9 |
 
 ## 2. Completed checkpoints
@@ -137,6 +138,37 @@ sessions` and `ramya log` expose the index and replay and reject path
 traversal; a dependency-fence test keeps Ramya crates fork-free (6 CLI tests).
 An end-to-end NIM run wrote 21 monotonic events with `session.ended=closed`, a
 matching index row and a replayable 10.6 KB segment. Delivered with ADR 0005.
+
+### C1.3 — Session actor and turn loop — done
+
+Evidence in section 15. Summary: `ram-core` added the session actor — one OS
+thread and one durable log writer per session, a bounded command queue, the
+turn state machine with turn/token/time budgets, a root/child cancellation tree
+and a broadcast fan-out that resyncs a slow subscriber from the log. 13 tests
+include an exact golden session and prove cancellation drops provider child
+tasks. Delivered with ADR 0006.
+
+### C1.4 — Tools v1 — done, with a documented host limitation
+
+Evidence in section 16. Summary: `ram-sandbox` (policy, backend seam,
+`LocalBackend`, `MxcBackend`, denial explanations) and `ram-tools` (`read`,
+`glob`, `grep`, `list_dir`, `bash`, `pwsh`, prepare/execute split) landed with
+96 tests. The same `SandboxPolicy` governs file tools and the container;
+denials are model-visible with remedies. Git Bash cannot start inside an MXC
+ProcessContainer on this host, so `pwsh` is the working shell and `bash`
+returns a remedy (ADR 0007).
+
+### C1.5 — CLI and daemon — done
+
+Evidence in section 17. Summary: `ram-server` is a fork-free control plane
+speaking line-delimited JSON-RPC 2.0 over stdio and Unix domain sockets, with
+the session registry, resume, session list, doctor and the `echo` and NIM Chat
+Completions providers. `ramya run` streams text or NDJSON (`session`, `event`,
+`result`); `ramya sessions`, `ramya log`, `ramya version` and `ramya doctor`
+cover replay, versions and environment state; exit codes 0-6 are documented in
+`docs/cli.md`. Resume rebuilds the conversation from the durable log, records
+`session.resumed` and continues the sequence and turn numbering. `ramya exec`
+keeps the fork path. Delivered with ADR 0008.
 
 ### Documentation checkpoint — done
 
@@ -1277,7 +1309,120 @@ limitation. Decisions recorded in `docs/adr/0007-tools-v1-and-sandbox-seam.md`.
 - Windows 10 AppContainer, macOS Seatbelt and Linux Bubblewrap backends are
   not implemented or probed; `LocalBackend` is the only non-MXC backend today.
 
-## 17. Checkpoint log
+## 17. C1.5 — CLI and daemon
+
+**Goal:** a headless control surface for scripts and clients: text and NDJSON
+output, stdio and UDS server, resume and session list, version and doctor, with
+stable documented exit codes.
+
+**Status:** done on 25 October 2026. Decisions recorded in
+`docs/adr/0008-cli-and-daemon.md`; the user-facing contract is
+`docs/cli.md`.
+
+### What was built
+
+- **`ram-server` crate.** A fork-free control plane: `Server` owns the session
+  registry and the method table, `params` decodes each method with unknown
+  fields rejected, `error` maps every failure to a stable JSON-RPC code plus
+  `data.kind`, `doctor` builds the environment report, and `transport` moves
+  line-delimited JSON over stdio or a Unix domain socket. It depends only on
+  `ram-*`; the dependency-fence test still passes.
+- **Two transports, one shape.** stdio uses `tokio::io::stdin/stdout`; UDS uses
+  `tokio::net::UnixListener` on Unix and blocking `uds_windows` on a worker
+  thread on Windows (the standard library's Windows UDS API is unstable). One
+  writer task per connection owns the write half and acknowledges each flush,
+  so concurrent requests cannot interleave halves of a JSON object and a
+  response is on the wire before the request returns. Requests on a connection
+  run concurrently, which is what lets `session/cancel` arrive during a prompt.
+  A stale socket path is removed only after a connect attempt proves nobody is
+  listening.
+- **Providers.** `echo` is deterministic and offline: tests, examples and
+  resume proofs need no key or network. `nim` speaks the OpenAI-compatible Chat
+  Completions wire path directly (`reqwest` + `eventsource-stream`), with the
+  key from `NVIDIA_API_KEY`, base URL `https://integrate.api.nvidia.com/v1`
+  (override `RAMYA_NIM_BASE_URL`), a 60-second idle timeout and three attempts.
+  Retries happen only when nothing was emitted, so a retry cannot duplicate
+  output. The key lives only in the provider struct and is never logged.
+- **CLI.** `ramya run` (text or `--json` NDJSON, `--resume`, `--provider`,
+  `--model`, `--session-id`, `--root`, `--workspace`), `ramya serve`
+  (`--stdio` or `--uds`), `ramya version`, `ramya doctor`, `ramya sessions`,
+  `ramya log`, and the unchanged `ramya exec` fork path. clap parses before the
+  engine starts, so usage errors exit 2 and help/version exit 0 through the
+  documented codes.
+- **NDJSON contract.** One object per line with `type`: `session` first,
+  `event` per durable event (`seq`, `kind`, `recorded_at_ms`, `payload`), and
+  `result` last (`status`, `message`, `reason`, `error`, `usage`). A script can
+  stop at `result` without knowing the event vocabulary.
+- **Resume.** `history_from_log` rebuilds the conversation from
+  `turn.started`/`turn.completed` pairs. The actor seeds `TurnRequest.history`
+  from it, appends each prompt and completed reply, records `session.resumed`
+  with `last_seq`/`events` instead of `session.started`, and continues turn
+  numbering from the seeded user messages. Failed and cancelled turns
+  contribute their prompt but no reply.
+- **Shareable sessions and the index.** `SessionHandle::shutdown` takes
+  `&self`, is idempotent, and a closed session rejects later prompts with
+  `SessionClosed`. The actor owns `IndexWriter` again: upsert on open and after
+  each terminal turn, finish on end, so `ramya sessions` sees actor-created
+  sessions without an external tap.
+- **Protocol.** `SESSION_NOT_FOUND` (`-32004`) and `PROVIDER_UNAVAILABLE`
+  (`-32005`) were appended to the registry and the committed schema was
+  regenerated.
+- **Docs and examples.** `docs/cli.md` documents commands, the NDJSON schema,
+  exit codes, the JSON-RPC methods, the error table and environment variables;
+  ADR 0008 records the design and alternatives.
+
+### Evidence
+
+| Check | Result |
+| --- | --- |
+| `cargo test -p ram-core` | 7 unit + 12 actor tests (4 new: history, resume, index, shared shutdown) |
+| `cargo test -p ram-events` | 19 passed |
+| `cargo test -p ram-protocol` | 9 passed, 1 ignored (schema writer); committed schema regenerated, drift test passes |
+| `cargo test -p ram-server` | 32 unit + 4 Chat Completions integration tests (`tiny_http`: stream, 500 retry, 401 no retry, empty stream) |
+| `cargo test -p ramya-cli` | 12 unit + 10 integration tests (NDJSON, text, resume, exit 5/6, version, doctor, sessions, stdio JSON-RPC, UDS JSON-RPC) |
+| `ramya run "hello" --json --session-id demo` | 8 lines: `session`, 6 `event` lines, `result`; `turn.completed` message `echo: hello` |
+| `ramya run "again" --json --session-id demo --resume` | `resumed:true`, `turns:1`, `messages:2`, `last_seq:7`; new events start at seq 9 |
+| `ramya run "plain"` | stdout `echo: plain` |
+| `ramya sessions --json` | both sessions, status `closed`, event counts 16 and 8 |
+| `ramya run ... --resume --session-id absent` | exit 5 |
+| `ramya run ... --provider openai` | exit 6 |
+| `cargo fmt --all` | clean |
+| `cargo clippy -p ram-core -p ram-server -p ramya-cli --all-targets -- -D warnings` | clean |
+
+### Acceptance mapping
+
+- A script can run a prompt and consume NDJSON — **met**: `ramya run --json`
+  emits `session`, `event` and `result` lines, covered by an integration test
+  and the smoke transcript above.
+- Resume works — **met**: the CLI test proves the resumed run reports the
+  prior turns/messages and a higher sequence; actor and server tests prove the
+  provider sees the rebuilt history and the log records `session.resumed`.
+- Doctor reports environment and backend state — **met**: `doctor --json`
+  reports engine/protocol, host, paths and writability, session count,
+  provider configuration, sandbox backends, shells and live sessions; the
+  `ram-server` test asserts the shape and that no key material is printed.
+- Exit codes are stable and documented — **met**: 0-6 are defined in one enum,
+  mapped from `ServerError`/`CoreError`, documented in `docs/cli.md`, and
+  tested for 5 (session not found) and 6 (provider unavailable) plus unit
+  mapping for 3/4.
+
+### Limits and follow-ups
+
+- The control plane runs text turns. The C1.4 tool dispatcher is not yet driven
+  by the actor; the multi-step tool loop and the durable `tool.started` barrier
+  move to C2.2 (parallel scheduler) and C2.3 (policy and approvals). `ramya
+  exec` still uses the fork's own tool loop.
+- A connection buffers request lines without a bound. A single client can grow
+  that buffer; a request-size limit and per-connection backpressure are a
+  hardening item.
+- `serve` has no authentication and is intended for a local client. Socket ACL
+  hardening and a private socket directory are not enforced yet.
+- `session/list` reads `index.db`, which the actor updates on open and after
+  each terminal turn, so a session in a long first turn is listed only after
+  the turn closes.
+- `run` is one prompt per process. Use `serve` for multiple prompts.
+
+## 18. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
 | --- | --- | --- | --- | --- |
@@ -1294,7 +1439,7 @@ limitation. Decisions recorded in `docs/adr/0007-tools-v1-and-sandbox-seam.md`.
 | 25 Oct 2026 | C1.3 Session actor and turn loop | done | 349ca15 | ram-core actor: one writer/thread per session, bounded queue, turn state machine, root/child cancellation, budgets, broadcast resync; 13 tests incl. golden session; ADR 0006 |
 | 25 Oct 2026 | C1.4 Tools v1 | done | 9e585be | ram-sandbox + ram-tools: policy seam, exact argv, prepare/execute barrier, protected paths, model-visible denials, MXC evidence; 96 tests; Git Bash limitation documented; ADR 0007 |
 
-## 18. Blockers
+## 19. Blockers
 
 - C1.4's Windows shell acceptance is partially deviated: Git Bash cannot start
   inside an MXC ProcessContainer on this host (MSYS2 needs `\BaseNamedObjects`;
@@ -1302,11 +1447,14 @@ limitation. Decisions recorded in `docs/adr/0007-tools-v1-and-sandbox-seam.md`.
   through MXC; `bash` is dispatched through MXC and returns a model-visible
   remedy. ADR 0007 records the evidence and the alternatives. The owner should
   confirm this is acceptable for the checkpoint.
-- The `ram-core` actor is not yet on the `ramya exec` path. C1.5 wires it in;
-  until then the C1.2 `EventTap` remains the fork pipeline's log writer and
-  `index.db` is not updated by the actor. The `ToolDispatcher` is likewise not
-  yet called by the actor; C1.5 owns that integration and the durable
-  `tool.started` barrier on the real path.
+- The engine has two paths: `ramya exec` still runs the fork's exec loop and
+  writes the C1.2 `EventTap` log, while `ramya run`/`serve` drive the
+  `ram-core` actor and `ram-server`. The tool dispatcher from C1.4 is not yet
+  driven by the actor; the multi-step tool loop and the durable `tool.started`
+  barrier move to C2.2/C2.3. This is recorded in ADR 0008 and `docs/cli.md`.
+- `ram-server` buffers request lines per connection without a bound and `serve`
+  has no authentication or socket-ACL hardening; it is a local control plane
+  for now.
 - The engine still compiles the `codex-core`-linked product surface (guardian,
   marketplace, ChatGPT/backend auth, analytics, otel, app-server); removal is
   tracked to Phase 2.
@@ -1336,7 +1484,7 @@ limitation. Decisions recorded in `docs/adr/0007-tools-v1-and-sandbox-seam.md`.
 - Phases 4–7 are deferred post-GA; no Tier 1 work may block a Tier 0
   checkpoint without owner approval.
 
-## 19. Open owner decisions
+## 20. Open owner decisions
 
 1. Make GitHub repo public now or after engine alpha?
 2. Weekly review cadence and hours.
@@ -1347,7 +1495,7 @@ limitation. Decisions recorded in `docs/adr/0007-tools-v1-and-sandbox-seam.md`.
    working shell under MXC, and `bash` reports the MSYS2/`BaseNamedObjects`
    limitation instead of running (ADR 0007).
 
-## 20. How to update this file
+## 21. How to update this file
 
 At every checkpoint:
 
@@ -1358,7 +1506,7 @@ At every checkpoint:
 5. Do not mark done without acceptance evidence.
 6. Commit this file with the checkpoint commit.
 
-## 21. Source of truth
+## 22. Source of truth
 
 - PRD.md — what and for whom.
 - Architecture.md — how it is built.

@@ -1,0 +1,42 @@
+//! Ramya Engine headless control plane.
+//!
+//! The server owns sessions, providers and the JSON-RPC method table. It is
+//! deliberately fork-free: it depends only on `ram-*` crates, so the engine's
+//! control surface can move independently of the vendored Codex workspace.
+//!
+//! A client speaks line-delimited JSON-RPC 2.0 over stdio or a Unix domain
+//! socket:
+//!
+//! ```text
+//! {"jsonrpc":"2.0","id":1,"method":"initialize"}
+//! {"jsonrpc":"2.0","id":2,"method":"session/start","params":{"session_id":"demo"}}
+//! {"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"session_id":"demo","prompt":"hi"}}
+//! ```
+//!
+//! `session/prompt` writes one `event` notification per durable event before it
+//! returns the terminal summary, so a script can stream output and still get a
+//! single result object for the turn.
+//!
+//! [`transport`] implements stdio and Unix domain sockets, [`server::Server`]
+//! implements the methods, and [`provider`] holds the echo and Chat Completions
+//! providers.
+
+pub mod doctor;
+pub mod error;
+pub mod params;
+pub mod provider;
+pub mod registry;
+pub mod server;
+pub mod transport;
+
+pub use error::ProviderError;
+pub use error::ServerError;
+pub use provider::EchoProvider;
+pub use provider::OpenAiCompatibleProvider;
+pub use provider::ProviderSpec;
+pub use registry::Registry;
+pub use server::Notifier;
+pub use server::NotifyFuture;
+pub use server::NullNotifier;
+pub use server::Server;
+pub use server::ServerConfig;

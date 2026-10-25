@@ -339,7 +339,7 @@ limitation, the alternatives considered, and the condition for revisiting it.
 
 ### C1.5 — CLI and daemon
 
-**Status:** pending
+**Status:** done on 25 October 2026.
 **Goal:** a headless control surface for scripts and clients.
 **Tasks:**
 - Add the headless CLI with text and NDJSON output.
@@ -354,6 +354,18 @@ limitation, the alternatives considered, and the condition for revisiting it.
 - Exit codes are stable and documented.
 
 **Artifacts:** ram-cli, ram-server, usage examples.
+
+**Completion note (25 October 2026):** `ramya run` streams text or NDJSON
+(`session`, `event`, `result`) from the `ram-core` actor; `ramya serve` speaks
+line-delimited JSON-RPC 2.0 over stdio or a Unix domain socket (a named-pipe
+path on Windows); `ramya sessions`, `log`, `version` and `doctor` cover
+replay, versions and environment/backend state. Resume rebuilds the
+conversation from the durable log, records `session.resumed` and continues the
+sequence and turn numbering. Exit codes 0-6 are documented in `docs/cli.md`
+and covered by tests. `ramya exec` keeps the fork exec path; the control plane
+is fork-free. The C1.4 tool dispatcher is not yet driven by the actor: the
+multi-step tool loop moves to C2.2/C2.3, recorded in ADR 0008 and
+`docs/cli.md`. ADR 0008 records the design.
 
 ### C1.6 — Crash recovery
 

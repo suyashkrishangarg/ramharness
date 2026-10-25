@@ -31,6 +31,7 @@ use crate::provider::TurnMessage;
 use crate::provider::TurnOutcome;
 use crate::provider::TurnProvider;
 use crate::provider::TurnRequest;
+use crate::provider::TurnRole;
 use crate::turn_id::TurnIdSource;
 use crate::turn_id::UuidTurnIds;
 use ram_events::EventEnvelope;
@@ -310,6 +311,14 @@ impl SessionHandle {
         self.bus.subscribe()
     }
 
+    /// Subscribes to events published from now on.
+    ///
+    /// A control surface uses this before submitting a prompt so it forwards
+    /// exactly the events of that turn, not the session's earlier history.
+    pub fn subscribe_from_current(&self) -> EventStream {
+        self.bus.subscribe_from(self.bus.next_seq())
+    }
+
     /// Events with `seq >= seq` still retained in memory.
     pub fn events_since(&self, seq: u64) -> Result<Vec<Arc<EventEnvelope>>, CoreError> {
         self.bus.events_since(seq)
@@ -525,11 +534,20 @@ async fn run_event_loop(
     index: &IndexWriter,
 ) -> Result<(), CoreError> {
     let mut running: Option<RunningTurn> = None;
-    let mut turns_started: u32 = 0;
-    let mut usage = TokenUsage::default();
     // Seeded by the caller on resume, then extended turn by turn. The actor is
     // the only writer, so a provider sees one consistent conversation.
     let mut history = config.history.clone();
+    // A resumed session continues its turn numbering: one user message in the
+    // seeded history is one turn the log already recorded, including a turn
+    // that failed and therefore contributed no reply.
+    let mut turns_started: u32 = u32::try_from(
+        history
+            .iter()
+            .filter(|message| message.role == TurnRole::User)
+            .count(),
+    )
+    .unwrap_or(u32::MAX);
+    let mut usage = TokenUsage::default();
 
     let end_status = loop {
         if let Some(mut turn) = running.take() {

@@ -1,0 +1,146 @@
+//! Typed method parameters.
+//!
+//! Parameters are decoded from the request's `params` value. A method with no
+//! required parameters accepts an absent `params`; an object with unknown
+//! fields is rejected so a typo in a script fails loudly instead of being
+//! silently ignored.
+
+use ram_protocol::SchemaVersion;
+use ram_protocol::jsonrpc::Hello;
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::error::ServerError;
+
+/// Decodes `params` as `T`, treating an absent value as `{}`.
+pub(crate) fn decode<T>(params: Option<Value>) -> Result<T, ServerError>
+where
+    T: serde::de::DeserializeOwned + Default,
+{
+    let value = params.unwrap_or(Value::Object(serde_json::Map::new()));
+    serde_json::from_value(value).map_err(|err| ServerError::InvalidParams(err.to_string()))
+}
+
+/// `initialize`: either absent (the client takes the defaults) or a full
+/// [`Hello`] handshake.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InitializeParams {
+    pub protocol: Option<String>,
+    pub schema_version: Option<SchemaVersion>,
+    #[serde(default)]
+    pub capabilities: ram_protocol::jsonrpc::Capabilities,
+}
+
+impl InitializeParams {
+    /// Converts a partial handshake into the protocol's [`Hello`].
+    pub fn into_hello(self) -> Result<Option<Hello>, ServerError> {
+        let Some(schema_version) = self.schema_version else {
+            return Ok(None);
+        };
+        let protocol = self
+            .protocol
+            .unwrap_or_else(|| ram_protocol::PROTOCOL_NAME.to_string());
+        Ok(Some(Hello {
+            protocol,
+            schema_version,
+            capabilities: self.capabilities,
+        }))
+    }
+}
+
+/// `session/start`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartParams {
+    /// Generated when absent.
+    pub session_id: Option<String>,
+    pub agent_id: Option<String>,
+    /// Provider name; defaults to the server's configured provider.
+    pub provider: Option<String>,
+}
+
+/// `session/resume`, `session/cancel`, `session/end`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionParams {
+    pub session_id: String,
+}
+
+/// `session/prompt`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PromptParams {
+    pub session_id: String,
+    pub prompt: String,
+}
+
+/// `session/events`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventsParams {
+    pub session_id: String,
+    /// First sequence number to return; defaults to the whole session.
+    #[serde(default)]
+    pub since: Option<u64>,
+}
+
+/// `session/list`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListParams {
+    #[serde(default = "default_limit")]
+    pub limit: u32,
+}
+
+impl Default for ListParams {
+    fn default() -> Self {
+        Self {
+            limit: default_limit(),
+        }
+    }
+}
+
+fn default_limit() -> u32 {
+    50
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn absent_params_decode_to_defaults() {
+        let params: ListParams = decode(None).expect("defaults");
+        assert_eq!(params.limit, 50);
+        let start: StartParams = decode(None).expect("defaults");
+        assert!(start.session_id.is_none());
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected() {
+        let err = decode::<SessionParams>(Some(serde_json::json!({
+            "session_id": "a",
+            "extra": true,
+        })))
+        .expect_err("unknown field must fail");
+        assert_eq!(err.kind(), "invalid_params");
+    }
+
+    #[test]
+    fn initialize_without_a_schema_takes_the_defaults() {
+        let params: InitializeParams = decode(None).expect("defaults");
+        assert!(params.into_hello().expect("hello").is_none());
+    }
+
+    #[test]
+    fn initialize_with_a_schema_builds_a_hello() {
+        let params: InitializeParams = decode(Some(serde_json::json!({
+            "schema_version": {"major": 1, "minor": 0},
+        })))
+        .expect("params");
+        let hello = params.into_hello().expect("hello").expect("a handshake");
+        assert_eq!(hello.protocol, ram_protocol::PROTOCOL_NAME);
+        assert_eq!(hello.schema_version, SchemaVersion::new(1, 0));
+    }
+}

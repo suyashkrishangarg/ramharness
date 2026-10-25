@@ -360,6 +360,16 @@
       "code": -32003,
       "description": "the operation was cancelled by the caller",
       "name": "cancelled"
+    },
+    {
+      "code": -32004,
+      "description": "the named session does not exist",
+      "name": "session_not_found"
+    },
+    {
+      "code": -32005,
+      "description": "the configured model provider cannot run",
+      "name": "provider_unavailable"
     }
   ],
   "protocol": "ramya-engine",

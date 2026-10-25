@@ -53,15 +53,15 @@ foreach ($surface in $surfaces) {
     }
 }
 
-# `doctor` prints the resolved home directory, which a developer may legitimately
-# point at a legacy path, so only the identity lines are checked.
-$doctorIdentity = ($doctor -split "`n" | Where-Object { $_ -notmatch '^\s*home' }) -join "`n"
+# `doctor` prints resolved paths, which a developer may legitimately point at a
+# legacy directory, so only the identity lines are checked.
+$doctorIdentity = ($doctor -split "`n" | Where-Object { $_ -notmatch '^\s*(home|root|workspace|shell) ' }) -join "`n"
 if ($doctorIdentity -match $brandPattern) {
     $failures.Add("doctor identity output leaks a previous brand")
 }
 
 Write-Host "ramya:   $version"
-Write-Host "home:    $(($doctor -split "`n" | Where-Object { $_ -match '^\s*home ' } | Select-Object -First 1).Trim())"
+Write-Host "root:    $(($doctor -split "`n" | Where-Object { $_ -match '^\s*root ' } | Select-Object -First 1).Trim())"
 Write-Host ''
 
 Write-Host 'Residual brand-token report (informational):'

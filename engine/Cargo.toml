@@ -7,6 +7,7 @@ members = [
     "crates/ram-runtime",
     "crates/ram-sandbox",
     "crates/ram-seams",
+    "crates/ram-server",
     "crates/ram-tools",
     "aws-auth",
     "analytics",
@@ -164,6 +165,7 @@ ram-protocol = { path = "crates/ram-protocol" }
 ram-runtime = { path = "crates/ram-runtime" }
 ram-sandbox = { path = "crates/ram-sandbox" }
 ram-seams = { path = "crates/ram-seams" }
+ram-server = { path = "crates/ram-server" }
 ram-tools = { path = "crates/ram-tools" }
 app_test_support = { path = "app-server/tests/common" }
 codex-analytics = { path = "analytics" }

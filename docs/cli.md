@@ -1,0 +1,231 @@
+# Ramya CLI and daemon
+
+`ramya` is the headless entry point to the Ramya engine. It has two execution
+paths:
+
+| Path | Commands | Runtime |
+| --- | --- | --- |
+| Fork-free control plane | `run`, `serve`, `sessions`, `log`, `doctor`, `version` | `ram-core` session actor behind `ram-server` |
+| Fork exec loop | `exec` | the pinned Codex exec pipeline with the C1.2 `EventTap` |
+
+`exec` is unchanged from C1.2. Everything below describes the control plane.
+The engine is headless: there is no TUI, desktop, web or IDE surface.
+
+Build the binary from `engine/`:
+
+```powershell
+cargo build -p ramya-cli --offline
+# engine/target/debug/ramya.exe
+```
+
+## Quick start
+
+```powershell
+# One prompt, streamed as NDJSON.
+ramya run "say hello" --json --session-id demo
+
+# Continue the same durable session.
+ramya run "say it again" --json --session-id demo --resume
+
+# Text output (the default) prints only the reply.
+ramya run "say hello"
+
+# Offline provider: deterministic, no key, no network.
+ramya run "hello" --provider echo
+
+# NIM through the OpenAI-compatible Chat Completions wire.
+$env:NVIDIA_API_KEY = "..."
+ramya run "hello" --provider nim --model nvidia/nemotron-3.5-lightning-30b-a3b
+```
+
+Sessions live under `%RAMYA_HOME%\ram-events` (`~/.ramya/ram-events` when
+`RAMYA_HOME` is unset). Pass `--root <dir>` to use another directory.
+
+## Commands
+
+### `ramya run <PROMPT>`
+
+Starts or resumes one session, submits one prompt, streams its events and ends
+the session.
+
+| Flag | Meaning |
+| --- | --- |
+| `--json` | one JSON object per line (NDJSON); see the schema below |
+| `--session-id <ID>` | session id; generated as a UUID when absent |
+| `--resume` | resume `--session-id` instead of starting it; requires the id |
+| `--provider <NAME>` | `echo` (default) or `nim` |
+| `--model <ID>` | model override for the provider |
+| `--root <DIR>` | session root |
+| `--workspace <DIR>` | workspace recorded in diagnostics; defaults to the current directory |
+
+`--resume` reopens the durable log, rebuilds the conversation from
+`turn.started`/`turn.completed` pairs and records `session.resumed` instead of
+`session.started`. Turn numbering continues across the resume.
+
+### `ramya serve`
+
+Serves the JSON-RPC control plane until stdin closes (`--stdio`, the default)
+or until the process is stopped (`--uds <PATH>`).
+
+| Flag | Meaning |
+| --- | --- |
+| `--stdio` | serve on stdin/stdout; conflicts with `--uds` |
+| `--uds <PATH>` | serve on a Unix domain socket; on Windows the path is a named-pipe rendezvous |
+| `--provider`, `--model`, `--root`, `--workspace` | as for `run` |
+
+### `ramya sessions [--limit N] [--json] [--root DIR]`
+
+Lists recent sessions from `index.db`, newest update first. Each row carries
+the session id, status, event count, last sequence number, timestamps and the
+session directory.
+
+### `ramya log <SESSION_ID> [--full] [--json] [--root DIR]`
+
+Replays the durable event log of one session. Without `--full` each payload is
+summarized to 120 characters; `--json` prints one object with `segments`,
+`torn_tail`, `interrupted_items` and the full `events` array.
+
+### `ramya version [--json]`
+
+Prints the CLI, protocol, schema and server versions. `--json` returns one
+object.
+
+### `ramya doctor [--json] [--provider NAME] [--model ID] [--root DIR]`
+
+Reports the engine and protocol version, host OS/architecture, session root and
+workspace writability, number of sessions on disk, provider name/model/base URL
+and whether its key is present, available sandbox backends, discovered shells
+and live session count. Secrets are never printed: the report says whether a
+key is configured, not what it is.
+
+### `ramya exec ...`
+
+Runs one non-interactive turn through the fork's exec loop. Its flags are the
+fork's own; use `ramya exec --help`.
+
+## NDJSON schema (`run --json`)
+
+Every line is one JSON object with a `type` field.
+
+```json
+{"type":"session","session_id":"demo","session_dir":"...","agent_id":"ramya","provider":"echo","resumed":false}
+{"type":"event","session_id":"demo","event":{"seq":1,"kind":"turn.started","recorded_at_ms":1792898445729,"payload":{"turn_id":"...","turn_index":1,"prompt":"hello"}}}
+{"type":"event","session_id":"demo","event":{"seq":6,"kind":"turn.completed","recorded_at_ms":1792898445748,"payload":{"turn_id":"...","message":"echo: hello","usage":{"input_tokens":1,"output_tokens":2,"total_tokens":3}}}}
+{"type":"result","session_id":"demo","turn_id":"...","status":"completed","message":"echo: hello","reason":null,"error":null,"usage":{"input_tokens":1,"output_tokens":2,"total_tokens":3}}
+```
+
+- `session` is always the first line. On `--resume` it also carries `turns`,
+  `messages` and `last_seq` and sets `resumed` to `true`.
+- `event` lines are the durable events of this turn in sequence order:
+  `turn.started`, `item.started`, `item.delta`, `item.completed`,
+  `turn.completed` (or `turn.failed` / `turn.cancelled`).
+- `result` is always the last line and repeats the terminal summary:
+  `status` is `completed`, `failed` or `cancelled`; `message` is the final
+  reply; `reason` and `error` explain a failure; `usage` carries token counts.
+
+A script can consume the stream without knowing the event vocabulary: read
+`type` and stop at `result`.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | success |
+| 1 | runtime failure (I/O, event log, internal error) |
+| 2 | usage error; clap also exits 2 for an unknown flag or a missing argument |
+| 3 | policy denied (for example a budget was exhausted) |
+| 4 | the turn was cancelled |
+| 5 | the named session does not exist |
+| 6 | the provider is unavailable (unknown name, missing key, unreachable host) |
+
+The codes are stable and are covered by tests in `ram-cli`.
+
+## JSON-RPC control plane
+
+`ramya serve` speaks line-delimited JSON-RPC 2.0: one UTF-8 JSON object per
+line, terminated by `\n`. Requests on one connection are handled concurrently,
+so `session/cancel` can arrive while `session/prompt` is still streaming;
+responses carry the request `id` and may interleave with `event`
+notifications. A client must wait for a method's response before depending on
+its effect (in particular, wait for `session/start` before prompting).
+
+### Methods
+
+| Method | Params | Result |
+| --- | --- | --- |
+| `initialize` | optional `Hello` (`protocol`, `schema_version`, `capabilities`) | negotiated schema version and capabilities |
+| `version` | none | engine, protocol, schema and root |
+| `doctor` | none | the same report as `ramya doctor --json` |
+| `session/start` | optional `session_id`, `agent_id`, `provider` | session id, directory, agent and provider |
+| `session/resume` | `session_id` | session id, directory, `turns`, `messages`, `last_seq` |
+| `session/prompt` | `session_id`, `prompt` | terminal turn summary; streams `event` notifications |
+| `session/cancel` | `session_id` | `{ "cancelled": true }` |
+| `session/end` | `session_id` | `{ "ended": true }` |
+| `session/events` | `session_id`, optional `since` | durable events with `seq >= since` and `last_seq` |
+| `session/list` | optional `limit` (default 50) | recent index rows plus a `live` flag |
+
+`session/prompt` writes one notification per durable event before returning:
+
+```json
+{"jsonrpc":"2.0","method":"event","params":{"session_id":"demo","event":{"seq":3,"kind":"item.delta","recorded_at_ms":0,"payload":{"turn_id":"...","item_id":"msg-1","delta":"hel"}}}}
+```
+
+### Transcript
+
+```text
+{"jsonrpc":"2.0","id":1,"method":"initialize"}
+{"jsonrpc":"2.0","id":1,"result":{"protocol":"ramya-engine","schema_version":{"major":1,"minor":1},"capabilities":{...},"server":{"name":"ramya-engine","version":"0.1.0"}}}
+{"jsonrpc":"2.0","id":2,"method":"session/start","params":{"session_id":"demo"}}
+{"jsonrpc":"2.0","id":2,"result":{"session_id":"demo","session_dir":"...","agent_id":"ramya","provider":"echo"}}
+{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"session_id":"demo","prompt":"hi"}}
+{"jsonrpc":"2.0","method":"event","params":{"session_id":"demo","event":{...}}}
+{"jsonrpc":"2.0","id":3,"result":{"session_id":"demo","turn_id":"...","status":"completed","message":"echo: hi",...}}
+{"jsonrpc":"2.0","id":4,"method":"session/end","params":{"session_id":"demo"}}
+{"jsonrpc":"2.0","id":4,"result":{"session_id":"demo","ended":true}}
+```
+
+### Errors
+
+Standard JSON-RPC codes (`-32700` parse, `-32600` invalid request, `-32601`
+method not found, `-32602` invalid params, `-32603` internal) plus the engine
+registry:
+
+| Code | Kind | Meaning |
+| --- | --- | --- |
+| -32001 | `session_closed`, `turn_busy`, `core` | the engine cannot run the request now |
+| -32002 | `budget_exhausted` | policy denied the turn |
+| -32003 | `cancelled` | the turn was cancelled |
+| -32004 | `session_not_found` | the session is not live and has no durable log |
+| -32005 | `provider_unavailable` | unknown provider, missing key or unreachable host |
+
+Every engine error carries `error.data.kind`, so a script never parses the
+message. The registry lives in `ram-protocol` and its schema is committed and
+drift-checked.
+
+## Environment
+
+| Variable | Effect |
+| --- | --- |
+| `RAMYA_HOME` | base directory; sessions default to `$RAMYA_HOME/ram-events` |
+| `NVIDIA_API_KEY` | key for `--provider nim`; never written to a session |
+| `RAMYA_NIM_BASE_URL` | overrides the NIM base URL, for a local compatible server |
+
+NIM models used in development:
+
+- `nvidia/nemotron-3.5-super-vl-120b-a12b` (primary)
+- `nvidia/nemotron-3.5-lightning-30b-a3b` (smaller, faster)
+
+NIM is a development and testing provider. Requests go directly to the
+OpenAI-compatible endpoint; there is no gateway in the engine path.
+
+## Limits in C1.5
+
+- The control plane runs text turns. The tool dispatcher built in C1.4 is not
+  yet driven by the actor; that multi-step loop (tool calls, the durable
+  `tool.started` barrier, approvals) is a later checkpoint. `ramya exec` still
+  uses the fork's own tool loop.
+- One prompt per `run`. Use `serve` for multiple prompts in one process.
+- `serve` keeps sessions in memory; a restart resumes them from the log with
+  `session/resume`.
+- Unix domain sockets on Windows use `uds_windows` because the standard
+  library's Windows UDS API is still unstable.

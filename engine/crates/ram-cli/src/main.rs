@@ -1,8 +1,9 @@
 //! `ramya` — the Ramya engine command-line entry point.
 //!
-//! The engine is headless: `ramya exec` runs one non-interactive turn through
-//! the fork's exec loop. Interactive, cloud and TUI entry points are not part
-//! of the engine workspace.
+//! The engine is headless. `ramya exec` runs one non-interactive turn through
+//! the fork's exec loop; `ramya run`, `ramya serve`, `ramya sessions` and
+//! `ramya log` use the fork-free control plane. Interactive, cloud and TUI entry
+//! points are not part of the engine workspace.
 
 use clap::Parser;
 use clap::Subcommand;
@@ -15,7 +16,20 @@ use ram_events::segment::replay_session;
 use ram_events::validate_session_id;
 use ram_protocol::CURRENT_SCHEMA_VERSION;
 use ram_protocol::PROTOCOL_NAME;
+use ram_server::Notifier;
+use ram_server::NotifyFuture;
+use ram_server::NullNotifier;
+use ram_server::ProviderSpec;
+use ram_server::Server;
+use ram_server::ServerConfig;
+use ram_server::ServerError;
+use serde_json::Value;
+use serde_json::json;
+use std::io::Write;
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -36,7 +50,23 @@ struct TopCli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Run one non-interactive turn and stream its events.
+    /// Run one prompt through the engine runtime and stream its events.
+    Run(RunArgs),
+
+    /// Serve the JSON-RPC control plane on stdio or a Unix domain socket.
+    Serve(ServeArgs),
+
+    /// Print engine, protocol and server versions.
+    Version {
+        /// Print one JSON object instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Print environment, sandbox, shell and provider diagnostics.
+    Doctor(DoctorArgs),
+
+    /// Run one non-interactive turn through the fork's exec loop.
     Exec(Box<ExecCli>),
 
     /// List recently updated durable sessions.
@@ -44,6 +74,14 @@ enum Command {
         /// Maximum number of sessions to print.
         #[arg(long, default_value_t = 20)]
         limit: u32,
+
+        /// Print a JSON array instead of text.
+        #[arg(long)]
+        json: bool,
+
+        /// Session root; defaults to RAMYA_HOME/ram-events.
+        #[arg(long)]
+        root: Option<PathBuf>,
     },
 
     /// Replay the durable event log for one session.
@@ -54,28 +92,183 @@ enum Command {
         /// Print each event's full payload.
         #[arg(long)]
         full: bool,
-    },
 
-    /// Print engine, protocol and home-directory diagnostics.
-    Doctor,
+        /// Print one JSON object instead of text.
+        #[arg(long)]
+        json: bool,
+
+        /// Session root; defaults to RAMYA_HOME/ram-events.
+        #[arg(long)]
+        root: Option<PathBuf>,
+    },
 }
 
-fn main() -> anyhow::Result<()> {
-    arg0_dispatch_or_else(|arg0_paths: Arg0DispatchPaths| async move {
-        let top_cli = TopCli::parse();
+#[derive(Debug, clap::Args)]
+struct RunArgs {
+    /// Prompt to run.
+    prompt: String,
+
+    /// Emit one JSON object per line (NDJSON) instead of text.
+    #[arg(long)]
+    json: bool,
+
+    /// Session id; generated when absent.
+    #[arg(long)]
+    session_id: Option<String>,
+
+    /// Resume an existing session instead of starting a new one.
+    #[arg(long, requires = "session_id")]
+    resume: bool,
+
+    /// Provider: echo or nim.
+    #[arg(long, default_value = "echo")]
+    provider: String,
+
+    /// Model id override for the provider.
+    #[arg(long)]
+    model: Option<String>,
+
+    /// Session root; defaults to RAMYA_HOME/ram-events.
+    #[arg(long)]
+    root: Option<PathBuf>,
+
+    /// Workspace recorded in diagnostics.
+    #[arg(long)]
+    workspace: Option<PathBuf>,
+}
+
+#[derive(Debug, clap::Args)]
+struct ServeArgs {
+    /// Serve on stdin/stdout (the default).
+    #[arg(long, conflicts_with = "uds")]
+    stdio: bool,
+
+    /// Serve on a Unix domain socket (a named pipe path on Windows).
+    #[arg(long)]
+    uds: Option<PathBuf>,
+
+    /// Provider: echo or nim.
+    #[arg(long, default_value = "echo")]
+    provider: String,
+
+    /// Model id override for the provider.
+    #[arg(long)]
+    model: Option<String>,
+
+    /// Session root; defaults to RAMYA_HOME/ram-events.
+    #[arg(long)]
+    root: Option<PathBuf>,
+
+    /// Workspace recorded in diagnostics.
+    #[arg(long)]
+    workspace: Option<PathBuf>,
+}
+
+#[derive(Debug, clap::Args)]
+struct DoctorArgs {
+    /// Print one JSON object instead of text.
+    #[arg(long)]
+    json: bool,
+
+    /// Provider to report on: echo or nim.
+    #[arg(long, default_value = "echo")]
+    provider: String,
+
+    /// Model id to report on.
+    #[arg(long)]
+    model: Option<String>,
+
+    /// Session root; defaults to RAMYA_HOME/ram-events.
+    #[arg(long)]
+    root: Option<PathBuf>,
+}
+
+/// Stable process exit codes. Documented in `docs/cli.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExitCode {
+    Ok = 0,
+    Runtime = 1,
+    Usage = 2,
+    PolicyDenied = 3,
+    Cancelled = 4,
+    SessionNotFound = 5,
+    ProviderUnavailable = 6,
+}
+
+fn main() -> std::process::ExitCode {
+    // clap owns usage errors: help and version print to stdout and exit 0,
+    // a malformed command line prints to stderr and exits 2. Both match the
+    // documented codes, so parsing happens before the engine starts.
+    let top_cli = match TopCli::try_parse() {
+        Ok(cli) => cli,
+        Err(err) => return clap_exit(&err),
+    };
+    let result = arg0_dispatch_or_else(|arg0_paths: Arg0DispatchPaths| async move {
         match top_cli.command {
+            Command::Run(args) => run(args).await?,
+            Command::Serve(args) => serve(args).await?,
+            Command::Version { json } => version(json)?,
+            Command::Doctor(args) => doctor(args)?,
             Command::Exec(mut exec_cli) => {
                 exec_cli
                     .config_overrides
                     .prepend_root_overrides(top_cli.config_overrides);
                 codex_exec::run_main(*exec_cli, arg0_paths).await?;
             }
-            Command::Sessions { limit } => sessions(limit).await?,
-            Command::Log { session_id, full } => log(&session_id, full)?,
-            Command::Doctor => doctor()?,
+            Command::Sessions { limit, json, root } => sessions(limit, json, root).await?,
+            Command::Log {
+                session_id,
+                full,
+                json,
+                root,
+            } => log(&session_id, full, json, root)?,
         }
         Ok(())
-    })
+    });
+    match result {
+        Ok(()) => std::process::ExitCode::from(ExitCode::Ok as u8),
+        Err(err) => {
+            eprintln!("ramya: {err:#}");
+            std::process::ExitCode::from(exit_code(&err))
+        }
+    }
+}
+
+fn clap_exit(err: &clap::Error) -> std::process::ExitCode {
+    let code = if err.use_stderr() {
+        ExitCode::Usage
+    } else {
+        ExitCode::Ok
+    };
+    let _ = err.print();
+    std::process::ExitCode::from(code as u8)
+}
+
+fn exit_code(err: &anyhow::Error) -> u8 {
+    if let Some(server) = err.downcast_ref::<ServerError>() {
+        return server_exit_code(server);
+    }
+    if let Some(core) = err.downcast_ref::<ram_core::CoreError>() {
+        return core_exit_code(core);
+    }
+    ExitCode::Runtime as u8
+}
+
+fn server_exit_code(err: &ServerError) -> u8 {
+    match err {
+        ServerError::SessionNotFound(_) => ExitCode::SessionNotFound as u8,
+        ServerError::ProviderUnavailable { .. } => ExitCode::ProviderUnavailable as u8,
+        ServerError::Core(core) => core_exit_code(core),
+        _ => ExitCode::Runtime as u8,
+    }
+}
+
+fn core_exit_code(err: &ram_core::CoreError) -> u8 {
+    match err {
+        ram_core::CoreError::Cancelled => ExitCode::Cancelled as u8,
+        ram_core::CoreError::BudgetExhausted(_) => ExitCode::PolicyDenied as u8,
+        _ => ExitCode::Runtime as u8,
+    }
 }
 
 fn events_root() -> anyhow::Result<PathBuf> {
@@ -84,14 +277,206 @@ fn events_root() -> anyhow::Result<PathBuf> {
     Ok(home.as_path().join("ram-events"))
 }
 
-async fn sessions(limit: u32) -> anyhow::Result<()> {
-    let root = events_root()?;
+fn session_root(override_root: Option<PathBuf>) -> anyhow::Result<PathBuf> {
+    match override_root {
+        Some(root) => Ok(root),
+        None => events_root(),
+    }
+}
+
+async fn run(args: RunArgs) -> anyhow::Result<()> {
+    let root = session_root(args.root)?;
+    let workspace = match args.workspace {
+        Some(workspace) => workspace,
+        None => std::env::current_dir()?,
+    };
+    let provider =
+        ProviderSpec::parse(&args.provider, args.model.as_deref()).map_err(ServerError::from)?;
+    let server = Server::new(ServerConfig::new(root, workspace).with_provider(provider))?;
+    let printer = Printer::new(args.json);
+
+    let session_id = if args.resume {
+        let session_id = args
+            .session_id
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("--resume needs --session-id"))?;
+        let info = server
+            .handle(
+                "session/resume",
+                Some(json!({ "session_id": session_id })),
+                &printer,
+            )
+            .await?;
+        printer.session(&info, true);
+        session_id
+    } else {
+        let mut params = serde_json::Map::new();
+        if let Some(session_id) = &args.session_id {
+            params.insert("session_id".to_string(), json!(session_id));
+        }
+        let info = server
+            .handle("session/start", Some(Value::Object(params)), &printer)
+            .await?;
+        let session_id = info["session_id"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("server returned no session id"))?
+            .to_string();
+        printer.session(&info, false);
+        session_id
+    };
+
+    let outcome = server
+        .handle(
+            "session/prompt",
+            Some(json!({ "session_id": session_id, "prompt": args.prompt })),
+            &printer,
+        )
+        .await;
+    let end = server
+        .handle(
+            "session/end",
+            Some(json!({ "session_id": session_id })),
+            &NullNotifier,
+        )
+        .await;
+    server.shutdown().await;
+    let result = outcome?;
+    if end.is_err() {
+        // The turn already finished; a failed end only means the actor stopped
+        // on its own, which the log records.
+        eprintln!("ramya: session did not end cleanly");
+    }
+    printer.finish(&result);
+    match result["status"].as_str() {
+        Some("completed") => Ok(()),
+        Some("cancelled") => Err(ServerError::Core(ram_core::CoreError::Cancelled).into()),
+        _ => Err(anyhow::anyhow!(
+            "turn failed: {}",
+            result["error"].as_str().unwrap_or("unknown error")
+        )),
+    }
+}
+
+async fn serve(args: ServeArgs) -> anyhow::Result<()> {
+    let root = session_root(args.root)?;
+    let workspace = match args.workspace {
+        Some(workspace) => workspace,
+        None => std::env::current_dir()?,
+    };
+    let provider =
+        ProviderSpec::parse(&args.provider, args.model.as_deref()).map_err(ServerError::from)?;
+    let server = std::sync::Arc::new(Server::new(
+        ServerConfig::new(root, workspace).with_provider(provider),
+    )?);
+    match args.uds {
+        Some(path) => ram_server::transport::serve_uds(server, path).await?,
+        None => ram_server::transport::serve_stdio(server).await?,
+    }
+    Ok(())
+}
+
+fn version(json: bool) -> anyhow::Result<()> {
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string(&json!({
+                "name": "ramya",
+                "version": env!("CARGO_PKG_VERSION"),
+                "protocol": PROTOCOL_NAME,
+                "schema_version": CURRENT_SCHEMA_VERSION,
+                "server": {
+                    "name": "ramya-engine",
+                    "version": env!("CARGO_PKG_VERSION"),
+                },
+            }))?
+        );
+    } else {
+        println!("ramya {}", env!("CARGO_PKG_VERSION"));
+        println!("protocol {PROTOCOL_NAME}/{CURRENT_SCHEMA_VERSION}");
+        println!("server ramya-engine {}", env!("CARGO_PKG_VERSION"));
+    }
+    Ok(())
+}
+
+fn doctor(args: DoctorArgs) -> anyhow::Result<()> {
+    let root = session_root(args.root)?;
+    let workspace = std::env::current_dir()?;
+    let provider =
+        ProviderSpec::parse(&args.provider, args.model.as_deref()).map_err(ServerError::from)?;
+    let config = ServerConfig::new(root, workspace).with_provider(provider);
+    let report = ram_server::doctor::report(&config, 0);
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+    println!(
+        "ramya {} (protocol {}/{})",
+        env!("CARGO_PKG_VERSION"),
+        PROTOCOL_NAME,
+        CURRENT_SCHEMA_VERSION
+    );
+    println!(
+        "root {} (writable {})",
+        report["paths"]["root"].as_str().unwrap_or("-"),
+        report["paths"]["root_writable"]
+    );
+    println!(
+        "workspace {}",
+        report["paths"]["workspace"].as_str().unwrap_or("-")
+    );
+    println!(
+        "provider {} (configured {})",
+        report["provider"]["name"].as_str().unwrap_or("-"),
+        report["provider"]["configured"]
+    );
+    if let Some(shells) = report["shells"].as_array() {
+        for shell in shells {
+            println!(
+                "shell {} {}",
+                shell["tool"].as_str().unwrap_or("-"),
+                shell["program"].as_str().unwrap_or("(not found)")
+            );
+        }
+    }
+    println!(
+        "sandbox {}",
+        report["sandbox"]["selected"].as_str().unwrap_or("-")
+    );
+    Ok(())
+}
+
+async fn sessions(limit: u32, json: bool, root: Option<PathBuf>) -> anyhow::Result<()> {
+    let root = session_root(root)?;
     if !root.is_dir() {
-        println!("no sessions yet ({})", root.display());
+        if json {
+            println!("[]");
+        } else {
+            println!("no sessions yet ({})", root.display());
+        }
         return Ok(());
     }
     let index = SessionIndex::open(&root).await?;
     let rows = index.list_recent(limit).await?;
+    index.close().await;
+    if json {
+        let rows: Vec<Value> = rows
+            .iter()
+            .map(|row| {
+                json!({
+                    "session_id": row.session_id,
+                    "agent_id": row.agent_id,
+                    "status": row.status.as_str(),
+                    "last_seq": row.last_seq,
+                    "event_count": row.event_count,
+                    "started_at_ms": row.started_at_ms,
+                    "updated_at_ms": row.updated_at_ms,
+                    "session_dir": row.session_dir,
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string(&rows)?);
+        return Ok(());
+    }
     if rows.is_empty() {
         println!("no sessions yet ({})", root.display());
     }
@@ -110,13 +495,12 @@ async fn sessions(limit: u32) -> anyhow::Result<()> {
             row.session_dir
         );
     }
-    index.close().await;
     Ok(())
 }
 
-fn log(session_id: &str, full: bool) -> anyhow::Result<()> {
+fn log(session_id: &str, full: bool, json: bool, root: Option<PathBuf>) -> anyhow::Result<()> {
     validate_session_id(session_id).map_err(|err| anyhow::anyhow!("invalid session id: {err}"))?;
-    let root = events_root()?;
+    let root = session_root(root)?;
     let session_dir = root.join(session_id);
     if !session_dir.is_dir() {
         anyhow::bail!(
@@ -125,6 +509,31 @@ fn log(session_id: &str, full: bool) -> anyhow::Result<()> {
         );
     }
     let replay = replay_session(&session_dir, true)?;
+    if json {
+        let events: Vec<Value> = replay
+            .events
+            .iter()
+            .map(|event| {
+                json!({
+                    "seq": event.seq,
+                    "kind": event.kind,
+                    "recorded_at_ms": event.recorded_at_ms,
+                    "payload": event.payload,
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string(&json!({
+                "session_id": session_id,
+                "segments": replay.segments,
+                "torn_tail": replay.torn_tail,
+                "interrupted_items": replay.interrupted_items,
+                "events": events,
+            }))?
+        );
+        return Ok(());
+    }
     println!("session {session_id}");
     println!(
         "events {}  segments {}  torn_tail {}  interrupted_items {}",
@@ -144,7 +553,7 @@ fn log(session_id: &str, full: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn summarize(payload: &serde_json::Value) -> String {
+fn summarize(payload: &Value) -> String {
     let text = serde_json::to_string(payload).unwrap_or_default();
     if text.chars().count() > 120 {
         let mut short: String = text.chars().take(120).collect();
@@ -155,20 +564,92 @@ fn summarize(payload: &serde_json::Value) -> String {
     }
 }
 
-fn doctor() -> anyhow::Result<()> {
-    println!("ramya {}", env!("CARGO_PKG_VERSION"));
-    println!("protocol {PROTOCOL_NAME}/{CURRENT_SCHEMA_VERSION}");
-    match codex_utils_home_dir::find_codex_home() {
-        Ok(home) => {
-            let path = home.as_path();
-            println!("home {}", path.display());
-            println!("home exists {}", path.is_dir());
-            Ok(())
+/// Renders engine output for `ramya run`: streamed text by default, NDJSON
+/// with `--json`.
+struct Printer {
+    json: bool,
+    out: Mutex<Box<dyn Write + Send>>,
+    streamed: AtomicBool,
+}
+
+impl Printer {
+    fn new(json: bool) -> Self {
+        Self {
+            json,
+            out: Mutex::new(Box::new(std::io::stdout())),
+            streamed: AtomicBool::new(false),
         }
-        Err(err) => {
-            eprintln!("home unavailable: {err}");
-            anyhow::bail!("RAMYA_HOME is not usable")
+    }
+
+    fn write_line(&self, value: &Value) {
+        let Ok(line) = serde_json::to_string(value) else {
+            return;
+        };
+        let mut out = self
+            .out
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = writeln!(out, "{line}");
+        let _ = out.flush();
+    }
+
+    fn session(&self, info: &Value, resumed: bool) {
+        if !self.json {
+            return;
         }
+        let mut line = info.clone();
+        line["type"] = json!("session");
+        line["resumed"] = json!(resumed);
+        self.write_line(&line);
+    }
+
+    fn finish(&self, result: &Value) {
+        if self.json {
+            let mut line = result.clone();
+            line["type"] = json!("result");
+            self.write_line(&line);
+            return;
+        }
+        if self.streamed.load(Ordering::Relaxed) {
+            println!();
+        } else if let Some(message) = result["message"].as_str() {
+            println!("{message}");
+        }
+    }
+}
+
+impl Notifier for Printer {
+    fn send(&self, value: Value) -> NotifyFuture<'_> {
+        if self.json {
+            self.write_line(&value);
+        }
+        Box::pin(async { Ok(()) })
+    }
+
+    fn notify(&self, method: &str, params: Value) -> NotifyFuture<'_> {
+        if method != "event" {
+            return Box::pin(async { Ok(()) });
+        }
+        let session_id = params["session_id"].clone();
+        let event = params["event"].clone();
+        if self.json {
+            self.write_line(&json!({
+                "type": "event",
+                "session_id": session_id,
+                "event": event,
+            }));
+        } else if event["kind"] == ram_events::kinds::ITEM_DELTA
+            && let Some(delta) = event["payload"]["delta"].as_str()
+        {
+            let mut out = self
+                .out
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _ = out.write_all(delta.as_bytes());
+            let _ = out.flush();
+            self.streamed.store(true, Ordering::Relaxed);
+        }
+        Box::pin(async { Ok(()) })
     }
 }
 
@@ -187,36 +668,130 @@ mod tests {
     }
 
     #[test]
-    fn parses_doctor() {
-        let cli = TopCli::try_parse_from(["ramya", "doctor"]).expect("ramya doctor must parse");
-        assert!(matches!(cli.command, Command::Doctor));
-    }
-
-    #[test]
-    fn parses_sessions_and_log() {
-        let cli = TopCli::try_parse_from(["ramya", "sessions", "--limit", "5"])
-            .expect("ramya sessions must parse");
+    fn parses_run_with_json_and_resume() {
+        let cli = TopCli::try_parse_from([
+            "ramya",
+            "run",
+            "hello",
+            "--json",
+            "--session-id",
+            "s1",
+            "--resume",
+            "--provider",
+            "echo",
+        ])
+        .expect("ramya run must parse");
         match cli.command {
-            Command::Sessions { limit } => assert_eq!(limit, 5),
-            other => panic!("unexpected command: {other:?}"),
-        }
-
-        let cli = TopCli::try_parse_from(["ramya", "log", "thread-1", "--full"])
-            .expect("ramya log must parse");
-        match cli.command {
-            Command::Log { session_id, full } => {
-                assert_eq!(session_id, "thread-1");
-                assert!(full);
+            Command::Run(args) => {
+                assert_eq!(args.prompt, "hello");
+                assert!(args.json);
+                assert!(args.resume);
+                assert_eq!(args.session_id.as_deref(), Some("s1"));
             }
             other => panic!("unexpected command: {other:?}"),
         }
     }
 
     #[test]
+    fn resume_requires_a_session_id() {
+        let err = TopCli::try_parse_from(["ramya", "run", "hello", "--resume"])
+            .expect_err("resume without an id must fail");
+        assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    }
+
+    #[test]
+    fn serve_rejects_stdio_and_uds_together() {
+        let err =
+            TopCli::try_parse_from(["ramya", "serve", "--stdio", "--uds", "C:/temp/ramya.sock"])
+                .expect_err("conflicting transports");
+        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+
+    #[test]
+    fn parses_serve_uds_and_version_json() {
+        let cli = TopCli::try_parse_from(["ramya", "serve", "--uds", "C:/temp/ramya.sock"])
+            .expect("serve must parse");
+        match cli.command {
+            Command::Serve(args) => {
+                assert!(!args.stdio);
+                assert_eq!(args.uds.as_deref(), Some(Path::new("C:/temp/ramya.sock")));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+        let cli = TopCli::try_parse_from(["ramya", "version", "--json"]).expect("version");
+        assert!(matches!(cli.command, Command::Version { json: true }));
+    }
+
+    #[test]
+    fn parses_doctor_and_sessions() {
+        let cli = TopCli::try_parse_from(["ramya", "doctor", "--json"]).expect("doctor");
+        match cli.command {
+            Command::Doctor(args) => assert!(args.json),
+            other => panic!("unexpected command: {other:?}"),
+        }
+        let cli = TopCli::try_parse_from(["ramya", "sessions", "--limit", "5", "--json"])
+            .expect("sessions");
+        match cli.command {
+            Command::Sessions { limit, json, .. } => {
+                assert_eq!(limit, 5);
+                assert!(json);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_log() {
+        let cli = TopCli::try_parse_from(["ramya", "log", "thread-1", "--full", "--json"])
+            .expect("ramya log must parse");
+        match cli.command {
+            Command::Log {
+                session_id,
+                full,
+                json,
+                ..
+            } => {
+                assert_eq!(session_id, "thread-1");
+                assert!(full);
+                assert!(json);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn exit_codes_are_stable() {
+        assert_eq!(ExitCode::Ok as u8, 0);
+        assert_eq!(ExitCode::Runtime as u8, 1);
+        assert_eq!(ExitCode::Usage as u8, 2);
+        assert_eq!(ExitCode::PolicyDenied as u8, 3);
+        assert_eq!(ExitCode::Cancelled as u8, 4);
+        assert_eq!(ExitCode::SessionNotFound as u8, 5);
+        assert_eq!(ExitCode::ProviderUnavailable as u8, 6);
+    }
+
+    #[test]
+    fn server_errors_map_to_documented_exit_codes() {
+        let missing = ServerError::SessionNotFound("s".to_string());
+        assert_eq!(server_exit_code(&missing), 5);
+        let provider = ServerError::ProviderUnavailable {
+            provider: "nim".to_string(),
+            reason: "no key".to_string(),
+        };
+        assert_eq!(server_exit_code(&provider), 6);
+        let cancelled = ServerError::Core(ram_core::CoreError::Cancelled);
+        assert_eq!(server_exit_code(&cancelled), 4);
+        let budget = ServerError::Core(ram_core::CoreError::BudgetExhausted("turns"));
+        assert_eq!(server_exit_code(&budget), 3);
+        let io = ServerError::Io(std::io::Error::other("disk"));
+        assert_eq!(server_exit_code(&io), 1);
+    }
+
+    #[test]
     fn summarize_truncates_long_payloads() {
-        let short = summarize(&serde_json::json!({"ok": true}));
+        let short = summarize(&json!({"ok": true}));
         assert_eq!(short, "{\"ok\":true}");
-        let long = summarize(&serde_json::json!({"text": "x".repeat(300)}));
+        let long = summarize(&json!({"text": "x".repeat(300)}));
         assert!(long.ends_with("..."));
         assert_eq!(long.chars().count(), 123);
     }

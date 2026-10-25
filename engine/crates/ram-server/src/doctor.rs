@@ -1,0 +1,179 @@
+//! Environment and backend diagnostics.
+//!
+//! `ramya doctor` and the `doctor` JSON-RPC method return the same report. It
+//! answers the questions a script or a person asks before running a turn: is
+//! the session root writable, which sandbox can run, which shells exist, and is
+//! the configured provider usable. Secrets are never included: the report says
+//! whether the key is present, not what it is.
+
+use std::path::Path;
+use std::path::PathBuf;
+
+use ram_protocol::CURRENT_SCHEMA_VERSION;
+use ram_protocol::PROTOCOL_NAME;
+use ram_protocol::jsonrpc::Capabilities;
+use ram_tools::shell::ShellInventory;
+use serde_json::Value;
+use serde_json::json;
+
+use crate::server::ServerConfig;
+
+/// Builds the report for one server configuration.
+pub fn report(config: &ServerConfig, live_sessions: usize) -> Value {
+    json!({
+        "engine": {
+            "name": "ramya-engine",
+            "version": env!("CARGO_PKG_VERSION"),
+            "protocol": PROTOCOL_NAME,
+            "schema_version": CURRENT_SCHEMA_VERSION,
+            "capabilities": Capabilities::ENGINE,
+        },
+        "host": {
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "family": std::env::consts::FAMILY,
+        },
+        "paths": {
+            "root": config.root,
+            "root_exists": config.root.is_dir(),
+            "root_writable": probe_write(&config.root),
+            "workspace": config.workspace,
+            "workspace_exists": config.workspace.is_dir(),
+            "sessions_on_disk": count_sessions(&config.root),
+            "index_present": config.root.join("index.db").is_file(),
+        },
+        "provider": {
+            "name": config.provider.name(),
+            "model": config.provider.model(),
+            "base_url": config.provider.base_url(),
+            "key_env": config.provider.key_env(),
+            "configured": config.provider.is_configured(),
+        },
+        "sandbox": sandbox(),
+        "shells": shells(),
+        "live_sessions": live_sessions,
+    })
+}
+
+fn sandbox() -> Value {
+    #[cfg(windows)]
+    {
+        let available = ram_sandbox::MxcBackend::process_container_available();
+        json!({
+            "backends": [
+                {
+                    "name": "mxc",
+                    "container": ram_sandbox::mxc::PROCESS_CONTAINER_BACKEND,
+                    "available": available,
+                },
+                {
+                    "name": "local",
+                    "available": true,
+                    "requires": "allow_unconfined",
+                },
+            ],
+            "selected": if available { "mxc" } else { "local" },
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        json!({
+            "backends": [
+                {
+                    "name": "mxc",
+                    "available": false,
+                    "reason": "MXC ProcessContainer is a Windows backend",
+                },
+                {
+                    "name": "local",
+                    "available": true,
+                    "requires": "allow_unconfined",
+                },
+            ],
+            "selected": "local",
+        })
+    }
+}
+
+fn shells() -> Value {
+    let inventory = ShellInventory::discover();
+    let mut found = Vec::new();
+    for (tool, shell) in [
+        ("bash", inventory.bash.as_ref()),
+        ("pwsh", inventory.pwsh.as_ref()),
+        ("cmd", inventory.cmd.as_ref()),
+    ] {
+        found.push(json!({
+            "tool": tool,
+            "present": shell.is_some(),
+            "program": shell.map(|shell| shell.program.to_string_lossy().into_owned()),
+        }));
+    }
+    Value::Array(found)
+}
+
+fn probe_write(root: &Path) -> bool {
+    if !root.is_dir() {
+        return false;
+    }
+    let probe = root.join(format!(".doctor-probe-{}", std::process::id()));
+    match std::fs::write(&probe, b"ramya") {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+fn count_sessions(root: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return 0;
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .count()
+}
+
+/// Default session root under the user's home directory.
+pub fn default_root() -> PathBuf {
+    if let Some(root) = std::env::var_os("RAMYA_HOME") {
+        return PathBuf::from(root).join("ram-events");
+    }
+    home_directory().join(".ramya").join("ram-events")
+}
+
+fn home_directory() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provider::ProviderSpec;
+
+    #[test]
+    fn the_report_names_the_provider_and_never_the_key() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = ServerConfig::new(temp.path(), temp.path()).with_provider(ProviderSpec::Echo);
+        let report = report(&config, 0);
+        assert_eq!(report["provider"]["name"], "echo");
+        assert_eq!(report["provider"]["configured"], true);
+        assert_eq!(report["paths"]["root_writable"], true);
+        assert_eq!(report["engine"]["protocol"], PROTOCOL_NAME);
+        assert_eq!(report["engine"]["schema_version"]["major"], 1);
+        assert!(report["sandbox"]["backends"].is_array());
+        let text = serde_json::to_string(&report).expect("serialize");
+        assert!(!text.contains("api_key"), "{text}");
+    }
+
+    #[test]
+    fn the_default_root_is_stable() {
+        let root = default_root();
+        assert!(root.ends_with("ram-events"));
+    }
+}
