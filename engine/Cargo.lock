@@ -10191,11 +10191,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "ram-sandbox"
+version = "0.1.0"
+dependencies = [
+ "mxc-sdk",
+ "pretty_assertions",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "ram-seams"
 version = "0.1.0"
 dependencies = [
  "pretty_assertions",
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "ram-tools"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "dunce",
+ "globset",
+ "pretty_assertions",
+ "ram-sandbox",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "walkdir",
 ]
 
 [[package]]

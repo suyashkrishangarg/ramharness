@@ -1,0 +1,722 @@
+//! The dispatch pipeline.
+//!
+//! ```text
+//! parse -> validate -> normalize -> classify -> policy
+//!       -> [caller logs tool.started durably]
+//!       -> execute -> reduce -> ToolResult
+//! ```
+//!
+//! [`ToolDispatcher::prepare`] owns the first five stages. It returns a
+//! [`ToolPlan`] whose paths are already canonical, checked against the sandbox
+//! policy and free of protected paths. [`ToolDispatcher::execute`] takes only a
+//! plan, so a caller cannot reach a process spawn without a plan it could have
+//! logged first.
+
+use std::path::Path;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use std::time::Instant;
+
+use ram_sandbox::CommandOutcome;
+use ram_sandbox::Denial;
+use ram_sandbox::ExitOutcome;
+use ram_sandbox::SandboxBackend;
+use ram_sandbox::SandboxError;
+use ram_sandbox::SandboxPolicy;
+use ram_sandbox::explain_denial;
+use serde::Deserialize;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::args::GlobArgs;
+use crate::args::GrepArgs;
+use crate::args::ListDirArgs;
+use crate::args::ReadArgs;
+use crate::args::ShellArgs;
+use crate::error::ToolErrorCode;
+use crate::error::ToolFailure;
+use crate::error::ToolMetadata;
+use crate::error::ToolResult;
+use crate::glob::GlobRequest;
+use crate::grep::GrepRequest;
+use crate::list_dir::ListDirRequest;
+use crate::path::PathFailure;
+use crate::path::ProtectedPaths;
+use crate::path::Workspace;
+use crate::read::ReadRequest;
+use crate::reduce::cap_bytes;
+use crate::shell::Shell;
+use crate::shell::ShellInventory;
+use crate::spec::Limits;
+use crate::spec::ToolClass;
+use crate::spec::tool_names;
+
+/// One model tool call.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub arguments: Value,
+}
+
+impl ToolCall {
+    pub fn new(id: impl Into<String>, name: impl Into<String>, arguments: Value) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            arguments,
+        }
+    }
+}
+
+/// What a call touches, for conflict detection in the session actor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Resource {
+    pub path: PathBuf,
+    pub access: ResourceAccess,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourceAccess {
+    Read,
+    Write,
+    Execute,
+}
+
+/// A validated, normalized call ready to execute.
+#[derive(Debug, Clone)]
+pub struct ToolPlan {
+    pub call_id: String,
+    pub tool: String,
+    pub class: ToolClass,
+    pub resources: Vec<Resource>,
+    pub action: ToolAction,
+}
+
+/// The normalized action behind a plan.
+#[derive(Debug, Clone)]
+pub enum ToolAction {
+    Read(ReadRequest),
+    Glob(GlobRequest),
+    Grep(GrepRequest),
+    ListDir(ListDirRequest),
+    Shell(ShellRequest),
+}
+
+/// A shell command with exact argv inputs.
+#[derive(Debug, Clone)]
+pub struct ShellRequest {
+    pub tool: String,
+    pub shell: Shell,
+    pub script: String,
+    pub cwd: PathBuf,
+    pub timeout: Duration,
+}
+
+/// Owns the workspace, policy, backend and tool semantics.
+pub struct ToolDispatcher {
+    workspace: Workspace,
+    protected: ProtectedPaths,
+    policy: SandboxPolicy,
+    backend: Arc<dyn SandboxBackend>,
+    shells: ShellInventory,
+    limits: Limits,
+}
+
+impl std::fmt::Debug for ToolDispatcher {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ToolDispatcher")
+            .field("workspace", &self.workspace.root())
+            .field("backend", &self.backend.name())
+            .field("shells", &self.shells)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ToolDispatcher {
+    /// Builds a dispatcher. The policy must already describe this workspace.
+    pub fn new(
+        workspace: impl AsRef<Path>,
+        policy: SandboxPolicy,
+        backend: Arc<dyn SandboxBackend>,
+    ) -> Result<Self, ToolFailure> {
+        let workspace = Workspace::new(workspace)?;
+        policy.validate().map_err(|error| {
+            ToolFailure::new(
+                ToolErrorCode::Backend,
+                format!("sandbox policy is invalid: {error}"),
+                "Fix the policy roots before starting the session.",
+            )
+        })?;
+        let protected = ProtectedPaths::new(workspace.root());
+        Ok(Self {
+            workspace,
+            protected,
+            policy,
+            backend,
+            shells: ShellInventory::discover(),
+            limits: Limits::default(),
+        })
+    }
+
+    pub fn with_limits(mut self, limits: Limits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    pub fn workspace(&self) -> &Workspace {
+        &self.workspace
+    }
+
+    pub fn policy(&self) -> &SandboxPolicy {
+        &self.policy
+    }
+
+    pub fn shells(&self) -> &ShellInventory {
+        &self.shells
+    }
+
+    pub fn limits(&self) -> &Limits {
+        &self.limits
+    }
+
+    /// Stages 1-5: parse, validate, normalize, classify and policy.
+    pub fn prepare(&self, call: &ToolCall) -> Result<ToolPlan, ToolFailure> {
+        let known = tool_names();
+        match call.name.as_str() {
+            "read" => self.prepare_read(call),
+            "glob" => self.prepare_glob(call),
+            "grep" => self.prepare_grep(call),
+            "list_dir" => self.prepare_list_dir(call),
+            "bash" | "pwsh" => self.prepare_shell(call),
+            other => Err(ToolFailure::unknown_tool(other, &known)),
+        }
+    }
+
+    fn prepare_read(&self, call: &ToolCall) -> Result<ToolPlan, ToolFailure> {
+        let args: ReadArgs = parse_args(call, "path, offset, limit")?;
+        let offset = args.offset.unwrap_or(1);
+        if offset == 0 {
+            return Err(ToolFailure::invalid(
+                "offset is 1-based and must be at least 1",
+                "Pass offset=1 for the first line, or omit it.",
+            ));
+        }
+        let limit = args.limit.unwrap_or(self.limits.max_read_lines);
+        if limit == 0 || limit > 5000 {
+            return Err(ToolFailure::invalid(
+                format!("limit must be between 1 and 5000, got {limit}"),
+                "Use a limit between 1 and 5000, or omit it for the default 2000.",
+            ));
+        }
+        let path = self.resolve(&args.path, ResourceAccess::Read)?;
+        Ok(ToolPlan {
+            call_id: call.id.clone(),
+            tool: call.name.clone(),
+            class: ToolClass::ReadOnly,
+            resources: vec![Resource {
+                path: path.clone(),
+                access: ResourceAccess::Read,
+            }],
+            action: ToolAction::Read(ReadRequest {
+                path,
+                offset,
+                limit,
+            }),
+        })
+    }
+
+    fn prepare_glob(&self, call: &ToolCall) -> Result<ToolPlan, ToolFailure> {
+        let args: GlobArgs = parse_args(call, "pattern, path")?;
+        if args.pattern.trim().is_empty() {
+            return Err(ToolFailure::invalid(
+                "pattern is empty",
+                "Pass a glob such as `**/*.rs`.",
+            ));
+        }
+        let base = match &args.path {
+            Some(path) => self.resolve(path, ResourceAccess::Read)?,
+            None => self.workspace.root().to_path_buf(),
+        };
+        Ok(ToolPlan {
+            call_id: call.id.clone(),
+            tool: call.name.clone(),
+            class: ToolClass::ReadOnly,
+            resources: vec![Resource {
+                path: base.clone(),
+                access: ResourceAccess::Read,
+            }],
+            action: ToolAction::Glob(GlobRequest {
+                pattern: args.pattern,
+                base,
+                protected: self.protected.clone(),
+            }),
+        })
+    }
+
+    fn prepare_grep(&self, call: &ToolCall) -> Result<ToolPlan, ToolFailure> {
+        let args: GrepArgs = parse_args(
+            call,
+            "pattern, path, include, case_sensitive, fixed_strings, max_matches",
+        )?;
+        if args.pattern.is_empty() {
+            return Err(ToolFailure::invalid(
+                "pattern is empty",
+                "Pass a regular expression, or fixed_strings=true with a literal string.",
+            ));
+        }
+        let max_matches = args.max_matches.unwrap_or(self.limits.max_grep_matches);
+        if max_matches == 0 || max_matches > 2000 {
+            return Err(ToolFailure::invalid(
+                format!("max_matches must be between 1 and 2000, got {max_matches}"),
+                "Use a smaller bound, or omit max_matches for the default 200.",
+            ));
+        }
+        let base = match &args.path {
+            Some(path) => self.resolve(path, ResourceAccess::Read)?,
+            None => self.workspace.root().to_path_buf(),
+        };
+        Ok(ToolPlan {
+            call_id: call.id.clone(),
+            tool: call.name.clone(),
+            class: ToolClass::ReadOnly,
+            resources: vec![Resource {
+                path: base.clone(),
+                access: ResourceAccess::Read,
+            }],
+            action: ToolAction::Grep(GrepRequest {
+                pattern: args.pattern,
+                base,
+                include: args.include,
+                case_sensitive: args.case_sensitive.unwrap_or(true),
+                fixed_strings: args.fixed_strings.unwrap_or(false),
+                max_matches,
+                protected: self.protected.clone(),
+            }),
+        })
+    }
+
+    fn prepare_list_dir(&self, call: &ToolCall) -> Result<ToolPlan, ToolFailure> {
+        let args: ListDirArgs = parse_args(call, "path, depth")?;
+        let depth = args.depth.unwrap_or(1);
+        if !(1..=4).contains(&depth) {
+            return Err(ToolFailure::invalid(
+                format!("depth must be between 1 and 4, got {depth}"),
+                "Use depth=1 for one level, or up to depth=4.",
+            ));
+        }
+        let base = match &args.path {
+            Some(path) => self.resolve(path, ResourceAccess::Read)?,
+            None => self.workspace.root().to_path_buf(),
+        };
+        Ok(ToolPlan {
+            call_id: call.id.clone(),
+            tool: call.name.clone(),
+            class: ToolClass::ReadOnly,
+            resources: vec![Resource {
+                path: base.clone(),
+                access: ResourceAccess::Read,
+            }],
+            action: ToolAction::ListDir(ListDirRequest {
+                base,
+                depth,
+                protected: self.protected.clone(),
+            }),
+        })
+    }
+
+    fn prepare_shell(&self, call: &ToolCall) -> Result<ToolPlan, ToolFailure> {
+        let args: ShellArgs = parse_args(call, "command, timeout_ms, cwd, description")?;
+        if args.command.trim().is_empty() {
+            return Err(ToolFailure::invalid(
+                "command is empty",
+                "Pass the script to run, such as `cargo test`.",
+            ));
+        }
+        let shell = self.shells.shell_for(&call.name).ok_or_else(|| {
+            ToolFailure::new(
+                ToolErrorCode::Backend,
+                format!("no `{}` shell was found on this host", call.name),
+                if call.name == "bash" {
+                    "Install Git for Windows (Git Bash) or set RAMYA_BASH to a bash.exe path."
+                } else {
+                    "Install PowerShell 7 or set RAMYA_PWSH to a pwsh.exe path."
+                },
+            )
+        })?;
+        let timeout_ms = args
+            .timeout_ms
+            .unwrap_or(self.limits.default_shell_timeout_ms);
+        if timeout_ms == 0 || timeout_ms > self.limits.max_shell_timeout_ms {
+            return Err(ToolFailure::invalid(
+                format!(
+                    "timeout_ms must be between 1 and {}, got {timeout_ms}",
+                    self.limits.max_shell_timeout_ms
+                ),
+                "Use a timeout between 1 and 600000 milliseconds.",
+            ));
+        }
+        let cwd = match &args.cwd {
+            Some(path) => self.resolve(path, ResourceAccess::Execute)?,
+            None => self.workspace.root().to_path_buf(),
+        };
+        Ok(ToolPlan {
+            call_id: call.id.clone(),
+            tool: call.name.clone(),
+            class: ToolClass::Exec,
+            resources: vec![Resource {
+                path: cwd.clone(),
+                access: ResourceAccess::Execute,
+            }],
+            action: ToolAction::Shell(ShellRequest {
+                tool: call.name.clone(),
+                shell: shell.clone(),
+                script: args.command,
+                cwd,
+                timeout: Duration::from_millis(timeout_ms),
+            }),
+        })
+    }
+
+    fn resolve(&self, raw: &str, access: ResourceAccess) -> Result<PathBuf, ToolFailure> {
+        match self.workspace.resolve(raw) {
+            Ok(path) => {
+                if self.protected.is_protected(&path) {
+                    return Err(self.denied(
+                        &path,
+                        access,
+                        "the path is protected by engine policy",
+                    ));
+                }
+                let allowed = match access {
+                    ResourceAccess::Read => self.policy.allows_read(&path),
+                    ResourceAccess::Write | ResourceAccess::Execute => {
+                        self.policy.allows_write(&path)
+                    }
+                };
+                if !allowed {
+                    return Err(self.denied(
+                        &path,
+                        access,
+                        "the path is outside the sandbox roots",
+                    ));
+                }
+                Ok(path)
+            }
+            Err(PathFailure {
+                outside: true,
+                path,
+                ..
+            }) => {
+                let denial = Denial::new(
+                    Some(path.display().to_string()),
+                    access_name(access),
+                    "the path is outside the workspace",
+                );
+                Err(ToolFailure::denied(explain_denial(&denial, &self.policy)))
+            }
+            Err(failure) => Err(failure.into_tool_failure()),
+        }
+    }
+
+    fn denied(&self, path: &Path, access: ResourceAccess, reason: &str) -> ToolFailure {
+        let denial = Denial::new(
+            Some(path.display().to_string()),
+            access_name(access),
+            reason.to_string(),
+        );
+        ToolFailure::denied(explain_denial(&denial, &self.policy))
+    }
+
+    /// Stage 6-10: execute and reduce. Accepts only a prepared plan.
+    pub fn execute(&self, plan: ToolPlan) -> ToolResult {
+        let started = Instant::now();
+        let result = match plan.action {
+            ToolAction::Read(request) => crate::read::read(&request, &self.limits)
+                .map(|(output, truncated)| (output, truncated, None, None)),
+            ToolAction::Glob(request) => crate::glob::glob(&request, &self.workspace, &self.limits)
+                .map(|(output, truncated)| (output, truncated, None, None)),
+            ToolAction::Grep(request) => crate::grep::grep(&request, &self.workspace, &self.limits)
+                .map(|(output, truncated)| (output, truncated, None, None)),
+            ToolAction::ListDir(request) => {
+                crate::list_dir::list_dir(&request, &self.workspace, &self.limits)
+                    .map(|(output, truncated)| (output, truncated, None, None))
+            }
+            ToolAction::Shell(request) => self.execute_shell(&request),
+        };
+
+        let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        match result {
+            Ok((mut output, truncated, metadata, failure)) => {
+                let (reduced, cut) = cap_bytes(&output, self.limits.max_output_bytes);
+                output = reduced;
+                let mut metadata = metadata.unwrap_or_default();
+                metadata.duration_ms = Some(duration_ms);
+                metadata.truncated = metadata.truncated || truncated || cut;
+                if let Some(failure) = failure {
+                    ToolResult::failed_with_output(
+                        plan.call_id,
+                        plan.tool,
+                        output,
+                        failure,
+                        metadata,
+                    )
+                } else {
+                    ToolResult::success(plan.call_id, plan.tool, output, metadata)
+                }
+            }
+            Err(failure) => ToolResult::failed(
+                plan.call_id,
+                plan.tool,
+                failure,
+                ToolMetadata {
+                    duration_ms: Some(duration_ms),
+                    ..ToolMetadata::default()
+                },
+            ),
+        }
+    }
+
+    /// Convenience for tests and one-shot callers; the actor uses the split.
+    pub fn run(&self, call: &ToolCall) -> ToolResult {
+        match self.prepare(call) {
+            Ok(plan) => self.execute(plan),
+            Err(failure) => ToolResult::failed(
+                call.id.clone(),
+                call.name.clone(),
+                failure,
+                ToolMetadata::default(),
+            ),
+        }
+    }
+
+    fn execute_shell(
+        &self,
+        request: &ShellRequest,
+    ) -> Result<(String, bool, Option<ToolMetadata>, Option<ToolFailure>), ToolFailure> {
+        let spec = request
+            .shell
+            .command(&request.script, &request.cwd, request.timeout)?;
+        let outcome = self
+            .backend
+            .execute(&spec, &self.policy)
+            .map_err(backend_failure)?;
+        Ok(shell_result(
+            &request.tool,
+            &outcome,
+            &self.limits,
+            &self.policy,
+        ))
+    }
+}
+
+fn shell_result(
+    tool: &str,
+    outcome: &CommandOutcome,
+    limits: &Limits,
+    policy: &SandboxPolicy,
+) -> (String, bool, Option<ToolMetadata>, Option<ToolFailure>) {
+    let exit = match outcome.outcome {
+        ExitOutcome::Exited(code) => format!("exit={code}"),
+        ExitOutcome::TimedOut => "timed_out".to_string(),
+        ExitOutcome::Killed => "killed".to_string(),
+    };
+    let duration = u64::try_from(outcome.duration.as_millis()).unwrap_or(u64::MAX);
+    let mut output = format!("{exit} duration={duration}ms backend={}\n", outcome.backend);
+    output.push_str(&outcome.stdout_lossy());
+    if !outcome.stderr.is_empty() {
+        if !output.ends_with('\n') {
+            output.push('\n');
+        }
+        output.push_str("stderr:\n");
+        output.push_str(&outcome.stderr_lossy());
+    }
+
+    let explanations: Vec<_> = outcome
+        .denials
+        .iter()
+        .map(|denial| {
+            let rank = denial_rank(&denial.access);
+            (rank, explain_denial(denial, policy))
+        })
+        .collect();
+    if !outcome.denials.is_empty() {
+        output.push_str("\nSandbox denials:\n");
+        for denial in &outcome.denials {
+            output.push_str(&format!("- {}\n", denial.reason));
+        }
+        for (_, explanation) in &explanations {
+            output.push_str(&format!("Remedy: {}\n", explanation.remedy));
+        }
+    }
+
+    let (mut output, truncated) = cap_bytes(&output, limits.max_output_bytes);
+    let failure = if !outcome.success() {
+        if let Some(limitation) = msys2_container_limitation(tool, outcome) {
+            Some(limitation)
+        } else if outcome.outcome == ExitOutcome::TimedOut {
+            Some(ToolFailure::new(
+                ToolErrorCode::Timeout,
+                format!("`{tool}` exceeded its timeout"),
+                "Increase timeout_ms, or narrow the command to a smaller step.",
+            ))
+        } else if let Some((_, explanation)) = explanations.iter().max_by_key(|(rank, _)| *rank) {
+            Some(ToolFailure::denied(explanation.clone()))
+        } else {
+            Some(ToolFailure::new(
+                ToolErrorCode::CommandFailed,
+                format!(
+                    "`{tool}` exited with code {}",
+                    outcome.outcome.code().unwrap_or(-1)
+                ),
+                "Inspect stderr, fix the command, then retry.",
+            ))
+        }
+    } else {
+        None
+    };
+    if let Some(failure) = &failure {
+        if !output.ends_with('\n') {
+            output.push('\n');
+        }
+        output.push_str(&failure.render());
+        output.push('\n');
+    }
+
+    let metadata = ToolMetadata {
+        duration_ms: Some(duration),
+        backend: Some(outcome.backend.clone()),
+        exit_code: outcome.outcome.code(),
+        truncated,
+        denial_count: outcome.denials.len(),
+        warnings: outcome.warnings.clone(),
+    };
+    (output, truncated, Some(metadata), failure)
+}
+
+/// Orders denials by how much they explain a failed command: a refused write
+/// is the reason the command failed, while a refused read is often a
+/// speculative probe the shell made while starting.
+fn denial_rank(access: &str) -> u8 {
+    let access = access.to_ascii_lowercase();
+    if access.contains("write")
+        || access.contains("delete")
+        || access.contains("create")
+        || access.contains("append")
+        || access.contains("rename")
+    {
+        4
+    } else if access.contains("execute") {
+        3
+    } else if access.contains("read") {
+        2
+    } else {
+        1
+    }
+}
+
+/// Maps a known MSYS2-in-MXC failure to an actionable message.
+///
+/// MSYS2 and Cygwin create their shared-memory directory under
+/// `\BaseNamedObjects`. MXC's Windows ProcessContainer partitions the object
+/// namespace, so that create is refused with `STATUS_ACCESS_DENIED` and the
+/// shell exits with `STATUS_DLL_INIT_FAILED` before it runs any command. The
+/// signature below is specific to this failure; a host that can run Git Bash
+/// never reaches this branch.
+fn msys2_container_limitation(tool: &str, outcome: &CommandOutcome) -> Option<ToolFailure> {
+    if tool != "bash" {
+        return None;
+    }
+    let stderr = outcome.stderr_lossy();
+    if !stderr.contains("NtCreateDirectoryObject") || !stderr.contains("BaseNamedObjects") {
+        return None;
+    }
+    Some(ToolFailure::new(
+        ToolErrorCode::Backend,
+        "Git Bash could not start inside the MXC Windows container: MSYS2 needs the `\\BaseNamedObjects` object directory, which the container denies.",
+        "Use the `pwsh` tool for shell commands on this host and translate the script to PowerShell. For file work, prefer the `read`, `grep`, `glob` and `list_dir` tools, which never need a shell.",
+    ))
+}
+
+fn backend_failure(error: SandboxError) -> ToolFailure {
+    ToolFailure::new(
+        ToolErrorCode::Backend,
+        format!("the sandbox could not run the command: {error}"),
+        "Run `ramya doctor` to check the sandbox backend, then retry.",
+    )
+}
+
+fn parse_args<T: DeserializeOwned>(call: &ToolCall, fields: &str) -> Result<T, ToolFailure> {
+    let arguments = if call.arguments.is_null() {
+        Value::Object(serde_json::Map::new())
+    } else {
+        call.arguments.clone()
+    };
+    if !arguments.is_object() {
+        return Err(ToolFailure::invalid(
+            format!("arguments for `{}` must be a JSON object", call.name),
+            format!("Pass an object with these fields: {fields}."),
+        ));
+    }
+    serde_json::from_value(arguments).map_err(|error| {
+        ToolFailure::invalid(
+            format!("invalid arguments for `{}`: {error}", call.name),
+            format!("Pass only these fields, with the documented types: {fields}."),
+        )
+    })
+}
+
+fn access_name(access: ResourceAccess) -> &'static str {
+    match access {
+        ResourceAccess::Read => "read",
+        ResourceAccess::Write => "write",
+        ResourceAccess::Execute => "execute",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn outcome(stderr: &str, code: i32) -> CommandOutcome {
+        CommandOutcome {
+            outcome: ExitOutcome::Exited(code),
+            stdout: Vec::new(),
+            stderr: stderr.as_bytes().to_vec(),
+            duration: Duration::from_millis(1),
+            denials: Vec::new(),
+            warnings: Vec::new(),
+            backend: "mxc".to_string(),
+        }
+    }
+
+    #[test]
+    fn the_msys2_container_failure_maps_to_a_pwsh_remedy() {
+        let stderr =
+            "fatal error - NtCreateDirectoryObject(\\BaseNamedObjects\\msys-2.0S5-abc): 0xC0000022";
+        let failure =
+            msys2_container_limitation("bash", &outcome(stderr, -1073741502)).expect("mapped");
+        assert_eq!(failure.code, ToolErrorCode::Backend);
+        assert!(failure.remedy.contains("pwsh"));
+        assert!(failure.message.contains("BaseNamedObjects"));
+    }
+
+    #[test]
+    fn other_shell_failures_are_not_mapped_to_the_msys2_limitation() {
+        assert!(msys2_container_limitation("bash", &outcome("ordinary failure", 1)).is_none());
+        let msys = "NtCreateDirectoryObject(\\BaseNamedObjects\\msys-2.0S5-abc): 0xC0000022";
+        assert!(msys2_container_limitation("pwsh", &outcome(msys, 1)).is_none());
+    }
+
+    #[test]
+    fn write_denials_outrank_read_denials() {
+        assert!(denial_rank("write") > denial_rank("read"));
+        assert!(denial_rank("execute") > denial_rank("read"));
+        assert!(denial_rank("other") < denial_rank("read"));
+    }
+}

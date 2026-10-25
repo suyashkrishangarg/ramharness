@@ -2,8 +2,8 @@
 
 **Last updated:** 25 October 2026
 **Current phase:** 1 — Core engine skeleton
-**Current checkpoint:** C1.3 — Session actor and turn loop — done
-**Next action:** C1.4 — Tools v1 (owner directed autonomous continuation through Phase 1).
+**Current checkpoint:** C1.4 — Tools v1 — done, with a documented Windows shell limitation
+**Next action:** C1.5 — CLI and daemon (owner directed autonomous continuation through Phase 1).
 **Do not start:** any UI, TUI, desktop, web or IDE work without owner go.
 
 ---
@@ -14,9 +14,9 @@
 | --- | --- |
 | Product | Ramya Engine, seam-first model-agnostic agent harness |
 | Base | OpenAI Codex CLI fork, pinned at f970f4be6783428af0d39527102917a5305c71d7; copied to `engine/` at C1.1 with the C0.3/C0.4 patches applied; all fork edits now happen in `engine/` |
-| Engine workspace | `engine/`: 141 packages (135 fork + 6 Ramya), Cargo-only, binary `ramya` 0.1.0; prune contract in `engine/ENGINE_ALLOWLIST.md` |
+| Engine workspace | `engine/`: 143 packages (135 fork + 8 Ramya), Cargo-only, binary `ramya` 0.1.0; prune contract in `engine/ENGINE_ALLOWLIST.md` |
 | Development model | NIM; Nemotron 3.5 Super health-probed and answering, Lightning fallback |
-| Sandbox | MXC ProcessContainer verified on this Windows 11 host; Windows 10 AppContainer fallback still unprobed |
+| Sandbox | MXC ProcessContainer verified on this Windows 11 host; `pwsh` and `read`/`grep` run through it; Git Bash cannot start inside the container (ADR 0007); Windows 10 AppContainer fallback still unprobed |
 | Toolchain | Visual Studio BuildTools 17.14, MSVC 14.44, Windows SDK 10.0.26100, Rust 1.99.1 |
 | OS | Windows 11 25H2 build 26200.9711 x64 |
 | GitHub | https://github.com/suyashkrishangarg/ramya-engine (private) |
@@ -26,6 +26,7 @@
 | Harness Lab | `harness/ram-harness`; 20 tasks × 3 harnesses, 55/60 passed; gateway and traces in `harness/` |
 | Event log | `ram-events` segments + BLAKE3 blobs + SQLite WAL index; `ramya exec` writes a durable segment; `ramya sessions`/`ramya log` replay it |
 | Session actor | `ram-core`: one actor thread and one log writer per session; bounded command queue; turn state machine with budgets; root/child cancellation; broadcast fan-out with log-backed resync |
+| Tools | `ram-tools`: `read`, `glob`, `grep`, `list_dir`, `bash`, `pwsh`; prepare/execute split; exact argv; protected paths and model-visible remedies. `ram-sandbox`: policy, backend seam, `LocalBackend`, `MxcBackend` |
 | UI | deferred to Phase 9 |
 
 ## 2. Completed checkpoints
@@ -1153,7 +1154,130 @@ writer per session.
 - The actor's own failure path writes a best-effort `session.ended` with
   `interrupted`; a disk failure can still prevent a terminal marker.
 
-## 16. Checkpoint log
+## 16. C1.4 — Tools v1
+
+**Goal:** read, glob, grep, list_dir and shell work through MXC, with denials
+the model can act on and no path around policy.
+
+**Status:** done on 25 October 2026, with one documented Windows shell
+limitation. Decisions recorded in `docs/adr/0007-tools-v1-and-sandbox-seam.md`.
+
+### What was built
+
+- **`ram-sandbox` crate.** `SandboxPolicy` is data: writable and read-only
+  roots, denied paths, network mode, a verbatim environment block,
+  `allow_unconfined` and `capture_denials`. Policy validation rejects relative
+  roots and roots containing `..`; `path_is_within` refuses a candidate with a
+  `ParentDir` component. `SandboxBackend` is the execution seam.
+- **`LocalBackend`.** Runs exact argv with `std::process::Command` for tests and
+  development. It refuses to execute unless `allow_unconfined` is set, so a
+  test cannot silently run outside the sandbox.
+- **`MxcBackend`.** Translates the policy into an MXC `ContainerRequest` and
+  runs it to completion. Filesystem roots, network and environment are copied
+  verbatim; `LOCALAPPDATA` is created inside the writable root before launch.
+  `denied_paths_for_mxc` keeps only existing denied paths inside a granted
+  root, because MXC refuses to build a security environment otherwise. The
+  in-process protected-path check remains authoritative.
+- **Denial capture.** `captureDenials.mode = Block` is opt-in because it costs
+  about 1.35 s per run (ETW). The backend parses MXC's denial document into
+  structured `Denial` records; `explain_denial` maps them to a message and a
+  concrete remedy.
+- **Exact command construction.** `CommandSpec` holds an argv vector, cwd and
+  timeout. `windows_command_line` implements `CommandLineToArgvW` quoting, so
+  the engine never joins a shell string.
+- **`ram-tools` crate.** `read` (1-based numbered window), `glob`, `grep`
+  (regex or fixed string, include filter, match cap), `list_dir` (depth 1-4),
+  `bash` and `pwsh`. Every path is canonicalized, checked against
+  `ProtectedPaths`, then checked against `SandboxPolicy` before execution.
+- **Dispatch split.** `ToolDispatcher::prepare` runs parse, validate,
+  normalize, classify and policy and returns a `ToolPlan`. `execute` accepts
+  only a plan and runs execute/reduce. The caller logs and syncs `tool.started`
+  between the two, so the durable pre-spawn barrier is structural: no public
+  method goes from a raw call to a spawn.
+- **Shell results.** Exact argv per shell (`--noprofile --norc -c`,
+  `-NoLogo -NoProfile -NonInteractive -Command`, `/d /c`). A shell result
+  carries exit status, duration, backend, stdout/stderr, denial count and
+  warnings. A failed command is a `ToolResult`, never a panic.
+- **Denial selection.** Every captured denial and remedy is rendered in the
+  output; the failure message uses the highest-severity denial (write >
+  execute > read), so a refused write explains a failed command instead of a
+  speculative read probe.
+- **MXC UI policy.** MXC's default `ui.disable = true` kills PowerShell 5.1,
+  Node and `where.exe` with `STATUS_DLL_INIT_FAILED` (`0xC0000142`). The backend
+  sets `ui.disable = false` with no clipboard and no input injection.
+- **Git Bash limitation.** MSYS2 calls
+  `NtCreateDirectoryObject(\BaseNamedObjects\msys-2.0S5-…)`, which the
+  container denies with `0xC0000022`, so Git Bash exits with
+  `STATUS_DLL_INIT_FAILED` (`-1073741502`) before running a command. The `bash`
+  tool still dispatches through MXC; the failure maps to a `backend` result
+  whose remedy points at `pwsh`. Reproduced with `ui.disable = false`, with
+  `leastPrivilege: true` (legacy AppContainer tier) and with the whole Git
+  installation as a read-only root.
+- **Event kinds.** `ram_events::kinds` gained `TOOL_STARTED`,
+  `TOOL_COMPLETED`, `TOOL_FAILED` and `TOOL_DENIED`; `TOOL_INTERRUPTED` remains
+  the recovery marker.
+- **Two C1.3 cancellation races fixed.** Dropping the session handle could
+  record `turn.cancelled` with reason `provider` when the provider observed the
+  child token before the actor observed root cancellation. The completion
+  branch now checks root cancellation first, records `shutdown` and ends the
+  session as `interrupted`. The fake provider's child drop guard is moved into
+  the spawned future, so aborting the task before its first poll still records
+  the child drop. The actor test binary passed 20 consecutive runs.
+
+### Evidence
+
+| Check | Result |
+| --- | --- |
+| `cargo test -p ram-sandbox` | 36 passed (33 unit + 3 MXC integration) |
+| `cargo test -p ram-tools` | 60 passed (38 unit + 16 dispatch + 6 MXC integration) |
+| `cmd` under ProcessContainer | exit 0, stdout `hello-from-mxc`, backend `mxc` |
+| `pwsh` under ProcessContainer | exit 0, stdout `mxc-ok`; `Get-Location` is the workspace |
+| `read` under the MXC policy | numbered lines, second line matched |
+| Out-of-root write under MXC | file not created; denial captured; `denied` result with `Write inside …` remedy |
+| Protected `.env` | `read`, `grep` and `pwsh Get-Content` all denied; no secret in output |
+| Git Bash under MXC | documented failure: `NtCreateDirectoryObject(\BaseNamedObjects\…)`, `0xC0000022`, exit `-1073741502`; tool remedy names `pwsh` |
+| `cargo fmt -p ram-sandbox -p ram-tools` | clean |
+| `cargo clippy -p ram-sandbox -p ram-tools --all-targets -- -D warnings` | clean |
+| `ram-core` actor tests, 20 consecutive runs | 20/20 passed after the cancellation-race fix |
+| `cargo metadata --no-deps` | 143 packages, 8 Ramya crates |
+| Branding audit | PASS (no previous brand on the user-facing surface) |
+
+### Acceptance mapping
+
+- read/grep/bash work through MXC — **read and grep met**, proven by
+  MXC-backed tests. The `bash` tool is implemented and dispatched through MXC,
+  but the host's MSYS2 cannot start inside the container. `pwsh` runs through
+  MXC and is the Windows acceptance shell. This is a documented deviation,
+  recorded in ADR 0007 and surfaced to the owner; it is not a silent fallback.
+- A denial is model-visible with a remedy — **met** for policy denials (path,
+  protected path, network) and for container denials (structured records plus
+  remedies). The MSYS2 startup failure also carries a remedy.
+- Protected paths are denied — **met** in-process for every file tool and in
+  the container for existing paths inside granted roots.
+- No tool path bypasses policy — **met**: `prepare` is the only path to a
+  `ToolPlan`, and `execute` accepts only a plan. `LocalBackend` requires
+  `allow_unconfined`; the production policy never sets it.
+
+### Limits and follow-ups
+
+- Process-group kill, orphan reaping and PTY cleanup are C1.6. C1.4 commands
+  have a timeout and return partial output, but a child that outlives the
+  shell is not reaped yet.
+- Secret redaction in tool output is C2. Protected paths stop the engine's own
+  files from being read; a secret printed by a user command is not scrubbed.
+- The dispatcher is synchronous; C1.5 must run it on a blocking task so a long
+  command cannot stall the session actor's runtime.
+- The actor is not yet wired to the dispatcher. C1.5 owns the CLI/daemon
+  integration and the `tool.started` durable barrier on the real path.
+- `bash` is unusable on this host. Agents must use `pwsh` on Windows; this is a
+  behavioral difference from the functional baseline.
+- Denial capture is expensive and off by default, so a silent container
+  refusal without capture has no structured explanation.
+- Tool output is capped by bytes, not tokens; token-aware reduction is C2.
+- Windows 10 AppContainer, macOS Seatbelt and Linux Bubblewrap backends are
+  not implemented or probed; `LocalBackend` is the only non-MXC backend today.
+
+## 17. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
 | --- | --- | --- | --- | --- |
@@ -1168,23 +1292,30 @@ writer per session.
 | 24 Oct 2026 | C1.1 Fork scaffold and rebrand | done | cc8ceb4 | engine/ 140 packages, 33 pruned; ramya 0.1.0; branding audit pass; 21 tests; ADR 0004 |
 | 25 Oct 2026 | C1.2 Event log and protocol | done | bde9736 | Segments + BLAKE3 blobs + SQLite WAL index; EventTap in exec; sessions/log CLI; 491k events/s; 69 exec + 19 events + 9 protocol + 6 CLI tests; NIM e2e; ADR 0005 |
 | 25 Oct 2026 | C1.3 Session actor and turn loop | done | 349ca15 | ram-core actor: one writer/thread per session, bounded queue, turn state machine, root/child cancellation, budgets, broadcast resync; 13 tests incl. golden session; ADR 0006 |
+| 25 Oct 2026 | C1.4 Tools v1 | done | pending | ram-sandbox + ram-tools: policy seam, exact argv, prepare/execute barrier, protected paths, model-visible denials, MXC evidence; 96 tests; Git Bash limitation documented; ADR 0007 |
 
-## 17. Blockers
+## 18. Blockers
 
-- None for C1.3. The largest execution risk remains the seam extraction
-  (session, context, model) in C1.4–C1.5; fallback triggers are reviewed at
-  C1.4.
+- C1.4's Windows shell acceptance is partially deviated: Git Bash cannot start
+  inside an MXC ProcessContainer on this host (MSYS2 needs `\BaseNamedObjects`;
+  the container denies it with `0xC0000022`). `read`, `grep` and `pwsh` run
+  through MXC; `bash` is dispatched through MXC and returns a model-visible
+  remedy. ADR 0007 records the evidence and the alternatives. The owner should
+  confirm this is acceptable for the checkpoint.
 - The `ram-core` actor is not yet on the `ramya exec` path. C1.5 wires it in;
   until then the C1.2 `EventTap` remains the fork pipeline's log writer and
-  `index.db` is not updated by the actor.
+  `index.db` is not updated by the actor. The `ToolDispatcher` is likewise not
+  yet called by the actor; C1.5 owns that integration and the durable
+  `tool.started` barrier on the real path.
 - The engine still compiles the `codex-core`-linked product surface (guardian,
   marketplace, ChatGPT/backend auth, analytics, otel, app-server); removal is
-  tracked to C1.4 and Phase 2.
+  tracked to Phase 2.
 - `cargo-deny` and `cargo-vet` are not installed, so the probe, Lab and fork
   dependency trees got manual `cargo metadata` license scans instead; install
   them before the engine ships a dependency graph.
-- The probe builds against `mxc-sdk 1.0.1` while the fork pins MXC git 1.0.0;
-  the C1 sandbox seam must re-run the checks against the linked version.
+- The probe builds against `mxc-sdk 1.0.1` while the engine pins MXC git 1.0.0.
+  The C1.4 sandbox seam is tested against the linked 1.0.0; the probe evidence
+  has not been re-run against it.
 - NIM can stall a stream; the preset bounds this with two reconnects and a
   60-second idle timeout. NIM model metadata is missing until the C1 provider
   seam, so runs show a fallback-metadata warning.
@@ -1198,20 +1329,25 @@ writer per session.
   baseline.
 - Platform GA needs macOS/Linux/Windows 10/ARM64 hardware or CI.
 - Rerank hosted route is unconfirmed; local rerank or none.
-- The event log has no pre-spawn write-ahead barrier yet; tool dispatch in C1.4
-  must call the durable path before spawning a process.
+- Process-group kill, orphan reaping and PTY cleanup are C1.6; C1.4 commands
+  have a timeout but do not reap a child that outlives the shell.
+- Tool output is capped by bytes, not tokens; secret redaction and token-aware
+  reduction are C2.
 - Phases 4–7 are deferred post-GA; no Tier 1 work may block a Tier 0
   checkpoint without owner approval.
 
-## 18. Open owner decisions
+## 19. Open owner decisions
 
 1. Make GitHub repo public now or after engine alpha?
 2. Weekly review cadence and hours.
 3. Confirm Windows 10 network-off default.
 4. Confirm SQLite-vec first.
 5. Access to non-Windows test hardware.
+6. Confirm the C1.4 Windows shell deviation is acceptable: `pwsh` is the
+   working shell under MXC, and `bash` reports the MSYS2/`BaseNamedObjects`
+   limitation instead of running (ADR 0007).
 
-## 19. How to update this file
+## 20. How to update this file
 
 At every checkpoint:
 
@@ -1222,7 +1358,7 @@ At every checkpoint:
 5. Do not mark done without acceptance evidence.
 6. Commit this file with the checkpoint commit.
 
-## 20. Source of truth
+## 21. Source of truth
 
 - PRD.md — what and for whom.
 - Architecture.md — how it is built.

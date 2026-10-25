@@ -1,0 +1,268 @@
+//! Shell discovery and exact argv construction.
+//!
+//! The engine never assembles a shell string and hopes a backend quotes it.
+//! Each shell gets an explicit argv: the program, its non-interactive flags and
+//! the script as one argument. [`crate::dispatch`] hands that argv to
+//! [`ram_sandbox::CommandSpec`].
+
+use std::path::Path;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use ram_sandbox::CommandSpec;
+
+use crate::error::ToolFailure;
+
+/// The shells the v1 tools can drive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellKind {
+    Bash,
+    PowerShell,
+    Cmd,
+}
+
+impl ShellKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Bash => "bash",
+            Self::PowerShell => "powershell",
+            Self::Cmd => "cmd",
+        }
+    }
+}
+
+/// One discovered shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shell {
+    pub kind: ShellKind,
+    pub program: PathBuf,
+}
+
+impl Shell {
+    /// The argv for running `script` non-interactively.
+    pub fn argv(&self, script: &str) -> Vec<String> {
+        let flags: &[&str] = match self.kind {
+            ShellKind::Bash => &["--noprofile", "--norc", "-c"],
+            ShellKind::PowerShell => &["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"],
+            ShellKind::Cmd => &["/d", "/c"],
+        };
+        let mut argv = Vec::with_capacity(flags.len() + 2);
+        argv.push(self.program.to_string_lossy().into_owned());
+        argv.extend(flags.iter().map(|flag| (*flag).to_string()));
+        argv.push(script.to_string());
+        argv
+    }
+
+    /// Builds a [`CommandSpec`] for one script.
+    pub fn command(
+        &self,
+        script: &str,
+        cwd: &Path,
+        timeout: Duration,
+    ) -> Result<CommandSpec, ToolFailure> {
+        CommandSpec::new(self.argv(script), cwd, timeout).map_err(|error| {
+            ToolFailure::invalid(
+                format!("could not build a command: {error}"),
+                "Check the command and timeout, then retry.",
+            )
+        })
+    }
+
+    /// Directories that must be readable and on `PATH` for this shell to work.
+    pub fn search_dirs(&self) -> Vec<PathBuf> {
+        let mut dirs = Vec::new();
+        if let Some(parent) = self.program.parent() {
+            dirs.push(parent.to_path_buf());
+        }
+        if self.kind == ShellKind::Bash
+            && let Some(root) = git_root(&self.program)
+        {
+            dirs.push(root.join("bin"));
+            dirs.push(root.join("usr").join("bin"));
+            dirs.push(root.join("mingw64").join("bin"));
+        }
+        dirs
+    }
+}
+
+/// The shells found on this host.
+#[derive(Debug, Clone, Default)]
+pub struct ShellInventory {
+    pub bash: Option<Shell>,
+    pub pwsh: Option<Shell>,
+    pub cmd: Option<Shell>,
+}
+
+impl ShellInventory {
+    pub fn discover() -> Self {
+        let bash = discover_bash();
+        let pwsh = discover_powershell();
+        let cmd = discover_cmd();
+        Self { bash, pwsh, cmd }
+    }
+
+    pub fn shell_for(&self, tool: &str) -> Option<&Shell> {
+        match tool {
+            "bash" => self.bash.as_ref(),
+            "pwsh" => self.pwsh.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub fn all(&self) -> Vec<&Shell> {
+        [self.bash.as_ref(), self.pwsh.as_ref(), self.cmd.as_ref()]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+}
+
+fn discover_bash() -> Option<Shell> {
+    if let Some(program) = env_program("RAMYA_BASH") {
+        return Some(Shell {
+            kind: ShellKind::Bash,
+            program,
+        });
+    }
+    let mut candidates = vec![
+        PathBuf::from(r"C:\Program Files\Git\bin\bash.exe"),
+        PathBuf::from(r"C:\Program Files\Git\usr\bin\bash.exe"),
+    ];
+    candidates.extend(find_on_path(&["bash.exe", "bash"]));
+    candidates
+        .into_iter()
+        .filter(|path| path.is_file() && !is_wsl_stub(path))
+        .map(|program| Shell {
+            kind: ShellKind::Bash,
+            program,
+        })
+        .next()
+}
+
+fn discover_powershell() -> Option<Shell> {
+    if let Some(program) = env_program("RAMYA_PWSH") {
+        return Some(Shell {
+            kind: ShellKind::PowerShell,
+            program,
+        });
+    }
+    let mut candidates = vec![PathBuf::from(r"C:\Program Files\PowerShell\7\pwsh.exe")];
+    candidates.extend(find_on_path(&["pwsh.exe", "pwsh"]));
+    candidates.push(PathBuf::from(
+        r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+    ));
+    candidates.extend(find_on_path(&["powershell.exe", "powershell"]));
+    candidates
+        .into_iter()
+        .filter(|path| path.is_file())
+        .map(|program| Shell {
+            kind: ShellKind::PowerShell,
+            program,
+        })
+        .next()
+}
+
+fn discover_cmd() -> Option<Shell> {
+    let mut candidates = Vec::new();
+    if let Some(comspec) = std::env::var_os("COMSPEC") {
+        candidates.push(PathBuf::from(comspec));
+    }
+    candidates.push(PathBuf::from(r"C:\Windows\System32\cmd.exe"));
+    candidates
+        .into_iter()
+        .filter(|path| path.is_file())
+        .map(|program| Shell {
+            kind: ShellKind::Cmd,
+            program,
+        })
+        .next()
+}
+
+fn env_program(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+}
+
+fn find_on_path(names: &[&str]) -> Vec<PathBuf> {
+    let Some(path) = std::env::var_os("PATH") else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for directory in std::env::split_paths(&path) {
+        for name in names {
+            let candidate = directory.join(name);
+            if candidate.is_file() {
+                found.push(candidate);
+            }
+        }
+    }
+    found
+}
+
+/// The `WindowsApps` `bash.exe` is a WSL launcher, not Git Bash; running it
+/// would leave the Windows sandbox entirely.
+fn is_wsl_stub(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    text.contains("WindowsApps") || text.ends_with(r"System32\bash.exe")
+}
+
+fn git_root(bash: &Path) -> Option<PathBuf> {
+    let bin = bash.parent()?;
+    let root = bin.parent()?;
+    let has_usr_bin = root.join("usr").join("bin").is_dir();
+    if has_usr_bin {
+        Some(root.to_path_buf())
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bash_argv_is_exact_and_non_interactive() {
+        let shell = Shell {
+            kind: ShellKind::Bash,
+            program: PathBuf::from(r"C:\Program Files\Git\bin\bash.exe"),
+        };
+        let argv = shell.argv("echo hi");
+        assert_eq!(argv[0], r"C:\Program Files\Git\bin\bash.exe");
+        assert_eq!(&argv[1..4], &["--noprofile", "--norc", "-c"]);
+        assert_eq!(argv[4], "echo hi");
+    }
+
+    #[test]
+    fn powershell_argv_disables_profiles() {
+        let shell = Shell {
+            kind: ShellKind::PowerShell,
+            program: PathBuf::from("pwsh.exe"),
+        };
+        let argv = shell.argv("Write-Output hi");
+        assert!(argv.contains(&"-NoProfile".to_string()));
+        assert!(argv.contains(&"-NonInteractive".to_string()));
+        assert_eq!(argv.last().map(String::as_str), Some("Write-Output hi"));
+    }
+
+    #[test]
+    fn wsl_stubs_are_not_bash() {
+        assert!(is_wsl_stub(Path::new(
+            r"C:\Users\me\AppData\Local\Microsoft\WindowsApps\bash.exe"
+        )));
+        assert!(!is_wsl_stub(Path::new(
+            r"C:\Program Files\Git\bin\bash.exe"
+        )));
+    }
+
+    #[test]
+    fn discovery_finds_a_real_shell_on_this_host() {
+        let inventory = ShellInventory::discover();
+        assert!(inventory.bash.is_some() || inventory.pwsh.is_some());
+        assert!(inventory.cmd.is_some());
+        if let Some(bash) = &inventory.bash {
+            assert!(!is_wsl_stub(&bash.program));
+        }
+    }
+}

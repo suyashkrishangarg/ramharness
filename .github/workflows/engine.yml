@@ -41,7 +41,7 @@ jobs:
         run: cargo build -p ramya-cli --locked
 
       - name: Test the Ramya crates
-        run: cargo test -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ramya-cli --locked
+        run: cargo test -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ramya-cli --locked
 
       - name: Test the engine tap
         run: cargo test -p codex-exec --lib --locked
@@ -50,7 +50,7 @@ jobs:
         run: cargo test -p ram-events --release --locked throughput_meets_the_c1_2_floor -- --nocapture
 
       - name: Clippy the Ramya crates
-        run: cargo clippy -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ramya-cli --all-targets --locked -- -D warnings
+        run: cargo clippy -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ramya-cli --all-targets --locked -- -D warnings
 
       - name: Clippy the engine tap
         run: cargo clippy -p codex-exec --lib --locked -- -D warnings

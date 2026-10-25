@@ -143,15 +143,19 @@ impl TurnProvider for FakeProvider {
                     }
                 }
                 Behavior::CancelChild { dropped } => {
-                    let dropped = dropped.clone();
-                    let mut child = tokio::spawn(async move {
-                        struct DropGuard(Arc<AtomicBool>);
-                        impl Drop for DropGuard {
-                            fn drop(&mut self) {
-                                self.0.store(true, Ordering::SeqCst);
-                            }
+                    // Move the guard into the spawned future before it is
+                    // polled. If the actor aborts this task before its first
+                    // poll, dropping the future still drops the guard and
+                    // records the cancellation the test is looking for.
+                    struct DropGuard(Arc<AtomicBool>);
+                    impl Drop for DropGuard {
+                        fn drop(&mut self) {
+                            self.0.store(true, Ordering::SeqCst);
                         }
-                        let _guard = DropGuard(dropped);
+                    }
+                    let guard = DropGuard(dropped.clone());
+                    let mut child = tokio::spawn(async move {
+                        let _guard = guard;
                         std::future::pending::<()>().await;
                     });
                     tokio::select! {

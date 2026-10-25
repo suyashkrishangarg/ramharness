@@ -59,16 +59,18 @@ Definition of done for every checkpoint:
 | Item | State |
 | --- | --- |
 | Phase | 1 — Core engine skeleton |
-| Active checkpoint | C1.3 — Session actor and turn loop — done |
-| Last completed | C1.3 — Session actor and turn loop |
-| Next | C1.4 — Tools v1 |
+| Active checkpoint | C1.4 — Tools v1 — done |
+| Last completed | C1.4 — Tools v1 |
+| Next | C1.5 — CLI and daemon |
 | Base | Codex fork, pinned at f970f4b, copied to `engine/` |
 | Sandbox | MXC primary; Windows 10 AppContainer fallback |
 | Development model | NIM; Lightning operational default, Super health-probed |
 | UI | Deferred to Phase 9 |
 
-Phase 0 is complete and signed off. C1.1, C1.2 and C1.3 are done; C1.4 starts
-after the C1.3 commit.
+Phase 0 is complete and signed off. C1.1 through C1.4 are done; C1.5 starts
+after the C1.4 commit. Git Bash cannot start under the MXC Windows container on
+this host, so `pwsh` is the working shell and `bash` returns a model-visible
+remedy; ADR 0007 records the limitation.
 
 ### 3.1 GA Cut Ladder (owner directive, 25 October 2026)
 
@@ -307,7 +309,7 @@ Consequences:
 
 ### C1.4 — Tools v1
 
-**Status:** pending
+**Status:** done on 25 October 2026, with one documented host limitation.
 **Goal:** read, grep and shell work through MXC with model-visible denial.
 **Tasks:**
 - Implement read, glob, grep, list_dir, bash and pwsh.
@@ -322,6 +324,18 @@ Consequences:
 - No tool path bypasses policy.
 
 **Artifacts:** ram-tools, MXC integration tests.
+
+**Completion note (25 October 2026):** `read`, `glob`, `grep` and `list_dir`
+are policy-checked in-process by the same `SandboxPolicy` that confines the
+shell; the MXC-backed tests prove they refuse exactly what the container
+refuses. `bash` is implemented and dispatched through MXC, but Git Bash cannot
+start inside an MXC Windows ProcessContainer on this host: MSYS2 creates its
+shared-memory directory under `\BaseNamedObjects`, the container denies that
+create with `0xC0000022`, and the process exits with
+`STATUS_DLL_INIT_FAILED` (`-1073741502`). The tool reports a model-visible
+`backend` failure whose remedy directs the model to `pwsh`. PowerShell runs
+through MXC and is the Windows acceptance shell. ADR 0007 records the
+limitation, the alternatives considered, and the condition for revisiting it.
 
 ### C1.5 — CLI and daemon
 

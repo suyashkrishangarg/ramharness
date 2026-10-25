@@ -471,22 +471,31 @@ async fn run_event_loop(
                         Err(_) => Err(CoreError::ActorStopped),
                     };
                     let _ = (&mut turn.task).await;
-                    if turn.cancel_requested {
+                    if turn.cancel_requested || root.is_cancelled() {
                         let turn_usage = result
                             .as_ref()
                             .map(|outcome| outcome.usage)
                             .unwrap_or_default();
                         usage.add(turn_usage);
+                        // Root cancellation means the session is ending, even if
+                        // the provider noticed the child token first and
+                        // returned `Cancelled` before this branch ran. Record
+                        // the real cause so replay never blames the provider
+                        // for a shutdown.
+                        let shutdown = root.is_cancelled();
                         close_turn(
                             log,
                             bus,
                             &mut turn,
                             TurnStatus::Cancelled,
-                            "cancel",
+                            if shutdown { "shutdown" } else { "cancel" },
                             "",
                             turn_usage,
                         )
                         .await?;
+                        if shutdown {
+                            break SessionStatus::Interrupted;
+                        }
                     } else {
                         match result {
                             Ok(outcome) => {

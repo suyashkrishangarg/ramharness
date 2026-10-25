@@ -5,7 +5,9 @@ members = [
     "crates/ram-events",
     "crates/ram-protocol",
     "crates/ram-runtime",
+    "crates/ram-sandbox",
     "crates/ram-seams",
+    "crates/ram-tools",
     "aws-auth",
     "analytics",
     "agent-graph-store",
@@ -160,7 +162,9 @@ ram-events = { path = "crates/ram-events" }
 ram-core = { path = "crates/ram-core" }
 ram-protocol = { path = "crates/ram-protocol" }
 ram-runtime = { path = "crates/ram-runtime" }
+ram-sandbox = { path = "crates/ram-sandbox" }
 ram-seams = { path = "crates/ram-seams" }
+ram-tools = { path = "crates/ram-tools" }
 app_test_support = { path = "app-server/tests/common" }
 codex-analytics = { path = "analytics" }
 codex-agent-graph-store = { path = "agent-graph-store" }

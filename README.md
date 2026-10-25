@@ -12,7 +12,7 @@ Start here:
 4. [Phases.md](<Phases.md>) — phase and checkpoint plan with acceptance criteria and gates.
 5. [PROGRESS.md](<PROGRESS.md>) — live state, completed checkpoints, next action.
 6. [Memory.md](<Memory.md>) — cross-session handoff: gotchas and in-flight state.
-7. [docs/adr/](<docs/adr>) — architecture decision records for fork-level changes, including ADR 0003 (keep and refactor the fork), ADR 0004 (engine workspace), ADR 0005 (event log, protocol and GA cut ladder) and ADR 0006 (session actor and turn loop).
+7. [docs/adr/](<docs/adr>) — architecture decision records for fork-level changes, including ADR 0003 (keep and refactor the fork), ADR 0004 (engine workspace), ADR 0005 (event log, protocol and GA cut ladder), ADR 0006 (session actor and turn loop) and ADR 0007 (tools v1 and the sandbox seam).
 
 Technical references:
 
@@ -52,8 +52,15 @@ end-to-end run left a 21-event, replayable segment (ADR 0005). C1.3 added
 bounded command queue, the turn state machine with turn/token/time budgets, a
 root/child cancellation tree, and a broadcast fan-out that resyncs slow
 subscribers from history. Its 13 tests include an exact golden session and
-prove that cancellation drops provider child tasks (ADR 0006). C1.4 (tools v1)
-is next. See `PROGRESS.md` for evidence.
+prove that cancellation drops provider child tasks (ADR 0006). C1.4 added the
+tool plane: `ram-sandbox` (policy, backend seam, `LocalBackend`, `MxcBackend`,
+denial explanations) and `ram-tools` (`read`, `glob`, `grep`, `list_dir`,
+`bash`, `pwsh`, and a prepare/execute dispatch split that makes the pre-spawn
+log barrier structural). The same `SandboxPolicy` governs file tools and the
+container; denials are model-visible with remedies. Git Bash cannot start
+inside an MXC ProcessContainer on this host, so `pwsh` is the working Windows
+shell and `bash` returns a remedy that names the limitation (ADR 0007). C1.5
+(CLI and daemon) is next. See `PROGRESS.md` for evidence.
 GitHub: https://github.com/suyashkrishangarg/ramya-engine
 (private).
 

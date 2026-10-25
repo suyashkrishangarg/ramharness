@@ -1,0 +1,217 @@
+//! The unconfined backend.
+//!
+//! `local` exists for hosts where no sandbox backend is available and for
+//! tests that must observe the process directly. It is never a silent
+//! fallback: [`crate::SandboxPolicy::allow_unconfined`] must be set, and the
+//! policy is still validated, so a caller cannot reach this path by forgetting
+//! to configure MXC.
+
+use std::io::Read;
+use std::process::Command;
+use std::process::Stdio;
+use std::time::Duration;
+use std::time::Instant;
+
+use crate::backend::SandboxBackend;
+use crate::backend::SandboxError;
+use crate::command::CommandOutcome;
+use crate::command::CommandSpec;
+use crate::command::ExitOutcome;
+use crate::policy::SandboxPolicy;
+
+/// Runs commands with no operating-system isolation.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct LocalBackend;
+
+impl LocalBackend {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl SandboxBackend for LocalBackend {
+    fn name(&self) -> &str {
+        "local"
+    }
+
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn execute(
+        &self,
+        spec: &CommandSpec,
+        policy: &SandboxPolicy,
+    ) -> Result<CommandOutcome, SandboxError> {
+        policy.validate()?;
+        if !policy.allow_unconfined {
+            return Err(SandboxError::UnconfinedDisabled { backend: "local" });
+        }
+
+        let started = Instant::now();
+        let mut command = Command::new(spec.program());
+        command
+            .args(spec.args())
+            .current_dir(spec.cwd())
+            .env_clear()
+            .envs(&policy.environment)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // CREATE_NO_WINDOW: a headless engine must not flash a console for
+            // every command it runs.
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let mut child = command.spawn()?;
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let stdout_reader = stdout.map(spawn_reader);
+        let stderr_reader = stderr.map(spawn_reader);
+
+        let deadline = started + spec.timeout();
+        let status = loop {
+            match child.try_wait()? {
+                Some(status) => break Some(status),
+                None if Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                None => std::thread::sleep(Duration::from_millis(5)),
+            }
+        };
+
+        let outcome = match status {
+            Some(status) => ExitOutcome::Exited(status.code().unwrap_or(-1)),
+            None => ExitOutcome::TimedOut,
+        };
+
+        let stdout = join_reader(stdout_reader)?;
+        let stderr = join_reader(stderr_reader)?;
+        Ok(CommandOutcome {
+            outcome,
+            stdout,
+            stderr,
+            duration: started.elapsed(),
+            denials: Vec::new(),
+            warnings: Vec::new(),
+            backend: self.name().to_string(),
+        })
+    }
+}
+
+fn spawn_reader(
+    mut stream: impl Read + Send + 'static,
+) -> std::thread::JoinHandle<std::io::Result<Vec<u8>>> {
+    std::thread::spawn(move || {
+        let mut buffer = Vec::new();
+        stream.read_to_end(&mut buffer)?;
+        Ok(buffer)
+    })
+}
+
+fn join_reader(
+    handle: Option<std::thread::JoinHandle<std::io::Result<Vec<u8>>>>,
+) -> Result<Vec<u8>, SandboxError> {
+    let Some(handle) = handle else {
+        return Ok(Vec::new());
+    };
+    match handle.join() {
+        Ok(result) => result.map_err(SandboxError::Io),
+        Err(_) => Err(SandboxError::Backend {
+            backend: "local",
+            message: "output reader thread panicked".to_string(),
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    fn workspace() -> PathBuf {
+        std::path::absolute(std::env::temp_dir())
+            .expect("absolute temp dir")
+            .join("ramya-local-backend-test")
+    }
+
+    fn spec(program: &str, args: &[&str], timeout: Duration) -> CommandSpec {
+        let mut argv = vec![program.to_string()];
+        argv.extend(args.iter().map(|arg| (*arg).to_string()));
+        CommandSpec::new(argv, std::env::temp_dir(), timeout).expect("command spec")
+    }
+
+    #[cfg(windows)]
+    fn echo_spec(script: &str) -> CommandSpec {
+        spec("cmd.exe", &["/d", "/c", script], Duration::from_secs(20))
+    }
+
+    fn unconfined_policy() -> SandboxPolicy {
+        let mut policy =
+            SandboxPolicy::new(workspace()).with_environment(std::env::vars().collect::<Vec<_>>());
+        policy.allow_unconfined = true;
+        policy
+    }
+
+    #[test]
+    fn refuses_to_run_without_the_unconfined_opt_in() {
+        let backend = LocalBackend::new();
+        let policy = SandboxPolicy::new(workspace());
+        let error = backend
+            .execute(&echo_spec("echo hi"), &policy)
+            .expect_err("unconfined must be opt-in");
+        assert!(matches!(
+            error,
+            SandboxError::UnconfinedDisabled { backend: "local" }
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn runs_a_command_and_captures_both_streams() {
+        let backend = LocalBackend::new();
+        let outcome = backend
+            .execute(&echo_spec("echo out & echo err 1>&2"), &unconfined_policy())
+            .expect("run");
+        assert!(outcome.success(), "stderr: {}", outcome.stderr_lossy());
+        assert_eq!(outcome.stdout_lossy().trim(), "out");
+        assert_eq!(outcome.stderr_lossy().trim(), "err");
+        assert_eq!(outcome.backend, "local");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reports_a_timeout_as_an_outcome_not_an_error() {
+        let backend = LocalBackend::new();
+        let outcome = backend
+            .execute(
+                &spec(
+                    "cmd.exe",
+                    &["/d", "/c", "ping -n 10 127.0.0.1 >nul"],
+                    Duration::from_millis(300),
+                ),
+                &unconfined_policy(),
+            )
+            .expect("run");
+        assert_eq!(outcome.outcome, ExitOutcome::TimedOut);
+        assert!(!outcome.success());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_nonzero_exit_is_reported_without_an_error() {
+        let backend = LocalBackend::new();
+        let outcome = backend
+            .execute(&echo_spec("exit /b 3"), &unconfined_policy())
+            .expect("run");
+        assert_eq!(outcome.outcome, ExitOutcome::Exited(3));
+    }
+}

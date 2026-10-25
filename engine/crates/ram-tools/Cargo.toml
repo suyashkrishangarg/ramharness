@@ -1,0 +1,24 @@
+[package]
+name = "ram-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Built-in tool semantics and the dispatch pipeline for the Ramya engine"
+publish = false
+
+[dependencies]
+ram-sandbox = { workspace = true }
+dirs = { workspace = true }
+dunce = { workspace = true }
+globset = { workspace = true }
+regex = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+walkdir = { workspace = true }
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

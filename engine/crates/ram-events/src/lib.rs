@@ -123,6 +123,15 @@ pub mod kinds {
     pub const ITEM_DELTA: &str = "item.delta";
     pub const ITEM_COMPLETED: &str = "item.completed";
     pub const ITEM_FAILED: &str = "item.failed";
+    /// A tool plan passed policy and is about to spawn. Logged and synced
+    /// before the process starts, so replay knows a side effect may exist.
+    pub const TOOL_STARTED: &str = "tool.started";
+    /// A tool finished and its result was reduced for the model.
+    pub const TOOL_COMPLETED: &str = "tool.completed";
+    /// A tool failed for a reason other than policy, such as a non-zero exit.
+    pub const TOOL_FAILED: &str = "tool.failed";
+    /// Policy refused the call before execution; nothing was spawned.
+    pub const TOOL_DENIED: &str = "tool.denied";
     pub const TOOL_INTERRUPTED: &str = "tool.interrupted";
     /// Emitted when compaction reduces context, so replay can reconstruct why
     /// the visible history is shorter than the transcript (C2 compaction).

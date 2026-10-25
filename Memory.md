@@ -5,7 +5,7 @@ say by themselves. `PROGRESS.md` stays the live status file; this file holds
 working knowledge, gotchas and in-flight state. Append at the end of a session;
 do not duplicate checkpoint status here beyond a pointer.
 
-**Last updated:** 25 October 2026 (C1.3).
+**Last updated:** 25 October 2026 (C1.4).
 
 ## Where things stand
 
@@ -25,10 +25,17 @@ do not duplicate checkpoint status here beyond a pointer.
   one-writer registry, the turn state machine with turn/token/time budgets, a
   root/child cancellation tree, and a broadcast fan-out that resyncs lagged
   subscribers from a bounded history. ADR 0006 records the design.
+- C1.4 done: `ram-sandbox` (policy, `SandboxBackend` seam, `LocalBackend`,
+  `MxcBackend`, denial explanations) and `ram-tools` (`read`, `glob`, `grep`,
+  `list_dir`, `bash`, `pwsh`, and the prepare/execute dispatch split). The
+  same `SandboxPolicy` governs file tools and the container. ADR 0007 records
+  the design and the Windows shell limitation: Git Bash cannot start inside an
+  MXC ProcessContainer on this host, so `pwsh` is the working shell and `bash`
+  returns a model-visible remedy.
 - Fork edits now happen in `engine/`; `vendor/codex` stays the pinned,
   gitignored evaluation clone. `patches/0001` and `patches/0002` are already
   applied inside the `engine/` copy.
-- Next: C1.4 — Tools v1. Owner directed autonomous continuation through
+- Next: C1.5 — CLI and daemon. Owner directed autonomous continuation through
   Phase 1; do not stop between checkpoints and do not start UI work.
 
 ## How to resume a session
@@ -208,6 +215,40 @@ do not duplicate checkpoint status here beyond a pointer.
 - The golden fixture compares normalized `(seq, kind, payload)` only.
   `event_uid` (UUIDv7) and `recorded_at_ms` are volatile; do not add
   timestamps or random ids to payloads used by the fixture.
+- MXC `ui.disable = true` (the SDK default) is fatal to PowerShell 5.1, Node
+  and `where.exe` inside ProcessContainer: they exit with
+  `STATUS_DLL_INIT_FAILED` (`0xC0000142`) before running. `ram-sandbox` sets
+  `ui.disable = false` with no clipboard and no input injection.
+- Git Bash cannot start under MXC ProcessContainer on this host. MSYS2 calls
+  `NtCreateDirectoryObject(\BaseNamedObjects\msys-2.0S5-…)`, the container
+  denies it with `0xC0000022`, and the process exits with
+  `STATUS_DLL_INIT_FAILED` (`-1073741502`). Reproduces with `ui.disable=false`,
+  with `leastPrivilege: true`, and with the whole Git root read-only. Use
+  `pwsh`; `bash` returns a model-visible remedy naming this limitation.
+- MXC refuses to build a security environment when a denied path does not exist
+  or lies outside every granted root. `denied_paths_for_mxc` filters to
+  existing paths inside a root; the in-process `ProtectedPaths` check remains
+  authoritative for file tools.
+- `MxcBackend` creates `<workspace>/localappdata` before launch. Without it MXC
+  fails with `CreateProcessSecurityEnvironment failed (HRESULT = 0x80070003)`.
+- `LocalBackend` refuses to run unless `policy.allow_unconfined` is set. The
+  dispatch tests set it explicitly; never set it on a production policy.
+- Clippy's `allow-expect-in-tests = true` only covers `#[test]` functions.
+  Helper functions in integration-test files (outside `#[test]`) still trip
+  `expect_used` under `--all-targets`; use `match` + `panic!` in helpers.
+- `cargo test -p ram-sandbox -p ram-tools` includes live MXC tests. They skip
+  cleanly when `available_backends()` does not report `processcontainer`, but
+  on this host they really spawn processes and cost a few seconds; denial
+  capture adds ~1.35 s per run.
+- `windows_command_line` implements `CommandLineToArgvW` quoting. Do not build
+  a command line by joining strings; pass exact argv to `CommandSpec`.
+- Session drop races the provider: the provider can observe the child token and
+  return `Cancelled` before the actor's `root.cancelled()` branch runs. The
+  actor's completion branch now checks `root.is_cancelled()` first and records
+  `shutdown`, so replay never blames the provider for a session drop. When a
+  fake task must prove it was dropped, move its `DropGuard` into the spawned
+  future before the first poll; aborting an unpolled task otherwise drops no
+  guard.
 
 ## Working agreements
 
@@ -251,6 +292,10 @@ do not duplicate checkpoint status here beyond a pointer.
 - Golden session: `engine/crates/ram-core/testdata/golden/basic-session.jsonl`
 - Fake provider: `engine/crates/ram-core/tests/support/mod.rs`
 - Session actor ADR: `docs/adr/0006-session-actor-and-turn-loop.md`
+- Sandbox policy and backends: `engine/crates/ram-sandbox/src/{policy,backend,command,denial,mxc,local}.rs`
+- Tool dispatch and semantics: `engine/crates/ram-tools/src/{dispatch,path,shell,read,glob,grep,list_dir}.rs`
+- Tool MXC evidence: `engine/crates/ram-tools/tests/{dispatch,mxc}.rs`
+- Tools ADR: `docs/adr/0007-tools-v1-and-sandbox-seam.md`
 - Test scaffolding (temp, not committed):
   `%TEMP%\opencode\c03_mock_chat.py`, `c03_run_chat_headless.ps1`,
   `c04_proxy.py`, `c04_nim_mock.py`, `c04-nim-*`
