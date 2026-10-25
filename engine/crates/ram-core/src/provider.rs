@@ -24,6 +24,53 @@ pub type TurnEventSender = mpsc::Sender<TurnEvent>;
 pub struct TurnRequest {
     pub turn_id: String,
     pub prompt: String,
+    /// Conversation so far, oldest first, excluding the current prompt.
+    ///
+    /// A provider that keeps no state of its own (every provider, so far) uses
+    /// this to answer a follow-up or a resumed session with the earlier turns
+    /// in view. The actor owns it: it seeds the vector from
+    /// [`crate::SessionConfig::history`] and appends each prompt and completed
+    /// reply, so a resumed session sees exactly what the log recorded.
+    pub history: Vec<TurnMessage>,
+}
+
+/// Who produced one message in the conversation history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnRole {
+    User,
+    Assistant,
+}
+
+impl TurnRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+        }
+    }
+}
+
+/// One prior message a provider needs to answer the current prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnMessage {
+    pub role: TurnRole,
+    pub text: String,
+}
+
+impl TurnMessage {
+    pub fn user(text: impl Into<String>) -> Self {
+        Self {
+            role: TurnRole::User,
+            text: text.into(),
+        }
+    }
+
+    pub fn assistant(text: impl Into<String>) -> Self {
+        Self {
+            role: TurnRole::Assistant,
+            text: text.into(),
+        }
+    }
 }
 
 /// Streaming output of one turn.

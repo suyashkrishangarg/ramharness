@@ -9,8 +9,12 @@ use ram_core::SequentialTurnIds;
 use ram_core::SessionActor;
 use ram_core::SessionConfig;
 use ram_core::TokenUsage;
+use ram_core::TurnMessage;
 use ram_core::TurnStatus;
+use ram_core::history_from_log;
 use ram_events::EventEnvelope;
+use ram_events::index::SessionIndex;
+use ram_events::index::SessionStatus;
 use ram_events::kinds;
 use ram_events::segment::replay_session;
 use serde_json::Value;
@@ -366,4 +370,190 @@ async fn one_writer_per_session_is_enforced() {
     first.shutdown().await.expect("shutdown");
     let reopened = SessionActor::spawn(config).expect("reopen after shutdown");
     reopened.shutdown().await.expect("second shutdown");
+}
+
+/// A second prompt in the same session sees the first prompt and reply, because
+/// the actor owns the conversation and hands it to the provider.
+#[tokio::test]
+async fn history_carries_prior_turns_into_the_next_prompt() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let provider = Arc::new(FakeProvider::new(vec![
+        TurnScript::reply("first reply"),
+        TurnScript::reply("second reply"),
+    ]));
+    let requests = provider.requests();
+    let config = SessionConfig::new(dir.path(), provider).with_session_id("history");
+    let session = SessionActor::spawn(config).expect("spawn");
+
+    session
+        .prompt("first prompt")
+        .await
+        .expect("first prompt")
+        .wait()
+        .await
+        .expect("first turn");
+    session
+        .prompt("second prompt")
+        .await
+        .expect("second prompt")
+        .wait()
+        .await
+        .expect("second turn");
+    session.shutdown().await.expect("shutdown");
+
+    let recorded = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert_eq!(recorded.len(), 2);
+    assert!(recorded[0].history.is_empty());
+    assert_eq!(
+        recorded[1].history,
+        vec![
+            TurnMessage::user("first prompt"),
+            TurnMessage::assistant("first reply"),
+        ]
+    );
+}
+
+/// Reopening an existing session continues the sequence, records
+/// `session.resumed` instead of `session.started`, and seeds the provider with
+/// the conversation the log holds.
+#[tokio::test]
+async fn resuming_a_session_continues_the_log_and_replays_history() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let first_provider = Arc::new(FakeProvider::new(vec![TurnScript::reply("first reply")]));
+    let first = SessionActor::spawn(
+        SessionConfig::new(dir.path(), first_provider).with_session_id("resume-me"),
+    )
+    .expect("first spawn");
+    first
+        .prompt("first prompt")
+        .await
+        .expect("first prompt")
+        .wait()
+        .await
+        .expect("first turn");
+    first.shutdown().await.expect("shutdown");
+
+    let before = replay_session(dir.path().join("resume-me"), false).expect("first replay");
+    let before_last_seq = before.events.last().expect("last event").seq;
+    let before_events = u64::try_from(before.events.len()).expect("event count");
+
+    let history = history_from_log(dir.path(), "resume-me").expect("history");
+    assert_eq!(history.turns, 1);
+    assert_eq!(history.messages.len(), 2);
+
+    let second_provider = Arc::new(FakeProvider::new(vec![TurnScript::reply("second reply")]));
+    let requests = second_provider.requests();
+    let second = SessionActor::spawn(
+        SessionConfig::new(dir.path(), second_provider)
+            .with_session_id("resume-me")
+            .with_history(history.messages.clone()),
+    )
+    .expect("resume");
+    second
+        .prompt("second prompt")
+        .await
+        .expect("second prompt")
+        .wait()
+        .await
+        .expect("second turn");
+    second.shutdown().await.expect("shutdown");
+
+    let recorded = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert_eq!(recorded[0].history, history.messages);
+
+    let replay = replay_session(dir.path().join("resume-me"), false).expect("replay");
+    let open: Vec<&EventEnvelope> = replay
+        .events
+        .iter()
+        .filter(|event| {
+            event.kind == kinds::SESSION_STARTED || event.kind == kinds::SESSION_RESUMED
+        })
+        .collect();
+    assert_eq!(open.len(), 2);
+    assert_eq!(open[0].kind, kinds::SESSION_STARTED);
+    assert_eq!(open[1].kind, kinds::SESSION_RESUMED);
+    assert_eq!(open[1].payload["last_seq"], before_last_seq);
+    assert_eq!(open[1].payload["events"], before_events);
+
+    let seqs: Vec<u64> = replay.events.iter().map(|event| event.seq).collect();
+    let mut expected = seqs.clone();
+    expected.sort_unstable();
+    expected.dedup();
+    assert_eq!(seqs, expected, "resume must not reuse a sequence number");
+}
+
+/// The actor is the writer of the session index too, so `ramya sessions` sees
+/// sessions it created without scanning every segment.
+#[tokio::test]
+async fn the_actor_projects_sessions_into_the_index() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let provider = Arc::new(FakeProvider::new(vec![TurnScript::reply("indexed reply")]));
+    let session =
+        SessionActor::spawn(SessionConfig::new(dir.path(), provider).with_session_id("indexed"))
+            .expect("spawn");
+    session
+        .prompt("index me")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    session.shutdown().await.expect("shutdown");
+
+    let index = SessionIndex::open(dir.path()).await.expect("index");
+    let row = index
+        .get("indexed")
+        .await
+        .expect("get")
+        .expect("session row");
+    assert_eq!(row.status, SessionStatus::Closed);
+    assert!(row.event_count >= 5, "{row:?}");
+    assert!(row.last_seq.is_some());
+    assert_eq!(row.agent_id, ram_events::DEFAULT_AGENT_ID);
+    index.close().await;
+}
+
+/// A shared handle is the shape the server registry needs: shutdown goes
+/// through `&self`, works twice, and later prompts fail with a stable error.
+#[tokio::test]
+async fn a_shared_handle_shuts_down_through_an_arc_and_rejects_later_prompts() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let provider = Arc::new(FakeProvider::new(vec![TurnScript::reply("done")]));
+    let session = Arc::new(
+        SessionActor::spawn(SessionConfig::new(dir.path(), provider).with_session_id("shared"))
+            .expect("spawn"),
+    );
+    session
+        .prompt("hello")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+
+    let shared = Arc::clone(&session);
+    shared.shutdown().await.expect("shutdown through arc");
+    session
+        .shutdown()
+        .await
+        .expect("second shutdown is a no-op");
+
+    match session.prompt("after").await {
+        Err(CoreError::SessionClosed(id)) => assert_eq!(id, "shared"),
+        Ok(_) => panic!("a closed session accepted a prompt"),
+        Err(err) => panic!("unexpected error: {err}"),
+    }
+    drop(session);
+
+    let replay = replay_session(dir.path().join("shared"), false).expect("replay");
+    assert_eq!(
+        replay.events.last().expect("session.ended").payload["status"],
+        "closed"
+    );
 }

@@ -27,12 +27,15 @@ use crate::bus::EventStream;
 use crate::error::CoreError;
 use crate::provider::TokenUsage;
 use crate::provider::TurnEvent;
+use crate::provider::TurnMessage;
 use crate::provider::TurnOutcome;
 use crate::provider::TurnProvider;
 use crate::provider::TurnRequest;
 use crate::turn_id::TurnIdSource;
 use crate::turn_id::UuidTurnIds;
 use ram_events::EventEnvelope;
+use ram_events::index::IndexWriter;
+use ram_events::index::SessionRecord;
 use ram_events::index::SessionStatus;
 use ram_events::kinds;
 use ram_events::segment::SessionLog;
@@ -101,6 +104,11 @@ pub struct SessionConfig {
     pub cancel_grace: Duration,
     /// Source of turn ids.
     pub turn_ids: Arc<dyn TurnIdSource>,
+    /// Conversation before this actor started, oldest first.
+    ///
+    /// A new session starts empty; a resume seeds it from the durable log so the
+    /// first turn of the resumed session has the same view the log records.
+    pub history: Vec<TurnMessage>,
 }
 
 impl SessionConfig {
@@ -118,6 +126,7 @@ impl SessionConfig {
             provider_event_capacity: DEFAULT_PROVIDER_EVENT_CAPACITY,
             cancel_grace: DEFAULT_CANCEL_GRACE,
             turn_ids: Arc::new(UuidTurnIds),
+            history: Vec::new(),
         }
     }
 
@@ -138,6 +147,12 @@ impl SessionConfig {
 
     pub fn with_turn_ids(mut self, turn_ids: Arc<dyn TurnIdSource>) -> Self {
         self.turn_ids = turn_ids;
+        self
+    }
+
+    /// Seeds the conversation a resumed session starts from.
+    pub fn with_history(mut self, history: Vec<TurnMessage>) -> Self {
+        self.history = history;
         self
     }
 }
@@ -204,13 +219,18 @@ struct RunningTurn {
 
 /// Handle to one running session. Dropping it cancels the session and joins
 /// the actor thread.
+///
+/// The handle is shared, not owned: the CLI and the server both hand out clones
+/// and call [`SessionHandle::shutdown`] on `&self`. A turn that is already in
+/// flight keeps its own reference, and cancellation still reaches the actor
+/// because it goes through the token, not through the handle's lifetime.
 pub struct SessionHandle {
     session_id: String,
     session_dir: PathBuf,
-    commands: Option<mpsc::Sender<SessionCmd>>,
+    commands: Mutex<Option<mpsc::Sender<SessionCmd>>>,
     bus: EventBus,
     cancel: CancellationToken,
-    join: Option<std::thread::JoinHandle<()>>,
+    join: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl SessionHandle {
@@ -222,14 +242,22 @@ impl SessionHandle {
         &self.session_dir
     }
 
+    /// Clones the command sender, or reports that the session is closed.
+    ///
+    /// The clone is taken before any `await`: a `std::sync::Mutex` guard must
+    /// never be held across an await point.
+    fn sender(&self) -> Result<mpsc::Sender<SessionCmd>, CoreError> {
+        self.commands
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .ok_or_else(|| CoreError::SessionClosed(self.session_id.clone()))
+    }
+
     /// Submits a prompt and returns once the actor has accepted the turn.
     pub async fn submit(&self, prompt: impl Into<String>) -> Result<String, CoreError> {
         let (reply, reply_rx) = oneshot::channel();
-        let sender = self
-            .commands
-            .as_ref()
-            .ok_or_else(|| CoreError::SessionClosed(self.session_id.clone()))?;
-        sender
+        self.sender()?
             .send(SessionCmd::Prompt {
                 prompt: prompt.into(),
                 reply,
@@ -243,11 +271,7 @@ impl SessionHandle {
     /// the bounded command queue is saturated.
     pub async fn try_submit(&self, prompt: impl Into<String>) -> Result<String, CoreError> {
         let (reply, reply_rx) = oneshot::channel();
-        let sender = self
-            .commands
-            .as_ref()
-            .ok_or_else(|| CoreError::SessionClosed(self.session_id.clone()))?;
-        sender
+        self.sender()?
             .try_send(SessionCmd::Prompt {
                 prompt: prompt.into(),
                 reply,
@@ -274,11 +298,7 @@ impl SessionHandle {
     /// Cancels the running turn, if any. Idle sessions accept this as a no-op.
     pub async fn cancel(&self) -> Result<(), CoreError> {
         let (reply, reply_rx) = oneshot::channel();
-        let sender = self
-            .commands
-            .as_ref()
-            .ok_or_else(|| CoreError::SessionClosed(self.session_id.clone()))?;
-        sender
+        self.sender()?
             .send(SessionCmd::Cancel { reply })
             .await
             .map_err(|_| CoreError::SessionClosed(self.session_id.clone()))?;
@@ -297,21 +317,32 @@ impl SessionHandle {
 
     /// Clean shutdown: finishes an idle session as `closed`, or cancels a
     /// running turn and ends it as `interrupted`.
-    pub async fn shutdown(mut self) -> Result<(), CoreError> {
-        let Some(sender) = self.commands.take() else {
-            self.join_thread();
-            return Ok(());
-        };
-        let (reply, reply_rx) = oneshot::channel();
-        if sender.send(SessionCmd::Shutdown { reply }).await.is_ok() {
-            let _ = reply_rx.await;
+    ///
+    /// Takes `&self` so a shared handle can be closed from a registry. Calling
+    /// it twice is harmless: the second call only waits for the actor thread.
+    pub async fn shutdown(&self) -> Result<(), CoreError> {
+        let sender = self
+            .commands
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(sender) = sender {
+            let (reply, reply_rx) = oneshot::channel();
+            if sender.send(SessionCmd::Shutdown { reply }).await.is_ok() {
+                let _ = reply_rx.await;
+            }
         }
         self.join_thread();
         Ok(())
     }
 
-    fn join_thread(&mut self) {
-        if let Some(join) = self.join.take() {
+    fn join_thread(&self) {
+        let join = self
+            .join
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(join) = join {
             let _ = join.join();
         }
     }
@@ -324,7 +355,7 @@ impl Drop for SessionHandle {
         // unexpected channel close.
         self.cancel.cancel();
         self.join_thread();
-        self.commands.take();
+        let _ = self.commands.get_mut().map(Option::take);
     }
 }
 
@@ -360,10 +391,10 @@ impl SessionActor {
             Ok(Ok(())) => Ok(SessionHandle {
                 session_id,
                 session_dir,
-                commands: Some(command_tx),
+                commands: Mutex::new(Some(command_tx)),
                 bus,
                 cancel: root,
-                join: Some(join),
+                join: Mutex::new(Some(join)),
             }),
             Ok(Err(err)) => {
                 let _ = join.join();
@@ -403,34 +434,63 @@ fn run_actor_thread(
             return;
         }
     };
+    let resumed = log.event_count() > 0;
+    let last_seq_before = log.next_seq().checked_sub(1);
+    let events_before = log.event_count();
 
-    let started = record(
+    // The index is a background projection of the log: the actor never blocks
+    // on SQLite, and a lost update is rebuildable from segments.
+    let index = match IndexWriter::spawn(&config.root) {
+        Ok(index) => index,
+        Err(err) => {
+            let _ = ready.send(Err(err.into()));
+            return;
+        }
+    };
+
+    let mut open_payload = json!({
+        "agent_id": config.agent_id,
+        "provider": config.provider.name(),
+        "turn_ids": config.turn_ids.name(),
+        "recovery": {
+            "torn_tail": recovery.torn_tail,
+            "truncated_bytes": recovery.truncated_bytes,
+            "interrupted_items": recovery.interrupted_items,
+            "segments": recovery.segments,
+        },
+    });
+    if resumed && let Some(object) = open_payload.as_object_mut() {
+        object.insert("last_seq".to_string(), json!(last_seq_before));
+        object.insert("events".to_string(), json!(events_before));
+    }
+    let open_event = record(
         &mut log,
         &bus,
-        kinds::SESSION_STARTED,
-        json!({
-            "agent_id": config.agent_id,
-            "provider": config.provider.name(),
-            "turn_ids": config.turn_ids.name(),
-            "recovery": {
-                "torn_tail": recovery.torn_tail,
-                "truncated_bytes": recovery.truncated_bytes,
-                "interrupted_items": recovery.interrupted_items,
-                "segments": recovery.segments,
-            },
-        }),
+        if resumed {
+            kinds::SESSION_RESUMED
+        } else {
+            kinds::SESSION_STARTED
+        },
+        open_payload,
         true,
     );
-    if let Err(err) = started {
+    if let Err(err) = open_event {
         let _ = ready.send(Err(err));
         return;
     }
+    index.upsert(SessionRecord::started(
+        &config.session_id,
+        &config.agent_id,
+        log.session_dir().to_string_lossy().into_owned(),
+    ));
     if ready.send(Ok(())).is_err() {
         return;
     }
 
     runtime.block_on(async {
-        if let Err(err) = run_event_loop(&config, &mut log, &bus, &mut commands, &root).await {
+        if let Err(err) =
+            run_event_loop(&config, &mut log, &bus, &mut commands, &root, &index).await
+        {
             // A failed session still leaves a terminal marker, so replay does
             // not have to guess whether the actor crashed or the session ended.
             let _ = record(
@@ -445,8 +505,15 @@ fn run_actor_thread(
                 }),
                 true,
             );
+            index.finish(
+                &config.session_id,
+                SessionStatus::Interrupted,
+                log.next_seq().checked_sub(1),
+                log.event_count(),
+            );
         }
     });
+    index.shutdown();
 }
 
 async fn run_event_loop(
@@ -455,10 +522,14 @@ async fn run_event_loop(
     bus: &EventBus,
     commands: &mut mpsc::Receiver<SessionCmd>,
     root: &CancellationToken,
+    index: &IndexWriter,
 ) -> Result<(), CoreError> {
     let mut running: Option<RunningTurn> = None;
     let mut turns_started: u32 = 0;
     let mut usage = TokenUsage::default();
+    // Seeded by the caller on resume, then extended turn by turn. The actor is
+    // the only writer, so a provider sees one consistent conversation.
+    let mut history = config.history.clone();
 
     let end_status = loop {
         if let Some(mut turn) = running.take() {
@@ -510,6 +581,8 @@ async fn run_event_loop(
                                     outcome.usage,
                                 )
                                 .await?;
+                                history.push(TurnMessage::assistant(outcome.message));
+                                upsert_index(index, config, log, SessionStatus::Open);
                             }
                             Err(CoreError::Cancelled) => {
                                 close_turn(
@@ -522,6 +595,7 @@ async fn run_event_loop(
                                     TokenUsage::default(),
                                 )
                                 .await?;
+                                upsert_index(index, config, log, SessionStatus::Open);
                             }
                             Err(err) => {
                                 close_turn(
@@ -534,6 +608,7 @@ async fn run_event_loop(
                                     TokenUsage::default(),
                                 )
                                 .await?;
+                                upsert_index(index, config, log, SessionStatus::Open);
                             }
                         }
                     }
@@ -655,9 +730,18 @@ async fn run_event_loop(
                                 let _ = reply.send(Err(CoreError::BudgetExhausted("tokens")));
                                 continue;
                             }
-                            match start_turn(config, log, bus, root, &prompt, turns_started + 1) {
+                            match start_turn(
+                                config,
+                                log,
+                                bus,
+                                root,
+                                &prompt,
+                                turns_started + 1,
+                                &history,
+                            ) {
                                 Ok((turn_id, turn)) => {
                                     turns_started = turns_started.saturating_add(1);
+                                    history.push(TurnMessage::user(prompt));
                                     let _ = reply.send(Ok(turn_id));
                                     running = Some(turn);
                                 }
@@ -693,7 +777,31 @@ async fn run_event_loop(
         }),
         true,
     )?;
+    index.finish(
+        &config.session_id,
+        end_status,
+        log.next_seq().checked_sub(1),
+        log.event_count(),
+    );
     Ok(())
+}
+
+/// Projects the current log position into the session index.
+fn upsert_index(
+    index: &IndexWriter,
+    config: &SessionConfig,
+    log: &SessionLog,
+    status: SessionStatus,
+) {
+    let mut record = SessionRecord::started(
+        &config.session_id,
+        &config.agent_id,
+        log.session_dir().to_string_lossy().into_owned(),
+    );
+    record.last_seq = log.next_seq().checked_sub(1);
+    record.event_count = log.event_count();
+    record.status = status;
+    index.upsert(record);
 }
 
 fn start_turn(
@@ -703,6 +811,7 @@ fn start_turn(
     root: &CancellationToken,
     prompt: &str,
     turn_index: u32,
+    history: &[TurnMessage],
 ) -> Result<(String, RunningTurn), CoreError> {
     let turn_id = config.turn_ids.next_turn_id();
     record(
@@ -725,6 +834,7 @@ fn start_turn(
     let request = TurnRequest {
         turn_id: turn_id.clone(),
         prompt: prompt.to_string(),
+        history: history.to_vec(),
     };
     let task = tokio::spawn(async move {
         let result = provider.run_turn(request, event_tx, task_child).await;

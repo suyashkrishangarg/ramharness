@@ -111,6 +111,8 @@ pub fn unix_time_ms() -> i64 {
 /// open at a torn tail is marked with `tool.interrupted`.
 pub mod kinds {
     pub const SESSION_STARTED: &str = "session.started";
+    /// A new actor took over a session that already has durable events.
+    pub const SESSION_RESUMED: &str = "session.resumed";
     pub const SESSION_ENDED: &str = "session.ended";
     pub const LOG_RECOVERED: &str = "log.recovered";
     pub const SERVER_REQUEST: &str = "server.request";

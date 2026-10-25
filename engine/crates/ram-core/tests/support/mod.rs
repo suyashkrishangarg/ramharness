@@ -80,6 +80,7 @@ pub struct FakeProvider {
     name: String,
     scripts: Mutex<VecDeque<TurnScript>>,
     started: Arc<Notify>,
+    requests: Arc<Mutex<Vec<TurnRequest>>>,
 }
 
 impl FakeProvider {
@@ -88,12 +89,18 @@ impl FakeProvider {
             name: "fake".to_string(),
             scripts: Mutex::new(scripts.into()),
             started: Arc::new(Notify::new()),
+            requests: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
     /// Fires once per turn after `item.started` reaches the actor.
     pub fn started(&self) -> Arc<Notify> {
         self.started.clone()
+    }
+
+    /// Every request the actor handed to this provider, in order.
+    pub fn requests(&self) -> Arc<Mutex<Vec<TurnRequest>>> {
+        self.requests.clone()
     }
 }
 
@@ -114,6 +121,10 @@ impl TurnProvider for FakeProvider {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .pop_front();
         let started = self.started.clone();
+        self.requests
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(request.clone());
 
         Box::pin(async move {
             let Some(script) = script else {

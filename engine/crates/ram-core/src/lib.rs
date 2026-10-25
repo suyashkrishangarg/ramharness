@@ -19,6 +19,7 @@
 pub mod actor;
 pub mod bus;
 pub mod error;
+pub mod history;
 pub mod provider;
 pub mod turn_id;
 
@@ -32,13 +33,17 @@ pub use actor::TurnSummary;
 pub use bus::EventBus;
 pub use bus::EventStream;
 pub use error::CoreError;
+pub use history::SessionHistory;
+pub use history::history_from_log;
 pub use provider::ProviderFuture;
 pub use provider::TokenUsage;
 pub use provider::TurnEvent;
 pub use provider::TurnEventSender;
+pub use provider::TurnMessage;
 pub use provider::TurnOutcome;
 pub use provider::TurnProvider;
 pub use provider::TurnRequest;
+pub use provider::TurnRole;
 pub use turn_id::SequentialTurnIds;
 pub use turn_id::TurnIdSource;
 pub use turn_id::UuidTurnIds;
