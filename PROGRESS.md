@@ -1167,7 +1167,7 @@ writer per session.
 | 24 Oct 2026 | C0.7 Fork gate report | done | 822eb69 | Keep-and-refactor approved; 168 packages / 2.15M LOC; coupling map, cost estimate, ADR 0003; Phase 0 exit gate passed |
 | 24 Oct 2026 | C1.1 Fork scaffold and rebrand | done | cc8ceb4 | engine/ 140 packages, 33 pruned; ramya 0.1.0; branding audit pass; 21 tests; ADR 0004 |
 | 25 Oct 2026 | C1.2 Event log and protocol | done | bde9736 | Segments + BLAKE3 blobs + SQLite WAL index; EventTap in exec; sessions/log CLI; 491k events/s; 69 exec + 19 events + 9 protocol + 6 CLI tests; NIM e2e; ADR 0005 |
-| 25 Oct 2026 | C1.3 Session actor and turn loop | done | pending | ram-core actor: one writer/thread per session, bounded queue, turn state machine, root/child cancellation, budgets, broadcast resync; 13 tests incl. golden session; ADR 0006 |
+| 25 Oct 2026 | C1.3 Session actor and turn loop | done | 349ca15 | ram-core actor: one writer/thread per session, bounded queue, turn state machine, root/child cancellation, budgets, broadcast resync; 13 tests incl. golden session; ADR 0006 |
 
 ## 17. Blockers
 
