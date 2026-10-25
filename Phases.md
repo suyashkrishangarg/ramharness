@@ -1,11 +1,11 @@
 # Phases — Ramya Engine
 
-**Version:** 1.2
+**Version:** 1.3
 **Date:** 25 October 2026
 **Status:** Active execution plan
 **Owner:** Suyash
 **AI lead:** DeepSeek Harness agent
-**Revision:** 1.2 records the C1.2 event log/protocol checkpoint, the GA Cut Ladder (Tier 0 = Phases 1–3), and the Risk 3/4 context resolutions from the owner's C1.2 report.
+**Revision:** 1.3 records the C1.3 session actor and turn loop checkpoint. 1.2 recorded the C1.2 event log/protocol checkpoint, the GA Cut Ladder (Tier 0 = Phases 1–3), and the Risk 3/4 context resolutions from the owner's C1.2 report.
 **Related:** PRD.md, Architecture.md, Rules.md, PROGRESS.md
 
 ---
@@ -59,16 +59,16 @@ Definition of done for every checkpoint:
 | Item | State |
 | --- | --- |
 | Phase | 1 — Core engine skeleton |
-| Active checkpoint | C1.2 — Event log and protocol — done |
-| Last completed | C1.2 — Event log and protocol |
-| Next | C1.3 — Session actor and turn loop |
+| Active checkpoint | C1.3 — Session actor and turn loop — done |
+| Last completed | C1.3 — Session actor and turn loop |
+| Next | C1.4 — Tools v1 |
 | Base | Codex fork, pinned at f970f4b, copied to `engine/` |
 | Sandbox | MXC primary; Windows 10 AppContainer fallback |
 | Development model | NIM; Lightning operational default, Super health-probed |
 | UI | Deferred to Phase 9 |
 
-Phase 0 is complete and signed off. C1.1 and C1.2 are done; C1.3 starts after the
-C1.2 commit.
+Phase 0 is complete and signed off. C1.1, C1.2 and C1.3 are done; C1.4 starts
+after the C1.3 commit.
 
 ### 3.1 GA Cut Ladder (owner directive, 25 October 2026)
 
@@ -289,7 +289,7 @@ Consequences:
 
 ### C1.3 — Session actor and turn loop
 
-**Status:** pending
+**Status:** done on 25 October 2026. Evidence in `PROGRESS.md` §15 and ADR 0006.
 **Goal:** one prompt becomes a replayable, cancellable turn.
 **Tasks:**
 - Add a bounded command queue and one writer per session.
@@ -303,7 +303,7 @@ Consequences:
 - A slow subscriber resyncs without losing events.
 - The golden session matches exactly.
 
-**Artifacts:** ram-core actor, golden fixtures.
+**Artifacts:** `ram-core` actor, golden fixtures (`crates/ram-core/testdata/golden/basic-session.jsonl`).
 
 ### C1.4 — Tools v1
 
@@ -1335,7 +1335,7 @@ C0.1 readiness
   -> C0.7 fork gate
   -> C1.1 fork scaffold
   -> C1.2 event log/protocol (done)
-  -> C1.3 turn loop
+  -> C1.3 turn loop (done)
   -> C1.4 tools
   -> C1.5 CLI
   -> C1.6 recovery
@@ -1395,7 +1395,7 @@ The AI lead proposes and implements. It does not self-approve.
 | C0.5 MXC sandbox probe | 1 | done |
 | C0.6 Harness Lab skeleton | 1 | done |
 | C0.7 Fork gate report | 1 | done |
-| Phase 1 Core skeleton | 6 | in progress (C1.1, C1.2 done) |
+| Phase 1 Core skeleton | 6 | in progress (C1.1–C1.3 done) |
 | Phase 2 Tool/context/RAG | 8 | pending |
 | Phase 3 Platform/security | 8 | pending |
 | Phase 4 Orchestration | 7 | deferred post-GA |

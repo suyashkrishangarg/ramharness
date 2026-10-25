@@ -1,0 +1,23 @@
+[package]
+name = "ram-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Session actor, turn loop, budgets and event fan-out for the Ramya engine"
+publish = false
+
+[dependencies]
+ram-events = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
+uuid = { workspace = true, features = ["v7"] }
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+
+[lints]
+workspace = true

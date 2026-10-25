@@ -10138,6 +10138,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ram-core"
+version = "0.1.0"
+dependencies = [
+ "pretty_assertions",
+ "ram-events",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
 name = "ram-events"
 version = "0.1.0"
 dependencies = [

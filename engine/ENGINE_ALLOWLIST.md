@@ -13,8 +13,10 @@ binary through normal or dev dependencies.
 
 ## Kept
 
-140 workspace packages: the 5 Ramya crates plus 135 fork crates in the
-dependency closure of `codex-exec`. To list them:
+141 workspace packages: the 6 Ramya crates plus 135 fork crates in the
+dependency closure of `codex-exec`. The Ramya crates are `ram-cli`,
+`ram-core`, `ram-events`, `ram-protocol`, `ram-runtime` and `ram-seams`.
+To list them:
 
 ```powershell
 cd engine

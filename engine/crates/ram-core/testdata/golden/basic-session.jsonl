@@ -1,0 +1,13 @@
+{"seq":0,"kind":"session.started","payload":{"agent_id":"ramya","provider":"fake","recovery":{"interrupted_items":[],"segments":0,"torn_tail":false,"truncated_bytes":0},"turn_ids":"sequential"}}
+{"seq":1,"kind":"turn.started","payload":{"prompt":"hello","turn_id":"turn-0001","turn_index":1}}
+{"seq":2,"kind":"item.started","payload":{"item_id":"item-turn-0001","item_type":"message","turn_id":"turn-0001"}}
+{"seq":3,"kind":"item.delta","payload":{"delta":"Hello, ","item_id":"item-turn-0001","turn_id":"turn-0001"}}
+{"seq":4,"kind":"item.delta","payload":{"delta":"world","item_id":"item-turn-0001","turn_id":"turn-0001"}}
+{"seq":5,"kind":"item.completed","payload":{"item_id":"item-turn-0001","text":"Hello, world","turn_id":"turn-0001"}}
+{"seq":6,"kind":"turn.completed","payload":{"message":"Hello, world","turn_id":"turn-0001","usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}}
+{"seq":7,"kind":"turn.started","payload":{"prompt":"again","turn_id":"turn-0002","turn_index":2}}
+{"seq":8,"kind":"item.started","payload":{"item_id":"item-turn-0002","item_type":"message","turn_id":"turn-0002"}}
+{"seq":9,"kind":"item.delta","payload":{"delta":"Done.","item_id":"item-turn-0002","turn_id":"turn-0002"}}
+{"seq":10,"kind":"item.completed","payload":{"item_id":"item-turn-0002","text":"Done.","turn_id":"turn-0002"}}
+{"seq":11,"kind":"turn.completed","payload":{"message":"Done.","turn_id":"turn-0002","usage":{"input_tokens":2,"output_tokens":1,"total_tokens":3}}}
+{"seq":12,"kind":"session.ended","payload":{"status":"closed","turns":2,"usage":{"input_tokens":5,"output_tokens":3,"total_tokens":8}}}

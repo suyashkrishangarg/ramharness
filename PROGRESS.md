@@ -2,8 +2,8 @@
 
 **Last updated:** 25 October 2026
 **Current phase:** 1 — Core engine skeleton
-**Current checkpoint:** C1.2 — Event log and protocol — done
-**Next action:** C1.3 — Session actor and turn loop (owner directed autonomous continuation through Phase 1).
+**Current checkpoint:** C1.3 — Session actor and turn loop — done
+**Next action:** C1.4 — Tools v1 (owner directed autonomous continuation through Phase 1).
 **Do not start:** any UI, TUI, desktop, web or IDE work without owner go.
 
 ---
@@ -14,7 +14,7 @@
 | --- | --- |
 | Product | Ramya Engine, seam-first model-agnostic agent harness |
 | Base | OpenAI Codex CLI fork, pinned at f970f4be6783428af0d39527102917a5305c71d7; copied to `engine/` at C1.1 with the C0.3/C0.4 patches applied; all fork edits now happen in `engine/` |
-| Engine workspace | `engine/`: 140 packages (135 fork + 5 Ramya), Cargo-only, binary `ramya` 0.1.0; prune contract in `engine/ENGINE_ALLOWLIST.md` |
+| Engine workspace | `engine/`: 141 packages (135 fork + 6 Ramya), Cargo-only, binary `ramya` 0.1.0; prune contract in `engine/ENGINE_ALLOWLIST.md` |
 | Development model | NIM; Nemotron 3.5 Super health-probed and answering, Lightning fallback |
 | Sandbox | MXC ProcessContainer verified on this Windows 11 host; Windows 10 AppContainer fallback still unprobed |
 | Toolchain | Visual Studio BuildTools 17.14, MSVC 14.44, Windows SDK 10.0.26100, Rust 1.99.1 |
@@ -25,6 +25,7 @@
 | Trail | initialized; graph refreshed for the C1.2 Ramya crates, exec tap and probes/Lab; learnings recorded |
 | Harness Lab | `harness/ram-harness`; 20 tasks × 3 harnesses, 55/60 passed; gateway and traces in `harness/` |
 | Event log | `ram-events` segments + BLAKE3 blobs + SQLite WAL index; `ramya exec` writes a durable segment; `ramya sessions`/`ramya log` replay it |
+| Session actor | `ram-core`: one actor thread and one log writer per session; bounded command queue; turn state machine with budgets; root/child cancellation; broadcast fan-out with log-backed resync |
 | UI | deferred to Phase 9 |
 
 ## 2. Completed checkpoints
@@ -1054,7 +1055,105 @@ printed.
   the Prioritized Constraint Ledger (15% verbatim cap, `context.reduced`) is
   also C2.5.
 
-## 15. Checkpoint log
+## 15. C1.3 — Session actor and turn loop
+
+**Goal:** one prompt becomes a replayable, cancellable turn, with exactly one
+writer per session.
+
+**Status:** done on 25 October 2026. Decisions recorded in
+`docs/adr/0006-session-actor-and-turn-loop.md`.
+
+### What was built
+
+- **`ram-core` crate.** A session actor that owns the only
+  `ram_events::segment::SessionLog` writer for its session. Each session runs on
+  a dedicated OS thread with a current-thread Tokio runtime, so log I/O and the
+  turn loop never share a runtime with the caller.
+- **Bounded command queue.** `SessionHandle` submits `Prompt`, `Cancel` and
+  `Shutdown` over a bounded `mpsc` channel (`queue_capacity`, default 16).
+  `submit` waits for space; `try_submit` returns `CoreError::QueueFull`.
+  An in-process registry keyed by `(root, session_id)` rejects a second live
+  writer with `CoreError::SessionAlreadyOpen`.
+- **Turn state machine.** Idle → Running → Idle. A prompt records
+  `turn.started` durably, spawns the provider task, then selects over provider
+  events, provider completion, commands, root cancellation and the turn
+  deadline. A second prompt while running is rejected with `TurnBusy`.
+- **Cancellation tree.** The session owns a root `CancellationToken`; every
+  turn gets a child. `cancel` cancels only the current child; shutdown and
+  handle drop cancel the root, which cancels every descendant. Provider tasks
+  that ignore cancellation are aborted after `cancel_grace` (default 2 s), and
+  the fake provider test proves its child task is dropped.
+- **Budgets.** `max_turns`, `max_tokens` and `max_turn_duration`.
+  `max_turns`/`max_tokens` gate new turns; `max_turn_duration` is enforced by
+  the actor and records `turn.failed` with `reason = "timeout"`.
+- **Event fan-out.** `EventBus` publishes each appended event to a Tokio
+  broadcast channel and a bounded history ring. `EventStream` tracks the next
+  expected `seq`, fills gaps from history after `Lagged`, and fails with
+  `HistoryUnavailable` rather than silently skipping when the range has aged
+  out. `TurnHandle` subscribes at the current sequence, so waiting for a turn
+  does not depend on retaining the whole session history.
+- **Provider seam.** `TurnProvider` returns a boxed future, streams
+  `TurnEvent::{ItemStarted, ItemDelta, ItemCompleted}` on a bounded channel and
+  observes the cancellation token. `TokenUsage` feeds the token budget.
+  `TurnIdSource` provides UUIDv7 ids in production and deterministic
+  `turn-0001` ids for golden sessions.
+- **Event kinds and terminal events.** `session.started` records agent,
+  provider, turn-id source and recovery state. `item.started`/`item.completed`
+  and every turn boundary are fsynced; `item.delta` rides group commit.
+  Terminal events are `turn.completed`, `turn.failed`, `turn.cancelled` and
+  `session.ended` with `closed` (clean shutdown) or `interrupted` (mid-turn
+  shutdown, drop or channel close).
+- **Golden session.** `tests/support` holds the scripted fake provider;
+  `testdata/golden/basic-session.jsonl` is a two-turn fixture. The test compares
+  normalized `(seq, kind, payload)` triples after replay; `event_uid` and
+  `recorded_at_ms` are the only volatile envelope fields.
+- **Ordering fix caught by the golden test.** A biased select could observe
+  provider completion while item events still sat in the channel. The actor now
+  drains queued provider events before writing any terminal `turn.*` event, so
+  no output that preceded the result is lost.
+
+### Evidence
+
+| Check | Result |
+| --- | --- |
+| `cargo test -p ram-core` | 13 passed (5 unit + 8 integration) |
+| Golden session | 13 normalized events match `basic-session.jsonl` exactly |
+| Cancel | provider child task dropped; `turn.cancelled` reason `cancel`; no `turn.completed`; `session.ended=closed` |
+| Drop mid-turn | child task dropped; `turn.cancelled` reason `shutdown`; `session.ended=interrupted` |
+| Slow subscriber | broadcast capacity 4, 40 deltas; every `seq` 0..N delivered after resync |
+| Budgets | turn and token limits reject the next prompt; wall-clock timeout records `turn.failed` |
+| One writer | second live actor rejected; session reopens after shutdown |
+| `cargo fmt --all -- --check` | clean |
+| `cargo clippy -p ram-core --all-targets -- -D warnings` | clean |
+
+### Acceptance mapping
+
+- One prompt produces a replayable transcript — **met** (golden replay and
+  cancel replay tests).
+- Cancel drops every task and process — **met for tasks**: provider tasks and
+  their children are dropped or aborted. C1.3 starts no OS processes; tool
+  process-group kill is a C1.4 acceptance item because tools arrive there.
+- A slow subscriber resyncs without losing events — **met**.
+- The golden session matches exactly — **met** after normalizing the two
+  volatile envelope fields.
+
+### Limits and follow-ups
+
+- The actor is not yet wired into `ramya exec`. C1.5 owns the CLI/daemon
+  integration; until then the C1.2 `EventTap` remains the fork pipeline's log
+  writer and the actor is exercised by its own acceptance tests.
+- The session index is still updated by the tap, not by `ram-core`; C1.5 must
+  register actor sessions in `index.db` and mark their terminal status.
+- History resync is bounded by `history_capacity` (default 4096). Older ranges
+  return `HistoryUnavailable`; durable replay of the segment is the fallback.
+- Token usage is reported at the end of a turn, so the token budget gates the
+  next turn rather than interrupting the current one.
+- Cancellation covers in-process tasks. Process-group termination, PTY cleanup
+  and orphan reaping land with tool dispatch in C1.4.
+- The actor's own failure path writes a best-effort `session.ended` with
+  `interrupted`; a disk failure can still prevent a terminal marker.
+
+## 16. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
 | --- | --- | --- | --- | --- |
@@ -1068,12 +1167,16 @@ printed.
 | 24 Oct 2026 | C0.7 Fork gate report | done | 822eb69 | Keep-and-refactor approved; 168 packages / 2.15M LOC; coupling map, cost estimate, ADR 0003; Phase 0 exit gate passed |
 | 24 Oct 2026 | C1.1 Fork scaffold and rebrand | done | cc8ceb4 | engine/ 140 packages, 33 pruned; ramya 0.1.0; branding audit pass; 21 tests; ADR 0004 |
 | 25 Oct 2026 | C1.2 Event log and protocol | done | bde9736 | Segments + BLAKE3 blobs + SQLite WAL index; EventTap in exec; sessions/log CLI; 491k events/s; 69 exec + 19 events + 9 protocol + 6 CLI tests; NIM e2e; ADR 0005 |
+| 25 Oct 2026 | C1.3 Session actor and turn loop | done | pending | ram-core actor: one writer/thread per session, bounded queue, turn state machine, root/child cancellation, budgets, broadcast resync; 13 tests incl. golden session; ADR 0006 |
 
-## 16. Blockers
+## 17. Blockers
 
-- None for C1.2. The largest execution risk remains the seam extraction
-  (session, context, model) in C1.3–C1.5; fallback triggers are reviewed at
+- None for C1.3. The largest execution risk remains the seam extraction
+  (session, context, model) in C1.4–C1.5; fallback triggers are reviewed at
   C1.4.
+- The `ram-core` actor is not yet on the `ramya exec` path. C1.5 wires it in;
+  until then the C1.2 `EventTap` remains the fork pipeline's log writer and
+  `index.db` is not updated by the actor.
 - The engine still compiles the `codex-core`-linked product surface (guardian,
   marketplace, ChatGPT/backend auth, analytics, otel, app-server); removal is
   tracked to C1.4 and Phase 2.
@@ -1100,7 +1203,7 @@ printed.
 - Phases 4–7 are deferred post-GA; no Tier 1 work may block a Tier 0
   checkpoint without owner approval.
 
-## 17. Open owner decisions
+## 18. Open owner decisions
 
 1. Make GitHub repo public now or after engine alpha?
 2. Weekly review cadence and hours.
@@ -1108,7 +1211,7 @@ printed.
 4. Confirm SQLite-vec first.
 5. Access to non-Windows test hardware.
 
-## 18. How to update this file
+## 19. How to update this file
 
 At every checkpoint:
 
@@ -1119,7 +1222,7 @@ At every checkpoint:
 5. Do not mark done without acceptance evidence.
 6. Commit this file with the checkpoint commit.
 
-## 19. Source of truth
+## 20. Source of truth
 
 - PRD.md — what and for whom.
 - Architecture.md — how it is built.

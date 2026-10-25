@@ -5,7 +5,7 @@ say by themselves. `PROGRESS.md` stays the live status file; this file holds
 working knowledge, gotchas and in-flight state. Append at the end of a session;
 do not duplicate checkpoint status here beyond a pointer.
 
-**Last updated:** 25 October 2026 (C1.2).
+**Last updated:** 25 October 2026 (C1.3).
 
 ## Where things stand
 
@@ -20,11 +20,16 @@ do not duplicate checkpoint status here beyond a pointer.
   `ram-protocol` (JSON-RPC, error registry, handshake, schema drift), the
   `EventTap` in `codex-exec`, and `ramya sessions`/`ramya log`. ADR 0005
   records storage, durability, the tap and the GA Cut Ladder.
+- C1.3 done: `ram-core` is the session actor. One OS thread and one
+  `SessionLog` writer per session, a bounded command queue, an in-process
+  one-writer registry, the turn state machine with turn/token/time budgets, a
+  root/child cancellation tree, and a broadcast fan-out that resyncs lagged
+  subscribers from a bounded history. ADR 0006 records the design.
 - Fork edits now happen in `engine/`; `vendor/codex` stays the pinned,
   gitignored evaluation clone. `patches/0001` and `patches/0002` are already
   applied inside the `engine/` copy.
-- Next: C1.3 — Session actor and turn loop. Owner directed autonomous
-  continuation through Phase 1; do not start UI work.
+- Next: C1.4 — Tools v1. Owner directed autonomous continuation through
+  Phase 1; do not stop between checkpoints and do not start UI work.
 
 ## How to resume a session
 
@@ -180,10 +185,35 @@ do not duplicate checkpoint status here beyond a pointer.
   `codex-login` and still has legacy `codex_cli_rs` fallbacks elsewhere.
 - `trail build --only-dir <repo-relative path>` scopes the graph refresh; run
   `trail check` before committing.
+- `tokio::select!` is behind the `macros` feature. `ram-core` must request it
+  in its normal `[dependencies]`; dev-dependency feature unification masked
+  the missing feature in `cargo test` and only `cargo build` caught E0433.
+- A `biased;` select can observe a turn's completion while provider item
+  events still sit in the channel. Drain the per-turn event receiver before
+  writing any terminal `turn.*` event; the golden test caught exactly this.
+- `SessionHandle::drop` cancels the root token and must keep the command
+  sender alive until the actor thread joins. Dropping the sender first makes
+  the actor report `channel closed` instead of `shutdown`.
+- `TurnHandle` subscribes at the current sequence (`subscribe_from(next_seq)`),
+  so waiting for one turn never depends on the whole history ring. Use
+  `subscribe()` (from seq 0) when a test needs to prove lag resync.
+- `std::sync::Mutex` poison handling uses
+  `unwrap_or_else(std::sync::PoisonError::into_inner)`; the workspace denies
+  `redundant_closure_for_method_calls`.
+- The actor runs a current-thread Tokio runtime on its own OS thread; provider
+  tasks are `tokio::spawn`ed there. Tests use a separate Tokio runtime, so
+  `SessionHandle::shutdown`/`drop` join the actor thread from async test code.
+- The one-writer registry keys on `std::path::absolute(root) + session_id`;
+  integration tests must use a unique tempdir per test.
+- The golden fixture compares normalized `(seq, kind, payload)` only.
+  `event_uid` (UUIDv7) and `recorded_at_ms` are volatile; do not add
+  timestamps or random ids to payloads used by the fixture.
 
 ## Working agreements
 
-- Owner says "go" per checkpoint; do not start the next one early.
+- The owner directed autonomous continuation through Phase 1 on 25 October
+  2026: continue checkpoint by checkpoint and commit/test at regular intervals
+  until manually halted. UI work still needs an explicit go.
 - Do not mark a checkpoint done without tests and evidence in `PROGRESS.md`.
 - NIM is development-only; the key lives in `.env.local` and never appears in
   logs, commits or `config.toml`.
@@ -217,6 +247,10 @@ do not duplicate checkpoint status here beyond a pointer.
 - Engine tap: `engine/exec/src/ramya_events.rs`
 - CLI replay: `engine/crates/ram-cli/src/main.rs` (`sessions`, `log`)
 - Event log ADR: `docs/adr/0005-event-log-and-protocol.md`
+- Session actor: `engine/crates/ram-core/src/{actor,bus,provider,turn_id}.rs`
+- Golden session: `engine/crates/ram-core/testdata/golden/basic-session.jsonl`
+- Fake provider: `engine/crates/ram-core/tests/support/mod.rs`
+- Session actor ADR: `docs/adr/0006-session-actor-and-turn-loop.md`
 - Test scaffolding (temp, not committed):
   `%TEMP%\opencode\c03_mock_chat.py`, `c03_run_chat_headless.ps1`,
   `c04_proxy.py`, `c04_nim_mock.py`, `c04-nim-*`

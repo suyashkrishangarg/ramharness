@@ -117,7 +117,10 @@ pub mod kinds {
     pub const LAGGED: &str = "event.lagged";
     pub const TURN_STARTED: &str = "turn.started";
     pub const TURN_COMPLETED: &str = "turn.completed";
+    pub const TURN_FAILED: &str = "turn.failed";
+    pub const TURN_CANCELLED: &str = "turn.cancelled";
     pub const ITEM_STARTED: &str = "item.started";
+    pub const ITEM_DELTA: &str = "item.delta";
     pub const ITEM_COMPLETED: &str = "item.completed";
     pub const ITEM_FAILED: &str = "item.failed";
     pub const TOOL_INTERRUPTED: &str = "tool.interrupted";

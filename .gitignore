@@ -26,6 +26,8 @@ harness/.runs/
 *.log
 *.jsonl
 !harness/reports/c06/evidence/**/*.jsonl
+# Golden transcripts are test fixtures, not runtime session logs.
+!engine/crates/ram-core/testdata/golden/*.jsonl
 
 # Trail local settings
 .claude/settings.local.json
