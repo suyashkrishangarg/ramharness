@@ -5,7 +5,7 @@ say by themselves. `PROGRESS.md` stays the live status file; this file holds
 working knowledge, gotchas and in-flight state. Append at the end of a session;
 do not duplicate checkpoint status here beyond a pointer.
 
-**Last updated:** 24 October 2026 (C1.1).
+**Last updated:** 25 October 2026 (C1.2).
 
 ## Where things stand
 
@@ -16,10 +16,15 @@ do not duplicate checkpoint status here beyond a pointer.
   (`ramya` 0.1.0, `RAMYA_HOME` default `~/.ramya` with deprecated
   `CODEX_HOME` fallback). ADR 0004 records the prune, rebrand scope and
   Cargo-only build.
+- C1.2 done: `ram-events` (segments + BLAKE3 blobs + SQLite WAL index),
+  `ram-protocol` (JSON-RPC, error registry, handshake, schema drift), the
+  `EventTap` in `codex-exec`, and `ramya sessions`/`ramya log`. ADR 0005
+  records storage, durability, the tap and the GA Cut Ladder.
 - Fork edits now happen in `engine/`; `vendor/codex` stays the pinned,
   gitignored evaluation clone. `patches/0001` and `patches/0002` are already
   applied inside the `engine/` copy.
-- Next: C1.2 — Event log and protocol, after the owner says go.
+- Next: C1.3 — Session actor and turn loop. Owner directed autonomous
+  continuation through Phase 1; do not start UI work.
 
 ## How to resume a session
 
@@ -146,6 +151,35 @@ do not duplicate checkpoint status here beyond a pointer.
 - Prefer `[System.IO.File]::ReadAllLines(...).Count` over
   `Get-Content | Measure-Object -Line` when counting LOC at this scale;
   `Get-Content` undercounted the 2.1M-line fork by about 7%.
+- `ram-events` owns its SQLite pool instead of using `codex-state`'s shim, so
+  the seam stays outside-in; the crate-local `#[allow(clippy::disallowed_methods)]`
+  on `SqlitePoolOptions::connect_with` is intentional. sqlx 0.9 rejects
+  `sqlx::query(&format!(...))`; use a literal or `SqlSafeStr`.
+- `ram-events` uses `RUST_MIN_STACK=33554432` (set in `engine/.cargo/config.toml`
+  and CI); deep futures overflow the default 2 MiB test stack.
+- Segment recovery treats a compressed `.zst` copy as authoritative when a
+  crash leaves both `seg-N.raml` and `seg-N.raml.zst`; `list_segments` skips
+  `.tmp` files and deduplicates by number.
+- A torn tail appends `log.recovered` (taking the next `seq`) before new
+  events, so tests that append after recovery must expect `seq=2`, not `1`.
+- Blob offload uses the `$blob` marker plus BLAKE3 hash and size. Replay must
+  not create the blob directory when `resolve_blobs=false`; otherwise replay
+  mutates a read-only corpus.
+- The engine tap records every notification *before* the human/JSON processor
+  filters it, including subagent threads. Canonical kinds are `turn.*`,
+  `item.*`, session lifecycle, `server.request`, `event.lagged`,
+  `tool.interrupted` and `context.reduced`; everything else keeps its wire
+  method. `thread/compacted` maps to `context.reduced`.
+- The tap's index updates run on a background thread (`IndexWriter`); segments
+  are authoritative and the index is rebuildable. Do not move SQLite onto the
+  append path.
+- `ramya log` validates the session id before joining paths; `..\evil` and
+  absolute ids must stay rejected.
+- The originator/client name is `ramya_cli`, not `codex_exec`; the Windows-
+  skipped originator test asserts the new header. `DEFAULT_ORIGINATOR` lives in
+  `codex-login` and still has legacy `codex_cli_rs` fallbacks elsewhere.
+- `trail build --only-dir <repo-relative path>` scopes the graph refresh; run
+  `trail check` before committing.
 
 ## Working agreements
 
@@ -178,6 +212,11 @@ do not duplicate checkpoint status here beyond a pointer.
 - Fork gate report: `docs/fork-gate/report.md`, `docs/fork-gate/metrics.json`
 - Fork metrics script: `scripts/fork-metrics.ps1`
 - Fork gate ADR: `docs/adr/0003-fork-gate.md`
+- Event log: `engine/crates/ram-events/src/{segment,blob,index}.rs`
+- Protocol: `engine/crates/ram-protocol/src/{jsonrpc,schema}.rs`
+- Engine tap: `engine/exec/src/ramya_events.rs`
+- CLI replay: `engine/crates/ram-cli/src/main.rs` (`sessions`, `log`)
+- Event log ADR: `docs/adr/0005-event-log-and-protocol.md`
 - Test scaffolding (temp, not committed):
   `%TEMP%\opencode\c03_mock_chat.py`, `c03_run_chat_headless.ps1`,
   `c04_proxy.py`, `c04_nim_mock.py`, `c04-nim-*`

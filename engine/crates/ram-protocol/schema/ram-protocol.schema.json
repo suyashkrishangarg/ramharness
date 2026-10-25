@@ -1,0 +1,371 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "definitions": {
+    "Capabilities": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "description": "What an engine can do. Unknown capabilities in a peer's hello are ignored.\n\nCapabilities are additive only: a field is never removed, only deprecated.",
+      "properties": {
+        "blob_storage": {
+          "description": "Large payloads are offloaded to a content-addressed blob store.",
+          "type": "boolean"
+        },
+        "durable_event_log": {
+          "description": "The engine persists events to a durable append-only log.",
+          "type": "boolean"
+        },
+        "event_streaming": {
+          "description": "The engine streams durable events to subscribers.",
+          "type": "boolean"
+        },
+        "interrupted_tool_marking": {
+          "description": "Torn-tail recovery marks interrupted tool executions.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "blob_storage",
+        "durable_event_log",
+        "event_streaming",
+        "interrupted_tool_marking"
+      ],
+      "title": "Capabilities",
+      "type": "object"
+    },
+    "ErrorObject": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "description": "JSON-RPC error object as it appears on the wire.",
+      "properties": {
+        "code": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "data": true,
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "title": "ErrorObject",
+      "type": "object"
+    },
+    "Hello": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "definitions": {
+        "Capabilities": {
+          "description": "What an engine can do. Unknown capabilities in a peer's hello are ignored.\n\nCapabilities are additive only: a field is never removed, only deprecated.",
+          "properties": {
+            "blob_storage": {
+              "description": "Large payloads are offloaded to a content-addressed blob store.",
+              "type": "boolean"
+            },
+            "durable_event_log": {
+              "description": "The engine persists events to a durable append-only log.",
+              "type": "boolean"
+            },
+            "event_streaming": {
+              "description": "The engine streams durable events to subscribers.",
+              "type": "boolean"
+            },
+            "interrupted_tool_marking": {
+              "description": "Torn-tail recovery marks interrupted tool executions.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "blob_storage",
+            "durable_event_log",
+            "event_streaming",
+            "interrupted_tool_marking"
+          ],
+          "type": "object"
+        },
+        "SchemaVersion": {
+          "description": "Schema version carried by every event and protocol envelope.",
+          "properties": {
+            "major": {
+              "format": "uint16",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "minor": {
+              "format": "uint16",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "major",
+            "minor"
+          ],
+          "type": "object"
+        }
+      },
+      "description": "Handshake sent by the client to the engine.",
+      "properties": {
+        "capabilities": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Capabilities"
+            }
+          ],
+          "default": {
+            "blob_storage": false,
+            "durable_event_log": false,
+            "event_streaming": false,
+            "interrupted_tool_marking": false
+          }
+        },
+        "protocol": {
+          "description": "Must be [`crate::PROTOCOL_NAME`].",
+          "type": "string"
+        },
+        "schema_version": {
+          "$ref": "#/definitions/SchemaVersion"
+        }
+      },
+      "required": [
+        "protocol",
+        "schema_version"
+      ],
+      "title": "Hello",
+      "type": "object"
+    },
+    "JsonRpcNotification": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "description": "A JSON-RPC notification: a request without an id.",
+      "properties": {
+        "jsonrpc": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "params": true
+      },
+      "required": [
+        "jsonrpc",
+        "method"
+      ],
+      "title": "JsonRpcNotification",
+      "type": "object"
+    },
+    "JsonRpcRequest": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "definitions": {
+        "RequestId": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Correlation id: an opaque string or number, never null."
+        }
+      },
+      "description": "A JSON-RPC request object.",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/RequestId"
+        },
+        "jsonrpc": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "params": true
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "title": "JsonRpcRequest",
+      "type": "object"
+    },
+    "JsonRpcResponse": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "definitions": {
+        "ErrorObject": {
+          "description": "JSON-RPC error object as it appears on the wire.",
+          "properties": {
+            "code": {
+              "format": "int32",
+              "type": "integer"
+            },
+            "data": true,
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
+        "RequestId": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "Correlation id: an opaque string or number, never null."
+        }
+      },
+      "description": "A JSON-RPC response object: `result` or `error`, exactly one.",
+      "properties": {
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ErrorObject"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "id": {
+          "$ref": "#/definitions/RequestId"
+        },
+        "jsonrpc": {
+          "type": "string"
+        },
+        "result": true
+      },
+      "required": [
+        "id",
+        "jsonrpc"
+      ],
+      "title": "JsonRpcResponse",
+      "type": "object"
+    },
+    "Welcome": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "definitions": {
+        "Capabilities": {
+          "description": "What an engine can do. Unknown capabilities in a peer's hello are ignored.\n\nCapabilities are additive only: a field is never removed, only deprecated.",
+          "properties": {
+            "blob_storage": {
+              "description": "Large payloads are offloaded to a content-addressed blob store.",
+              "type": "boolean"
+            },
+            "durable_event_log": {
+              "description": "The engine persists events to a durable append-only log.",
+              "type": "boolean"
+            },
+            "event_streaming": {
+              "description": "The engine streams durable events to subscribers.",
+              "type": "boolean"
+            },
+            "interrupted_tool_marking": {
+              "description": "Torn-tail recovery marks interrupted tool executions.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "blob_storage",
+            "durable_event_log",
+            "event_streaming",
+            "interrupted_tool_marking"
+          ],
+          "type": "object"
+        },
+        "SchemaVersion": {
+          "description": "Schema version carried by every event and protocol envelope.",
+          "properties": {
+            "major": {
+              "format": "uint16",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "minor": {
+              "format": "uint16",
+              "minimum": 0.0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "major",
+            "minor"
+          ],
+          "type": "object"
+        }
+      },
+      "description": "Handshake sent by the engine in reply to a [`Hello`].",
+      "properties": {
+        "capabilities": {
+          "$ref": "#/definitions/Capabilities"
+        },
+        "schema_version": {
+          "$ref": "#/definitions/SchemaVersion"
+        }
+      },
+      "required": [
+        "capabilities",
+        "schema_version"
+      ],
+      "title": "Welcome",
+      "type": "object"
+    }
+  },
+  "description": "Versioned JSON-RPC 2.0 vocabulary for ramya-engine schema 1.1.",
+  "error_codes": [
+    {
+      "code": -32700,
+      "description": "the request was not valid JSON",
+      "name": "parse_error"
+    },
+    {
+      "code": -32600,
+      "description": "the JSON value was not a valid request object",
+      "name": "invalid_request"
+    },
+    {
+      "code": -32601,
+      "description": "the requested method is not implemented",
+      "name": "method_not_found"
+    },
+    {
+      "code": -32602,
+      "description": "the method parameters are missing or malformed",
+      "name": "invalid_params"
+    },
+    {
+      "code": -32603,
+      "description": "the engine failed while handling the request",
+      "name": "internal_error"
+    },
+    {
+      "code": -32001,
+      "description": "the engine is starting, stopping or has crashed",
+      "name": "engine_unavailable"
+    },
+    {
+      "code": -32002,
+      "description": "the policy engine denied the requested operation",
+      "name": "policy_denied"
+    },
+    {
+      "code": -32003,
+      "description": "the operation was cancelled by the caller",
+      "name": "cancelled"
+    }
+  ],
+  "protocol": "ramya-engine",
+  "schema_version": {
+    "major": 1,
+    "minor": 1
+  },
+  "title": "Ramya engine protocol"
+}

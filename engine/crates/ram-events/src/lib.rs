@@ -1,35 +1,65 @@
-//! Append-only event envelope and log skeleton.
+//! Durable, replayable event log for the Ramya engine.
 //!
-//! C1.1 provides the envelope, a JSONL log with per-record fsync, replay, and
-//! torn-tail recovery. C1.2 replaces the single-file log with segments, a blob
-//! store, a SQLite index and group commit; the envelope defined here is the
-//! contract those layers carry.
+//! C1.1 seeded the envelope and a single-file JSONL log. C1.2 delivers the
+//! real storage layer:
+//!
+//! - [`segment`]: append-only segments (`seg-000001.raml`), 64 MB rotation,
+//!   zstd compression on rotation, group commit with an explicit synchronous
+//!   [`EventSink::sync`] barrier, and torn-tail recovery that truncates the
+//!   incomplete frame and marks interrupted item executions.
+//! - [`blob`]: BLAKE3 content-addressed storage for payloads above 8 KB, so a
+//!   huge tool output never sits inline in the hot log.
+//! - [`index`]: a SQLite (WAL mode) session index for lookup, updated off the
+//!   append hot path.
+//!
+//! The envelope is the contract every layer carries. C1.2 adds `session_id`,
+//! `agent_id` and `blobs` with serde defaults, so logs written by the C1.1
+//! envelope still replay (see `testdata/c1.1/`).
+
+pub mod blob;
+pub mod index;
+pub mod segment;
 
 use ram_protocol::SchemaVersion;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
-use std::fs::File;
-use std::fs::OpenOptions;
-use std::io::Write;
-use std::path::Path;
-use std::path::PathBuf;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 use uuid::Uuid;
 
 /// Event schema version emitted by this build.
-pub const EVENT_SCHEMA_VERSION: SchemaVersion = SchemaVersion::new(1, 0);
+pub const EVENT_SCHEMA_VERSION: SchemaVersion = SchemaVersion::new(1, 1);
+
+/// Default agent identity for events written by the engine binary.
+pub const DEFAULT_AGENT_ID: &str = "ramya";
+
+/// Payloads whose serialized JSON exceeds this size move to the blob store.
+pub const DEFAULT_BLOB_THRESHOLD_BYTES: usize = 8 * 1024;
 
 /// One immutable record in the session log.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EventEnvelope {
     pub schema_version: SchemaVersion,
     pub event_uid: String,
+    /// Session this event belongs to. Defaults for C1.1-era records.
+    #[serde(default)]
+    pub session_id: String,
+    /// Who produced the event (`ramya` for the engine binary).
+    #[serde(default = "default_agent_id")]
+    pub agent_id: String,
+    /// Monotonic sequence number within the session, starting at zero.
     pub seq: u64,
     pub recorded_at_ms: i64,
     pub kind: String,
     pub payload: Value,
+    /// Content-addressed references for an offloaded payload.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blobs: Vec<blob::BlobRef>,
+}
+
+fn default_agent_id() -> String {
+    DEFAULT_AGENT_ID.to_string()
 }
 
 impl EventEnvelope {
@@ -37,10 +67,13 @@ impl EventEnvelope {
         Self {
             schema_version: EVENT_SCHEMA_VERSION,
             event_uid: Uuid::now_v7().to_string(),
+            session_id: String::new(),
+            agent_id: default_agent_id(),
             seq,
             recorded_at_ms: unix_time_ms(),
             kind: kind.into(),
             payload,
+            blobs: Vec::new(),
         }
     }
 
@@ -54,13 +87,53 @@ impl EventEnvelope {
         }
         Ok(())
     }
+
+    /// True when the payload lives in the blob store.
+    pub fn is_offloaded(&self) -> bool {
+        self.payload
+            .get(blob::BLOB_MARKER_KEY)
+            .is_some_and(|marker| !marker.is_null())
+    }
 }
 
-fn unix_time_ms() -> i64 {
+pub fn unix_time_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
         .unwrap_or(0)
+}
+
+/// Canonical Ramya event kinds.
+///
+/// The engine tap maps fork notifications onto these kinds where the semantics
+/// are stable, and keeps the upstream wire method for everything else. Recovery
+/// pairs `item.started` with `item.completed`/`item.failed`; anything still
+/// open at a torn tail is marked with `tool.interrupted`.
+pub mod kinds {
+    pub const SESSION_STARTED: &str = "session.started";
+    pub const SESSION_ENDED: &str = "session.ended";
+    pub const LOG_RECOVERED: &str = "log.recovered";
+    pub const SERVER_REQUEST: &str = "server.request";
+    pub const LAGGED: &str = "event.lagged";
+    pub const TURN_STARTED: &str = "turn.started";
+    pub const TURN_COMPLETED: &str = "turn.completed";
+    pub const ITEM_STARTED: &str = "item.started";
+    pub const ITEM_COMPLETED: &str = "item.completed";
+    pub const ITEM_FAILED: &str = "item.failed";
+    pub const TOOL_INTERRUPTED: &str = "tool.interrupted";
+    /// Emitted when compaction reduces context, so replay can reconstruct why
+    /// the visible history is shorter than the transcript (C2 compaction).
+    pub const CONTEXT_REDUCED: &str = "context.reduced";
+}
+
+/// A destination for engine events.
+///
+/// Implementors decide where events go; [`segment::SessionLog`] is the durable
+/// implementation. `sync` is the write-ahead barrier: call it before spawning a
+/// tool process so `item.started`/`tool.started` is durable first.
+pub trait EventSink: Send {
+    fn record(&mut self, kind: &str, payload: &Value) -> Result<(), EventLogError>;
+    fn sync(&mut self) -> Result<(), EventLogError>;
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -80,132 +153,34 @@ pub enum EventLogError {
         found: SchemaVersion,
         supported: SchemaVersion,
     },
+    #[error("event sequence went backwards: previous {previous}, found {found}")]
+    NonMonotonicSequence { previous: u64, found: u64 },
+    #[error("invalid session id {0:?}: only ASCII letters, digits, '-' and '_' are allowed")]
+    InvalidSessionId(String),
+    #[error("unrecognized segment file name {0:?}")]
+    BadSegmentName(String),
+    #[error("blob {hash} is missing from the store")]
+    BlobMissing { hash: String },
+    #[error("blob {hash} is corrupt: expected {expected} bytes, found {actual}")]
+    BlobSizeMismatch {
+        hash: String,
+        expected: u64,
+        actual: u64,
+    },
+    #[error("session index error: {0}")]
+    Index(#[from] sqlx::Error),
 }
 
-/// Result of reading a log back.
-#[derive(Debug, Default)]
-pub struct Replay {
-    pub events: Vec<EventEnvelope>,
-    /// The final line was incomplete; everything before it is valid.
-    pub torn_tail: bool,
-    /// Byte length of the valid prefix.
-    pub valid_bytes: u64,
-}
-
-/// Appends events to one JSONL file.
-pub struct EventLog {
-    path: PathBuf,
-    file: File,
-    next_seq: u64,
-}
-
-impl EventLog {
-    /// Opens or creates a log, recovering a torn final record by truncating it.
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, EventLogError> {
-        let path = path.as_ref().to_path_buf();
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-
-        let existing = if path.exists() {
-            replay(&path)?
-        } else {
-            Replay::default()
-        };
-
-        if existing.torn_tail {
-            let file = OpenOptions::new().write(true).open(&path)?;
-            file.set_len(existing.valid_bytes)?;
-            file.sync_all()?;
-        }
-
-        let next_seq = existing
-            .events
-            .last()
-            .map(|event| event.seq.saturating_add(1))
-            .unwrap_or(0);
-        let file = OpenOptions::new().create(true).append(true).open(&path)?;
-
-        Ok(Self {
-            path,
-            file,
-            next_seq,
-        })
+/// Rejects session ids that could escape the sessions root as a path segment.
+pub fn validate_session_id(session_id: &str) -> Result<(), EventLogError> {
+    if session_id.is_empty()
+        || !session_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(EventLogError::InvalidSessionId(session_id.to_string()));
     }
-
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    pub fn next_seq(&self) -> u64 {
-        self.next_seq
-    }
-
-    /// Writes one record and fsyncs it before returning.
-    pub fn append(
-        &mut self,
-        kind: impl Into<String>,
-        payload: Value,
-    ) -> Result<EventEnvelope, EventLogError> {
-        let event = EventEnvelope::new(self.next_seq, kind, payload);
-        let mut line = serde_json::to_vec(&event)?;
-        line.push(b'\n');
-        self.file.write_all(&line)?;
-        self.file.sync_data()?;
-        self.next_seq = self.next_seq.saturating_add(1);
-        Ok(event)
-    }
-}
-
-/// Reads every valid record from a log.
-pub fn replay(path: impl AsRef<Path>) -> Result<Replay, EventLogError> {
-    let data = std::fs::read(path.as_ref())?;
-    let mut events = Vec::new();
-    let mut offset = 0usize;
-
-    while offset < data.len() {
-        let Some(relative_end) = data[offset..].iter().position(|byte| *byte == b'\n') else {
-            return Ok(Replay {
-                events,
-                torn_tail: true,
-                valid_bytes: offset as u64,
-            });
-        };
-        let end = offset + relative_end + 1;
-        let line = &data[offset..end - 1];
-
-        if line.iter().all(u8::is_ascii_whitespace) {
-            offset = end;
-            continue;
-        }
-
-        match serde_json::from_slice::<EventEnvelope>(line) {
-            Ok(event) => {
-                event.validate()?;
-                events.push(event);
-                offset = end;
-            }
-            Err(_) if end == data.len() => {
-                return Ok(Replay {
-                    events,
-                    torn_tail: true,
-                    valid_bytes: offset as u64,
-                });
-            }
-            Err(source) => {
-                return Err(EventLogError::CorruptFrame {
-                    line: events.len() + 1,
-                    source,
-                });
-            }
-        }
-    }
-
-    Ok(Replay {
-        events,
-        torn_tail: false,
-        valid_bytes: offset as u64,
-    })
+    Ok(())
 }
 
 #[cfg(test)]
@@ -214,113 +189,56 @@ mod tests {
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
-    fn log_path(dir: &tempfile::TempDir) -> PathBuf {
-        dir.path().join("events.jsonl")
+    #[test]
+    fn an_envelope_carries_session_agent_and_no_blobs_by_default() {
+        let event = EventEnvelope::new(3, kinds::TURN_STARTED, json!({"turn": "t-1"}));
+        assert_eq!(event.schema_version, EVENT_SCHEMA_VERSION);
+        assert_eq!(event.agent_id, DEFAULT_AGENT_ID);
+        assert_eq!(event.seq, 3);
+        assert!(event.blobs.is_empty());
+        assert!(!event.is_offloaded());
+        assert_ne!(
+            event.event_uid,
+            EventEnvelope::new(3, "x", json!({})).event_uid
+        );
     }
 
     #[test]
-    fn appends_and_replays_in_order() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = log_path(&dir);
-        let mut log = EventLog::open(&path).expect("open log");
-
-        let first = log
-            .append("turn.started", json!({"turn": 1}))
-            .expect("append");
-        let second = log
-            .append("turn.completed", json!({"turn": 1}))
-            .expect("append");
-
-        assert_eq!(first.seq, 0);
-        assert_eq!(second.seq, 1);
-        assert_ne!(first.event_uid, second.event_uid);
-
-        let replayed = replay(&path).expect("replay");
-        assert!(!replayed.torn_tail);
-        assert_eq!(replayed.events, vec![first, second]);
+    fn a_c1_1_envelope_still_deserializes() {
+        let legacy = json!({
+            "schema_version": {"major": 1, "minor": 0},
+            "event_uid": "018f0000-0000-7000-8000-000000000000",
+            "seq": 0,
+            "recorded_at_ms": 0,
+            "kind": "legacy",
+            "payload": {"ok": true}
+        });
+        let event: EventEnvelope =
+            serde_json::from_value(legacy).expect("legacy envelope must deserialize");
+        assert_eq!(event.session_id, "");
+        assert_eq!(event.agent_id, DEFAULT_AGENT_ID);
+        assert!(event.blobs.is_empty());
+        assert!(event.validate().is_ok());
     }
 
     #[test]
-    fn reopening_continues_the_sequence() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = log_path(&dir);
-
-        let mut log = EventLog::open(&path).expect("open log");
-        log.append("a", json!({})).expect("append");
-        log.append("b", json!({})).expect("append");
-        drop(log);
-
-        let mut log = EventLog::open(&path).expect("reopen log");
-        let next = log.append("c", json!({})).expect("append");
-        assert_eq!(next.seq, 2);
-    }
-
-    #[test]
-    fn torn_tail_is_recovered_before_appending() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = log_path(&dir);
-
-        let mut log = EventLog::open(&path).expect("open log");
-        log.append("complete", json!({"ok": true})).expect("append");
-        drop(log);
-
-        let mut bytes = std::fs::read(&path).expect("read log");
-        bytes.extend_from_slice(b"{\"schema_version\":{\"major\":1");
-        std::fs::write(&path, &bytes).expect("write torn frame");
-
-        let replayed = replay(&path).expect("replay before open");
-        assert!(replayed.torn_tail);
-        assert_eq!(replayed.events.len(), 1);
-
-        let mut log = EventLog::open(&path).expect("recover log");
-        let next = log
-            .append("after", json!({}))
-            .expect("append after recovery");
-        assert_eq!(next.seq, 1);
-        drop(log);
-
-        let replayed = replay(&path).expect("replay after recovery");
-        assert!(!replayed.torn_tail);
-        assert_eq!(replayed.events.len(), 2);
-        assert_eq!(replayed.events[1].kind, "after");
-    }
-
-    #[test]
-    fn a_corrupt_middle_frame_is_an_error() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = log_path(&dir);
-        std::fs::write(&path, b"not json\n{\"kind\":\"later\"}\n").expect("write log");
-
-        let err = replay(&path).expect_err("corrupt middle frame must fail");
-        match err {
-            EventLogError::CorruptFrame { line, .. } => assert_eq!(line, 1),
-            other => panic!("unexpected error: {other}"),
+    fn session_ids_cannot_escape_the_root() {
+        assert!(validate_session_id("thread-1_abc").is_ok());
+        for bad in ["", "..", "../x", "a/b", "a\\b", "a b"] {
+            assert!(
+                validate_session_id(bad).is_err(),
+                "{bad:?} must be rejected"
+            );
         }
     }
 
     #[test]
-    fn unsupported_major_schema_is_rejected() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = log_path(&dir);
-        let line = json!({
-            "schema_version": {"major": 2, "minor": 0},
-            "event_uid": "018f0000-0000-7000-8000-000000000000",
-            "seq": 0,
-            "recorded_at_ms": 0,
-            "kind": "future",
-            "payload": {}
-        });
-        std::fs::write(
-            &path,
-            format!("{}\n", serde_json::to_string(&line).expect("encode")),
-        )
-        .expect("write log");
-
-        let err = replay(&path).expect_err("future schema must be rejected");
+    fn future_major_schemas_are_rejected() {
+        let mut event = EventEnvelope::new(0, "x", json!({}));
+        event.schema_version = SchemaVersion::new(2, 0);
         assert!(matches!(
-            err,
-            EventLogError::UnsupportedSchema { found, supported }
-                if found.major == 2 && supported.major == 1
+            event.validate(),
+            Err(EventLogError::UnsupportedSchema { .. })
         ));
     }
 }

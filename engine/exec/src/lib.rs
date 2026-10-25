@@ -11,6 +11,7 @@ mod event_processor;
 mod event_processor_with_human_output;
 pub(crate) mod event_processor_with_jsonl_output;
 pub(crate) mod exec_events;
+mod ramya_events;
 mod worktree;
 
 pub use cli::Cli;
@@ -154,6 +155,7 @@ pub use exec_events::TurnFailedEvent;
 pub use exec_events::TurnStartedEvent;
 pub use exec_events::Usage;
 pub use exec_events::WebSearchItem;
+use ram_events::index::SessionStatus;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::future::Future;
@@ -175,6 +177,7 @@ use uuid::Uuid;
 
 use crate::cli::Command as ExecCommand;
 use crate::event_processor::EventProcessor;
+use crate::ramya_events::EventTap;
 
 const DEFAULT_ANALYTICS_ENABLED: bool = true;
 const EXEC_DEFAULT_LOG_FILTER: &str = "error,opentelemetry_sdk=off,opentelemetry_otlp=off";
@@ -265,8 +268,8 @@ fn exec_stderr_env_filter() -> EnvFilter {
 }
 
 pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
-    if let Err(err) = set_default_originator("codex_exec".to_string()) {
-        tracing::warn!(?err, "Failed to set codex exec originator override {err:?}");
+    if let Err(err) = set_default_originator("ramya_cli".to_string()) {
+        tracing::warn!(?err, "Failed to set ramya exec originator override {err:?}");
     }
 
     let Cli {
@@ -743,7 +746,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         config_warnings,
         session_source: SessionSource::Exec,
         enable_codex_api_key_env: true,
-        client_name: "codex_exec".to_string(),
+        client_name: "ramya_cli".to_string(),
         client_version: env!("CARGO_PKG_VERSION").to_string(),
         experimental_api: true,
         mcp_server_openai_form_elicitation: false,
@@ -1173,6 +1176,23 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
 
     exec_span.record("thread.id", primary_thread_id_for_span.as_str());
 
+    // The durable tap is the engine's source of truth. It is opened before the
+    // first turn so even an empty or failed session leaves a replayable segment.
+    let mut event_tap = EventTap::start(
+        &primary_thread_id_for_span,
+        serde_json::json!({
+            "model": session_configured.model,
+            "model_provider": session_configured.model_provider_id,
+            "cwd": session_configured.cwd.as_path().to_string_lossy(),
+            "resumed": matches!(
+                command.as_ref(),
+                Some(ExecCommand::Resume(_) | ExecCommand::Fork(_))
+            ),
+            "json_mode": json_mode,
+        }),
+    )?;
+    info!("durable event log: {}", event_tap.session_dir().display());
+
     // Print the effective configuration and initial request so users can see what Codex
     // is using.
     event_processor.print_config_summary(&config, &prompt_summary, &session_configured);
@@ -1205,6 +1225,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                 .await
                 .map_err(|err| anyhow::anyhow!("in-process app-server shutdown failed: {err}"))?;
             event_processor.print_final_output();
+            event_tap.finish(SessionStatus::Closed);
             return Ok(());
         }
         InitialOperation::UserTurn {
@@ -1336,6 +1357,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
 
         match server_event {
             InProcessServerEvent::ServerRequest(request) => {
+                event_tap.record_server_request(request.as_ref());
                 handle_server_request(&client, *request, &mut error_seen).await;
             }
             InProcessServerEvent::ServerNotification(notification) => {
@@ -1371,7 +1393,17 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
                         &mut notification,
                     )
                     .await;
+                }
 
+                // The tap sees every notification, including subagent threads
+                // and events the human/json processors filter out.
+                event_tap.record_notification(&notification);
+
+                if should_process_notification(
+                    &notification,
+                    &primary_thread_id_for_requests,
+                    &task_id,
+                ) {
                     match event_processor.process_server_notification(notification) {
                         CodexStatus::Running => {}
                         CodexStatus::InitiateShutdown => {
@@ -1392,6 +1424,7 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
             InProcessServerEvent::Lagged { skipped } => {
                 let message = lagged_event_warning_message(skipped);
                 warn!("{message}");
+                event_tap.record_lagged(skipped);
                 event_processor.process_warning(message);
             }
         }
@@ -1401,6 +1434,11 @@ async fn run_exec_session(args: ExecRunArgs) -> anyhow::Result<()> {
         warn!("in-process app-server shutdown failed: {err}");
     }
     event_processor.print_final_output();
+    event_tap.finish(if error_seen {
+        SessionStatus::Interrupted
+    } else {
+        SessionStatus::Closed
+    });
     if error_seen {
         std::process::exit(1);
     }

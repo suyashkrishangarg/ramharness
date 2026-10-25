@@ -41,11 +41,13 @@ codex-protocol = { workspace = true }
 codex-rollout = { workspace = true }
 codex-utils-absolute-path = { workspace = true }
 codex-utils-cli = { workspace = true }
+codex-utils-home-dir = { workspace = true }
 codex-utils-oss = { workspace = true }
 codex-utils-path-uri = { workspace = true }
 codex-utils-sandbox-summary = { workspace = true }
 codex-worktree = { workspace = true }
 owo-colors = { workspace = true }
+ram-events = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 supports-color = { workspace = true }

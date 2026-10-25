@@ -1,11 +1,11 @@
 # Phases — Ramya Engine
 
-**Version:** 1.1
-**Date:** 24 October 2026
+**Version:** 1.2
+**Date:** 25 October 2026
 **Status:** Active execution plan
 **Owner:** Suyash
 **AI lead:** DeepSeek Harness agent
-**Revision:** 1.1 gives all 62 checkpoints a uniform goal, task list, acceptance criteria and artifacts.
+**Revision:** 1.2 records the C1.2 event log/protocol checkpoint, the GA Cut Ladder (Tier 0 = Phases 1–3), and the Risk 3/4 context resolutions from the owner's C1.2 report.
 **Related:** PRD.md, Architecture.md, Rules.md, PROGRESS.md
 
 ---
@@ -58,16 +58,43 @@ Definition of done for every checkpoint:
 
 | Item | State |
 | --- | --- |
-| Phase | 0 — Foundations and fork gate |
-| Active checkpoint | C0.2 — Codex baseline build |
-| Last completed | C0.1 — Environment and repo readiness |
-| Next | C0.2 |
-| Base | Codex fork, pinned at f970f4b |
+| Phase | 1 — Core engine skeleton |
+| Active checkpoint | C1.2 — Event log and protocol — done |
+| Last completed | C1.2 — Event log and protocol |
+| Next | C1.3 — Session actor and turn loop |
+| Base | Codex fork, pinned at f970f4b, copied to `engine/` |
 | Sandbox | MXC primary; Windows 10 AppContainer fallback |
 | Development model | NIM; Lightning operational default, Super health-probed |
 | UI | Deferred to Phase 9 |
 
-C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts are verified.
+Phase 0 is complete and signed off. C1.1 and C1.2 are done; C1.3 starts after the
+C1.2 commit.
+
+### 3.1 GA Cut Ladder (owner directive, 25 October 2026)
+
+Engine GA is capped at the Tier 0 surface. Tier 1 and Tier 2 work is deferred
+until after GA and must not block a Tier 0 checkpoint.
+
+| Tier | Scope | Phases | Rule |
+| --- | --- | --- | --- |
+| 0 — GA | turn loop, durable event log, MXC, atomic patch, scheduler, cache/compaction, RAG v1, security, CLI/daemon, crash recovery | 1–3, then C8.1–C8.6 | must ship and be tested |
+| 1 — post-GA | teams/swarms, worktrees/containers, MCP/skills/hooks ecosystem, Forge/QuickJS, goals/schedules/remote, browser/computer use | 4–7 | deferred; keep design seams only |
+| 2 — later | TUI, desktop, web and IDE clients | 9 | not in the current program |
+
+Consequences:
+
+- Phase 8 entry is the Phase 3 gate, not the Phase 7 gate.
+- Phases 4–7 remain in this plan for traceability but are marked deferred.
+- Pulling Tier 1 work forward needs owner approval and a written scope trade.
+
+### 3.2 C1.2 report resolutions
+
+| Risk | Resolution | Where |
+| --- | --- | --- |
+| 1 — event log was not on the real pipeline | `EventTap` in `codex-exec` writes every notification to `ram-events`; `ramya log` and `ramya sessions` expose replay; a dependency-fence test keeps Ramya crates free of fork dependencies | C1.2, ADR 0005 |
+| 2 — scope too broad for GA | GA Cut Ladder above: Phases 1–3 are Tier 0; Phases 4–7 deferred | §3.1, Phase 8 |
+| 3 — provider fixes leak into the base prompt | Base System Prompt and Provider Profile Overlay are separate layers; Nemotron-specific text lives only in the `nim` profile | C2.5, ADR 0005 |
+| 4 — unbounded verbatim context | Prioritized Constraint Ledger: indexed/deduplicated constraints, raw verbatim buffer capped at 15% of usable context, durable `ContextReduced` event | C2.5, Spec v0.2 §8.2, PRD §7 |
 
 ---
 
@@ -240,21 +267,25 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 
 ### C1.2 — Event log and protocol
 
-**Status:** pending
+**Status:** done on 25 October 2026. Evidence: `PROGRESS.md` §14, ADR 0005.
 **Goal:** a durable, replayable event log and a versioned protocol.
 **Tasks:**
-- Add the segment log, blob store and SQLite index.
-- Add the event envelope with schema_version and event_uid.
-- Add the JSON-RPC schema, error registry and version negotiation.
-- Add torn-frame recovery and an old-log corpus.
+- Add the segment log, BLAKE3 blob store and SQLite WAL index.
+- Add the event envelope with `schema_version`, `event_uid`, `session_id`, `seq` and `agent_id`.
+- Add the JSON-RPC schema, error registry, handshake and version negotiation.
+- Add torn-frame recovery, interrupted-tool markers and an old-log corpus.
+- Hook the log into the real `ramya exec` pipeline and expose replay through the CLI.
+- Add the engine dependency fence: Ramya crates never depend on fork crates.
 
 **Acceptance:**
-- 50k events/s with turn fsync.
-- Replay reproduces state.
+- 50k events/s with turn fsync (measured 491k events/s release).
+- Replay reproduces state and resolves offloaded blobs.
 - The schema drift check passes.
 - A torn frame recovers without data loss.
+- `ramya exec` writes a segment that `ramya log` replays, and `ramya sessions` reads the index.
+- The dependency-fence test passes.
 
-**Artifacts:** ram-events, ram-protocol, old-log corpus.
+**Artifacts:** ram-events, ram-protocol, old-log corpus, `ramya sessions`/`ramya log`.
 
 ### C1.3 — Session actor and turn loop
 
@@ -417,14 +448,24 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 - Add the cache-stable layout, token ledger and reducers.
 - Add T0–T2 compaction and summary v0.
 - Add the memory and AGENTS.md chain.
+- Split the Base System Prompt from the Provider Profile Overlay. The base prompt
+  stays provider-neutral; Nemotron-specific wording lives only in the `nim`
+  profile and never leaks into the base layer.
+- Replace unbounded verbatim retention with a Prioritized Constraint Ledger:
+  constraints are indexed, deduplicated and priority-ordered; the raw verbatim
+  buffer is capped at 15% of usable context; every reduction emits a durable
+  `ContextReduced` event naming retained and dropped constraint ids.
 
 **Acceptance:**
 - The prefix hash is stable within a turn.
 - The constraint retention test passes.
 - The token ledger matches provider usage.
 - Compaction never drops a user constraint.
+- A separation test proves no provider-specific text appears in the base prompt.
+- The raw verbatim buffer never exceeds 15% of usable context, and every
+  reduction has a matching `ContextReduced` event.
 
-**Artifacts:** context engine, retention tests, token report.
+**Artifacts:** context engine, retention tests, token report, constraint ledger.
 
 ### C2.6 — RAG v1
 
@@ -641,6 +682,7 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 **Duration:** 8–10 weeks solo + AI.
 **Entry:** Phase 3 gate.
 **Goal:** parallel and delegated work as engine primitives.
+**Status:** deferred post-GA (Tier 1). Keep design seams only; do not block Tier 0.
 
 ### C4.1 — Subagents
 
@@ -770,6 +812,7 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 **Duration:** 8–10 weeks solo + AI.
 **Entry:** Phase 4 gate.
 **Goal:** match the Claude Code/Codex ecosystem surface.
+**Status:** deferred post-GA (Tier 1). Keep design seams only; do not block Tier 0.
 
 ### C5.1 — MCP client/server
 
@@ -897,6 +940,7 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 **Duration:** 6–8 weeks solo + AI.
 **Entry:** Phase 5 gate.
 **Goal:** runtime tool creation, sandboxed code mode and a fully swappable retrieval stack.
+**Status:** deferred post-GA (Tier 1). Forge and QuickJS are not on the GA path.
 
 ### C6.1 — Forge core
 
@@ -1009,6 +1053,7 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 **Duration:** 8–10 weeks solo + AI.
 **Entry:** Phase 6 gate.
 **Goal:** long-horizon, scheduled, remote and browser-capable agent work.
+**Status:** deferred post-GA (Tier 1). Browser/computer use and remote handoff are not on the GA path.
 
 ### C7.1 — Goal mode
 
@@ -1131,7 +1176,7 @@ C0.1 is done. The toolchain, key file, repo, Codex clone and readiness scripts a
 ## 12. Phase 8 — Harness superiority and engine GA
 
 **Duration:** 8–10 weeks solo + AI.
-**Entry:** Phase 7 gate.
+**Entry:** Phase 3 gate (GA Cut Ladder, §3.1).
 **Goal:** beat the benchmark targets, pass security review and ship the engine.
 
 ### C8.1 — Harness Lab full suite
@@ -1288,7 +1333,8 @@ C0.1 readiness
   -> C0.5 MXC probe
   -> C0.6 Harness Lab
   -> C0.7 fork gate
-  -> C1.2 event log/protocol
+  -> C1.1 fork scaffold
+  -> C1.2 event log/protocol (done)
   -> C1.3 turn loop
   -> C1.4 tools
   -> C1.5 CLI
@@ -1296,15 +1342,19 @@ C0.1 readiness
   -> C2.1 edit
   -> C2.2 scheduler
   -> C2.3 policy
+  -> C2.4 checkpoints
+  -> C2.5 context
+  -> C2.6 RAG v1
+  -> C2.7 server/SDK
+  -> C2.8 Phase 2 benchmark
   -> C3.1 MXC production
   -> C3.5 red team
-  -> C4.1 subagents
-  -> C5.1 MCP
-  -> C6.1 forge
-  -> C7.1 goals
   -> C8.1 benchmark
   -> C8.6 GA
 ~~~
+
+Phases 4–7 are Tier 1 and off the GA path (GA Cut Ladder, §3.1). Their
+checkpoints stay in this plan for traceability but do not gate GA.
 
 The longest pole is Phase 3 platform security, followed by context/RAG quality.
 
@@ -1339,19 +1389,19 @@ The AI lead proposes and implements. It does not self-approve.
 | Checkpoint | Count | Status |
 | --- | --- | --- |
 | C0.1 Environment and repo | 1 | done |
-| C0.2 Codex baseline build | 1 | pending |
-| C0.3 Chat Completions wire | 1 | pending |
-| C0.4 NIM provider and tool call | 1 | pending |
-| C0.5 MXC sandbox probe | 1 | pending |
-| C0.6 Harness Lab skeleton | 1 | pending |
-| C0.7 Fork gate report | 1 | pending |
-| Phase 1 Core skeleton | 6 | pending |
+| C0.2 Codex baseline build | 1 | done |
+| C0.3 Chat Completions wire | 1 | done |
+| C0.4 NIM provider and tool call | 1 | done |
+| C0.5 MXC sandbox probe | 1 | done |
+| C0.6 Harness Lab skeleton | 1 | done |
+| C0.7 Fork gate report | 1 | done |
+| Phase 1 Core skeleton | 6 | in progress (C1.1, C1.2 done) |
 | Phase 2 Tool/context/RAG | 8 | pending |
 | Phase 3 Platform/security | 8 | pending |
-| Phase 4 Orchestration | 7 | pending |
-| Phase 5 Ecosystem | 7 | pending |
-| Phase 6 Forge/code mode | 6 | pending |
-| Phase 7 Autonomy/remote | 7 | pending |
+| Phase 4 Orchestration | 7 | deferred post-GA |
+| Phase 5 Ecosystem | 7 | deferred post-GA |
+| Phase 6 Forge/code mode | 6 | deferred post-GA |
+| Phase 7 Autonomy/remote | 7 | deferred post-GA |
 | Phase 8 Harness/GA | 6 | pending |
 | Phase 9 UI | — | deferred |
 

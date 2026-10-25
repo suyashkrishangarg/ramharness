@@ -12,7 +12,7 @@ Start here:
 4. [Phases.md](<Phases.md>) — phase and checkpoint plan with acceptance criteria and gates.
 5. [PROGRESS.md](<PROGRESS.md>) — live state, completed checkpoints, next action.
 6. [Memory.md](<Memory.md>) — cross-session handoff: gotchas and in-flight state.
-7. [docs/adr/](<docs/adr>) — architecture decision records for fork-level changes, including ADR 0003 (keep and refactor the fork) and ADR 0004 (engine workspace).
+7. [docs/adr/](<docs/adr>) — architecture decision records for fork-level changes, including ADR 0003 (keep and refactor the fork), ADR 0004 (engine workspace) and ADR 0005 (event log, protocol and GA cut ladder).
 
 Technical references:
 
@@ -30,7 +30,8 @@ Technical references:
 
 ## Current status
 
-Phase 0 is complete and C1.1 (fork scaffold and rebrand) is done. C0.3 restored
+Phase 0 is complete and C1.1 (fork scaffold and rebrand) and C1.2 (event log
+and protocol) are done. C0.3 restored
 the Chat Completions wire path in the fork, C0.4 exercised it against NVIDIA
 NIM with a real tool call and a Super→Lightning health fallback, C0.5 proved
 MXC ProcessContainer works unprivileged with structured denials, C0.6 built the
@@ -41,8 +42,13 @@ its session, model, context, policy and plugin layers, and the owner approved
 **keep and refactor** (ADR 0003). C1.1 copied the fork to `engine/`, pruned it
 to 140 packages (33 pruned, contract in `engine/ENGINE_ALLOWLIST.md`), and
 rebranded the user-facing surface: `ramya` 0.1.0, `RAMYA_HOME` defaulting to
-`~/.ramya`, with a branding audit in CI (ADR 0004). C1.2 (Event log and
-protocol) is next on the owner's go. See `PROGRESS.md` for evidence.
+`~/.ramya`, with a branding audit in CI (ADR 0004). C1.2 added the durable,
+replayable event log (64 MB segments with zstd rotation, BLAKE3 blobs, SQLite
+WAL index), the versioned JSON-RPC protocol with schema drift checking, the
+`EventTap` that records the real `ramya exec` pipeline, and `ramya sessions` /
+`ramya log` for replay. Measured 491k events/s with turn fsync; a NIM
+end-to-end run left a 21-event, replayable segment (ADR 0005). C1.3 (session
+actor and turn loop) is next. See `PROGRESS.md` for evidence.
 GitHub: https://github.com/suyashkrishangarg/ramya-engine
 (private).
 

@@ -3,19 +3,24 @@ name = "ram-events"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Append-only event envelope and log skeleton for the Ramya engine"
+description = "Durable, replayable event log for the Ramya engine"
 publish = false
 
 [dependencies]
 ram-protocol = { workspace = true }
+blake3 = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+sqlx = { workspace = true }
 thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt"] }
 uuid = { workspace = true, features = ["v7"] }
+zstd = { workspace = true }
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }
 tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true

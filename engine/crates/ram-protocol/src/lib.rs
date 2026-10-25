@@ -1,8 +1,11 @@
 //! Versioned protocol vocabulary shared by every Ramya engine surface.
 //!
-//! C1.1 seeds this crate with the schema version and the JSON-RPC error
-//! registry. C1.2 adds the request/response schema and wire negotiation; the
-//! types here are the stable vocabulary those messages use.
+//! C1.1 seeded this crate with the schema version and the JSON-RPC error
+//! registry. C1.2 adds the JSON-RPC 2.0 wire types, capability negotiation and
+//! the committed JSON Schema with its drift check.
+
+pub mod jsonrpc;
+pub mod schema;
 
 use serde::Deserialize;
 use serde::Serialize;
@@ -11,7 +14,19 @@ use serde::Serialize;
 pub const PROTOCOL_NAME: &str = "ramya-engine";
 
 /// Schema version carried by every event and protocol envelope.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 pub struct SchemaVersion {
     pub major: u16,
     pub minor: u16,
@@ -24,7 +39,11 @@ impl SchemaVersion {
 }
 
 /// Schema version emitted by this build.
-pub const CURRENT_SCHEMA_VERSION: SchemaVersion = SchemaVersion::new(1, 0);
+///
+/// C1.2 is a minor bump: the event envelope gained `session_id`, `agent_id`
+/// and `blobs` with serde defaults, and the wire vocabulary gained the
+/// JSON-RPC request/response/notification and handshake types.
+pub const CURRENT_SCHEMA_VERSION: SchemaVersion = SchemaVersion::new(1, 1);
 
 impl std::fmt::Display for SchemaVersion {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -39,6 +58,8 @@ pub enum NegotiationError {
         peer: SchemaVersion,
         local: SchemaVersion,
     },
+    #[error("unknown protocol {found:?}, expected {expected:?}")]
+    UnknownProtocol { found: String, expected: String },
 }
 
 /// Picks the newest minor version both peers understand.
@@ -125,7 +146,7 @@ pub fn error_spec(code: i32) -> Option<&'static ErrorSpec> {
 }
 
 /// JSON-RPC error object as it appears on the wire.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ErrorObject {
     pub code: i32,
     pub message: String,

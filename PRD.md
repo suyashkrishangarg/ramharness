@@ -97,7 +97,7 @@ Priority: P0 engine GA, P1 first advanced release, P2 later.
 
 | Area | Requirement | Priority |
 | --- | --- | --- |
-| Core | Event-sourced session log with replay, fork, rewind | P0 |
+| Core | Event-sourced session log: segmented, durable, replay, fork, rewind | P0 |
 | Core | JSON-RPC over stdio/UDS/TCP/WS/HTTP+SSE | P0 |
 | Core | TypeScript and Python SDKs | P0 |
 | Models | NIM Chat Completions with tool calling | P0 |
@@ -112,7 +112,8 @@ Priority: P0 engine GA, P1 first advanced release, P2 later.
 | Tools | Git, worktrees, checkpoints | P0 |
 | Tools | LSP, repo map, BM25, semantic search | P0/P1 |
 | Context | Cache-stable layout, token ledger, reducers | P0 |
-| Context | Compaction ladder, verbatim guarantee, rehydration | P0 |
+| Context | Compaction ladder, prioritized constraint ledger, rehydration | P0 |
+| Context | Base prompt separated from provider profile overlay | P0 |
 | Context | Memory, AGENTS.md/CLAUDE.md, rules | P0 |
 | Orchestration | Parallel tool scheduler | P0 |
 | Orchestration | Subagents, background, worktrees, budgets | P0 |

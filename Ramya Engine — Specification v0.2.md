@@ -423,7 +423,11 @@ Rules: deterministic serialization, segments 1-5 change only at documented event
 
 ### 8.2 Compaction
 
-Tiers: dedupe, stale eviction, thinking eviction, summarize, hand-off. Verbatim guarantee for user messages and explicit constraints. Summary schema validation, citations, deterministic fallback. Rehydrate plan, scratchpad, active skills and top recent files.
+Tiers: dedupe, stale eviction, thinking eviction, summarize, hand-off. Summary schema validation, citations, deterministic fallback. Rehydrate plan, scratchpad, active skills and top recent files.
+
+**Prioritized Constraint Ledger.** Explicit user constraints are not retained as unbounded raw text. Each constraint is extracted into an indexed record with an id, source span, priority and status. The ledger is deduplicated and ordered by priority; compaction may summarize prose but must never drop an active constraint. The raw verbatim buffer (the exact user text kept for fidelity) is capped at **15% of usable context**. When the cap forces a reduction, the engine emits a durable `context.reduced` event naming the retained and dropped constraint ids, so replay explains a shorter visible history. The constraint retention test and the cap are C2.5 acceptance criteria.
+
+**Prompt layers.** The Base System Prompt is provider-neutral and stable. Provider-specific guidance (for example Nemotron reasoning/stream quirks or tool-call formatting) lives only in the Provider Profile Overlay selected by the active profile. A separation test fails if provider-specific text appears in the base layer.
 
 ### 8.3 Memory
 

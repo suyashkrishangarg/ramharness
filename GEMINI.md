@@ -43,5 +43,5 @@ no API key, $0).
 <!-- ramya:start -->
 ## Ramya project context
 
-Read PROGRESS.md, Phases.md, Rules.md and Architecture.md before work. The current checkpoint is C0.2. Do not start a checkpoint without the owner's go. NIM is for development only. Restore the Chat Completions wire path in the Codex fork. Never commit the NIM key.
+Read PROGRESS.md, Phases.md, Rules.md and Architecture.md before work. C1.2 (event log and protocol) is done; the current checkpoint is C1.3 (session actor and turn loop). The owner directed autonomous continuation through Phase 1, so do not stop between checkpoints; still do not start UI work. NIM is for development only. Restore the Chat Completions wire path in the Codex fork. Never commit the NIM key.
 <!-- ramya:end -->

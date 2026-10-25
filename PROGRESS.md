@@ -1,10 +1,10 @@
 # PROGRESS — Ramya Engine
 
-**Last updated:** 24 October 2026
+**Last updated:** 25 October 2026
 **Current phase:** 1 — Core engine skeleton
-**Current checkpoint:** C1.1 — Fork scaffold and rebrand — done
-**Next action:** owner says go for C1.2 (Event log and protocol).
-**Do not start:** C1.2 or any UI work without owner go.
+**Current checkpoint:** C1.2 — Event log and protocol — done
+**Next action:** C1.3 — Session actor and turn loop (owner directed autonomous continuation through Phase 1).
+**Do not start:** any UI, TUI, desktop, web or IDE work without owner go.
 
 ---
 
@@ -22,8 +22,9 @@
 | GitHub | https://github.com/suyashkrishangarg/ramya-engine (private) |
 | Git branch | main, clean, pushed |
 | Fork gate | keep and refactor, owner-approved; ADR 0003; Phase 0 exit gate passed |
-| Trail | initialized; 251 code nodes (Lab + probe crates; fork source is gitignored); 7 learnings recorded |
+| Trail | initialized; graph refreshed for the C1.2 Ramya crates, exec tap and probes/Lab; learnings recorded |
 | Harness Lab | `harness/ram-harness`; 20 tasks × 3 harnesses, 55/60 passed; gateway and traces in `harness/` |
+| Event log | `ram-events` segments + BLAKE3 blobs + SQLite WAL index; `ramya exec` writes a durable segment; `ramya sessions`/`ramya log` replay it |
 | UI | deferred to Phase 9 |
 
 ## 2. Completed checkpoints
@@ -119,6 +120,21 @@ Windows 11 x64, exposes no previous brand in `--version`, `--help`,
 `~/.ramya` with deprecated `CODEX_HOME` fallback, and CI builds every commit
 (`.github/workflows/engine.yml`). 21 tests pass; `cargo fmt` and `clippy
 -D warnings` clean. Delivered with ADR 0004.
+
+### C1.2 — Event log and protocol — done
+
+Evidence in section 14. Summary: `ram-protocol` gained JSON-RPC 2.0 wire types,
+the append-only error registry, capability handshake and a committed JSON Schema
+with a drift check (9 tests). `ram-events` gained the segmented append-only log
+(64 MB rotation, zstd), BLAKE3 blob store above 8 KB, torn-tail recovery,
+interrupted-tool markers, replay with blob resolution, the C1.1 corpus and a
+SQLite WAL index updated off the hot path (19 tests; 491,259 events/s release
+with 50 fsyncs). `EventTap` in `codex-exec` records every notification, request
+and lag gap from the real `ramya exec` pipeline (69 exec tests). `ramya
+sessions` and `ramya log` expose the index and replay and reject path
+traversal; a dependency-fence test keeps Ramya crates fork-free (6 CLI tests).
+An end-to-end NIM run wrote 21 monotonic events with `session.ended=closed`, a
+matching index row and a replayable 10.6 KB segment. Delivered with ADR 0005.
 
 ### Documentation checkpoint — done
 
@@ -943,7 +959,102 @@ as the fallback if a trigger fires.
 - Two core tests still need Developer Mode (symlinks) or a V8 source build;
   both are documented in section 7 and do not block.
 
-## 14. Checkpoint log
+## 14. C1.2 — Event log and protocol
+
+**Goal:** a durable, replayable event log and a versioned protocol, wired to the
+real engine pipeline.
+
+**Status:** done on 25 October 2026. Owner directed autonomous continuation
+after the C1.2 report; decisions recorded in `docs/adr/0005-event-log-and-protocol.md`.
+
+### What was built
+
+- **`ram-protocol`.** JSON-RPC 2.0 request/response/notification types; the
+  append-only error registry (five standard codes plus `engine_unavailable`,
+  `policy_denied`, `cancelled`); capabilities with `Hello`/`Welcome`;
+  `negotiate_handshake` (major must match, lower minor wins); a committed JSON
+  Schema with a drift check. Schema is now **1.1**; 9 tests pass.
+- **`ram-events` envelope.** `schema_version`, UUIDv7 `event_uid`, `session_id`,
+  `agent_id`, monotonic `seq`, `recorded_at_ms`, `kind`, `payload`, optional
+  `blobs`. The C1.1 corpus still replays through serde defaults.
+- **Segmented log.** `seg-000001.raml`, 64 MB rotation, zstd on rotation,
+  group commit with explicit `sync`, torn-tail truncation plus a durable
+  `log.recovered`, and `tool.interrupted` markers for open items. The
+  compressed copy wins if a crash leaves both files.
+- **Blob store.** BLAKE3 content-addressed storage above 8 KB, deduplicated,
+  hash-verified on read; missing or truncated blobs are errors, not silent
+  nulls.
+- **Session index.** SQLite WAL (`synchronous=NORMAL`), `open`/`closed`/
+  `interrupted` status, and `IndexWriter`, a background thread with an
+  unbounded queue so SQLite never sits on the append path. Segments remain
+  authoritative; the index is rebuildable.
+- **Engine tap.** `EventTap` in `codex-exec` opens before the first turn,
+  records every notification (including subagent threads and filtered events),
+  server-to-client requests and lag gaps, fsyncs canonical events, refreshes
+  the index on turn completion, and writes `session.ended` on success, error
+  and drop. `thread/compacted` maps to `context.reduced`; unmapped
+  notifications keep their wire method.
+- **CLI.** `ramya sessions [--limit N]` reads the index; `ramya log
+  <session-id> [--full]` replays with blob resolution; session ids are
+  validated against path traversal. A dependency-fence test asserts every
+  `ram-*` crate except `ramya-cli` has no fork dependency and no `codex_`
+  reference.
+- **CI.** Tap tests, the release throughput floor, `RUST_MIN_STACK=33554432`
+  and the fork-free fence run on every push.
+
+### Evidence
+
+| Check | Result |
+| --- | --- |
+| `cargo test -p ram-protocol` | 9 passed |
+| `cargo test -p ram-events` | 19 passed (debug) |
+| `cargo test -p ram-events --release throughput_meets_the_c1_2_floor` | 491,259 events/s, 50,000 events, 50 fsyncs, 101.78 ms; floor 50,000 |
+| `cargo test -p codex-exec --lib` | 69 passed |
+| `cargo test -p ramya-cli` | 6 passed, including the seam-direction fence |
+| `cargo clippy -p ram-protocol -p ram-events -p ramya-cli --all-targets -- -D warnings` | clean |
+| `cargo clippy -p codex-exec --lib -- -D warnings` | clean |
+| End-to-end NIM run | `EXIT=0`, final message `c1.2-tap-ok` |
+| Segment | 21 events, seq 0–20 monotonic, 10,619 bytes, `session.ended=closed` |
+| Index | row `(session, ramya, last_seq 20, 21 events, closed)` |
+| `ramya sessions` / `ramya log` | listed and replayed the run; `..\evil` rejected |
+
+The end-to-end session id was `01a17085-d444-7530-ac2a-9407d72d8361`, run with
+a temporary `RAMYA_HOME` (`%TEMP%\ramya-c12-e2e`), `model_provider="nim"`,
+`nvidia/nemotron-3.5-lightning-30b-a3b`, `danger-full-access` and
+`approval_policy="never"`. The NIM key was loaded from `.env.local` and never
+printed.
+
+### Acceptance mapping
+
+- 50k events/s with turn fsync — **met** (491k).
+- Replay reproduces state and resolves offloaded blobs — **met** (rotation,
+  blob and torn-tail tests).
+- Schema drift check passes — **met** (committed schema 1.1).
+- Torn frame recovers without data loss — **met** (valid prefix kept, recovery
+  event written).
+- `ramya exec` writes a segment that `ramya log` replays and `ramya sessions`
+  reads — **met** (end-to-end run above).
+- Dependency fence passes — **met**.
+
+### Limits and follow-ups
+
+- The tap hooks the notification stream, which is after the model request and
+  tool spawn. A true pre-spawn write-ahead barrier moves into tool dispatch in
+  C1.4; the synchronous `record(..., durable = true)` API is already in place.
+- Unmapped notifications carry fork wire names in the log until a later
+  canonicalization pass; stable engine kinds are canonical now.
+- The compile fence for unused product modules (remote telemetry, marketplace
+  install, ChatGPT web-login auth) is the dependency test plus a documented
+  cfg-gating plan, not a physical prune; mass cfg-gating `core` was rejected as
+  too risky here.
+- The index is auxiliary and can lose the newest row update on a crash; it is
+  rebuilt from segments.
+- GA Cut Ladder: Phases 1–3 are Tier 0; Phases 4–7 are deferred post-GA
+  (`Phases.md` §3.1). Base prompt and provider overlay are separated in C2.5;
+  the Prioritized Constraint Ledger (15% verbatim cap, `context.reduced`) is
+  also C2.5.
+
+## 15. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
 | --- | --- | --- | --- | --- |
@@ -956,11 +1067,12 @@ as the fallback if a trigger fires.
 | 24 Oct 2026 | C0.6 Harness Lab skeleton | done | 8b59cdb | 20 tasks × Ramya/Codex/Claude; gateway to NIM; 55/60 passed; 21 tests; report and evidence committed |
 | 24 Oct 2026 | C0.7 Fork gate report | done | 822eb69 | Keep-and-refactor approved; 168 packages / 2.15M LOC; coupling map, cost estimate, ADR 0003; Phase 0 exit gate passed |
 | 24 Oct 2026 | C1.1 Fork scaffold and rebrand | done | cc8ceb4 | engine/ 140 packages, 33 pruned; ramya 0.1.0; branding audit pass; 21 tests; ADR 0004 |
+| 25 Oct 2026 | C1.2 Event log and protocol | done | pending | Segments + BLAKE3 blobs + SQLite WAL index; EventTap in exec; sessions/log CLI; 491k events/s; 69 exec + 19 events + 9 protocol + 6 CLI tests; NIM e2e; ADR 0005 |
 
-## 15. Blockers
+## 16. Blockers
 
-- None for C1.1. The largest execution risk remains the seam extraction
-  (session, context, model) in C1.2–C1.5; fallback triggers are reviewed at
+- None for C1.2. The largest execution risk remains the seam extraction
+  (session, context, model) in C1.3–C1.5; fallback triggers are reviewed at
   C1.4.
 - The engine still compiles the `codex-core`-linked product surface (guardian,
   marketplace, ChatGPT/backend auth, analytics, otel, app-server); removal is
@@ -983,8 +1095,12 @@ as the fallback if a trigger fires.
   baseline.
 - Platform GA needs macOS/Linux/Windows 10/ARM64 hardware or CI.
 - Rerank hosted route is unconfirmed; local rerank or none.
+- The event log has no pre-spawn write-ahead barrier yet; tool dispatch in C1.4
+  must call the durable path before spawning a process.
+- Phases 4–7 are deferred post-GA; no Tier 1 work may block a Tier 0
+  checkpoint without owner approval.
 
-## 16. Open owner decisions
+## 17. Open owner decisions
 
 1. Make GitHub repo public now or after engine alpha?
 2. Weekly review cadence and hours.
@@ -992,7 +1108,7 @@ as the fallback if a trigger fires.
 4. Confirm SQLite-vec first.
 5. Access to non-Windows test hardware.
 
-## 17. How to update this file
+## 18. How to update this file
 
 At every checkpoint:
 
@@ -1003,7 +1119,7 @@ At every checkpoint:
 5. Do not mark done without acceptance evidence.
 6. Commit this file with the checkpoint commit.
 
-## 18. Source of truth
+## 19. Source of truth
 
 - PRD.md — what and for whom.
 - Architecture.md — how it is built.

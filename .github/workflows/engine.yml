@@ -12,6 +12,7 @@ defaults:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  RUST_MIN_STACK: "33554432"
 
 jobs:
   engine:
@@ -42,8 +43,17 @@ jobs:
       - name: Test the Ramya crates
         run: cargo test -p ram-protocol -p ram-events -p ram-seams -p ram-runtime -p ramya-cli --locked
 
+      - name: Test the engine tap
+        run: cargo test -p codex-exec --lib --locked
+
+      - name: Event log throughput floor
+        run: cargo test -p ram-events --release --locked throughput_meets_the_c1_2_floor -- --nocapture
+
       - name: Clippy the Ramya crates
         run: cargo clippy -p ram-protocol -p ram-events -p ram-seams -p ram-runtime -p ramya-cli --all-targets --locked -- -D warnings
+
+      - name: Clippy the engine tap
+        run: cargo clippy -p codex-exec --lib --locked -- -D warnings
 
       - name: Branding audit
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\branding-audit.ps1
