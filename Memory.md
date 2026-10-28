@@ -5,7 +5,7 @@ say by themselves. `PROGRESS.md` stays the live status file; this file holds
 working knowledge, gotchas and in-flight state. Append at the end of a session;
 do not duplicate checkpoint status here beyond a pointer.
 
-**Last updated:** 28 October 2026 (C2.4 done, C2.5 next).
+**Last updated:** 28 October 2026 (C2.5 done, C2.6 next).
 
 ## Where things stand
 
@@ -99,12 +99,29 @@ do not duplicate checkpoint status here beyond a pointer.
   unacknowledged warnings, a stale plan, a mismatched entry and a non-empty
   directory in the way. `docs/checkpoints.md` and ADR 0011; 46 tests including
   a 100-case byte-identical matrix and index/HEAD/refs invariance.
-- Next: Phase 2 C2.5 — context v1. Cache-stable layout, token ledger, T0–T2
-  compaction, the memory and AGENTS.md chain, the provider-neutral base prompt
-  split and the Prioritized Constraint Ledger (15% verbatim cap). The
-  scheduler, policy engine and checkpoint store are not yet driven by the
-  actor; that wiring moves to C2.7. Owner directed autonomous continuation; do
-  not stop between checkpoints and do not start UI work.
+- C2.5 done: `ram-context` owns seven segments (prompt+overlay, tool specs,
+  memory/AGENTS.md, skills, deferred tools, history, volatile). Segments 1–5
+  are the static prefix; `prefix_hash` is their sha256 and history/volatile
+  changes leave it alone. `TokenLedger` keeps a deterministic estimate apart
+  from the provider's exact reported usage. Every user message is a critical
+  constraint in `ConstraintLedger`; constraints are indexed by normalized
+  text, deduplicated (first wording, highest priority, user source sticky) and
+  priority-ordered. Raw text is capped at 15% of usable context, but user and
+  critical constraints survive pruning even over budget. `compact` is pure:
+  T0 evicts thinking, dedupes tool output, evicts stale tools and trims raw
+  text; T1 adds `SummaryV0`; T2 adds a hand-off. Each reduction maps to one
+  `ContextReducedEvent`, recorded durably through
+  `SessionLog::append_committed`. Summary v0 is mechanical and has a
+  deterministic fallback. The base prompt is provider-neutral; the Nemotron
+  wording lives only in `nim_overlay()`. `MemoryChain` reads `AGENTS.md` root
+  to cwd, then `.ramya/memory.md`, bounded at 32 KiB. `docs/context.md` and
+  ADR 0012; 58 tests.
+- Next: Phase 2 C2.6 — RAG v1. Loader, tree-sitter chunker, NIM embeddings,
+  SQLite-vec and FTS5 hybrid retrieval, citations and a swappable embedding
+  provider. The scheduler, policy engine, checkpoint store and context engine
+  are not yet driven by the actor; that wiring moves to C2.7. Owner directed
+  autonomous continuation; do not stop between checkpoints and do not start UI
+  work.
 
 ## How to resume a session
 
@@ -454,6 +471,32 @@ do not duplicate checkpoint status here beyond a pointer.
   chunk size, and `b"\0"` instead of `[0u8]` (`byte_char_slices`). The 100-case
   restore matrix is one `#[test]` on purpose; 100 separate tests would pay the
   harness overhead 100 times and still cost ~74 s of git work.
+- Context: `prefix_hash` is sha256 over the rendered bytes of segments 1–5.
+  `with_history`/`with_volatile` must never touch those segments; a new tool
+  goes to segment 5 and is promoted only at a turn boundary. `render_segment`
+  trims trailing whitespace, so two layouts that differ only there hash the
+  same.
+- Context: a user message is a `ConstraintSource::User` constraint with
+  `ConstraintPriority::Critical`. `ConstraintLedger::prune` skips both the user
+  source and the critical priority, so a user constraint survives even when
+  the ledger is over budget. The 15% cap applies to `raw` items only, not to
+  the constraint index.
+- Context: `compact` is pure and does not write events. Call
+  `CompactionOutcome::record_all(&mut log)` (or `ContextReducedEvent::record`)
+  so each reduction goes through `append_committed`; the event payload names
+  retained and dropped constraint ids. `events_match_reductions` is the
+  one-to-one check.
+- Context: `SummaryV0::build` validates and falls back deterministically. The
+  fallback is not an error path; it is the contract for a summary that is too
+  large or has a control byte. `from_history` caps sections at 8 items and
+  240 characters, so a huge history cannot produce an oversized summary.
+- Context: `MemoryChain::discover` walks `cwd` up to the workspace root and
+  reverses, so the chain renders root-to-cwd; the workspace memory file comes
+  last. A file over `MAX_MEMORY_BYTES` is truncated at a UTF-8 boundary, and
+  the truncation marker is part of segment 3.
+- `std::fs::File` implements both `Read` and `Write`, so `file.by_ref()` is
+  ambiguous when both traits are imported. Use `file.take(n)` for the bounded
+  read instead. `Option::is_none_or` is available on this toolchain.
 
 ## Working agreements
 
@@ -513,6 +556,10 @@ do not duplicate checkpoint status here beyond a pointer.
 - Checkpoints: `engine/crates/ram-checkpoint/src/{store,repo,manifest,walk}.rs`;
   restore suite `engine/crates/ram-checkpoint/tests/restore.rs`;
   `docs/checkpoints.md`; ADR 0011
+- Context: `engine/crates/ram-context/src/{segment,token,constraint,compact,summary,prompt,memory}.rs`;
+  acceptance suite `engine/crates/ram-context/tests/context.rs`; provider
+  ledger test `engine/crates/ram-core/tests/context_ledger.rs`;
+  `docs/context.md`; ADR 0012
 - Test scaffolding (temp, not committed):
   `%TEMP%\opencode\c03_mock_chat.py`, `c03_run_chat_headless.ps1`,
   `c04_proxy.py`, `c04_nim_mock.py`, `c04-nim-*`

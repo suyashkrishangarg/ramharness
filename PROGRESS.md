@@ -2,8 +2,8 @@
 
 **Last updated:** 28 October 2026
 **Current phase:** 2 — Tool plane, context and RAG v1
-**Current checkpoint:** C2.4 — Checkpoints and git — done
-**Next action:** Start C2.5 — context v1: cache-stable layout, token ledger, T0–T2 compaction, the memory and AGENTS.md chain, and the constraint ledger.
+**Current checkpoint:** C2.5 — Context v1 — done
+**Next action:** Start C2.6 — RAG v1: loader, tree-sitter chunker, NIM embeddings, SQLite-vec and FTS5 hybrid retrieval with citations.
 **Do not start:** any UI, TUI, desktop, web or IDE work without owner go.
 
 ---
@@ -14,7 +14,7 @@
 | --- | --- |
 | Product | Ramya Engine, seam-first model-agnostic agent harness |
 | Base | OpenAI Codex CLI fork, pinned at f970f4be6783428af0d39527102917a5305c71d7; copied to `engine/` at C1.1 with the C0.3/C0.4 patches applied; all fork edits now happen in `engine/` |
-| Engine workspace | `engine/`: 146 packages (135 fork + 11 Ramya), Cargo-only, binary `ramya` 0.1.0; prune contract in `engine/ENGINE_ALLOWLIST.md` |
+| Engine workspace | `engine/`: 147 packages (135 fork + 12 Ramya), Cargo-only, binary `ramya` 0.1.0; prune contract in `engine/ENGINE_ALLOWLIST.md` |
 | Development model | NIM; Nemotron 3.5 Super health-probed and answering, Lightning fallback |
 | Sandbox | MXC ProcessContainer verified on this Windows 11 host; `pwsh` and `read`/`grep` run through it; Git Bash cannot start inside the container (ADR 0007); Windows 10 AppContainer fallback still unprobed |
 | Toolchain | Visual Studio BuildTools 17.14, MSVC 14.44, Windows SDK 10.0.26100, Rust 1.99.1 |
@@ -26,7 +26,7 @@
 | Harness Lab | `harness/ram-harness`; 20 tasks × 3 harnesses, 55/60 in C0.6; Phase 1 gate latest-run 20/20 (19/20 first pass, 0001 rerun); parallel `--jobs` and narrow 429 retries |
 | Event log | `ram-events` segments + BLAKE3 blobs + SQLite WAL index; `ramya exec` writes a durable segment; `ramya sessions`/`ramya log` replay it |
 | Session actor | `ram-core`: one actor thread and one log writer per session; bounded command queue; turn state machine with budgets; root/child cancellation; broadcast fan-out with log-backed resync; marker-based crash recovery that resumes Idle, reaps recorded processes and seeds a system notice |
-| Tools | `ram-tools`: `read`, `glob`, `grep`, `list_dir`, `edit`, `apply_patch`, `bash`, `pwsh`; prepare/execute split; exact argv; protected paths and model-visible remedies. `edit` has exact/whitespace/indentation/fuzzy matching with unique-match enforcement and atomic writes; `apply_patch` is transactional across files. Typed `Resource` conflicts and a bounded parallel scheduler return results in call order with cooperative cancellation. `ram-policy`: permission modes, JSON rules with deny > ask > allow, protected-path and project-trust gates, rule suggestions and an in-memory approval registry with first-writer-wins, edited arguments and fail-closed timeout. `ram-checkpoint`: a shadow bare git repo with its own `GIT_DIR`/`GIT_INDEX_FILE`, a manifest blob per commit, byte-identical rewind through `cat-file --batch`, and side-effect warnings that must be acknowledged. `ram-sandbox`: policy, backend seam, `LocalBackend`, `MxcBackend`, process identity, tree reaping and `CancelToken` |
+| Tools | `ram-tools`: `read`, `glob`, `grep`, `list_dir`, `edit`, `apply_patch`, `bash`, `pwsh`; prepare/execute split; exact argv; protected paths and model-visible remedies. `edit` has exact/whitespace/indentation/fuzzy matching with unique-match enforcement and atomic writes; `apply_patch` is transactional across files. Typed `Resource` conflicts and a bounded parallel scheduler return results in call order with cooperative cancellation. `ram-policy`: permission modes, JSON rules with deny > ask > allow, protected-path and project-trust gates, rule suggestions and an in-memory approval registry with first-writer-wins, edited arguments and fail-closed timeout. `ram-checkpoint`: a shadow bare git repo with its own `GIT_DIR`/`GIT_INDEX_FILE`, a manifest blob per commit, byte-identical rewind through `cat-file --batch`, and side-effect warnings that must be acknowledged. `ram-context`: seven cache-stable segments with a sha256 prefix hash, a token ledger that keeps estimates and provider usage separate, a prioritized constraint ledger with a 15% raw verbatim cap, T0–T2 pure compaction with one durable `context.reduced` event per reduction, summary v0 with a deterministic fallback, the `AGENTS.md`/memory chain, and a provider-neutral base prompt with a `nim` overlay. `ram-sandbox`: policy, backend seam, `LocalBackend`, `MxcBackend`, process identity, tree reaping and `CancelToken` |
 | Control plane | `ram-server`: line-delimited JSON-RPC 2.0 over stdio and UDS; `echo` and NIM Chat Completions providers; session registry; doctor; recovery detail on `session/resume`. `ramya run/serve/sessions/log/version/doctor`; `ramya exec` keeps the fork path |
 | UI | deferred to Phase 9 |
 
@@ -1852,6 +1852,91 @@ changes.
 - The store is not yet wired into the tool pipeline; the `dispatch.rs` hook
   and the durable `tool.started` barrier land in C2.7.
 
+## 18f. C2.5 — Context v1
+
+**Status:** done on 28 October 2026. Design and evidence:
+`docs/context.md`; decision record: ADR 0012.
+
+### What changed
+
+- New `ram-context` crate below the actor. It depends on `ram-events` only, so
+  the actor can drive it in C2.7 without a cycle.
+- `segment.rs`: seven segments in wire order. Segments 1–5 are the static
+  prefix; 6 is history and 7 is volatile. `ContextLayout::assemble` sorts tool
+  specs, skills and deferred tools and renders deterministically.
+  `prefix_hash` is the sha256 of the rendered prefix bytes;
+  `with_history`/`with_volatile` never touch it.
+- `token.rs`: `estimate_tokens` (four UTF-8 bytes per token, non-ASCII as four
+  bytes per character), `TokenUsage`, and `TokenLedger`. The ledger keeps the
+  deterministic estimate and the provider's reported usage apart; the reported
+  side is exact and authoritative. `report` exposes the delta and a tolerance
+  flag. `VERBATIM_PERCENT = 15`.
+- `constraint.rs`: `ConstraintId`, `ConstraintPriority`,
+  `ConstraintSource`, `Constraint`, `ConstraintLedger`, `RawItem`, `RawDrop`
+  and `Retention`. User messages are critical constraints. Text is indexed by
+  a whitespace-collapsed, case-folded key; a duplicate keeps the first wording
+  and upgrades priority and the user source. `retention` caps raw text at 15%
+  newest-first. `prune` drops only unprotected constraints, lowest priority
+  first; user and critical constraints survive even over budget.
+- `compact.rs`: `Tier`, `ReductionKind`, `Reduction`, `ContextReducedEvent`,
+  `CompactionRequest`, `CompactionOutcome` and `compact`. T0 evicts thinking,
+  deduplicates tool output, evicts stale tool output and trims the raw buffer;
+  T1 adds `SummaryV0` of older turns; T2 adds a hand-off block with the summary
+  and the constraint ledger. Every reduction maps to exactly one event;
+  `record_all` writes each through
+  `SessionLog::append_committed(kinds::CONTEXT_REDUCED, payload)`.
+- `summary.rs`: `SUMMARY_SCHEMA = "ramya.summary.v0"`, `SummaryV0` with
+  `from_history`, `validate`, `fallback`, `build`, `parse` and `render`. The
+  summary is mechanical, bounded and deterministic; a failed validation falls
+  back to a smaller valid summary with the same schema.
+- `prompt.rs`: `BASE_SYSTEM_PROMPT` is provider-neutral; `nim_overlay()` carries
+  the Chat Completions and Nemotron wording. `PromptComposer` appends the
+  overlay only for the `nim` profile.
+- `memory.rs`: `MemoryChain::discover` reads `AGENTS.md` from the workspace root
+  down to the cwd, then `.ramya/memory.md`; `MemoryStore` reads and atomically
+  replaces the memory file. Files are bounded at 32 KiB and truncated at a
+  character boundary.
+- `error.rs`: typed errors for IO, invalid layout, invalid summary, paths
+  outside the workspace, oversized memory, and event recording.
+
+### Acceptance evidence
+
+| Criterion | Result |
+| --- | --- |
+| The prefix hash is stable within a turn | **Met.** `the_prefix_hash_is_stable_within_a_turn` changes history and volatile data and keeps the hash; reordering tool specs and skills keeps it; changing a tool description changes it |
+| The constraint retention test passes | **Met.** `every_tier_retains_user_and_critical_constraints` runs T0–T2 over eight large user turns and proves the user and critical constraints remain while the low-priority note is pruned |
+| The token ledger matches provider usage | **Met.** `ram-core/tests/context_ledger.rs` runs two real actor turns with usage `(17, 5)` and `(23, 11)` and asserts totals `(40, 16)` exactly |
+| Compaction never drops a user constraint | **Met.** The retention test plus `a_user_constraint_survives_pruning` and `a_critical_constraint_survives_pruning`; `prune` skips user and critical constraints even over budget |
+| No provider-specific text in the base prompt | **Met.** `the_base_prompt_has_no_provider_specific_text` scans for `nemotron`, `nvidia`, `openai`, `chat completions` and the standalone word `nim`, and proves the overlay has them |
+| The raw buffer never exceeds 15% and every reduction has an event | **Met.** `the_raw_verbatim_buffer_stays_under_fifteen_percent` asserts a 150-token budget in a 1000-token context and `raw_tokens <= raw_budget`; `every_reduction_has_one_durable_event` records through a real `SessionLog`, replays it and matches every event to its reduction with retained constraint ids |
+
+### Tests run
+
+| Command | Result |
+| --- | --- |
+| `cargo test -p ram-context --offline` | 57 passed: 46 unit (7 compact, 8 constraint, 6 memory, 5 prompt, 7 segment, 7 summary, 6 token) and 11 integration |
+| `cargo test -p ram-core --test context_ledger --offline` | 1 passed |
+| Full 12-crate gate | 497 passed, 0 failed across 40 suites (includes the 58 above) |
+| `cargo clippy -p ram-context -p ram-core --all-targets --offline -- -D warnings` | clean |
+| `cargo fmt --all -- --check` | clean |
+
+### Limits
+
+- The context engine is not wired into the actor yet. `compact` is pure and
+  `record_all` is the durable writer; the turn loop, scheduler, policy and
+  checkpoint calls land in C2.7.
+- Summary v0 is mechanical. It is deterministic and free, but it cannot
+  paraphrase a long design discussion the way a model would.
+- `estimate_tokens` is a heuristic. A large `report.delta` is a signal to
+  improve the estimator, not a correction to the provider's number.
+- A memory file over 32 KiB is truncated, not rejected. A symlinked `AGENTS.md`
+  is followed; path confinement for memory belongs with the tool-plane path
+  policy.
+- The ledger is rebuilt from the history passed to `compact`. Constraints that
+  must survive outside the visible history have to be passed in the ledger.
+- There is no cross-session memory store beyond the workspace file, and no
+  retention policy for old summaries yet.
+
 ## 19. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
@@ -1875,6 +1960,7 @@ changes.
 | 28 Oct 2026 | C2.2 Parallel scheduler | done | 982cf63 | Typed resources, conflict matrix, eager reads, ordered results, 8-way parallelism, cooperative cancellation; 160 `ram-tools` + 42 `ram-sandbox` tests; `docs/scheduler.md` |
 | 28 Oct 2026 | C2.3 Policy and approvals | done | cc4e7ca | `ram-policy`: modes, JSON rules (deny > ask > allow), protected paths, project trust, suggestions, approval registry with edited args, timeout and first-writer-wins; 69 tests; `docs/policy.md`, ADR 0010 |
 | 28 Oct 2026 | C2.4 Checkpoints and git | done | 5b1055a | `ram-checkpoint`: shadow bare git repo with private `GIT_DIR`/`GIT_INDEX_FILE`, manifest blob per commit, filter-free hashing, atomic streaming restore, ignored-file and side-effect warnings with acknowledgement, stale-plan refusal; 46 tests incl. 100-case byte-identical matrix and index invariance; `docs/checkpoints.md`, ADR 0011 |
+| 28 Oct 2026 | C2.5 Context v1 | done | pending | `ram-context`: seven cache-stable segments with sha256 prefix hash, estimate/reported token ledger, prioritized constraint ledger with 15% raw cap and protected user/critical constraints, T0–T2 pure compaction with one durable `context.reduced` event per reduction, summary v0 with deterministic fallback, `AGENTS.md`/memory chain, provider-neutral base prompt plus `nim` overlay; 58 tests (46 unit, 11 integration, 1 provider-usage); `docs/context.md`, ADR 0012 |
 
 ## 20. Blockers
 
@@ -1925,6 +2011,10 @@ changes.
   pruning or garbage collection. The `dispatch.rs` hook and the durable
   `tool.started` barrier land in C2.7; retention needs a policy before GA.
   `create` and `plan_rewind` also hash every snapshot file on every call.
+- Context v1 is not wired into the actor yet. `compact` and `record_all` are
+  the seam; the turn loop calls them in C2.7. Summary v0 is mechanical, the
+  token estimate is a heuristic, and there is no retention policy for old
+  summaries or cross-session memory yet. A symlinked `AGENTS.md` is followed.
 - MXC cannot cancel a call that has already launched: the SDK call blocks and
   exposes no cancel handle. A cancelled batch stops launching new containers,
   but the in-flight container runs to its own timeout. `LocalBackend` does kill

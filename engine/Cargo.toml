@@ -2,6 +2,7 @@
 members = [
     "crates/ram-cli",
     "crates/ram-checkpoint",
+    "crates/ram-context",
     "crates/ram-core",
     "crates/ram-events",
     "crates/ram-policy",
@@ -162,6 +163,7 @@ license = "Apache-2.0"
 [workspace.dependencies]
 # Internal
 ram-checkpoint = { path = "crates/ram-checkpoint" }
+ram-context = { path = "crates/ram-context" }
 ram-core = { path = "crates/ram-core" }
 ram-events = { path = "crates/ram-events" }
 ram-policy = { path = "crates/ram-policy" }

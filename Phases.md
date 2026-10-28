@@ -539,7 +539,7 @@ restore matrix, a filter/EOL test, index/HEAD/refs invariance and a full
 
 ### C2.5 — Context v1
 
-**Status:** pending
+**Status:** done on 28 October 2026.
 **Goal:** cache-stable context with safe compaction.
 **Tasks:**
 - Add the cache-stable layout, token ledger and reducers.
@@ -563,6 +563,34 @@ restore matrix, a filter/EOL test, index/HEAD/refs invariance and a full
   reduction has a matching `ContextReduced` event.
 
 **Artifacts:** context engine, retention tests, token report, constraint ledger.
+
+**Completion note (28 October 2026):** new `ram-context` crate below the
+actor, depending only on `ram-events`. Seven segments in wire order: system
+prompt plus provider overlay, sorted tool specs, memory and the `AGENTS.md`
+chain, sorted skills, sorted deferred tools, history, and a volatile tail.
+Segments 1–5 render deterministically and `prefix_hash` is their sha256;
+`with_history`/`with_volatile` leave it unchanged. `TokenLedger` keeps a
+deterministic estimate (four UTF-8 bytes per token, non-ASCII as four bytes per
+character) apart from the provider's exact reported usage. Every user message
+is a critical constraint in `ConstraintLedger`; constraints are indexed by
+normalized text, deduplicated with first-wording and highest-priority wins, and
+priority-ordered. Raw verbatim text is capped at 15% of usable context
+(`VERBATIM_PERCENT = 15`), while user and critical constraints survive pruning
+even over budget. `compact` is pure: T0 evicts thinking, deduplicates tool
+output, evicts stale tool output and trims the raw buffer; T1 adds `SummaryV0`
+of older turns; T2 adds a hand-off with the summary and the constraint ledger.
+Each reduction maps to one `ContextReducedEvent`, recorded durably through
+`SessionLog::append_committed(kinds::CONTEXT_REDUCED, ...)` and naming retained
+and dropped constraint ids. `SummaryV0` (`ramya.summary.v0`) is mechanical,
+validated, bounded and has a deterministic fallback. `BASE_SYSTEM_PROMPT` is
+provider-neutral; the Nemotron/Chat Completions wording lives only in
+`nim_overlay()` and the `nim` profile. `MemoryChain` reads `AGENTS.md` from the
+workspace root to the cwd and then `.ramya/memory.md`, bounded at 32 KiB.
+Evidence: `docs/context.md`, ADR 0012; 58 tests (46 `ram-context` unit, 11
+`ram-context` integration, 1 `ram-core` provider-usage test) covering prefix
+stability, T0–T2 retention, the 15% cap, one durable event per reduction, the
+base-prompt separation scan, memory order, summary fallback and tool-output
+dedupe.
 
 ### C2.6 — RAG v1
 

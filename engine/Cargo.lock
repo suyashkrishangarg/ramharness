@@ -10152,10 +10152,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "ram-context"
+version = "0.1.0"
+dependencies = [
+ "pretty_assertions",
+ "ram-events",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "ram-core"
 version = "0.1.0"
 dependencies = [
  "pretty_assertions",
+ "ram-context",
  "ram-events",
  "ram-sandbox",
  "serde_json",

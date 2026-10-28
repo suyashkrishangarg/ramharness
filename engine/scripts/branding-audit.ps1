@@ -68,6 +68,7 @@ Write-Host 'Residual brand-token report (informational):'
 $owners = @(
     'crates\ram-checkpoint\src',
     'crates\ram-cli\src',
+    'crates\ram-context\src',
     'crates\ram-core\src',
     'crates\ram-events\src',
     'crates\ram-policy\src',
