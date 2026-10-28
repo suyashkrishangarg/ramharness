@@ -25,6 +25,7 @@ use crate::bus::DEFAULT_HISTORY_CAPACITY;
 use crate::bus::EventBus;
 use crate::bus::EventStream;
 use crate::error::CoreError;
+use crate::history::crash_notice;
 use crate::provider::TokenUsage;
 use crate::provider::TurnEvent;
 use crate::provider::TurnMessage;
@@ -39,6 +40,8 @@ use ram_events::index::IndexWriter;
 use ram_events::index::SessionRecord;
 use ram_events::index::SessionStatus;
 use ram_events::kinds;
+use ram_events::segment::OpenTool;
+use ram_events::segment::RecoveryReport;
 use ram_events::segment::SessionLog;
 use serde_json::Value;
 use serde_json::json;
@@ -232,6 +235,7 @@ pub struct SessionHandle {
     bus: EventBus,
     cancel: CancellationToken,
     join: Mutex<Option<std::thread::JoinHandle<()>>>,
+    recovery: RecoveryReport,
 }
 
 impl SessionHandle {
@@ -241,6 +245,11 @@ impl SessionHandle {
 
     pub fn session_dir(&self) -> &Path {
         &self.session_dir
+    }
+
+    /// What opening the log found: a clean start or a repaired crash.
+    pub fn recovery(&self) -> &RecoveryReport {
+        &self.recovery
     }
 
     /// Clones the command sender, or reports that the session is closed.
@@ -397,13 +406,14 @@ impl SessionActor {
             .map_err(CoreError::Io)?;
 
         match ready_rx.recv() {
-            Ok(Ok(())) => Ok(SessionHandle {
+            Ok(Ok(recovery)) => Ok(SessionHandle {
                 session_id,
                 session_dir,
                 commands: Mutex::new(Some(command_tx)),
                 bus,
                 cancel: root,
                 join: Mutex::new(Some(join)),
+                recovery,
             }),
             Ok(Err(err)) => {
                 let _ = join.join();
@@ -417,12 +427,46 @@ impl SessionActor {
     }
 }
 
+/// Reaps processes recorded by tools that were in flight when the last run
+/// died. A reaped or already-gone process is not an error; a failure is
+/// reported in the recovery payload instead of hiding it.
+fn reap_open_tools(tools: &[OpenTool]) -> (usize, Vec<String>) {
+    use ram_sandbox::process::ProcessIdentity;
+    use ram_sandbox::process::ReapOutcome;
+    use ram_sandbox::process::reap;
+
+    let mut reaped = 0usize;
+    let mut failures = Vec::new();
+    for tool in tools {
+        let Some(process) = tool.process.as_ref() else {
+            continue;
+        };
+        let identity: ProcessIdentity = match serde_json::from_value(process.clone()) {
+            Ok(identity) => identity,
+            Err(err) => {
+                failures.push(format!("tool at seq {}: {err}", tool.started_seq));
+                continue;
+            }
+        };
+        match reap(&identity) {
+            ReapOutcome::Killed => reaped = reaped.saturating_add(1),
+            ReapOutcome::AlreadyGone
+            | ReapOutcome::RefusedPidReused
+            | ReapOutcome::RefusedUnknown => {}
+            ReapOutcome::Failed(reason) => {
+                failures.push(format!("tool at seq {}: {reason}", tool.started_seq));
+            }
+        }
+    }
+    (reaped, failures)
+}
+
 fn run_actor_thread(
     config: SessionConfig,
     mut commands: mpsc::Receiver<SessionCmd>,
     bus: EventBus,
     root: CancellationToken,
-    ready: std_mpsc::Sender<Result<(), CoreError>>,
+    ready: std_mpsc::Sender<Result<RecoveryReport, CoreError>>,
 ) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_time()
@@ -457,16 +501,28 @@ fn run_actor_thread(
         }
     };
 
+    let (reaped_processes, reap_failures) = reap_open_tools(&recovery.interrupted_tools);
+    let unclean = recovery.was_unclean();
+    let mut recovery_payload = json!({
+        "torn_tail": recovery.torn_tail,
+        "truncated_bytes": recovery.truncated_bytes,
+        "interrupted_items": &recovery.interrupted_items,
+        "segments": recovery.segments,
+    });
+    if unclean {
+        // A clean start keeps the C1.3 payload exactly; only a repaired run
+        // adds the turn/tool detail and the reaping result.
+        recovery_payload["interrupted_turns"] = json!(&recovery.interrupted_turns);
+        recovery_payload["interrupted_tools"] = json!(&recovery.interrupted_tools);
+        recovery_payload["unclean"] = json!(true);
+        recovery_payload["reaped_processes"] = json!(reaped_processes);
+        recovery_payload["reap_failures"] = json!(&reap_failures);
+    }
     let mut open_payload = json!({
         "agent_id": config.agent_id,
         "provider": config.provider.name(),
         "turn_ids": config.turn_ids.name(),
-        "recovery": {
-            "torn_tail": recovery.torn_tail,
-            "truncated_bytes": recovery.truncated_bytes,
-            "interrupted_items": recovery.interrupted_items,
-            "segments": recovery.segments,
-        },
+        "recovery": recovery_payload,
     });
     if resumed && let Some(object) = open_payload.as_object_mut() {
         object.insert("last_seq".to_string(), json!(last_seq_before));
@@ -487,12 +543,41 @@ fn run_actor_thread(
         let _ = ready.send(Err(err));
         return;
     }
+    // The session resumes idle. The notice is a durable event so a client, a
+    // later replay and the next turn's history all learn that the previous
+    // turn and its tools were interrupted, and that nothing was re-run.
+    if unclean {
+        let notice = record(
+            &mut log,
+            &bus,
+            kinds::SYSTEM_NOTICE,
+            json!({
+                "code": "crash_recovery",
+                "message": crash_notice(
+                    recovery.interrupted_turns.len(),
+                    recovery.interrupted_tools.len(),
+                ),
+                "torn_tail": recovery.torn_tail,
+                "truncated_bytes": recovery.truncated_bytes,
+                "interrupted_items": recovery.interrupted_items.len(),
+                "interrupted_turns": recovery.interrupted_turns.len(),
+                "interrupted_tools": recovery.interrupted_tools.len(),
+                "reaped_processes": reaped_processes,
+                "reap_failures": &reap_failures,
+            }),
+            true,
+        );
+        if let Err(err) = notice {
+            let _ = ready.send(Err(err));
+            return;
+        }
+    }
     index.upsert(SessionRecord::started(
         &config.session_id,
         &config.agent_id,
         log.session_dir().to_string_lossy().into_owned(),
     ));
-    if ready.send(Ok(())).is_err() {
+    if ready.send(Ok(recovery)).is_err() {
         return;
     }
 

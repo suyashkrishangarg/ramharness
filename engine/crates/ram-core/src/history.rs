@@ -12,10 +12,39 @@
 use std::path::Path;
 
 use ram_events::kinds;
+use ram_events::segment::OpenTool;
+use ram_events::segment::OpenTurn;
 use ram_events::segment::replay_session;
 
 use crate::error::CoreError;
 use crate::provider::TurnMessage;
+
+/// The notice recorded and shown when a session resumes after an unclean end.
+///
+/// It is deliberately concrete: the model must know that a turn did not finish
+/// and that a tool's result is unknown, because re-running a side effect is
+/// worse than asking the user. The same text goes to the log, the client and
+/// the seeded history, so they cannot drift.
+pub fn crash_notice(turns: usize, tools: usize) -> String {
+    let mut notice = String::from("The previous run ended unexpectedly.");
+    if turns > 0 {
+        notice.push_str(" The last turn did not finish.");
+    }
+    if tools > 0 {
+        notice.push_str(&format!(
+            " {tools} tool(s) had started and their results are unknown; do not assume they completed and do not repeat their side effects."
+        ));
+    }
+    notice.push_str(" The session resumed idle; nothing was re-run.");
+    notice
+}
+
+fn history_notice(turns: &[OpenTurn], tools: &[OpenTool]) -> Option<String> {
+    if turns.is_empty() && tools.is_empty() {
+        return None;
+    }
+    Some(crash_notice(turns.len(), tools.len()))
+}
 
 /// What a previous run of a session left behind.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -70,8 +99,20 @@ pub fn history_from_log(
                     history.messages.push(TurnMessage::assistant(message));
                 }
             }
+            kinds::SYSTEM_NOTICE => {
+                if let Some(message) = event
+                    .payload
+                    .get("message")
+                    .and_then(|value| value.as_str())
+                {
+                    history.messages.push(TurnMessage::system(message));
+                }
+            }
             _ => {}
         }
+    }
+    if let Some(notice) = history_notice(&replay.interrupted_turns, &replay.interrupted_tools) {
+        history.messages.push(TurnMessage::system(notice));
     }
     Ok(history)
 }
@@ -79,6 +120,7 @@ pub fn history_from_log(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::provider::TurnRole;
     use pretty_assertions::assert_eq;
     use ram_events::segment::SessionLog;
     use serde_json::json;
@@ -130,5 +172,37 @@ mod tests {
             ]
         );
         assert_eq!(history.last_seq, Some(4));
+    }
+
+    #[test]
+    fn a_crashed_turn_keeps_the_prompt_and_adds_a_system_notice() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let (mut log, _) = SessionLog::open(temp.path(), "crashed", "agent").expect("open log");
+        log.append(kinds::SESSION_STARTED, json!({"agent_id": "agent"}))
+            .expect("session started");
+        log.append(
+            kinds::TURN_STARTED,
+            json!({"turn_id": "t1", "turn_index": 1, "prompt": "delete the file"}),
+        )
+        .expect("turn 1");
+        log.append(
+            kinds::TOOL_STARTED,
+            json!({"call_id": "c1", "tool": "bash", "process": {"pid": 7}}),
+        )
+        .expect("tool");
+        log.sync().expect("sync");
+
+        let history = history_from_log(temp.path(), "crashed").expect("history");
+        assert_eq!(history.turns, 1);
+        assert_eq!(history.messages.len(), 2);
+        assert_eq!(history.messages[0], TurnMessage::user("delete the file"));
+        assert_eq!(history.messages[1].role, TurnRole::System);
+        assert!(
+            history.messages[1]
+                .text
+                .contains("The last turn did not finish")
+        );
+        assert!(history.messages[1].text.contains("1 tool(s)"));
+        assert!(history.messages[1].text.contains("nothing was re-run"));
     }
 }

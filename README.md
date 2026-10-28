@@ -12,7 +12,7 @@ Start here:
 4. [Phases.md](<Phases.md>) — phase and checkpoint plan with acceptance criteria and gates.
 5. [PROGRESS.md](<PROGRESS.md>) — live state, completed checkpoints, next action.
 6. [Memory.md](<Memory.md>) — cross-session handoff: gotchas and in-flight state.
-7. [docs/adr/](<docs/adr>) — architecture decision records for fork-level changes, including ADR 0003 (keep and refactor the fork), ADR 0004 (engine workspace), ADR 0005 (event log, protocol and GA cut ladder), ADR 0006 (session actor and turn loop), ADR 0007 (tools v1 and the sandbox seam) and ADR 0008 (CLI and daemon).
+7. [docs/adr/](<docs/adr>) - architecture decision records for fork-level changes, including ADR 0003 (keep and refactor the fork), ADR 0004 (engine workspace), ADR 0005 (event log, protocol and GA cut ladder), ADR 0006 (session actor and turn loop), ADR 0007 (tools v1 and the sandbox seam), ADR 0008 (CLI and daemon) and ADR 0009 (crash recovery).
 
 Technical references:
 
@@ -68,8 +68,15 @@ providers; `ramya run` streams text or NDJSON (`session`, `event`, `result`),
 `ramya serve` hosts the plane, `ramya sessions`/`log`/`version`/`doctor`
 complete the CLI, and exit codes 0-6 are documented in `docs/cli.md`. Resume
 records `session.resumed` and continues sequence and turn numbering. `ramya
-exec` keeps the fork exec path. C1.6 (crash recovery) is next. See
-`PROGRESS.md` for evidence.
+exec` keeps the fork exec path. C1.6 made crashes safe: `SessionLog::open`
+truncates a torn frame and marks interrupted turns, tools and items; the actor
+resumes Idle, reaps recorded process trees through a durable `ProcessIdentity`
+(Windows job object, Unix process group, pid-reuse refusal), records a
+`system.notice` and never re-runs a turn or a tool. `session/resume`,
+`ramya run --json` and `ramya log --json` expose the repair. The chaos test
+resumed 50/50 after real kills, including torn frames, with no duplicate side
+effect and no surviving orphan (ADR 0009, `docs/recovery.md`). The Phase 1 gate
+is next. See `PROGRESS.md` for evidence.
 GitHub: https://github.com/suyashkrishangarg/ramya-engine
 (private).
 

@@ -121,6 +121,8 @@ pub mod kinds {
     pub const TURN_COMPLETED: &str = "turn.completed";
     pub const TURN_FAILED: &str = "turn.failed";
     pub const TURN_CANCELLED: &str = "turn.cancelled";
+    /// Recovery closed a turn whose process died before it could finish.
+    pub const TURN_INTERRUPTED: &str = "turn.interrupted";
     pub const ITEM_STARTED: &str = "item.started";
     pub const ITEM_DELTA: &str = "item.delta";
     pub const ITEM_COMPLETED: &str = "item.completed";
@@ -135,6 +137,9 @@ pub mod kinds {
     /// Policy refused the call before execution; nothing was spawned.
     pub const TOOL_DENIED: &str = "tool.denied";
     pub const TOOL_INTERRUPTED: &str = "tool.interrupted";
+    /// A message from the engine to the model and the client, such as the
+    /// notice recorded when a session resumes after an unclean shutdown.
+    pub const SYSTEM_NOTICE: &str = "system.notice";
     /// Emitted when compaction reduces context, so replay can reconstruct why
     /// the visible history is shorter than the transcript (C2 compaction).
     pub const CONTEXT_REDUCED: &str = "context.reduced";

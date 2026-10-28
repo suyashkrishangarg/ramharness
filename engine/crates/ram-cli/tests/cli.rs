@@ -139,6 +139,8 @@ fn resume_continues_the_same_durable_session() {
     assert_eq!(session["resumed"], true);
     assert_eq!(session["turns"], 1);
     assert_eq!(session["messages"], 2);
+    assert_eq!(session["recovery"]["unclean"], false);
+    assert_eq!(session["notice"], Value::Null);
 
     let resumed_seq = second_lines
         .iter()
@@ -153,6 +155,75 @@ fn resume_continues_the_same_durable_session() {
         second_lines.last().expect("result")["message"],
         "echo: second"
     );
+}
+
+#[test]
+fn log_and_resume_expose_crash_recovery() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (mut log, _) =
+        ram_events::segment::SessionLog::open(temp.path(), "crashed", "agent").expect("open log");
+    log.append(
+        ram_events::kinds::SESSION_STARTED,
+        json!({"agent_id": "agent"}),
+    )
+    .expect("session started");
+    log.append(
+        ram_events::kinds::TURN_STARTED,
+        json!({"turn_id": "t1", "turn_index": 1, "prompt": "half done"}),
+    )
+    .expect("turn started");
+    log.append(
+        ram_events::kinds::TOOL_STARTED,
+        json!({"call_id": "c1", "tool": "bash"}),
+    )
+    .expect("tool started");
+    log.sync().expect("sync");
+    drop(log);
+
+    let logged = ramya()
+        .args(["log", "crashed", "--json"])
+        .arg("--root")
+        .arg(temp.path())
+        .output()
+        .expect("log");
+    assert!(logged.status.success(), "stderr: {}", stderr(&logged));
+    let value: Value = serde_json::from_str(stdout(&logged).trim()).expect("one JSON object");
+    assert_eq!(value["unclean"], true);
+    assert_eq!(value["interrupted_turns"].as_array().map(Vec::len), Some(1));
+    assert_eq!(value["interrupted_tools"].as_array().map(Vec::len), Some(1));
+
+    let resumed = ramya()
+        .args([
+            "run",
+            "continue",
+            "--resume",
+            "--session-id",
+            "crashed",
+            "--json",
+        ])
+        .arg("--root")
+        .arg(temp.path())
+        .output()
+        .expect("resume run");
+    assert!(resumed.status.success(), "stderr: {}", stderr(&resumed));
+    let lines = json_lines(&stdout(&resumed));
+    let session = &lines[0];
+    assert_eq!(session["type"], "session");
+    assert_eq!(session["resumed"], true);
+    assert_eq!(session["recovery"]["unclean"], true);
+    assert_eq!(
+        session["recovery"]["interrupted_turns"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+    assert!(
+        session["notice"]
+            .as_str()
+            .expect("notice")
+            .contains("nothing was re-run")
+    );
+    assert_eq!(lines.last().expect("result")["message"], "echo: continue");
 }
 
 #[test]

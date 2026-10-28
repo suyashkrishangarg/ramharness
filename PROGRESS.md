@@ -1,9 +1,9 @@
 # PROGRESS — Ramya Engine
 
-**Last updated:** 25 October 2026
+**Last updated:** 28 October 2026
 **Current phase:** 1 — Core engine skeleton
-**Current checkpoint:** C1.5 — CLI and daemon — done
-**Next action:** C1.6 — Crash recovery (owner directed autonomous continuation through Phase 1).
+**Current checkpoint:** C1.6 — Crash recovery — done
+**Next action:** Phase 1 gate — 20-task benchmark runs, NIM and MXC confirmation, crash-recovery report, then owner sign-off.
 **Do not start:** any UI, TUI, desktop, web or IDE work without owner go.
 
 ---
@@ -22,12 +22,12 @@
 | GitHub | https://github.com/suyashkrishangarg/ramya-engine (private) |
 | Git branch | main, clean, pushed |
 | Fork gate | keep and refactor, owner-approved; ADR 0003; Phase 0 exit gate passed |
-| Trail | initialized; graph refreshed for the C1.2 Ramya crates, exec tap and probes/Lab; learnings recorded |
+| Trail | initialized; graph refreshed for the C1.6 recovery, sandbox and CLI crates, exec tap and probes/Lab; learnings recorded |
 | Harness Lab | `harness/ram-harness`; 20 tasks × 3 harnesses, 55/60 passed; gateway and traces in `harness/` |
 | Event log | `ram-events` segments + BLAKE3 blobs + SQLite WAL index; `ramya exec` writes a durable segment; `ramya sessions`/`ramya log` replay it |
-| Session actor | `ram-core`: one actor thread and one log writer per session; bounded command queue; turn state machine with budgets; root/child cancellation; broadcast fan-out with log-backed resync |
-| Tools | `ram-tools`: `read`, `glob`, `grep`, `list_dir`, `bash`, `pwsh`; prepare/execute split; exact argv; protected paths and model-visible remedies. `ram-sandbox`: policy, backend seam, `LocalBackend`, `MxcBackend` |
-| Control plane | `ram-server`: line-delimited JSON-RPC 2.0 over stdio and UDS; `echo` and NIM Chat Completions providers; session registry; doctor. `ramya run/serve/sessions/log/version/doctor`; `ramya exec` keeps the fork path |
+| Session actor | `ram-core`: one actor thread and one log writer per session; bounded command queue; turn state machine with budgets; root/child cancellation; broadcast fan-out with log-backed resync; marker-based crash recovery that resumes Idle, reaps recorded processes and seeds a system notice |
+| Tools | `ram-tools`: `read`, `glob`, `grep`, `list_dir`, `bash`, `pwsh`; prepare/execute split; exact argv; protected paths and model-visible remedies. `ram-sandbox`: policy, backend seam, `LocalBackend`, `MxcBackend`, process identity and tree reaping |
+| Control plane | `ram-server`: line-delimited JSON-RPC 2.0 over stdio and UDS; `echo` and NIM Chat Completions providers; session registry; doctor; recovery detail on `session/resume`. `ramya run/serve/sessions/log/version/doctor`; `ramya exec` keeps the fork path |
 | UI | deferred to Phase 9 |
 
 ## 2. Completed checkpoints
@@ -169,6 +169,22 @@ cover replay, versions and environment state; exit codes 0-6 are documented in
 `docs/cli.md`. Resume rebuilds the conversation from the durable log, records
 `session.resumed` and continues the sequence and turn numbering. `ramya exec`
 keeps the fork path. Delivered with ADR 0008.
+
+### C1.6 — Crash recovery — done
+
+Evidence in section 18. Summary: `ram-events` detects open turns, tools and
+items plus a torn final frame, truncates it durably and appends
+`turn.interrupted`, `tool.interrupted` and `log.recovered` markers;
+`SessionLog::open` is idempotent. `ram-core` resumes Idle, reaps recorded
+processes, appends `session.resumed` with recovery detail only when unclean,
+records one `system.notice` and seeds the same notice into history.
+`ram-sandbox` gained durable `ProcessIdentity` (pid + creation time + group),
+`ProcessGuard` (Windows job object with kill-on-close, Unix process group) and
+pid-reuse-safe `reap`; `LocalBackend` kills the tree before joining readers.
+`session/resume`, `ramya run --json` and `ramya log --json` expose the repair.
+A real kill-and-resume chaos test passes 50/50, including torn frames, with no
+provider re-execution and no orphan. Delivered with ADR 0009 and
+`docs/recovery.md`.
 
 ### Documentation checkpoint — done
 
@@ -1422,7 +1438,96 @@ stable documented exit codes.
   the turn closes.
 - `run` is one prompt per process. Use `serve` for multiple prompts.
 
-## 18. Checkpoint log
+## 18. C1.6 — Crash recovery
+
+**Goal:** resume safely after a hard kill: truncate a torn frame, mark in-flight
+tools interrupted, reap orphans, and resume in Idle with a system notice,
+without duplicating a side effect.
+
+**Status:** done on 28 October 2026. Decisions recorded in
+`docs/adr/0009-crash-recovery.md`; the operator contract is
+`docs/recovery.md`.
+
+### What was built
+
+- **Marker-based repair in `ram-events`.** `SessionLog::open` replays every
+  segment, pairs `turn.started`/`tool.started`/`item.started` with their
+  terminal events, and treats a final frame without a trailing newline as a
+  torn tail. It truncates the tail to the last complete frame, `sync_data`s the
+  truncation, then appends `turn.interrupted`, `tool.interrupted` (per tool and
+  per open item) and `log.recovered`. The markers close what they name, so a
+  second open is clean and appends nothing.
+- **Idle resume in `ram-core`.** `SessionHandle` carries the `RecoveryReport`.
+  The actor reaps every process recorded by an interrupted tool, adds recovery
+  detail to `session.resumed` only when unclean, appends one `system.notice`,
+  seeds the same notice into history, and starts Idle. It never calls the
+  provider and never re-enters a tool loop. `history_from_log` synthesises the
+  notice when called before the repair, so the CLI/server seed the model with
+  the gap.
+- **Durable process identity and reaping in `ram-sandbox`.** `ProcessIdentity`
+  carries pid, creation time and (on Unix) process group; `reap` refuses a
+  reused pid instead of killing an unrelated process. `ProcessGuard` uses a
+  Windows job object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` or a Unix
+  process group. `LocalBackend` kills the tree after the direct child exits,
+  before joining the output readers, so a grandchild cannot hold a pipe.
+- **Surfacing.** `session/resume` returns `recovery` and `notice`; `ramya run
+  --json` carries them on the `session` line and text mode prints the notice to
+  stderr; `ramya log --json` exposes `unclean`, `interrupted_turns` and
+  `interrupted_tools` without resuming. `session/start` now rejects a session
+  that already has durable segments (the old `has_segments` matcher looked for
+  the wrong file names).
+- **Docs.** ADR 0009 records the design, alternatives and limits;
+  `docs/recovery.md` documents the log evidence, client fields, process model
+  and guarantees; `docs/cli.md` documents the new result fields.
+
+### Evidence
+
+| Check | Result |
+| --- | --- |
+| `cargo test -p ram-core` | 8 unit + 12 actor + 2 recovery tests; the chaos test is 50/50 in 3.6 s |
+| `cargo test -p ram-events` | 20 passed, including torn tail, marker idempotence and the C1.1 corpus |
+| `cargo test -p ram-sandbox` | 36 unit + 3 MXC passed, including job-object tree kill, reaping, pid-reuse refusal and identity round-trip |
+| `cargo test -p ram-server` | 34 unit + 4 Chat Completions; new tests cover resume recovery/notice and rejecting a durable session on start |
+| `cargo test -p ramya-cli` | 12 unit + 11 integration; new test covers `log --json` fields and a full crashed-session resume |
+| Full Ramya suite | all 9 crates green: 0 failed across unit, integration and doc tests |
+| `cargo fmt --all` | clean |
+| `cargo clippy ... --all-targets -- -D warnings` | clean on all 9 Ramya crates |
+| Branding audit | PASS |
+| Chaos trials | 50/50 resumed; torn frame on 25; one interrupted turn and tool each; one `system.notice`; one side-effect line; zero provider calls before the explicit prompt; recorded sleeper dead every time |
+
+### Acceptance mapping
+
+- **100% resume in 50 trials — met.** `ram-core/tests/recovery.rs` spawns a real
+  child process that opens a session, records a live sleeper, syncs and blocks;
+  the parent kills it and resumes through `SessionActor` 50 times. Every trial
+  asserts the repaired log and a completed follow-up prompt.
+- **No orphan processes — met on Windows.** The chaos sleeper is deliberately
+  outside a job, so only the durable identity can remove it; `reap` kills it on
+  every trial and `reaped_processes` is 1. The Unix process-group path is
+  implemented but unverified (see Limits).
+- **No duplicated tool side effects — met.** Recovery never calls the provider
+  and never re-enters the tool loop; the chaos test records one side-effect
+  line and exactly one `tool.started`, with no `tool.completed`.
+- **Interrupted tools are visible in the log — met.** `tool.interrupted` carries
+  `started_seq`, `call_id`, `tool` and `reason: "crash"`; `ramya log --json`
+  exposes `interrupted_tools`.
+
+### Limits and follow-ups
+
+- The Unix process-group path has not run on a Unix host. The code is
+  cfg-gated and compiles, but the evidence is Windows-only.
+- Windows 10 AppContainer, macOS Seatbelt and Linux Bubblewrap backends are not
+  implemented yet; the job-object and process-group mechanisms are
+  backend-independent.
+- Reaping removes the recorded process and its OS tree where available. A
+  process that detached itself (a new Windows job, a new Unix session) cannot be
+  found from the identity.
+- There is no PTY yet; interactive tools and terminal cleanup are a later
+  checkpoint.
+- Recovery deliberately leaves the interrupted turn unfinished; it does not
+  retry the provider or reconstruct a partial assistant message.
+
+## 19. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
 | --- | --- | --- | --- | --- |
@@ -1439,8 +1544,9 @@ stable documented exit codes.
 | 25 Oct 2026 | C1.3 Session actor and turn loop | done | 349ca15 | ram-core actor: one writer/thread per session, bounded queue, turn state machine, root/child cancellation, budgets, broadcast resync; 13 tests incl. golden session; ADR 0006 |
 | 25 Oct 2026 | C1.4 Tools v1 | done | 9e585be | ram-sandbox + ram-tools: policy seam, exact argv, prepare/execute barrier, protected paths, model-visible denials, MXC evidence; 96 tests; Git Bash limitation documented; ADR 0007 |
 | 25 Oct 2026 | C1.5 CLI and daemon | done | 15470a5 | ram-server JSON-RPC over stdio/UDS; ramya run/serve/sessions/log/version/doctor; NDJSON; resume from log; exit codes 0-6; 54 tests in the new surface; ADR 0008 |
+| 28 Oct 2026 | C1.6 Crash recovery | done | PENDING | Marker-based repair, idle resume, system notice, durable process identity + reaping; 50/50 chaos incl. torn frames; no provider/tool re-execution; ADR 0009 |
 
-## 19. Blockers
+## 20. Blockers
 
 - C1.4's Windows shell acceptance is partially deviated: Git Bash cannot start
   inside an MXC ProcessContainer on this host (MSYS2 needs `\BaseNamedObjects`;
@@ -1472,20 +1578,22 @@ stable documented exit codes.
   `danger-full-access` Codex default and the NIM cost model must not be copied
   into the engine. Sandbox, approvals and audit for agent runs are C1 work.
 - Windows 10 AppContainer, macOS, Linux and ARM64 are untested; the Windows 10
-  network-off default still needs an owner confirmation.
+  network-off default still needs an owner confirmation. The C1.6 Unix
+  process-group reaping path compiles but has not run on a Unix host.
 - Two core tests need Developer Mode (symlinks) or a V8 source build
   (code-mode-host); both are documented in section 7 and do not block the
   baseline.
 - Platform GA needs macOS/Linux/Windows 10/ARM64 hardware or CI.
 - Rerank hosted route is unconfirmed; local rerank or none.
-- Process-group kill, orphan reaping and PTY cleanup are C1.6; C1.4 commands
-  have a timeout but do not reap a child that outlives the shell.
+- PTY cleanup and interactive-terminal handling are still open; C1.6 reaps
+  process trees but does not allocate a PTY. C1.4 commands have a timeout and
+  now kill the tree after the direct child exits.
 - Tool output is capped by bytes, not tokens; secret redaction and token-aware
   reduction are C2.
 - Phases 4–7 are deferred post-GA; no Tier 1 work may block a Tier 0
   checkpoint without owner approval.
 
-## 20. Open owner decisions
+## 21. Open owner decisions
 
 1. Make GitHub repo public now or after engine alpha?
 2. Weekly review cadence and hours.
@@ -1496,7 +1604,7 @@ stable documented exit codes.
    working shell under MXC, and `bash` reports the MSYS2/`BaseNamedObjects`
    limitation instead of running (ADR 0007).
 
-## 21. How to update this file
+## 22. How to update this file
 
 At every checkpoint:
 
@@ -1507,7 +1615,7 @@ At every checkpoint:
 5. Do not mark done without acceptance evidence.
 6. Commit this file with the checkpoint commit.
 
-## 22. Source of truth
+## 23. Source of truth
 
 - PRD.md — what and for whom.
 - Architecture.md — how it is built.

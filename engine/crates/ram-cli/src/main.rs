@@ -528,7 +528,10 @@ fn log(session_id: &str, full: bool, json: bool, root: Option<PathBuf>) -> anyho
                 "session_id": session_id,
                 "segments": replay.segments,
                 "torn_tail": replay.torn_tail,
+                "unclean": replay.was_unclean(),
                 "interrupted_items": replay.interrupted_items,
+                "interrupted_turns": replay.interrupted_turns,
+                "interrupted_tools": replay.interrupted_tools,
                 "events": events,
             }))?
         );
@@ -536,11 +539,13 @@ fn log(session_id: &str, full: bool, json: bool, root: Option<PathBuf>) -> anyho
     }
     println!("session {session_id}");
     println!(
-        "events {}  segments {}  torn_tail {}  interrupted_items {}",
+        "events {}  segments {}  torn_tail {}  interrupted_items {}  interrupted_turns {}  interrupted_tools {}",
         replay.events.len(),
         replay.segments,
         replay.torn_tail,
-        replay.interrupted_items.len()
+        replay.interrupted_items.len(),
+        replay.interrupted_turns.len(),
+        replay.interrupted_tools.len()
     );
     for event in &replay.events {
         let payload = if full {
@@ -595,6 +600,9 @@ impl Printer {
 
     fn session(&self, info: &Value, resumed: bool) {
         if !self.json {
+            if let Some(notice) = info.get("notice").and_then(Value::as_str) {
+                eprintln!("{notice}");
+            }
             return;
         }
         let mut line = info.clone();

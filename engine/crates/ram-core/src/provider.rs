@@ -37,6 +37,7 @@ pub struct TurnRequest {
 /// Who produced one message in the conversation history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnRole {
+    System,
     User,
     Assistant,
 }
@@ -44,6 +45,7 @@ pub enum TurnRole {
 impl TurnRole {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::System => "system",
             Self::User => "user",
             Self::Assistant => "assistant",
         }
@@ -58,6 +60,13 @@ pub struct TurnMessage {
 }
 
 impl TurnMessage {
+    pub fn system(text: impl Into<String>) -> Self {
+        Self {
+            role: TurnRole::System,
+            text: text.into(),
+        }
+    }
+
     pub fn user(text: impl Into<String>) -> Self {
         Self {
             role: TurnRole::User,

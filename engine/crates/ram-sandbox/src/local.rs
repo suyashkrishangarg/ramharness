@@ -18,6 +18,7 @@ use crate::command::CommandOutcome;
 use crate::command::CommandSpec;
 use crate::command::ExitOutcome;
 use crate::policy::SandboxPolicy;
+use crate::process::ProcessGuard;
 
 /// Runs commands with no operating-system isolation.
 #[derive(Debug, Default, Clone, Copy)]
@@ -49,6 +50,7 @@ impl SandboxBackend for LocalBackend {
         }
 
         let started = Instant::now();
+        let mut guard = ProcessGuard::new()?;
         let mut command = Command::new(spec.program());
         command
             .args(spec.args())
@@ -68,7 +70,16 @@ impl SandboxBackend for LocalBackend {
             command.creation_flags(CREATE_NO_WINDOW);
         }
 
+        guard.configure(&mut command);
         let mut child = command.spawn()?;
+        let _identity = match guard.attach(&child) {
+            Ok(identity) => identity,
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(err.into());
+            }
+        };
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
         let stdout_reader = stdout.map(spawn_reader);
@@ -79,13 +90,18 @@ impl SandboxBackend for LocalBackend {
             match child.try_wait()? {
                 Some(status) => break Some(status),
                 None if Instant::now() >= deadline => {
-                    let _ = child.kill();
+                    guard.kill();
                     let _ = child.wait();
                     break None;
                 }
                 None => std::thread::sleep(Duration::from_millis(5)),
             }
         };
+
+        // The direct child is done. Kill the rest of its tree before joining
+        // the readers: a grandchild that inherited stdout/stderr would
+        // otherwise keep the pipes open and stall this function forever.
+        guard.kill();
 
         let outcome = match status {
             Some(status) => ExitOutcome::Exited(status.code().unwrap_or(-1)),

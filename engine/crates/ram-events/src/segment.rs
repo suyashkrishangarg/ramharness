@@ -41,6 +41,24 @@ const SEGMENT_SUFFIX: &str = ".raml";
 const COMPRESSED_SUFFIX: &str = ".raml.zst";
 const ZSTD_LEVEL: i32 = 3;
 
+/// A `turn.started` event that no terminal turn event closed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct OpenTurn {
+    pub started_seq: u64,
+    pub turn_id: Option<String>,
+    pub prompt: Option<String>,
+}
+
+/// A `tool.started` event that no terminal tool event closed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct OpenTool {
+    pub started_seq: u64,
+    pub call_id: Option<String>,
+    pub tool: Option<String>,
+    /// Process identity the tool recorded in `tool.started`, when it had one.
+    pub process: Option<Value>,
+}
+
 /// What recovery found when a session was reopened.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecoveryReport {
@@ -50,8 +68,39 @@ pub struct RecoveryReport {
     pub truncated_bytes: u64,
     /// Sequence numbers of `item.started` events with no completion.
     pub interrupted_items: Vec<u64>,
+    /// Turns that started but never reached a terminal event.
+    pub interrupted_turns: Vec<OpenTurn>,
+    /// Tools that started but never reached a terminal event.
+    pub interrupted_tools: Vec<OpenTool>,
     /// Number of segments found before reopening.
     pub segments: usize,
+}
+
+impl RecoveryReport {
+    /// Whether the previous run left something recovery had to repair.
+    pub fn was_unclean(&self) -> bool {
+        self.torn_tail
+            || !self.interrupted_items.is_empty()
+            || !self.interrupted_turns.is_empty()
+            || !self.interrupted_tools.is_empty()
+    }
+
+    /// The report as clients see it.
+    ///
+    /// The shape mirrors the `recovery` object in `session.resumed`, so a
+    /// client that resumed once and a client that reads the result of
+    /// `session/resume` see the same field names.
+    pub fn to_json(&self) -> Value {
+        serde_json::json!({
+            "unclean": self.was_unclean(),
+            "torn_tail": self.torn_tail,
+            "truncated_bytes": self.truncated_bytes,
+            "interrupted_items": self.interrupted_items,
+            "interrupted_turns": self.interrupted_turns,
+            "interrupted_tools": self.interrupted_tools,
+            "segments": self.segments,
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -273,6 +322,8 @@ impl SessionLog {
         }
 
         report.interrupted_items = unclosed_items(&events);
+        report.interrupted_turns = unclosed_turns(&events);
+        report.interrupted_tools = unclosed_tools(&events);
         let next_seq = events
             .last()
             .map(|event| event.seq.saturating_add(1))
@@ -302,13 +353,36 @@ impl SessionLog {
             blob_threshold_bytes,
         };
 
-        // A torn tail or an interrupted item means the previous run did not end
-        // cleanly: record why in the log itself, durably, before new events.
-        if report.torn_tail || !report.interrupted_items.is_empty() {
+        // A torn tail or an interrupted turn, tool or item means the previous
+        // run did not end cleanly: record why in the log itself, durably,
+        // before new events. The markers close exactly what they name, so a
+        // second open sees a repaired log and records nothing new.
+        if report.was_unclean() {
+            for turn in &report.interrupted_turns {
+                log.append(
+                    kinds::TURN_INTERRUPTED,
+                    serde_json::json!({
+                        "started_seq": turn.started_seq,
+                        "turn_id": turn.turn_id,
+                        "reason": "crash",
+                    }),
+                )?;
+            }
+            for tool in &report.interrupted_tools {
+                log.append(
+                    kinds::TOOL_INTERRUPTED,
+                    serde_json::json!({
+                        "started_seq": tool.started_seq,
+                        "call_id": tool.call_id,
+                        "tool": tool.tool,
+                        "reason": "crash",
+                    }),
+                )?;
+            }
             for started_seq in &report.interrupted_items {
                 log.append(
                     kinds::TOOL_INTERRUPTED,
-                    serde_json::json!({"started_seq": started_seq}),
+                    serde_json::json!({"started_seq": started_seq, "reason": "crash"}),
                 )?;
             }
             log.append(
@@ -316,7 +390,9 @@ impl SessionLog {
                 serde_json::json!({
                     "torn_tail": report.torn_tail,
                     "truncated_bytes": report.truncated_bytes,
-                    "interrupted_items": report.interrupted_items,
+                    "interrupted_items": &report.interrupted_items,
+                    "interrupted_turns": &report.interrupted_turns,
+                    "interrupted_tools": &report.interrupted_tools,
                 }),
             )?;
             log.sync()?;
@@ -456,6 +532,10 @@ pub struct SessionReplay {
     pub torn_tail: bool,
     /// `item.started` sequence numbers with no completion.
     pub interrupted_items: Vec<u64>,
+    /// Turns with no terminal event.
+    pub interrupted_turns: Vec<OpenTurn>,
+    /// Tools with no terminal event.
+    pub interrupted_tools: Vec<OpenTool>,
     /// Number of segments replayed.
     pub segments: usize,
 }
@@ -467,6 +547,14 @@ impl SessionReplay {
         kind: &'a str,
     ) -> impl Iterator<Item = &'a EventEnvelope> + 'a {
         self.events.iter().filter(move |event| event.kind == kind)
+    }
+
+    /// Whether replaying found evidence of an unclean end.
+    pub fn was_unclean(&self) -> bool {
+        self.torn_tail
+            || !self.interrupted_items.is_empty()
+            || !self.interrupted_turns.is_empty()
+            || !self.interrupted_tools.is_empty()
     }
 }
 
@@ -584,6 +672,117 @@ fn unclosed_items(events: &[EventEnvelope]) -> Vec<u64> {
     open
 }
 
+/// Sequence numbers of `turn.started` events with no terminal turn event.
+fn unclosed_turns(events: &[EventEnvelope]) -> Vec<OpenTurn> {
+    let mut open: Vec<OpenTurn> = Vec::new();
+    for event in events {
+        match event.kind.as_str() {
+            kinds::TURN_STARTED => open.push(OpenTurn {
+                started_seq: event.seq,
+                turn_id: string_field(event, "turn_id"),
+                prompt: string_field(event, "prompt"),
+            }),
+            kinds::TURN_COMPLETED | kinds::TURN_FAILED | kinds::TURN_CANCELLED => {
+                close_turn(&mut open, event);
+            }
+            // A recovery marker closes the exact start it names.
+            kinds::TURN_INTERRUPTED => match started_seq(event) {
+                Some(seq) => remove_turn(&mut open, seq),
+                None => {
+                    open.pop();
+                }
+            },
+            _ => {}
+        }
+    }
+    open
+}
+
+fn close_turn(open: &mut Vec<OpenTurn>, event: &EventEnvelope) {
+    if let Some(turn_id) = event.payload.get("turn_id").and_then(Value::as_str)
+        && let Some(position) = open
+            .iter()
+            .rposition(|turn| turn.turn_id.as_deref() == Some(turn_id))
+    {
+        open.remove(position);
+        return;
+    }
+    open.pop();
+}
+
+fn remove_turn(open: &mut Vec<OpenTurn>, started: u64) {
+    if let Some(position) = open.iter().rposition(|turn| turn.started_seq == started) {
+        open.remove(position);
+    }
+}
+
+/// `tool.started` events with no terminal tool event.
+fn unclosed_tools(events: &[EventEnvelope]) -> Vec<OpenTool> {
+    let mut open: Vec<OpenTool> = Vec::new();
+    for event in events {
+        match event.kind.as_str() {
+            kinds::TOOL_STARTED => open.push(OpenTool {
+                started_seq: event.seq,
+                call_id: string_field(event, "call_id"),
+                tool: string_field(event, "tool"),
+                process: event.payload.get("process").cloned(),
+            }),
+            kinds::TOOL_COMPLETED | kinds::TOOL_FAILED => close_tool(&mut open, event),
+            // A denial never spawned anything, so it only closes a start that
+            // named the same call. It must not pop an unrelated open tool.
+            kinds::TOOL_DENIED => {
+                if let Some(call_id) = event.payload.get("call_id").and_then(Value::as_str) {
+                    remove_tool_by_call(&mut open, call_id);
+                }
+            }
+            kinds::TOOL_INTERRUPTED => match started_seq(event) {
+                Some(seq) => {
+                    if let Some(position) = open.iter().rposition(|tool| tool.started_seq == seq) {
+                        open.remove(position);
+                    }
+                }
+                None => {
+                    open.pop();
+                }
+            },
+            _ => {}
+        }
+    }
+    open
+}
+
+fn close_tool(open: &mut Vec<OpenTool>, event: &EventEnvelope) {
+    if let Some(call_id) = event.payload.get("call_id").and_then(Value::as_str)
+        && remove_tool_by_call(open, call_id)
+    {
+        return;
+    }
+    open.pop();
+}
+
+fn remove_tool_by_call(open: &mut Vec<OpenTool>, call_id: &str) -> bool {
+    if let Some(position) = open
+        .iter()
+        .rposition(|tool| tool.call_id.as_deref() == Some(call_id))
+    {
+        open.remove(position);
+        return true;
+    }
+    false
+}
+
+fn started_seq(event: &EventEnvelope) -> Option<u64> {
+    event.payload.get("started_seq").and_then(Value::as_u64)
+}
+
+fn string_field(event: &EventEnvelope, field: &str) -> Option<String> {
+    event
+        .payload
+        .get(field)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
 /// Replays every segment of a session in order.
 ///
 /// `resolve_blobs` re-inlines payloads that were offloaded to the blob store.
@@ -635,6 +834,8 @@ pub fn replay_session(
     }
 
     replay.interrupted_items = unclosed_items(&replay.events);
+    replay.interrupted_turns = unclosed_turns(&replay.events);
+    replay.interrupted_tools = unclosed_tools(&replay.events);
     Ok(replay)
 }
 
@@ -710,7 +911,9 @@ mod tests {
     fn a_torn_tail_is_truncated_and_marked() {
         let dir = tempfile::tempdir().expect("tempdir");
         let (mut log, _) = open(&dir, "thread-3");
-        log.append("turn.started", json!({"ok": true}))
+        log.append(kinds::TURN_STARTED, json!({"turn_id": "t", "ok": true}))
+            .expect("append");
+        log.append(kinds::TURN_COMPLETED, json!({"turn_id": "t"}))
             .expect("append");
         log.sync().expect("sync");
         drop(log);
@@ -723,7 +926,7 @@ mod tests {
 
         let replay = replay_session(dir.path().join("thread-3"), false).expect("replay");
         assert!(replay.torn_tail);
-        assert_eq!(replay.events.len(), 1);
+        assert_eq!(replay.events.len(), 2);
 
         let (mut log, report) = open(&dir, "thread-3");
         assert!(report.torn_tail);
@@ -735,8 +938,8 @@ mod tests {
             .append("after", json!({}))
             .expect("append after recovery");
         assert_eq!(
-            next.seq, 2,
-            "recovery's log.recovered event takes seq 1 before new events"
+            next.seq, 3,
+            "recovery's log.recovered event takes seq 2 before new events"
         );
         log.sync().expect("sync");
         drop(log);
@@ -746,10 +949,10 @@ mod tests {
         let kinds_seen: Vec<&str> = replay.events.iter().map(|e| e.kind.as_str()).collect();
         assert_eq!(
             kinds_seen,
-            vec!["turn.started", "log.recovered", "after"],
+            vec!["turn.started", "turn.completed", "log.recovered", "after"],
             "recovery must be recorded before new events"
         );
-        let recovered = &replay.events[1];
+        let recovered = &replay.events[2];
         assert_eq!(recovered.payload["torn_tail"], true);
     }
 
@@ -757,15 +960,18 @@ mod tests {
     fn an_interrupted_item_is_marked_on_recovery() {
         let dir = tempfile::tempdir().expect("tempdir");
         let (mut log, _) = open(&dir, "thread-4");
-        log.append(kinds::TURN_STARTED, json!({"turn": "t"}))
+        log.append(kinds::TURN_STARTED, json!({"turn_id": "t"}))
             .expect("append");
         log.append(kinds::ITEM_STARTED, json!({"item": "call-1"}))
             .expect("append");
+        log.append(kinds::TURN_COMPLETED, json!({"turn_id": "t"}))
+            .expect("complete the turn");
         log.sync().expect("sync");
         drop(log);
 
         let (mut log, report) = open(&dir, "thread-4");
         assert_eq!(report.interrupted_items, vec![1]);
+        assert!(report.interrupted_turns.is_empty());
         log.append(kinds::ITEM_COMPLETED, json!({"item": "call-1"}))
             .expect("append");
         log.sync().expect("sync");
@@ -783,11 +989,89 @@ mod tests {
             vec![
                 "turn.started",
                 "item.started",
+                "turn.completed",
                 "tool.interrupted",
                 "log.recovered",
                 "item.completed"
             ]
         );
+    }
+
+    #[test]
+    fn a_crashed_turn_and_tool_are_marked_and_repair_is_idempotent() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (mut log, _) = open(&dir, "thread-crash");
+        log.append(
+            kinds::TURN_STARTED,
+            json!({"turn_id": "t1", "turn_index": 1, "prompt": "do it"}),
+        )
+        .expect("turn");
+        log.append(
+            kinds::TOOL_STARTED,
+            json!({
+                "call_id": "c1",
+                "tool": "bash",
+                "process": {"pid": 123, "created_at": 456, "group": 123}
+            }),
+        )
+        .expect("tool");
+        log.sync().expect("sync");
+        drop(log);
+
+        let (mut log, report) = open(&dir, "thread-crash");
+        assert!(report.was_unclean());
+        assert_eq!(
+            report.interrupted_turns,
+            vec![OpenTurn {
+                started_seq: 0,
+                turn_id: Some("t1".to_string()),
+                prompt: Some("do it".to_string()),
+            }]
+        );
+        assert_eq!(
+            report.interrupted_tools,
+            vec![OpenTool {
+                started_seq: 1,
+                call_id: Some("c1".to_string()),
+                tool: Some("bash".to_string()),
+                process: Some(json!({"pid": 123, "created_at": 456, "group": 123})),
+            }]
+        );
+        log.sync().expect("sync");
+        drop(log);
+
+        let replay = replay_session(dir.path().join("thread-crash"), false).expect("replay");
+        let kinds_seen: Vec<&str> = replay.events.iter().map(|e| e.kind.as_str()).collect();
+        assert_eq!(
+            kinds_seen,
+            vec![
+                "turn.started",
+                "tool.started",
+                "turn.interrupted",
+                "tool.interrupted",
+                "log.recovered"
+            ]
+        );
+        assert_eq!(
+            replay.events[2].payload,
+            json!({"started_seq": 0, "turn_id": "t1", "reason": "crash"})
+        );
+        assert_eq!(
+            replay.events[3].payload,
+            json!({"started_seq": 1, "call_id": "c1", "tool": "bash", "reason": "crash"})
+        );
+        assert_eq!(
+            replay.events[4].payload["interrupted_tools"][0]["process"],
+            json!({"pid": 123, "created_at": 456, "group": 123})
+        );
+        assert!(replay.interrupted_turns.is_empty());
+        assert!(replay.interrupted_tools.is_empty());
+
+        // A second open sees a repaired log: no new markers, no new events.
+        let (_, second) = open(&dir, "thread-crash");
+        assert!(!second.was_unclean());
+        let replay = replay_session(dir.path().join("thread-crash"), false).expect("replay again");
+        assert_eq!(replay.events.len(), 5);
     }
 
     #[test]

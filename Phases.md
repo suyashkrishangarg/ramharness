@@ -369,7 +369,7 @@ multi-step tool loop moves to C2.2/C2.3, recorded in ADR 0008 and
 
 ### C1.6 — Crash recovery
 
-**Status:** pending
+**Status:** done on 28 October 2026.
 **Goal:** resume safely after a hard kill.
 **Tasks:**
 - Kill the process mid-turn.
@@ -385,6 +385,20 @@ multi-step tool loop moves to C2.2/C2.3, recorded in ADR 0008 and
 - Interrupted tools are visible in the log.
 
 **Artifacts:** chaos tests, recovery report.
+
+**Completion note (28 October 2026):** `SessionLog::open` truncates a torn
+final frame, pairs starts with terminal events and appends
+`turn.interrupted`, `tool.interrupted` and `log.recovered`; a second open is
+clean. The actor resumes Idle, reaps recorded process trees, adds recovery
+detail to `session.resumed` only when unclean, records one `system.notice` and
+seeds the same notice into history. `ram-sandbox` records a durable
+`ProcessIdentity` (pid, creation time, group), uses a Windows job object or a
+Unix process group, refuses pid reuse, and kills the tree before joining
+readers. `session/resume`, `ramya run --json` and `ramya log --json` expose the
+repair. The chaos test resumes 50/50 after real kills, including torn frames,
+with one side-effect line, no provider call and no surviving orphan. Windows
+evidence only; the Unix process-group path is unverified. ADR 0009 and
+`docs/recovery.md` record the design and limits.
 
 **Phase 1 gate:** 20-task benchmark runs; NIM works; MXC works; crash recovery passes; no P0 data loss.
 

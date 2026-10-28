@@ -37,6 +37,7 @@ pub mod local;
 #[cfg(windows)]
 pub mod mxc;
 pub mod policy;
+pub mod process;
 
 pub use backend::SandboxBackend;
 pub use backend::SandboxError;
@@ -56,3 +57,8 @@ pub use policy::SandboxPolicyError;
 #[cfg(windows)]
 pub use policy::host_system_root;
 pub use policy::required_windows_environment;
+pub use process::ProcessGuard;
+pub use process::ProcessIdentity;
+pub use process::ReapOutcome;
+pub use process::process_alive;
+pub use process::reap;

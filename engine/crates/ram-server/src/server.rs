@@ -288,6 +288,17 @@ impl Server {
             provider,
             history.messages,
         )?;
+        // A resume may have repaired a crash. Report it before the handle moves
+        // into the registry, so the caller learns what was interrupted without
+        // reading the log.
+        let recovery = handle.recovery();
+        let recovery_json = recovery.to_json();
+        let notice = recovery.was_unclean().then(|| {
+            ram_core::crash_notice(
+                recovery.interrupted_turns.len(),
+                recovery.interrupted_tools.len(),
+            )
+        });
         self.registry.insert(handle);
         Ok(json!({
             "session_id": params.session_id,
@@ -296,6 +307,8 @@ impl Server {
             "turns": history.turns,
             "messages": messages,
             "last_seq": history.last_seq,
+            "recovery": recovery_json,
+            "notice": notice,
         }))
     }
 
@@ -457,7 +470,10 @@ fn has_segments(session_dir: &Path) -> bool {
     entries.filter_map(Result::ok).any(|entry| {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        name.starts_with("segment-") && (name.ends_with(".jsonl") || name.ends_with(".jsonl.gz"))
+        // Must match `ram_events::segment`: `seg-000001.raml` and its
+        // compressed form. A start on a session that already has a log would
+        // silently resume it instead of rejecting the duplicate.
+        name.starts_with("seg-") && (name.ends_with(".raml") || name.ends_with(".raml.zst"))
     })
 }
 
@@ -606,6 +622,93 @@ mod tests {
             .await
             .expect_err("duplicate start");
         assert_eq!(err.kind(), "session_exists");
+    }
+
+    #[tokio::test]
+    async fn starting_a_session_with_a_durable_log_is_rejected() {
+        let (temp, server) = server();
+        let root = temp.path().join("root");
+        let (mut log, _) =
+            ram_events::segment::SessionLog::open(&root, "on-disk", "agent").expect("open log");
+        log.append(kinds::SESSION_STARTED, json!({"agent_id": "agent"}))
+            .expect("session started");
+        log.sync().expect("sync");
+        drop(log);
+
+        let err = server
+            .handle(
+                "session/start",
+                Some(json!({"session_id": "on-disk"})),
+                &NullNotifier,
+            )
+            .await
+            .expect_err("durable session must not start again");
+        assert_eq!(err.kind(), "session_exists");
+    }
+
+    #[tokio::test]
+    async fn resuming_a_crashed_session_reports_recovery_and_a_notice() {
+        let (temp, server) = server();
+        let root = temp.path().join("root");
+        let (mut log, _) =
+            ram_events::segment::SessionLog::open(&root, "crashed", "agent").expect("open log");
+        log.append(kinds::SESSION_STARTED, json!({"agent_id": "agent"}))
+            .expect("session started");
+        log.append(
+            kinds::TURN_STARTED,
+            json!({"turn_id": "t1", "turn_index": 1, "prompt": "half done"}),
+        )
+        .expect("turn started");
+        log.append(
+            kinds::TOOL_STARTED,
+            json!({"call_id": "c1", "tool": "bash"}),
+        )
+        .expect("tool started");
+        log.sync().expect("sync");
+        drop(log);
+
+        let resumed = server
+            .handle(
+                "session/resume",
+                Some(json!({"session_id": "crashed"})),
+                &NullNotifier,
+            )
+            .await
+            .expect("resume");
+        assert_eq!(resumed["recovery"]["unclean"], json!(true));
+        assert_eq!(
+            resumed["recovery"]["interrupted_turns"]
+                .as_array()
+                .map(Vec::len),
+            Some(1)
+        );
+        assert_eq!(
+            resumed["recovery"]["interrupted_tools"]
+                .as_array()
+                .map(Vec::len),
+            Some(1)
+        );
+        let notice = resumed["notice"].as_str().expect("notice");
+        assert!(notice.contains("nothing was re-run"));
+
+        let events = server
+            .handle(
+                "session/events",
+                Some(json!({"session_id": "crashed", "since": 0})),
+                &NullNotifier,
+            )
+            .await
+            .expect("events");
+        let seen: Vec<&str> = events["events"]
+            .as_array()
+            .expect("array")
+            .iter()
+            .filter_map(|event| event["kind"].as_str())
+            .collect();
+        assert!(seen.contains(&kinds::TURN_INTERRUPTED));
+        assert!(seen.contains(&kinds::TOOL_INTERRUPTED));
+        assert!(seen.contains(&kinds::LOG_RECOVERED));
+        assert!(seen.contains(&kinds::SYSTEM_NOTICE));
     }
 
     #[tokio::test]

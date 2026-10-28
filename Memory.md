@@ -5,7 +5,7 @@ say by themselves. `PROGRESS.md` stays the live status file; this file holds
 working knowledge, gotchas and in-flight state. Append at the end of a session;
 do not duplicate checkpoint status here beyond a pointer.
 
-**Last updated:** 25 October 2026 (C1.5).
+**Last updated:** 28 October 2026 (C1.6).
 
 ## Where things stand
 
@@ -41,11 +41,23 @@ do not duplicate checkpoint status here beyond a pointer.
   `session.resumed`. `ramya exec` still uses the fork path. ADR 0008 records
   the design and the text-only limit: the C1.4 tool dispatcher is not yet
   driven by the actor; the multi-step tool loop moves to C2.2/C2.3.
+- C1.6 done: crash recovery is marker-based. `SessionLog::open` truncates a torn
+  final frame and appends `turn.interrupted`, `tool.interrupted` and
+  `log.recovered`; the actor resumes Idle, reaps recorded processes, adds
+  recovery detail to `session.resumed` only when unclean, and records one
+  `system.notice` that is also seeded into history. `ram-sandbox` has durable
+  `ProcessIdentity` (pid + creation time + group), a Windows job object / Unix
+  process group, and pid-reuse-safe `reap`; `LocalBackend` kills the tree before
+  joining readers. `session/resume`, `ramya run --json` and `ramya log --json`
+  expose the repair. ADR 0009 and `docs/recovery.md` record the design and the
+  Windows-only evidence.
 - Fork edits now happen in `engine/`; `vendor/codex` stays the pinned,
   gitignored evaluation clone. `patches/0001` and `patches/0002` are already
   applied inside the `engine/` copy.
-- Next: C1.6 - Crash recovery. Owner directed autonomous continuation through
-  Phase 1; do not stop between checkpoints and do not start UI work.
+- Next: Phase 1 gate — 20-task benchmark runs, NIM works, MXC works,
+  crash-recovery report, no P0 data loss, then owner sign-off. Owner directed
+  autonomous continuation through Phase 1; do not stop between checkpoints and
+  do not start UI work.
 
 ## How to resume a session
 
@@ -293,6 +305,33 @@ do not duplicate checkpoint status here beyond a pointer.
 - `ramya run --json` emits `session` first, `event` lines next and `result`
   last. `serve` handles requests per connection concurrently, so a client must
   wait for `session/start`'s response before sending `session/prompt`.
+- Crash recovery never replays work. `SessionLog::open` truncates a torn final
+  frame and appends `turn.interrupted`/`tool.interrupted`/`log.recovered`
+  before new events; a second open is clean. The actor resumes Idle, reaps
+  recorded processes and records one `system.notice`.
+- Call `history_from_log` **before** `SessionLog::open` if you need the
+  synthesized crash notice: after repair the dangling turn is closed and only
+  the durable `system.notice` remains. The CLI and server already do this.
+- `session.started` keeps the C1.3 golden payload. Recovery keys
+  (`interrupted_turns`, `interrupted_tools`, `unclean`, `reaped_processes`,
+  `reap_failures`) are added to `session.resumed` only when the report is
+  unclean; do not add them unconditionally or the golden test fails.
+- The chaos test re-invokes its own test binary with
+  `--exact chaos_child_writes_and_sleeps` and an env guard. The sleeper it
+  records must **not** be assigned to the child's job object, or the job's
+  kill-on-close removes it and recovery's reaping is never exercised.
+- On Windows, `ProcessGuard::identity` only reads the creation time;
+  `ProcessGuard::attach` assigns the child to the job and dropping the guard
+  kills the tree. Use `identity` when you want the process to outlive the
+  guard (tests), `attach` for real commands.
+- `reap` on Windows requires `created_at`; `None` is `RefusedUnknown`, never a
+  blind kill. `LocalBackend` kills the tree after the direct child exits and
+  before joining the output readers, so a grandchild cannot hold a pipe open.
+- `has_segments` must match the real segment names `seg-NNNNNN.raml` (and
+  `.raml.zst`). The old `segment-*.jsonl` matcher never matched, so
+  `session/start` could silently reopen a durable session.
+- The CLI package is `ramya-cli` (`cargo test -p ramya-cli`); `ram-cli` is the
+  directory name only.
 
 ## Working agreements
 

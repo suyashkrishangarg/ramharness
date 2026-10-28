@@ -34,6 +34,7 @@ pub use bus::EventBus;
 pub use bus::EventStream;
 pub use error::CoreError;
 pub use history::SessionHistory;
+pub use history::crash_notice;
 pub use history::history_from_log;
 pub use provider::ProviderFuture;
 pub use provider::TokenUsage;

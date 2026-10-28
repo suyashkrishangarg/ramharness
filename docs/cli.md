@@ -60,7 +60,9 @@ the session.
 
 `--resume` reopens the durable log, rebuilds the conversation from
 `turn.started`/`turn.completed` pairs and records `session.resumed` instead of
-`session.started`. Turn numbering continues across the resume.
+`session.started`. Turn numbering continues across the resume. If the previous
+run ended uncleanly, resume repairs the log, reaps orphaned tool processes and
+starts idle with a system notice; see [Crash recovery](#crash-recovery).
 
 ### `ramya serve`
 
@@ -83,7 +85,9 @@ session directory.
 
 Replays the durable event log of one session. Without `--full` each payload is
 summarized to 120 characters; `--json` prints one object with `segments`,
-`torn_tail`, `interrupted_items` and the full `events` array.
+`torn_tail`, `unclean`, `interrupted_items`, `interrupted_turns`,
+`interrupted_tools` and the full `events` array. Reading the log does not
+resume or repair it.
 
 ### `ramya version [--json]`
 
@@ -115,7 +119,10 @@ Every line is one JSON object with a `type` field.
 ```
 
 - `session` is always the first line. On `--resume` it also carries `turns`,
-  `messages` and `last_seq` and sets `resumed` to `true`.
+  `messages`, `last_seq`, `recovery` and `notice` and sets `resumed` to `true`.
+  `recovery.unclean` is `false` and `notice` is `null` after a clean end; an
+  unclean resume adds the interrupted turns/tools, the reap counts and the
+  notice text.
 - `event` lines are the durable events of this turn in sequence order:
   `turn.started`, `item.started`, `item.delta`, `item.completed`,
   `turn.completed` (or `turn.failed` / `turn.cancelled`).
@@ -157,7 +164,7 @@ its effect (in particular, wait for `session/start` before prompting).
 | `version` | none | engine, protocol, schema and root |
 | `doctor` | none | the same report as `ramya doctor --json` |
 | `session/start` | optional `session_id`, `agent_id`, `provider` | session id, directory, agent and provider |
-| `session/resume` | `session_id` | session id, directory, `turns`, `messages`, `last_seq` |
+| `session/resume` | `session_id` | session id, directory, `turns`, `messages`, `last_seq`, `recovery`, `notice` |
 | `session/prompt` | `session_id`, `prompt` | terminal turn summary; streams `event` notifications |
 | `session/cancel` | `session_id` | `{ "cancelled": true }` |
 | `session/end` | `session_id` | `{ "ended": true }` |
@@ -217,6 +224,21 @@ NIM models used in development:
 
 NIM is a development and testing provider. Requests go directly to the
 OpenAI-compatible endpoint; there is no gateway in the engine path.
+
+## Crash recovery
+
+A session resumed after a hard kill never re-runs a turn or a tool. The log is
+repaired with `turn.interrupted`, `tool.interrupted` and `log.recovered`
+markers, orphaned tool processes are reaped, `session.resumed` carries the
+recovery detail, and one `system.notice` tells the client and the model that
+the previous run ended unexpectedly and that nothing was re-run. A clean start
+is unchanged.
+
+`session/resume` returns the same detail as a `recovery` object plus a `notice`
+string; `ramya log --json` exposes it without resuming. The full contract,
+including process identity and platform limits, is in
+[recovery.md](recovery.md); the design is in
+[ADR 0009](adr/0009-crash-recovery.md).
 
 ## Limits in C1.5
 

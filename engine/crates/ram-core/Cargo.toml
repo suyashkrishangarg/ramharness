@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 ram-events = { workspace = true }
+ram-sandbox = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
