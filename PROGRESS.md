@@ -2,8 +2,8 @@
 
 **Last updated:** 28 October 2026
 **Current phase:** 2 — Tool plane, context and RAG v1
-**Current checkpoint:** C2.1 — Edit and patch — done
-**Next action:** Start C2.2 — parallel scheduler: typed resources, conflict detection, eager reads, ordered results, cancellation, and path/symlink/case tests.
+**Current checkpoint:** C2.2 — Parallel scheduler — done
+**Next action:** Start C2.3 — policy and approvals: modes, rules, protected paths, project trust, the approval state machine, edited args, timeout and rule suggestions.
 **Do not start:** any UI, TUI, desktop, web or IDE work without owner go.
 
 ---
@@ -26,7 +26,7 @@
 | Harness Lab | `harness/ram-harness`; 20 tasks × 3 harnesses, 55/60 in C0.6; Phase 1 gate latest-run 20/20 (19/20 first pass, 0001 rerun); parallel `--jobs` and narrow 429 retries |
 | Event log | `ram-events` segments + BLAKE3 blobs + SQLite WAL index; `ramya exec` writes a durable segment; `ramya sessions`/`ramya log` replay it |
 | Session actor | `ram-core`: one actor thread and one log writer per session; bounded command queue; turn state machine with budgets; root/child cancellation; broadcast fan-out with log-backed resync; marker-based crash recovery that resumes Idle, reaps recorded processes and seeds a system notice |
-| Tools | `ram-tools`: `read`, `glob`, `grep`, `list_dir`, `edit`, `apply_patch`, `bash`, `pwsh`; prepare/execute split; exact argv; protected paths and model-visible remedies. `edit` has exact/whitespace/indentation/fuzzy matching with unique-match enforcement and atomic writes; `apply_patch` is transactional across files. `ram-sandbox`: policy, backend seam, `LocalBackend`, `MxcBackend`, process identity and tree reaping |
+| Tools | `ram-tools`: `read`, `glob`, `grep`, `list_dir`, `edit`, `apply_patch`, `bash`, `pwsh`; prepare/execute split; exact argv; protected paths and model-visible remedies. `edit` has exact/whitespace/indentation/fuzzy matching with unique-match enforcement and atomic writes; `apply_patch` is transactional across files. Typed `Resource` conflicts and a bounded parallel scheduler return results in call order with cooperative cancellation. `ram-sandbox`: policy, backend seam, `LocalBackend`, `MxcBackend`, process identity, tree reaping and `CancelToken` |
 | Control plane | `ram-server`: line-delimited JSON-RPC 2.0 over stdio and UDS; `echo` and NIM Chat Completions providers; session registry; doctor; recovery detail on `session/resume`. `ramya run/serve/sessions/log/version/doctor`; `ramya exec` keeps the fork path |
 | UI | deferred to Phase 9 |
 
@@ -1644,6 +1644,64 @@ changes.
   the symlink half needs Linux/macOS or an elevated Windows host.
 - `proptest` is pinned with `default-features = false, features = ["std", "bit-set"]` because the default `fork` feature needs `rusty-fork`, which is not in the offline cache. The properties do not use fork mode.
 
+## 18c. C2.2 — Parallel scheduler
+
+**Status:** done on 28 October 2026. Design and evidence: `docs/scheduler.md`.
+
+### What changed
+
+- `ram-sandbox` gained `CancelToken` (a shared `AtomicBool`) and
+  `SandboxBackend::execute_cancellable`. `LocalBackend` polls the token while
+  the child runs, kills the process tree and returns `ExitOutcome::Killed`;
+  `MxcBackend` checks only before launch because the SDK exposes no cancel
+  handle. `CommandOutcome::cancelled` records a pre-launch stop.
+- `Resource` in `ram-tools` is now a typed enum: `Path`, `Shell`, `Port`,
+  `GitIndex` and `Other`, each with an access mode. `access()` and `path_ref()`
+  replace the old public fields; all construction sites use the new
+  `Resource::path/shell/port/git_index/other` constructors.
+- `ToolDispatcher::execute_cancellable` pre-checks the token for file tools and
+  passes it to the shell backend. A killed shell call with a cancelled token
+  maps to the new `cancelled` error code; `ToolResult::cancelled` is the
+  model-visible result for a call that never started.
+- `src/scheduler.rs` implements the conflict matrix and the batch runner. It
+  starts non-conflicting calls eagerly, caps concurrency (default 8), returns
+  results in call order, marks never-started calls cancelled, catches executor
+  panics so a worker always reports, and has a no-progress guard.
+- `PlanExecutor` is the executor seam, implemented by `ToolDispatcher` and by
+  the deterministic mock in the tests.
+
+### Acceptance evidence
+
+| Criterion | Result |
+| --- | --- |
+| Conflict tests pass | **Met.** 12 conflict-matrix unit tests: read/read, read/write, write/write, parent/child, shared prefix, shell, git index, untyped resource, ports, path/port, empty resources and case |
+| Results return in call order | **Met.** Staggered mock delays finish later calls first; `results[i]` still belongs to plan `i` |
+| No deadlock under load | **Met.** 32 plans, 8 workers, 20 s watchdog; all 32 ordered results returned |
+| Cancel stops every in-flight call | **Met.** 8 in-flight calls stop in under 3 s against a 5 s mock delay; every result is `cancelled`. `ram-sandbox` proves the local backend kills a real process |
+| Eight parallel calls | **Met.** Peak parallelism exactly 8 for 8 independent reads |
+| Path, symlink and case tests | **Met for path and case.** Parent/child conflicts, siblings do not, shared prefix is not an overlap, case aliases conflict on Windows only. The symlink test skips on this host (Developer Mode/elevation needed) and asserts link and target share one resource when it can run |
+
+### Tests run
+
+| Command | Result |
+| --- | --- |
+| `cargo test -p ram-tools --offline` | 160 passed: 77 lib (12 scheduler), 2 baseline, 16 dispatch, 16 edit, 6 mxc, 20 patch, 9 properties, 14 scheduler integration |
+| `cargo test -p ram-sandbox --offline` | 42 passed: 39 lib (including cancellation) and 3 mxc |
+| `cargo clippy -p ram-tools -p ram-sandbox --all-targets --offline -- -D warnings` | clean |
+| `cargo fmt --all -- --check` | clean |
+
+### Limits
+
+- MXC cannot cancel a call that has already launched; the SDK call blocks and
+  has no cancel handle. A cancelled batch stops launching new containers, and
+  the in-flight call runs to its own timeout.
+- File tools check the token before they start, not mid-operation. A read or
+  edit already in progress finishes; these operations are short and atomic.
+- A hung executor still blocks its batch. `catch_unwind` turns a panic into a
+  failed result, not an infinite loop into a timeout.
+- Symlink aliasing relies on `ToolDispatcher::prepare` canonicalizing paths
+  before the scheduler sees them.
+
 ## 19. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
@@ -1664,6 +1722,7 @@ changes.
 | 28 Oct 2026 | C1.6 Crash recovery | done | 70e2a59 | Marker-based repair, idle resume, system notice, durable process identity + reaping; 50/50 chaos incl. torn frames; no provider/tool re-execution; ADR 0009 |
 | 28 Oct 2026 | Phase 1 gate | evidence complete; owner-directed | pending | 20/20 latest (19/20 first pass + 0001 rerun); NIM direct; MXC; 50/50 recovery; 328 s at `--jobs 2`; `docs/phase1-gate.md` |
 | 28 Oct 2026 | C2.1 Edit and patch | done | 1b0a175 | Matching ladder, unique-match enforcement, atomic writes, transactional patch; 134 `ram-tools` tests; baseline 37 cases / 31 applied / 6 refusals / 0 unexpected |
+| 28 Oct 2026 | C2.2 Parallel scheduler | done | pending | Typed resources, conflict matrix, eager reads, ordered results, 8-way parallelism, cooperative cancellation; 160 `ram-tools` + 42 `ram-sandbox` tests; `docs/scheduler.md` |
 
 ## 20. Blockers
 
@@ -1675,9 +1734,9 @@ changes.
   confirm this is acceptable for the checkpoint.
 - The engine has two paths: `ramya exec` still runs the fork's exec loop and
   writes the C1.2 `EventTap` log, while `ramya run`/`serve` drive the
-  `ram-core` actor and `ram-server`. The tool dispatcher from C1.4 is not yet
-  driven by the actor; the multi-step tool loop and the durable `tool.started`
-  barrier move to C2.2/C2.3. This is recorded in ADR 0008 and `docs/cli.md`.
+  `ram-core` actor and `ram-server`. The C2.2 scheduler is not yet driven by the
+  actor; the multi-step tool loop and the durable `tool.started` barrier move to
+  C2.3. This is recorded in ADR 0008 and `docs/cli.md`.
 - `ram-server` buffers request lines per connection without a bound and `serve`
   has no authentication or socket-ACL hardening; it is a local control plane
   for now.
@@ -1703,11 +1762,15 @@ changes.
 - Windows 10 AppContainer, macOS, Linux and ARM64 are untested; the Windows 10
   network-off default still needs an owner confirmation. The C1.6 Unix
   process-group reaping path compiles but has not run on a Unix host.
-- Symlink tests need Developer Mode or elevation on Windows: two core tests
-  and the C2.1 edit/patch symlink cases skip on this host. The non-symlink
-  `resolve_no_follow` path runs here; the symlink path needs Linux/macOS or an
-  elevated Windows host. V8 source build (code-mode-host) is the other
-  host-bound test, documented in section 7.
+- Symlink tests need Developer Mode or elevation on Windows: two core tests,
+  the C2.1 edit/patch symlink cases and the C2.2 scheduler symlink case skip on
+  this host. The non-symlink `resolve_no_follow` path runs here; the symlink
+  path needs Linux/macOS or an elevated Windows host. V8 source build
+  (code-mode-host) is the other host-bound test, documented in section 7.
+- MXC cannot cancel a call that has already launched: the SDK call blocks and
+  exposes no cancel handle. A cancelled batch stops launching new containers,
+  but the in-flight container runs to its own timeout. `LocalBackend` does kill
+  the process tree. This is recorded in `docs/scheduler.md`.
 - Platform GA needs macOS/Linux/Windows 10/ARM64 hardware or CI.
 - Rerank hosted route is unconfirmed; local rerank or none.
 - PTY cleanup and interactive-terminal handling are still open; C1.6 reaps

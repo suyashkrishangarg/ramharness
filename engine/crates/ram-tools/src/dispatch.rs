@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
+use ram_sandbox::CancelToken;
 use ram_sandbox::CommandOutcome;
 use ram_sandbox::Denial;
 use ram_sandbox::ExitOutcome;
@@ -78,11 +79,88 @@ impl ToolCall {
     }
 }
 
-/// What a call touches, for conflict detection in the session actor.
+/// What a call touches, for conflict detection in the scheduler.
+///
+/// Paths are the common case. The other variants exist because a shell, a port,
+/// the git index or an unknown plugin resource cannot be reasoned about as a
+/// file path; the scheduler serializes those instead of guessing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Resource {
-    pub path: PathBuf,
-    pub access: ResourceAccess,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Resource {
+    Path {
+        path: PathBuf,
+        access: ResourceAccess,
+    },
+    Shell {
+        session: String,
+        root: PathBuf,
+        access: ResourceAccess,
+    },
+    Port {
+        port: u16,
+        access: ResourceAccess,
+    },
+    GitIndex {
+        access: ResourceAccess,
+    },
+    Other {
+        name: String,
+        access: ResourceAccess,
+    },
+}
+
+impl Resource {
+    pub fn path(path: impl Into<PathBuf>, access: ResourceAccess) -> Self {
+        Self::Path {
+            path: path.into(),
+            access,
+        }
+    }
+
+    pub fn shell(
+        session: impl Into<String>,
+        root: impl Into<PathBuf>,
+        access: ResourceAccess,
+    ) -> Self {
+        Self::Shell {
+            session: session.into(),
+            root: root.into(),
+            access,
+        }
+    }
+
+    pub fn port(port: u16, access: ResourceAccess) -> Self {
+        Self::Port { port, access }
+    }
+
+    pub fn git_index(access: ResourceAccess) -> Self {
+        Self::GitIndex { access }
+    }
+
+    pub fn other(name: impl Into<String>, access: ResourceAccess) -> Self {
+        Self::Other {
+            name: name.into(),
+            access,
+        }
+    }
+
+    pub fn access(&self) -> ResourceAccess {
+        match self {
+            Self::Path { access, .. }
+            | Self::Shell { access, .. }
+            | Self::Port { access, .. }
+            | Self::GitIndex { access }
+            | Self::Other { access, .. } => *access,
+        }
+    }
+
+    pub fn path_ref(&self) -> Option<&Path> {
+        match self {
+            Self::Path { path, .. } => Some(path),
+            Self::Shell { root, .. } => Some(root),
+            Self::Port { .. } | Self::GitIndex { .. } | Self::Other { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -91,6 +169,16 @@ pub enum ResourceAccess {
     Read,
     Write,
     Execute,
+}
+
+impl ResourceAccess {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+            Self::Execute => "execute",
+        }
+    }
 }
 
 /// A validated, normalized call ready to execute.
@@ -229,10 +317,7 @@ impl ToolDispatcher {
             call_id: call.id.clone(),
             tool: call.name.clone(),
             class: ToolClass::ReadOnly,
-            resources: vec![Resource {
-                path: path.clone(),
-                access: ResourceAccess::Read,
-            }],
+            resources: vec![Resource::path(path.clone(), ResourceAccess::Read)],
             action: ToolAction::Read(ReadRequest {
                 path,
                 offset,
@@ -257,10 +342,7 @@ impl ToolDispatcher {
             call_id: call.id.clone(),
             tool: call.name.clone(),
             class: ToolClass::ReadOnly,
-            resources: vec![Resource {
-                path: base.clone(),
-                access: ResourceAccess::Read,
-            }],
+            resources: vec![Resource::path(base.clone(), ResourceAccess::Read)],
             action: ToolAction::Glob(GlobRequest {
                 pattern: args.pattern,
                 base,
@@ -295,10 +377,7 @@ impl ToolDispatcher {
             call_id: call.id.clone(),
             tool: call.name.clone(),
             class: ToolClass::ReadOnly,
-            resources: vec![Resource {
-                path: base.clone(),
-                access: ResourceAccess::Read,
-            }],
+            resources: vec![Resource::path(base.clone(), ResourceAccess::Read)],
             action: ToolAction::Grep(GrepRequest {
                 pattern: args.pattern,
                 base,
@@ -328,10 +407,7 @@ impl ToolDispatcher {
             call_id: call.id.clone(),
             tool: call.name.clone(),
             class: ToolClass::ReadOnly,
-            resources: vec![Resource {
-                path: base.clone(),
-                access: ResourceAccess::Read,
-            }],
+            resources: vec![Resource::path(base.clone(), ResourceAccess::Read)],
             action: ToolAction::ListDir(ListDirRequest {
                 base,
                 depth,
@@ -359,10 +435,7 @@ impl ToolDispatcher {
             call_id: call.id.clone(),
             tool: call.name.clone(),
             class: ToolClass::Write,
-            resources: vec![Resource {
-                path: path.clone(),
-                access: ResourceAccess::Write,
-            }],
+            resources: vec![Resource::path(path.clone(), ResourceAccess::Write)],
             action: ToolAction::Edit(EditRequest {
                 path,
                 old_string: args.old_string,
@@ -388,19 +461,13 @@ impl ToolDispatcher {
             match operation {
                 crate::patch::ParsedOp::Add { path, contents } => {
                     let path = self.resolve_patch_path(&path, &mut seen)?;
-                    resources.push(Resource {
-                        path: path.clone(),
-                        access: ResourceAccess::Write,
-                    });
+                    resources.push(Resource::path(path.clone(), ResourceAccess::Write));
                     operations.push(PatchOp::Add { path, contents });
                 }
                 crate::patch::ParsedOp::Delete { path } => {
                     let resolved = self.resolve_patch_path(&path, &mut seen)?;
                     self.reject_symlink_source(&path, "delete")?;
-                    resources.push(Resource {
-                        path: resolved.clone(),
-                        access: ResourceAccess::Write,
-                    });
+                    resources.push(Resource::path(resolved.clone(), ResourceAccess::Write));
                     operations.push(PatchOp::Delete { path: resolved });
                 }
                 crate::patch::ParsedOp::Update {
@@ -412,17 +479,11 @@ impl ToolDispatcher {
                     if move_to.is_some() {
                         self.reject_symlink_source(&path, "move")?;
                     }
-                    resources.push(Resource {
-                        path: resolved.clone(),
-                        access: ResourceAccess::Write,
-                    });
+                    resources.push(Resource::path(resolved.clone(), ResourceAccess::Write));
                     let move_to = match move_to {
                         Some(target) => {
                             let target = self.resolve_patch_path(&target, &mut seen)?;
-                            resources.push(Resource {
-                                path: target.clone(),
-                                access: ResourceAccess::Write,
-                            });
+                            resources.push(Resource::path(target.clone(), ResourceAccess::Write));
                             Some(target)
                         }
                         None => None,
@@ -525,10 +586,11 @@ impl ToolDispatcher {
             call_id: call.id.clone(),
             tool: call.name.clone(),
             class: ToolClass::Exec,
-            resources: vec![Resource {
-                path: cwd.clone(),
-                access: ResourceAccess::Execute,
-            }],
+            resources: vec![Resource::shell(
+                "workspace",
+                cwd.clone(),
+                ResourceAccess::Execute,
+            )],
             action: ToolAction::Shell(ShellRequest {
                 tool: call.name.clone(),
                 shell: shell.clone(),
@@ -591,6 +653,23 @@ impl ToolDispatcher {
 
     /// Stage 6-10: execute and reduce. Accepts only a prepared plan.
     pub fn execute(&self, plan: ToolPlan) -> ToolResult {
+        self.execute_with(plan, None)
+    }
+
+    /// Executes a prepared plan, stopping it when `cancel` is set.
+    ///
+    /// File tools are short and check the token before they touch anything; a
+    /// shell call hands the token to the backend, which kills the process tree
+    /// when it can. A backend that cannot interrupt a blocking call records the
+    /// real outcome instead of pretending the call was cancelled.
+    pub fn execute_cancellable(&self, plan: ToolPlan, cancel: &CancelToken) -> ToolResult {
+        if cancel.is_cancelled() {
+            return ToolResult::cancelled(plan.call_id, plan.tool);
+        }
+        self.execute_with(plan, Some(cancel))
+    }
+
+    fn execute_with(&self, plan: ToolPlan, cancel: Option<&CancelToken>) -> ToolResult {
         let started = Instant::now();
         let result = match plan.action {
             ToolAction::Read(request) => crate::read::read(&request, &self.limits)
@@ -628,7 +707,7 @@ impl ToolDispatcher {
                     }
                     (output, false, None, None)
                 }),
-            ToolAction::Shell(request) => self.execute_shell(&request),
+            ToolAction::Shell(request) => self.execute_shell(&request, cancel),
         };
 
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -679,19 +758,22 @@ impl ToolDispatcher {
     fn execute_shell(
         &self,
         request: &ShellRequest,
+        cancel: Option<&CancelToken>,
     ) -> Result<(String, bool, Option<ToolMetadata>, Option<ToolFailure>), ToolFailure> {
         let spec = request
             .shell
             .command(&request.script, &request.cwd, request.timeout)?;
-        let outcome = self
-            .backend
-            .execute(&spec, &self.policy)
-            .map_err(backend_failure)?;
+        let outcome = match cancel {
+            Some(token) => self.backend.execute_cancellable(&spec, &self.policy, token),
+            None => self.backend.execute(&spec, &self.policy),
+        }
+        .map_err(backend_failure)?;
         Ok(shell_result(
             &request.tool,
             &outcome,
             &self.limits,
             &self.policy,
+            cancel,
         ))
     }
 }
@@ -701,6 +783,7 @@ fn shell_result(
     outcome: &CommandOutcome,
     limits: &Limits,
     policy: &SandboxPolicy,
+    cancel: Option<&CancelToken>,
 ) -> (String, bool, Option<ToolMetadata>, Option<ToolFailure>) {
     let exit = match outcome.outcome {
         ExitOutcome::Exited(code) => format!("exit={code}"),
@@ -738,7 +821,13 @@ fn shell_result(
 
     let (mut output, truncated) = cap_bytes(&output, limits.max_output_bytes);
     let failure = if !outcome.success() {
-        if let Some(limitation) = msys2_container_limitation(tool, outcome) {
+        if outcome.outcome == ExitOutcome::Killed && cancel.is_some_and(CancelToken::is_cancelled) {
+            Some(ToolFailure::new(
+                ToolErrorCode::Cancelled,
+                format!("`{tool}` was cancelled"),
+                "Re-run the call if you still need its result.",
+            ))
+        } else if let Some(limitation) = msys2_container_limitation(tool, outcome) {
             Some(limitation)
         } else if outcome.outcome == ExitOutcome::TimedOut {
             Some(ToolFailure::new(

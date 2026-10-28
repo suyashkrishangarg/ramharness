@@ -437,9 +437,9 @@ directed the transition to Phase 2.
 
 **Artifacts:** edit tool, patch tests, failure baseline.
 
-### C2.2 — Parallel scheduler
+### C2.2 - Parallel scheduler
 
-**Status:** pending
+**Status:** done on 28 October 2026.
 **Goal:** safe parallel tool execution with ordered results.
 **Tasks:**
 - Add typed resources, conflict detection, eager reads and ordered results.
@@ -453,6 +453,19 @@ directed the transition to Phase 2.
 - Cancel stops every in-flight call.
 
 **Artifacts:** scheduler, conflict matrix, tests.
+
+**Completion note (28 October 2026):** `ram-tools::scheduler` runs prepared
+plans with typed `Resource` conflicts (`Path`, `Shell`, `Port`, `GitIndex`,
+`Other`), eager reads, a default ceiling of eight in-flight calls and results
+stored by call index. `ram-sandbox::CancelToken` is passed to every worker;
+`LocalBackend` kills the process tree, `MxcBackend` stops only before launch
+because the SDK exposes no cancel handle. `ToolDispatcher::execute_cancellable`
+maps a killed shell call with a cancelled token to `cancelled`. Evidence:
+`docs/scheduler.md`; 12 conflict-matrix unit tests and 14 integration tests,
+including 8-way reads, staggered completion order, 32-plan load with a 20 s
+watchdog, an 8-call cancellation and the dispatcher's killed-to-cancelled
+mapping. The symlink test skips on this host (Developer Mode/elevation needed);
+path and case tests run.
 
 ### C2.3 — Policy and approvals
 

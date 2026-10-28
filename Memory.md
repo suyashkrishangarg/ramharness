@@ -5,7 +5,7 @@ say by themselves. `PROGRESS.md` stays the live status file; this file holds
 working knowledge, gotchas and in-flight state. Append at the end of a session;
 do not duplicate checkpoint status here beyond a pointer.
 
-**Last updated:** 28 October 2026 (C2.1 done, C2.2 next).
+**Last updated:** 28 October 2026 (C2.2 done, C2.3 next).
 
 ## Where things stand
 
@@ -66,10 +66,19 @@ do not duplicate checkpoint status here beyond a pointer.
   `apply_patch` are `ToolClass::Write`, use absolute `Resource` entries, and
   refuse symlink delete/move. Baseline: 37 cases, 31 applied, 6 intentional
   refusals, 0 unexpected (`docs/edit-baseline.md`). 134 `ram-tools` tests.
-- Next: Phase 2 C2.2 — parallel scheduler. Typed resources, conflict
-  detection, eager reads, ordered results, eight parallel calls with
-  cancellation, and path/symlink/case tests. Owner directed autonomous
-  continuation; do not stop between checkpoints and do not start UI work.
+- C2.2 done: `ram-tools::scheduler` starts non-conflicting calls eagerly,
+  caps concurrency at eight by default, returns results in call order and marks
+  never-started calls cancelled. `Resource` is a typed enum (`Path`, `Shell`,
+  `Port`, `GitIndex`, `Other`); shell, git index, untyped resources and empty
+  resource sets serialize, and path overlaps conflict unless both sides read.
+  `ram-sandbox::CancelToken` reaches every worker; `LocalBackend` kills the
+  tree, `MxcBackend` only stops before launch. Design and evidence:
+  `docs/scheduler.md`; 160 `ram-tools` and 42 `ram-sandbox` tests.
+- Next: Phase 2 C2.3 — policy and approvals. Modes, rules, protected paths,
+  project trust, the approval state machine, edited args, timeout and rule
+  suggestions, plus wiring the scheduler into the actor's multi-step loop.
+  Owner directed autonomous continuation; do not stop between checkpoints and
+  do not start UI work.
 
 ## How to resume a session
 
@@ -115,6 +124,21 @@ do not duplicate checkpoint status here beyond a pointer.
   can detect a link source. `apply_patch` Add checks `symlink_metadata`, not
   `exists`, so a dangling link is not silently replaced. Symlink tests skip on
   this host (needs Developer Mode/elevation).
+- `Resource` is a typed enum, not a struct. Use `Resource::path/shell/port/
+  git_index/other`, `access()` and `path_ref()`; the old `.path` and `.access`
+  fields are gone.
+- The scheduler's cancellation is cooperative. `LocalBackend` polls the token
+  and kills the tree; `MxcBackend` can only refuse to launch because the SDK
+  blocks with no cancel handle. Do not rewrite a completed result as cancelled:
+  that hides a side effect the model needs to know about.
+- `LocalBackend::run` is an associated function without `&self`; clippy
+  `trivially_copy_pass_by_ref` rejects `&self` on the zero-sized `LocalBackend`.
+- `allow-expect-in-tests` in `clippy.toml` covers `#[test]` functions, not
+  helper functions in `tests/*.rs`. A helper that needs to fail should use
+  `panic!` or `match`, or clippy `-D warnings` fails the test target.
+- Scheduler tests use a mock executor with a shared event log. Keep timing
+  margins generous (tens of milliseconds) and assert on relative event order,
+  not absolute durations.
 - `scripts/cargo.ps1` drops single-dash flags. `-p codex-cli` silently becomes a
   whole-workspace build (pulls GStreamer/V8). Always use `--package`. A dropped
   flag once turned `cargo clean -p cached` into a full clean.

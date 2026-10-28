@@ -77,7 +77,7 @@ fn a_patch_can_add_update_delete_and_move() {
     assert!(
         plan.resources
             .iter()
-            .all(|resource| resource.access == ResourceAccess::Write)
+            .all(|resource| resource.access() == ResourceAccess::Write)
     );
 
     let result = tools.execute(plan);

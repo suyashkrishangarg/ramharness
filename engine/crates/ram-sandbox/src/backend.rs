@@ -1,5 +1,6 @@
 //! The backend seam every process launch goes through.
 
+use crate::cancel::CancelToken;
 use crate::command::CommandOutcome;
 use crate::command::CommandSpec;
 use crate::policy::SandboxPolicy;
@@ -22,6 +23,25 @@ pub trait SandboxBackend: Send + Sync + std::fmt::Debug {
         spec: &CommandSpec,
         policy: &SandboxPolicy,
     ) -> Result<CommandOutcome, SandboxError>;
+
+    /// Runs the command, stopping it when `cancel` is set.
+    ///
+    /// The default cannot interrupt a backend that blocks inside a platform
+    /// call; it refuses a call that has not started and otherwise runs
+    /// normally. Backends that can wait on the child override this. The
+    /// scheduler checks the token before every launch either way, so a
+    /// cancelled batch never starts a new call.
+    fn execute_cancellable(
+        &self,
+        spec: &CommandSpec,
+        policy: &SandboxPolicy,
+        cancel: &CancelToken,
+    ) -> Result<CommandOutcome, SandboxError> {
+        if cancel.is_cancelled() {
+            return Ok(CommandOutcome::cancelled(self.name()));
+        }
+        self.execute(spec, policy)
+    }
 }
 
 /// Why a backend could not run a command.

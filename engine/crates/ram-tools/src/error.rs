@@ -22,6 +22,7 @@ pub enum ToolErrorCode {
     PatchFailed,
     Io,
     Timeout,
+    Cancelled,
     CommandFailed,
     Backend,
 }
@@ -40,6 +41,7 @@ impl ToolErrorCode {
             Self::PatchFailed => "patch_failed",
             Self::Io => "io",
             Self::Timeout => "timeout",
+            Self::Cancelled => "cancelled",
             Self::CommandFailed => "command_failed",
             Self::Backend => "backend",
         }
@@ -197,6 +199,20 @@ impl ToolResult {
     ) -> Self {
         let output = failure.render();
         Self::failed_with_output(call_id, tool, output, failure, metadata)
+    }
+
+    /// A call that was stopped before it could produce a real outcome.
+    pub fn cancelled(call_id: impl Into<String>, tool: impl Into<String>) -> Self {
+        Self::failed(
+            call_id,
+            tool,
+            ToolFailure::new(
+                ToolErrorCode::Cancelled,
+                "the tool call was cancelled before it ran",
+                "Re-run the call if you still need its result.",
+            ),
+            ToolMetadata::default(),
+        )
     }
 
     /// A failure that keeps the command's output above the remedy.

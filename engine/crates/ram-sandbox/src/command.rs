@@ -140,6 +140,19 @@ pub struct CommandOutcome {
 }
 
 impl CommandOutcome {
+    /// The outcome of a call that was cancelled before it launched.
+    pub fn cancelled(backend: impl Into<String>) -> Self {
+        Self {
+            outcome: ExitOutcome::Killed,
+            stdout: Vec::new(),
+            stderr: b"cancelled before launch".to_vec(),
+            duration: Duration::ZERO,
+            denials: Vec::new(),
+            warnings: Vec::new(),
+            backend: backend.into(),
+        }
+    }
+
     pub fn success(&self) -> bool {
         self.outcome.is_success()
     }

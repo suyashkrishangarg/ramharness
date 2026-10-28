@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use crate::backend::SandboxBackend;
 use crate::backend::SandboxError;
+use crate::cancel::CancelToken;
 use crate::command::CommandOutcome;
 use crate::command::CommandSpec;
 use crate::command::ExitOutcome;
@@ -44,9 +45,31 @@ impl SandboxBackend for LocalBackend {
         spec: &CommandSpec,
         policy: &SandboxPolicy,
     ) -> Result<CommandOutcome, SandboxError> {
+        Self::run(spec, policy, None)
+    }
+
+    fn execute_cancellable(
+        &self,
+        spec: &CommandSpec,
+        policy: &SandboxPolicy,
+        cancel: &CancelToken,
+    ) -> Result<CommandOutcome, SandboxError> {
+        Self::run(spec, policy, Some(cancel))
+    }
+}
+
+impl LocalBackend {
+    fn run(
+        spec: &CommandSpec,
+        policy: &SandboxPolicy,
+        cancel: Option<&CancelToken>,
+    ) -> Result<CommandOutcome, SandboxError> {
         policy.validate()?;
         if !policy.allow_unconfined {
             return Err(SandboxError::UnconfinedDisabled { backend: "local" });
+        }
+        if cancel.is_some_and(CancelToken::is_cancelled) {
+            return Ok(CommandOutcome::cancelled("local"));
         }
 
         let started = Instant::now();
@@ -87,12 +110,17 @@ impl SandboxBackend for LocalBackend {
 
         let deadline = started + spec.timeout();
         let status = loop {
+            if cancel.is_some_and(CancelToken::is_cancelled) {
+                guard.kill();
+                let _ = child.wait();
+                break WaitEnd::Cancelled;
+            }
             match child.try_wait()? {
-                Some(status) => break Some(status),
+                Some(status) => break WaitEnd::Exited(status),
                 None if Instant::now() >= deadline => {
                     guard.kill();
                     let _ = child.wait();
-                    break None;
+                    break WaitEnd::TimedOut;
                 }
                 None => std::thread::sleep(Duration::from_millis(5)),
             }
@@ -104,8 +132,9 @@ impl SandboxBackend for LocalBackend {
         guard.kill();
 
         let outcome = match status {
-            Some(status) => ExitOutcome::Exited(status.code().unwrap_or(-1)),
-            None => ExitOutcome::TimedOut,
+            WaitEnd::Exited(status) => ExitOutcome::Exited(status.code().unwrap_or(-1)),
+            WaitEnd::TimedOut => ExitOutcome::TimedOut,
+            WaitEnd::Cancelled => ExitOutcome::Killed,
         };
 
         let stdout = join_reader(stdout_reader)?;
@@ -117,9 +146,15 @@ impl SandboxBackend for LocalBackend {
             duration: started.elapsed(),
             denials: Vec::new(),
             warnings: Vec::new(),
-            backend: self.name().to_string(),
+            backend: "local".to_string(),
         })
     }
+}
+
+enum WaitEnd {
+    Exited(std::process::ExitStatus),
+    TimedOut,
+    Cancelled,
 }
 
 fn spawn_reader(
@@ -219,6 +254,50 @@ mod tests {
             .expect("run");
         assert_eq!(outcome.outcome, ExitOutcome::TimedOut);
         assert!(!outcome.success());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cancellation_kills_a_running_process() {
+        let backend = LocalBackend::new();
+        let token = CancelToken::new();
+        let cancel = token.clone();
+        let canceller = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            cancel.cancel();
+        });
+        let started = Instant::now();
+        let outcome = backend
+            .execute_cancellable(
+                &spec(
+                    "cmd.exe",
+                    &["/d", "/c", "ping -n 10 127.0.0.1 >nul"],
+                    Duration::from_secs(20),
+                ),
+                &unconfined_policy(),
+                &token,
+            )
+            .expect("run");
+        canceller.join().expect("canceller");
+        assert_eq!(outcome.outcome, ExitOutcome::Killed);
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "cancellation waited for the command timeout"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_pre_cancelled_call_never_launches() {
+        let backend = LocalBackend::new();
+        let token = CancelToken::new();
+        token.cancel();
+        let outcome = backend
+            .execute_cancellable(&echo_spec("echo hi"), &unconfined_policy(), &token)
+            .expect("run");
+        assert_eq!(outcome.outcome, ExitOutcome::Killed);
+        assert!(outcome.stdout.is_empty());
+        assert!(outcome.stderr_lossy().contains("cancelled"));
     }
 
     #[cfg(windows)]

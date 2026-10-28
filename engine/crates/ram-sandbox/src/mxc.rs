@@ -28,6 +28,7 @@ use mxc_sdk::v1::configs::ProcessContainerConfig;
 
 use crate::backend::SandboxBackend;
 use crate::backend::SandboxError;
+use crate::cancel::CancelToken;
 use crate::command::CommandOutcome;
 use crate::command::CommandSpec;
 use crate::command::Denial;
@@ -123,6 +124,22 @@ impl SandboxBackend for MxcBackend {
             warnings,
             backend: self.name().to_string(),
         })
+    }
+
+    /// MXC's SDK call blocks until the container exits and exposes no cancel
+    /// handle, so this stops a call that has not launched yet and lets an
+    /// in-flight call run to its own timeout. The scheduler records the real
+    /// outcome rather than pretending the call was cancelled.
+    fn execute_cancellable(
+        &self,
+        spec: &CommandSpec,
+        policy: &SandboxPolicy,
+        cancel: &CancelToken,
+    ) -> Result<CommandOutcome, SandboxError> {
+        if cancel.is_cancelled() {
+            return Ok(CommandOutcome::cancelled(self.name()));
+        }
+        self.execute(spec, policy)
     }
 }
 

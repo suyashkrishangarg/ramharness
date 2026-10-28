@@ -31,6 +31,7 @@
 //! concrete remedy.
 
 pub mod backend;
+pub mod cancel;
 pub mod command;
 pub mod denial;
 pub mod local;
@@ -41,6 +42,7 @@ pub mod process;
 
 pub use backend::SandboxBackend;
 pub use backend::SandboxError;
+pub use cancel::CancelToken;
 pub use command::CommandOutcome;
 pub use command::CommandSpec;
 pub use command::Denial;

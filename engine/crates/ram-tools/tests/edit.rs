@@ -65,9 +65,9 @@ fn edit_is_a_write_tool_and_replaces_one_region() {
         .expect("prepare");
     assert_eq!(plan.class, ToolClass::Write);
     assert_eq!(plan.resources.len(), 1);
-    assert_eq!(plan.resources[0].access, ResourceAccess::Write);
+    assert_eq!(plan.resources[0].access(), ResourceAccess::Write);
     assert_eq!(
-        plan.resources[0].path,
+        plan.resources[0].path_ref().expect("path"),
         dunce::canonicalize(temp.path().join("src/main.rs")).expect("canonical")
     );
 
@@ -288,10 +288,10 @@ fn the_plan_uses_an_absolute_workspace_path() {
     let plan = tools
         .prepare(&edit_call("nested/../nested/a.txt", "one", "two"))
         .expect("prepare");
-    assert!(plan.resources[0].path.is_absolute());
+    assert!(plan.resources[0].path_ref().expect("path").is_absolute());
     assert_eq!(
-        plan.resources[0].path,
+        plan.resources[0].path_ref().expect("path"),
         dunce::canonicalize(temp.path().join("nested/a.txt")).expect("canonical")
     );
-    assert!(plan.resources[0].path.is_file());
+    assert!(plan.resources[0].path_ref().expect("path").is_file());
 }
