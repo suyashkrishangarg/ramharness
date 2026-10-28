@@ -10,15 +10,17 @@ publish = false
 ram-sandbox = { workspace = true }
 dirs = { workspace = true }
 dunce = { workspace = true }
+encoding_rs = { workspace = true }
 globset = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+tempfile = { workspace = true }
 walkdir = { workspace = true }
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }
-tempfile = { workspace = true }
+proptest = { workspace = true }
 
 [lints]
 workspace = true

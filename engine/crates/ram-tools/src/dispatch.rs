@@ -12,6 +12,7 @@
 //! plan, so a caller cannot reach a process spawn without a plan it could have
 //! logged first.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -30,11 +31,14 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::args::ApplyPatchArgs;
+use crate::args::EditArgs;
 use crate::args::GlobArgs;
 use crate::args::GrepArgs;
 use crate::args::ListDirArgs;
 use crate::args::ReadArgs;
 use crate::args::ShellArgs;
+use crate::edit::EditRequest;
 use crate::error::ToolErrorCode;
 use crate::error::ToolFailure;
 use crate::error::ToolMetadata;
@@ -42,6 +46,8 @@ use crate::error::ToolResult;
 use crate::glob::GlobRequest;
 use crate::grep::GrepRequest;
 use crate::list_dir::ListDirRequest;
+use crate::patch::PatchOp;
+use crate::patch::PatchPlan;
 use crate::path::PathFailure;
 use crate::path::ProtectedPaths;
 use crate::path::Workspace;
@@ -104,6 +110,8 @@ pub enum ToolAction {
     Glob(GlobRequest),
     Grep(GrepRequest),
     ListDir(ListDirRequest),
+    Edit(EditRequest),
+    ApplyPatch(PatchPlan),
     Shell(ShellRequest),
 }
 
@@ -193,6 +201,8 @@ impl ToolDispatcher {
             "glob" => self.prepare_glob(call),
             "grep" => self.prepare_grep(call),
             "list_dir" => self.prepare_list_dir(call),
+            "edit" => self.prepare_edit(call),
+            "apply_patch" => self.prepare_apply_patch(call),
             "bash" | "pwsh" => self.prepare_shell(call),
             other => Err(ToolFailure::unknown_tool(other, &known)),
         }
@@ -330,6 +340,152 @@ impl ToolDispatcher {
         })
     }
 
+    fn prepare_edit(&self, call: &ToolCall) -> Result<ToolPlan, ToolFailure> {
+        let args: EditArgs = parse_args(call, "path, old_string, new_string, replace_all")?;
+        if args.old_string.is_empty() {
+            return Err(ToolFailure::invalid(
+                "old_string is empty",
+                "Pass the exact text to replace; an empty string would match everywhere.",
+            ));
+        }
+        if args.old_string == args.new_string {
+            return Err(ToolFailure::invalid(
+                "old_string and new_string are identical",
+                "Pass a different new_string, or omit the edit.",
+            ));
+        }
+        let path = self.resolve(&args.path, ResourceAccess::Write)?;
+        Ok(ToolPlan {
+            call_id: call.id.clone(),
+            tool: call.name.clone(),
+            class: ToolClass::Write,
+            resources: vec![Resource {
+                path: path.clone(),
+                access: ResourceAccess::Write,
+            }],
+            action: ToolAction::Edit(EditRequest {
+                path,
+                old_string: args.old_string,
+                new_string: args.new_string,
+                replace_all: args.replace_all.unwrap_or(false),
+            }),
+        })
+    }
+
+    fn prepare_apply_patch(&self, call: &ToolCall) -> Result<ToolPlan, ToolFailure> {
+        let args: ApplyPatchArgs = parse_args(call, "patch")?;
+        if args.patch.trim().is_empty() {
+            return Err(ToolFailure::invalid(
+                "patch is empty",
+                "Pass a patch beginning with `*** Begin Patch` and ending with `*** End Patch`.",
+            ));
+        }
+        let parsed = crate::patch::parse(&args.patch)?;
+        let mut operations = Vec::with_capacity(parsed.operations.len());
+        let mut resources = Vec::new();
+        let mut seen = BTreeSet::new();
+        for operation in parsed.operations {
+            match operation {
+                crate::patch::ParsedOp::Add { path, contents } => {
+                    let path = self.resolve_patch_path(&path, &mut seen)?;
+                    resources.push(Resource {
+                        path: path.clone(),
+                        access: ResourceAccess::Write,
+                    });
+                    operations.push(PatchOp::Add { path, contents });
+                }
+                crate::patch::ParsedOp::Delete { path } => {
+                    let resolved = self.resolve_patch_path(&path, &mut seen)?;
+                    self.reject_symlink_source(&path, "delete")?;
+                    resources.push(Resource {
+                        path: resolved.clone(),
+                        access: ResourceAccess::Write,
+                    });
+                    operations.push(PatchOp::Delete { path: resolved });
+                }
+                crate::patch::ParsedOp::Update {
+                    path,
+                    move_to,
+                    hunks,
+                } => {
+                    let resolved = self.resolve_patch_path(&path, &mut seen)?;
+                    if move_to.is_some() {
+                        self.reject_symlink_source(&path, "move")?;
+                    }
+                    resources.push(Resource {
+                        path: resolved.clone(),
+                        access: ResourceAccess::Write,
+                    });
+                    let move_to = match move_to {
+                        Some(target) => {
+                            let target = self.resolve_patch_path(&target, &mut seen)?;
+                            resources.push(Resource {
+                                path: target.clone(),
+                                access: ResourceAccess::Write,
+                            });
+                            Some(target)
+                        }
+                        None => None,
+                    };
+                    operations.push(PatchOp::Update {
+                        path: resolved,
+                        move_to,
+                        hunks,
+                    });
+                }
+            }
+        }
+        Ok(ToolPlan {
+            call_id: call.id.clone(),
+            tool: call.name.clone(),
+            class: ToolClass::Write,
+            resources,
+            action: ToolAction::ApplyPatch(PatchPlan { operations }),
+        })
+    }
+
+    /// Resolves one patch path and rejects two sections that normalize to the
+    /// same file. The parser only catches identical spellings.
+    fn resolve_patch_path(
+        &self,
+        raw: &str,
+        seen: &mut BTreeSet<PathBuf>,
+    ) -> Result<PathBuf, ToolFailure> {
+        let path = self.resolve(raw, ResourceAccess::Write)?;
+        if !seen.insert(path.clone()) {
+            return Err(ToolFailure::new(
+                ToolErrorCode::PatchFailed,
+                format!(
+                    "the patch touches {} more than once after path normalization",
+                    path.display()
+                ),
+                "Combine the changes for one path into a single section.",
+            ));
+        }
+        Ok(path)
+    }
+
+    /// Refuses to delete or move a symlink. The resolved path is the link's
+    /// target, so acting on it would remove or relocate the wrong file.
+    fn reject_symlink_source(&self, raw: &str, verb: &str) -> Result<(), ToolFailure> {
+        let path = self
+            .workspace
+            .resolve_no_follow(raw)
+            .map_err(PathFailure::into_tool_failure)?;
+        if std::fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.file_type().is_symlink())
+        {
+            return Err(ToolFailure::new(
+                ToolErrorCode::Unsupported,
+                format!(
+                    "refusing to {verb} {} because it is a symlink",
+                    path.display()
+                ),
+                "Edit the link target directly, or remove the link with a shell tool.",
+            ));
+        }
+        Ok(())
+    }
+
     fn prepare_shell(&self, call: &ToolCall) -> Result<ToolPlan, ToolFailure> {
         let args: ShellArgs = parse_args(call, "command, timeout_ms, cwd, description")?;
         if args.command.trim().is_empty() {
@@ -447,6 +603,31 @@ impl ToolDispatcher {
                 crate::list_dir::list_dir(&request, &self.workspace, &self.limits)
                     .map(|(output, truncated)| (output, truncated, None, None))
             }
+            ToolAction::Edit(request) => crate::edit::edit(&request, self.limits.max_file_bytes)
+                .map(|outcome| {
+                    (
+                        format!(
+                            "edited {}: {} replacement(s) using {} match; first match at line {}\n",
+                            request.path.display(),
+                            outcome.replacements,
+                            outcome.strategy.as_str(),
+                            outcome.first_line
+                        ),
+                        false,
+                        None,
+                        None,
+                    )
+                }),
+            ToolAction::ApplyPatch(plan) => crate::patch::apply(&plan, self.limits.max_file_bytes)
+                .map(|outcome| {
+                    let mut output =
+                        format!("applied patch: {} change(s)\n", outcome.changed.len());
+                    for change in &outcome.changed {
+                        output.push_str(change);
+                        output.push('\n');
+                    }
+                    (output, false, None, None)
+                }),
             ToolAction::Shell(request) => self.execute_shell(&request),
         };
 

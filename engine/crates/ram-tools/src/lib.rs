@@ -19,24 +19,35 @@
 
 pub mod args;
 pub mod dispatch;
+pub mod edit;
 pub mod error;
 pub mod glob;
 pub mod grep;
 pub mod list_dir;
+pub mod patch;
 pub mod path;
 pub mod policy;
 pub mod read;
 pub mod reduce;
 pub mod shell;
 pub mod spec;
+pub mod text;
 
+pub use dispatch::Resource;
+pub use dispatch::ResourceAccess;
+pub use dispatch::ToolAction;
 pub use dispatch::ToolCall;
 pub use dispatch::ToolDispatcher;
 pub use dispatch::ToolPlan;
+pub use edit::EditOutcome;
+pub use edit::EditRequest;
+pub use edit::MatchKind;
 pub use error::ToolErrorCode;
 pub use error::ToolFailure;
 pub use error::ToolMetadata;
 pub use error::ToolResult;
+pub use patch::PatchOutcome;
+pub use patch::PatchPlan;
 pub use spec::ToolClass;
 pub use spec::ToolSpec;
 pub use spec::catalog;

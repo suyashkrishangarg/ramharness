@@ -122,6 +122,45 @@ impl Workspace {
         }
         Ok(path)
     }
+
+    /// Resolves a path without following a symlink in the final component.
+    ///
+    /// Delete and move use this so they act on the link itself rather than
+    /// silently removing or relocating its target. A symlink in a parent
+    /// directory is still resolved and checked against the workspace.
+    pub fn resolve_no_follow(&self, raw: &str) -> Result<PathBuf, PathFailure> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(PathFailure::invalid(PathBuf::new(), "the path is empty"));
+        }
+        let expanded = expand_home(trimmed)?;
+        let absolute = if expanded.is_absolute() {
+            expanded
+        } else {
+            self.root.join(expanded)
+        };
+        let normalized = normalize_lexically(&absolute);
+        if normalized == self.root {
+            return Ok(self.root.clone());
+        }
+        let Some(name) = normalized.file_name() else {
+            return Err(PathFailure::invalid(
+                normalized,
+                "the path has no file name",
+            ));
+        };
+        let Some(parent) = normalized.parent() else {
+            return Err(PathFailure::invalid(
+                normalized,
+                "the path has no parent directory",
+            ));
+        };
+        let resolved = canonicalize_best_effort(parent).join(name);
+        if !path_is_within(&resolved, &self.root) {
+            return Err(PathFailure::outside(resolved));
+        }
+        Ok(resolved)
+    }
 }
 
 fn expand_home(raw: &str) -> Result<PathBuf, PathFailure> {
@@ -381,6 +420,41 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let workspace = Workspace::new(temp.path()).expect("workspace");
         (temp, workspace)
+    }
+
+    #[test]
+    fn resolve_no_follow_keeps_the_final_symlink() {
+        let (temp, workspace) = workspace();
+        let plain = temp.path().join("plain.txt");
+        std::fs::write(&plain, "x").expect("write");
+        // Without a link, both resolvers agree; this part runs everywhere.
+        assert_eq!(
+            workspace.resolve("plain.txt").expect("resolve"),
+            workspace
+                .resolve_no_follow("plain.txt")
+                .expect("resolve no follow")
+        );
+
+        let target = temp.path().join("target.txt");
+        std::fs::write(&target, "x").expect("write");
+        let link = temp.path().join("link.txt");
+        if std::os::windows::fs::symlink_file(&target, &link).is_err() {
+            // Creating a symlink needs developer mode or elevation on Windows.
+            return;
+        }
+        let followed = workspace.resolve("link.txt").expect("follow");
+        assert_eq!(followed, dunce::canonicalize(&target).expect("canonical"));
+        let no_follow = workspace.resolve_no_follow("link.txt").expect("no follow");
+        let expected = dunce::canonicalize(temp.path())
+            .expect("canonical root")
+            .join("link.txt");
+        assert_eq!(no_follow, expected);
+        assert!(
+            std::fs::symlink_metadata(&no_follow)
+                .expect("metadata")
+                .file_type()
+                .is_symlink()
+        );
     }
 
     #[test]

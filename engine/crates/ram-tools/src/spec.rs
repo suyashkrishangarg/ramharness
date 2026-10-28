@@ -13,6 +13,7 @@ use serde_json::json;
 #[serde(rename_all = "snake_case")]
 pub enum ToolClass {
     ReadOnly,
+    Write,
     Exec,
 }
 
@@ -120,6 +121,35 @@ pub fn catalog() -> Vec<ToolSpec> {
             }),
         },
         ToolSpec {
+            name: "edit",
+            description: "Replace text in one file. Tries exact, trailing-whitespace, indentation and fuzzy matching; refuses to guess when a match is ambiguous.",
+            class: ToolClass::Write,
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Workspace-relative, absolute or ~/ path." },
+                    "old_string": { "type": "string", "description": "Exact text to replace, including indentation when possible." },
+                    "new_string": { "type": "string", "description": "Replacement text." },
+                    "replace_all": { "type": "boolean", "description": "Replace every exact/whitespace/indentation match. Default false; fuzzy matches are never replaced in bulk." }
+                },
+                "required": ["path", "old_string", "new_string"],
+                "additionalProperties": false
+            }),
+        },
+        ToolSpec {
+            name: "apply_patch",
+            description: "Apply a multi-file patch atomically. Supports Add File, Update File (including Move to) and Delete File sections.",
+            class: ToolClass::Write,
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "patch": { "type": "string", "description": "A patch beginning with `*** Begin Patch` and ending with `*** End Patch`." }
+                },
+                "required": ["patch"],
+                "additionalProperties": false
+            }),
+        },
+        ToolSpec {
             name: "bash",
             description: "Run a bash command inside the sandbox. The working directory defaults to the workspace root.",
             class: ToolClass::Exec,
@@ -164,10 +194,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_catalog_has_the_six_v1_tools() {
+    fn the_catalog_has_the_eight_v1_tools() {
         assert_eq!(
             tool_names(),
-            vec!["read", "glob", "grep", "list_dir", "bash", "pwsh"]
+            vec![
+                "read",
+                "glob",
+                "grep",
+                "list_dir",
+                "edit",
+                "apply_patch",
+                "bash",
+                "pwsh"
+            ]
         );
     }
 

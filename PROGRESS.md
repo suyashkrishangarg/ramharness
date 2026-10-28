@@ -2,8 +2,8 @@
 
 **Last updated:** 28 October 2026
 **Current phase:** 2 — Tool plane, context and RAG v1
-**Current checkpoint:** C2.1 — Edit and patch — in progress
-**Next action:** Implement C2.1: exact/whitespace/indentation/fuzzy edit matching, atomic writes with EOL/BOM/symlink handling, all-or-nothing `apply_patch`, property/fuzz tests, and the edit-failure baseline.
+**Current checkpoint:** C2.1 — Edit and patch — done
+**Next action:** Start C2.2 — parallel scheduler: typed resources, conflict detection, eager reads, ordered results, cancellation, and path/symlink/case tests.
 **Do not start:** any UI, TUI, desktop, web or IDE work without owner go.
 
 ---
@@ -26,7 +26,7 @@
 | Harness Lab | `harness/ram-harness`; 20 tasks × 3 harnesses, 55/60 in C0.6; Phase 1 gate latest-run 20/20 (19/20 first pass, 0001 rerun); parallel `--jobs` and narrow 429 retries |
 | Event log | `ram-events` segments + BLAKE3 blobs + SQLite WAL index; `ramya exec` writes a durable segment; `ramya sessions`/`ramya log` replay it |
 | Session actor | `ram-core`: one actor thread and one log writer per session; bounded command queue; turn state machine with budgets; root/child cancellation; broadcast fan-out with log-backed resync; marker-based crash recovery that resumes Idle, reaps recorded processes and seeds a system notice |
-| Tools | `ram-tools`: `read`, `glob`, `grep`, `list_dir`, `bash`, `pwsh`; prepare/execute split; exact argv; protected paths and model-visible remedies. `ram-sandbox`: policy, backend seam, `LocalBackend`, `MxcBackend`, process identity and tree reaping |
+| Tools | `ram-tools`: `read`, `glob`, `grep`, `list_dir`, `edit`, `apply_patch`, `bash`, `pwsh`; prepare/execute split; exact argv; protected paths and model-visible remedies. `edit` has exact/whitespace/indentation/fuzzy matching with unique-match enforcement and atomic writes; `apply_patch` is transactional across files. `ram-sandbox`: policy, backend seam, `LocalBackend`, `MxcBackend`, process identity and tree reaping |
 | Control plane | `ram-server`: line-delimited JSON-RPC 2.0 over stdio and UDS; `echo` and NIM Chat Completions providers; session registry; doctor; recovery detail on `session/resume`. `ramya run/serve/sessions/log/version/doctor`; `ramya exec` keeps the fork path |
 | UI | deferred to Phase 9 |
 
@@ -1582,6 +1582,68 @@ changes.
 - The gate is not signed by the AI. The owner's direction is recorded; formal
   sign-off is open decision 7.
 
+## 18b. C2.1 — Edit and patch
+
+**Status:** done on 28 October 2026. Baseline: `docs/edit-baseline.md`.
+
+### What changed
+
+`ram-tools` gained a fork-free write path:
+
+- `src/text.rs` decodes UTF-8 (with or without BOM), UTF-16LE and UTF-16BE,
+  detects the dominant line ending (LF, CRLF or CR), normalizes internally to
+  LF, and re-encodes with the original encoding, BOM and line ending. Writes
+  go to a temporary file in the destination directory, are flushed, then
+  atomically replace the target.
+- `src/edit.rs` implements the matching ladder: exact literal substring, then
+  trailing-whitespace-insensitive, then indentation-insensitive, then fuzzy
+  line matching. A non-`replace_all` edit must match exactly one region.
+  `replace_all` is allowed only for the first three strategies. The
+  indentation and fuzzy strategies reapply the matched indentation to the
+  replacement; exact matching is literal.
+- `src/patch.rs` parses the Codex patch format (`*** Begin Patch`,
+  `*** Add File:`, `*** Update File:`, `*** Move to:`, `*** Delete File:`,
+  `*** End of File`, `*** End Patch`) and applies it transactionally. Every
+  file is read, every hunk is matched and every new content is computed before
+  the first write. Writes are staged and committed in order; if a commit fails,
+  the already-committed files are restored from their originals.
+- `src/dispatch.rs` classifies `edit` and `apply_patch` as `ToolClass::Write`,
+  emits absolute `Resource { access: Write }` entries, rejects duplicate patch
+  paths after normalization, and refuses to delete or move a symlink source.
+  `apply_patch` refuses to add over any existing path, including a dangling
+  symlink, by checking `symlink_metadata`.
+- `src/spec.rs` now lists eight tools. `src/error.rs` adds `AmbiguousMatch`,
+  `NoMatch` and `PatchFailed`.
+
+### Acceptance evidence
+
+| Criterion | Result |
+| --- | --- |
+| Edit failure rate baseline recorded | **Met.** 22-case synthetic corpus + 15-file real-source sample: 31 applied, 6 intentional refusals, 0 unexpected. Fallback rate 6/31 (19.4%); refusal rate 6/37 (16.2%). `docs/edit-baseline.md` |
+| No silent multi-match | **Met.** A pattern occurring twice or more is `ambiguous_match` unless `replace_all=true`; fuzzy `replace_all` is refused. Integration and property tests cover both |
+| Patch atomicity passes | **Met.** A bad hunk leaves every file unchanged; a forced commit failure restores the first file. Unit test injects a directory as the second target; dispatcher tests cover bad hunks and duplicate paths |
+| EOL and BOM preserved | **Met.** UTF-8 BOM, UTF-16LE/BE BOM, CRLF, LF and bare CR round-trip. CRLF `old_string` against an LF file and LF `new_string` against a CRLF file both work |
+
+### Tests run
+
+| Command | Result |
+| --- | --- |
+| `cargo test -p ram-tools --offline` | 134 passed: 65 lib, 2 baseline, 16 dispatch, 16 edit, 6 mxc, 20 patch, 9 properties |
+| Property/fuzz suite | 9 properties: encode/decode round-trip, unique-line replacement, duplicate refusal, exact hunk, add-patch round-trip, arbitrary text/pattern matching, arbitrary-byte decode, arbitrary patch text and patch-shaped lines |
+| `cargo clippy -p ram-tools --all-targets --offline -- -D warnings` | clean |
+| `cargo fmt --all -- --check` | clean |
+| Full 9-crate suite | green; 0 failed |
+
+### Limits
+
+- Mixed line endings are normalized to the dominant ending. This is deliberate
+  and documented in `docs/edit-baseline.md`; one stray CRLF in `dispatch.rs`
+  was normalized during the baseline work.
+- Symlink tests skip on this host because creating symlinks needs developer
+  mode or elevation. The non-symlink half of `resolve_no_follow` runs here;
+  the symlink half needs Linux/macOS or an elevated Windows host.
+- `proptest` is pinned with `default-features = false, features = ["std", "bit-set"]` because the default `fork` feature needs `rusty-fork`, which is not in the offline cache. The properties do not use fork mode.
+
 ## 19. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
@@ -1601,6 +1663,7 @@ changes.
 | 25 Oct 2026 | C1.5 CLI and daemon | done | 15470a5 | ram-server JSON-RPC over stdio/UDS; ramya run/serve/sessions/log/version/doctor; NDJSON; resume from log; exit codes 0-6; 54 tests in the new surface; ADR 0008 |
 | 28 Oct 2026 | C1.6 Crash recovery | done | 70e2a59 | Marker-based repair, idle resume, system notice, durable process identity + reaping; 50/50 chaos incl. torn frames; no provider/tool re-execution; ADR 0009 |
 | 28 Oct 2026 | Phase 1 gate | evidence complete; owner-directed | pending | 20/20 latest (19/20 first pass + 0001 rerun); NIM direct; MXC; 50/50 recovery; 328 s at `--jobs 2`; `docs/phase1-gate.md` |
+| 28 Oct 2026 | C2.1 Edit and patch | done | pending | Matching ladder, unique-match enforcement, atomic writes, transactional patch; 134 `ram-tools` tests; baseline 37 cases / 31 applied / 6 refusals / 0 unexpected |
 
 ## 20. Blockers
 
@@ -1640,9 +1703,11 @@ changes.
 - Windows 10 AppContainer, macOS, Linux and ARM64 are untested; the Windows 10
   network-off default still needs an owner confirmation. The C1.6 Unix
   process-group reaping path compiles but has not run on a Unix host.
-- Two core tests need Developer Mode (symlinks) or a V8 source build
-  (code-mode-host); both are documented in section 7 and do not block the
-  baseline.
+- Symlink tests need Developer Mode or elevation on Windows: two core tests
+  and the C2.1 edit/patch symlink cases skip on this host. The non-symlink
+  `resolve_no_follow` path runs here; the symlink path needs Linux/macOS or an
+  elevated Windows host. V8 source build (code-mode-host) is the other
+  host-bound test, documented in section 7.
 - Platform GA needs macOS/Linux/Windows 10/ARM64 hardware or CI.
 - Rerank hosted route is unconfirmed; local rerank or none.
 - PTY cleanup and interactive-terminal handling are still open; C1.6 reaps

@@ -5,7 +5,7 @@ say by themselves. `PROGRESS.md` stays the live status file; this file holds
 working knowledge, gotchas and in-flight state. Append at the end of a session;
 do not duplicate checkpoint status here beyond a pointer.
 
-**Last updated:** 28 October 2026 (Phase 1 gate, C2.1 start).
+**Last updated:** 28 October 2026 (C2.1 done, C2.2 next).
 
 ## Where things stand
 
@@ -58,11 +58,18 @@ do not duplicate checkpoint status here beyond a pointer.
   (19/20 first pass; 0001 failed on PowerShell `echo` and passed on a rerun),
   NIM direct, MXC, 50/50 crash recovery, no P0 data loss. The owner directed the
   move to Phase 2; formal sign-off is open decision 7.
-- Next: Phase 2 C2.1 — edit and patch. Implement exact/whitespace/indentation/
-  fuzzy matching, atomic writes with EOL/BOM/symlink handling, all-or-nothing
-  `apply_patch`, property/fuzz tests, and the edit-failure baseline. Owner
-  directed autonomous continuation; do not stop between checkpoints and do not
-  start UI work.
+- C2.1 done: `ram-tools` has a fork-free write path. `text.rs` decodes
+  UTF-8/UTF-16LE/BE with BOM and dominant-EOL preservation and writes
+  atomically; `edit.rs` implements exact → trailing-whitespace → indentation →
+  fuzzy matching with unique-match enforcement; `patch.rs` parses the Codex
+  patch format and applies it transactionally with rollback. `edit` and
+  `apply_patch` are `ToolClass::Write`, use absolute `Resource` entries, and
+  refuse symlink delete/move. Baseline: 37 cases, 31 applied, 6 intentional
+  refusals, 0 unexpected (`docs/edit-baseline.md`). 134 `ram-tools` tests.
+- Next: Phase 2 C2.2 — parallel scheduler. Typed resources, conflict
+  detection, eager reads, ordered results, eight parallel calls with
+  cancellation, and path/symlink/case tests. Owner directed autonomous
+  continuation; do not stop between checkpoints and do not start UI work.
 
 ## How to resume a session
 
@@ -92,6 +99,22 @@ do not duplicate checkpoint status here beyond a pointer.
 - `cargo test` compiles `[dev-dependencies]` eagerly: `pretty_assertions` used
   only in a crate's tests must be declared in that crate's `Cargo.toml`
   (E0432 otherwise), even when `cargo check` alone passes.
+- `proptest` 1.9's default features include `fork`, which needs `rusty-fork`;
+  that crate is not in the offline cache. Declare
+  `proptest = { version = "1.9.0", default-features = false, features = ["std", "bit-set"] }`.
+  The properties do not use fork mode, so this loses nothing.
+- Edit matching checks exact substring before the line-based strategies, so a
+  short pattern with 2-space indent still matches inside a 4-space line. A test
+  that must exercise the indentation strategy has to make exact matching
+  impossible (a tab versus spaces works).
+- Mixed line endings are normalized to the dominant ending on write. The
+  decoder stores one EOL and re-encodes every line with it; this is deliberate
+  and documented in `docs/edit-baseline.md`.
+- `Workspace::resolve` canonicalizes the final symlink; `resolve_no_follow`
+  canonicalizes only the parent and keeps the final component, so delete/move
+  can detect a link source. `apply_patch` Add checks `symlink_metadata`, not
+  `exists`, so a dangling link is not silently replaced. Symlink tests skip on
+  this host (needs Developer Mode/elevation).
 - `scripts/cargo.ps1` drops single-dash flags. `-p codex-cli` silently becomes a
   whole-workspace build (pulls GStreamer/V8). Always use `--package`. A dropped
   flag once turned `cargo clean -p cached` into a full clean.

@@ -69,8 +69,8 @@ impl TurnProvider for NetworkProvider {
 #[tokio::test]
 async fn a_provider_can_bind_a_socket_on_the_actor_runtime() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let config = SessionConfig::new(dir.path(), Arc::new(NetworkProvider))
-        .with_session_id("network-test");
+    let config =
+        SessionConfig::new(dir.path(), Arc::new(NetworkProvider)).with_session_id("network-test");
     let session = SessionActor::spawn(config).expect("spawn");
     let turn = session.prompt("bind").await.expect("prompt");
     let summary = turn.wait().await.expect("turn summary");

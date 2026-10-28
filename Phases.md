@@ -420,8 +420,9 @@ directed the transition to Phase 2.
 
 ### C2.1 — Edit and patch
 
-**Status:** in progress
+**Status:** done
 **Goal:** reliable, atomic edits across one or many files.
+**Evidence:** `docs/edit-baseline.md`; 134 `ram-tools` tests; full suite green.
 **Tasks:**
 - Add exact, whitespace, indentation and fuzzy matching.
 - Add atomic write with EOL/BOM and symlink handling.
