@@ -2,8 +2,8 @@
 
 **Last updated:** 28 October 2026
 **Current phase:** 2 — Tool plane, context and RAG v1
-**Current checkpoint:** C2.3 — Policy and approvals — done
-**Next action:** Start C2.4 — checkpoints and git: shadow repo, worktree, rewind, byte-identical restore and side-effect warnings.
+**Current checkpoint:** C2.4 — Checkpoints and git — done
+**Next action:** Start C2.5 — context v1: cache-stable layout, token ledger, T0–T2 compaction, the memory and AGENTS.md chain, and the constraint ledger.
 **Do not start:** any UI, TUI, desktop, web or IDE work without owner go.
 
 ---
@@ -14,7 +14,7 @@
 | --- | --- |
 | Product | Ramya Engine, seam-first model-agnostic agent harness |
 | Base | OpenAI Codex CLI fork, pinned at f970f4be6783428af0d39527102917a5305c71d7; copied to `engine/` at C1.1 with the C0.3/C0.4 patches applied; all fork edits now happen in `engine/` |
-| Engine workspace | `engine/`: 145 packages (135 fork + 10 Ramya), Cargo-only, binary `ramya` 0.1.0; prune contract in `engine/ENGINE_ALLOWLIST.md` |
+| Engine workspace | `engine/`: 146 packages (135 fork + 11 Ramya), Cargo-only, binary `ramya` 0.1.0; prune contract in `engine/ENGINE_ALLOWLIST.md` |
 | Development model | NIM; Nemotron 3.5 Super health-probed and answering, Lightning fallback |
 | Sandbox | MXC ProcessContainer verified on this Windows 11 host; `pwsh` and `read`/`grep` run through it; Git Bash cannot start inside the container (ADR 0007); Windows 10 AppContainer fallback still unprobed |
 | Toolchain | Visual Studio BuildTools 17.14, MSVC 14.44, Windows SDK 10.0.26100, Rust 1.99.1 |
@@ -26,7 +26,7 @@
 | Harness Lab | `harness/ram-harness`; 20 tasks × 3 harnesses, 55/60 in C0.6; Phase 1 gate latest-run 20/20 (19/20 first pass, 0001 rerun); parallel `--jobs` and narrow 429 retries |
 | Event log | `ram-events` segments + BLAKE3 blobs + SQLite WAL index; `ramya exec` writes a durable segment; `ramya sessions`/`ramya log` replay it |
 | Session actor | `ram-core`: one actor thread and one log writer per session; bounded command queue; turn state machine with budgets; root/child cancellation; broadcast fan-out with log-backed resync; marker-based crash recovery that resumes Idle, reaps recorded processes and seeds a system notice |
-| Tools | `ram-tools`: `read`, `glob`, `grep`, `list_dir`, `edit`, `apply_patch`, `bash`, `pwsh`; prepare/execute split; exact argv; protected paths and model-visible remedies. `edit` has exact/whitespace/indentation/fuzzy matching with unique-match enforcement and atomic writes; `apply_patch` is transactional across files. Typed `Resource` conflicts and a bounded parallel scheduler return results in call order with cooperative cancellation. `ram-policy`: permission modes, JSON rules with deny > ask > allow, protected-path and project-trust gates, rule suggestions and an in-memory approval registry with first-writer-wins, edited arguments and fail-closed timeout. `ram-sandbox`: policy, backend seam, `LocalBackend`, `MxcBackend`, process identity, tree reaping and `CancelToken` |
+| Tools | `ram-tools`: `read`, `glob`, `grep`, `list_dir`, `edit`, `apply_patch`, `bash`, `pwsh`; prepare/execute split; exact argv; protected paths and model-visible remedies. `edit` has exact/whitespace/indentation/fuzzy matching with unique-match enforcement and atomic writes; `apply_patch` is transactional across files. Typed `Resource` conflicts and a bounded parallel scheduler return results in call order with cooperative cancellation. `ram-policy`: permission modes, JSON rules with deny > ask > allow, protected-path and project-trust gates, rule suggestions and an in-memory approval registry with first-writer-wins, edited arguments and fail-closed timeout. `ram-checkpoint`: a shadow bare git repo with its own `GIT_DIR`/`GIT_INDEX_FILE`, a manifest blob per commit, byte-identical rewind through `cat-file --batch`, and side-effect warnings that must be acknowledged. `ram-sandbox`: policy, backend seam, `LocalBackend`, `MxcBackend`, process identity, tree reaping and `CancelToken` |
 | Control plane | `ram-server`: line-delimited JSON-RPC 2.0 over stdio and UDS; `echo` and NIM Chat Completions providers; session registry; doctor; recovery detail on `session/resume`. `ramya run/serve/sessions/log/version/doctor`; `ramya exec` keeps the fork path |
 | UI | deferred to Phase 9 |
 
@@ -1777,6 +1777,81 @@ changes.
   multi-step tool loop lands with that work.
 - No rule hot-reload: a `PolicyEngine` is immutable after construction.
 
+## 18e. C2.4 — Checkpoints and git
+
+**Status:** done on 28 October 2026. Design and evidence:
+`docs/checkpoints.md`; decision record: ADR 0011.
+
+### What changed
+
+- New `ram-checkpoint` crate. It depends on no other `ram-*` crate; the tool
+  pipeline will call it at the checkpoint stage in C2.7.
+- `repo.rs`: a private bare shadow repository under
+  `<root>/repo.git`, with `<root>/gitconfig` as an empty global config. Every
+  command sets `GIT_DIR`, `GIT_INDEX_FILE`, `GIT_CONFIG_NOSYSTEM=1`,
+  `GIT_CONFIG_GLOBAL`, `GIT_TERMINAL_PROMPT=0` and `GIT_OPTIONAL_LOCKS=0`, and
+  removes `GIT_WORK_TREE`, `GIT_OBJECT_DIRECTORY` and
+  `GIT_ALTERNATE_OBJECT_DIRECTORIES`. Content is written with
+  `hash-object -w --stdin-paths` and no `--path`, so filters, `.gitattributes`
+  and EOL conversion cannot rewrite bytes. Restores stream from one
+  `cat-file --batch` process.
+- `manifest.rs`: a UTF-8 manifest blob per commit with mode, blob id, size and
+  a hex-encoded path, plus the empty directories git cannot represent.
+  Validation rejects absolute paths, `..`, empty components, drive prefixes
+  and the reserved `.git`/`.jj`/`.ram`/`.ramya` roots.
+- `walk.rs`: the snapshot set is the `ignore`-crate walk with `.gitignore`
+  and `.git/info/exclude` semantics, no global excludes and no parent
+  directories, so the set is machine-independent. Hidden files are included;
+  `.git`, `.jj` and the store are skipped; symlinks are recorded, not
+  followed. A second unfiltered walk finds ignored files for warnings.
+- `store.rs`: `CheckpointStore::open/create/list/load/plan_rewind/apply/rewind`.
+  A plan carries `restore`, `delete`, `remove_dirs`, `create_dirs`, warnings
+  and a sha256 fingerprint. `apply` refuses unacknowledged warnings, a stale
+  plan, a plan entry that does not match the manifest, and a restore target
+  that became a non-empty directory. Restores are per-file atomic (temp file,
+  sync, mode, rename); symlinks are created at the temp name and renamed.
+  Directories emptied by deletes are pruned bottom-up.
+- `error.rs`: typed errors for workspace, git, corruption, unknown id, unsafe
+  path, non-UTF-8 path, stale plan, unacknowledged warnings, blocked
+  directory, symlink support, label and IO.
+
+### Acceptance evidence
+
+| Criterion | Result |
+| --- | --- |
+| 100 restore cases pass | **Met.** `one_hundred_restore_cases_are_byte_identical` runs seeds 0–99: random file set from 11 names and 9 content shapes, an optional empty directory, then 1–4 mutations (modify, delete, add, rename, truncate, ignored write, empty dir). All 100 pass in about 74 s |
+| Restore is byte-identical | **Met.** Each case compares every file's bytes and the full directory set with the checkpointed state. A separate test stores `\n`, NUL and `0xff` under `* text eol=crlf` and `*.bin filter=retype` and proves the blob and the restored file keep the worktree bytes |
+| Side effects are warned before rewind | **Met.** A reported `npm install` becomes a warning; `apply` fails with `UnacknowledgedWarnings`; the acknowledged plan restores the file. Ignored files that changed at or after the checkpoint are warned about and left in place |
+| The user's git index is never mutated | **Met.** After checkpoint, edit and rewind, `.git/index` and `.git/HEAD` are byte-identical, `git ls-files -s` and `git for-each-ref` are unchanged, and the set of paths under `.git` is unchanged. A unit test proves `GIT_DIR`/`GIT_INDEX_FILE` point inside the shadow store and the inherited `GIT_WORK_TREE`/object-dir variables are removed |
+
+### Tests run
+
+| Command | Result |
+| --- | --- |
+| `cargo test -p ram-checkpoint --offline` | 46 passed: 40 unit (13 manifest, 7 walk, 6 repo, 14 store) and 6 integration |
+| `cargo clippy -p ram-checkpoint --all-targets --offline -- -D warnings` | clean |
+| `cargo fmt --all -- --check` | clean |
+
+### Limits
+
+- `create` and `plan_rewind` hash every file in the snapshot set on every
+  call. Git deduplicates content, but the read cost is real; a stat/mtime fast
+  path is a later optimization.
+- The ignored-file warning scan is capped at 200 entries per plan.
+- No checkpoint pruning or garbage collection yet; refs and objects
+  accumulate.
+- Rewind restores the worktree only, never the user's index, staged state,
+  `HEAD`, branches or refs. That is the point of the criterion, and the index
+  invariance test locks it in.
+- Non-UTF-8 paths are refused (`UnsupportedPath`).
+- Empty-directory removal is best effort; a directory that gained contents
+  since the plan was made is left alone.
+- The symlink restore test skips on this host (Windows without Developer Mode
+  or elevation); the manifest and restore paths run on Unix or an elevated
+  Windows host.
+- The store is not yet wired into the tool pipeline; the `dispatch.rs` hook
+  and the durable `tool.started` barrier land in C2.7.
+
 ## 19. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
@@ -1799,6 +1874,7 @@ changes.
 | 28 Oct 2026 | C2.1 Edit and patch | done | 1b0a175 | Matching ladder, unique-match enforcement, atomic writes, transactional patch; 134 `ram-tools` tests; baseline 37 cases / 31 applied / 6 refusals / 0 unexpected |
 | 28 Oct 2026 | C2.2 Parallel scheduler | done | 982cf63 | Typed resources, conflict matrix, eager reads, ordered results, 8-way parallelism, cooperative cancellation; 160 `ram-tools` + 42 `ram-sandbox` tests; `docs/scheduler.md` |
 | 28 Oct 2026 | C2.3 Policy and approvals | done | cc4e7ca | `ram-policy`: modes, JSON rules (deny > ask > allow), protected paths, project trust, suggestions, approval registry with edited args, timeout and first-writer-wins; 69 tests; `docs/policy.md`, ADR 0010 |
+| 28 Oct 2026 | C2.4 Checkpoints and git | done | pending | `ram-checkpoint`: shadow bare git repo with private `GIT_DIR`/`GIT_INDEX_FILE`, manifest blob per commit, filter-free hashing, atomic streaming restore, ignored-file and side-effect warnings with acknowledgement, stale-plan refusal; 46 tests incl. 100-case byte-identical matrix and index invariance; `docs/checkpoints.md`, ADR 0011 |
 
 ## 20. Blockers
 
@@ -1840,10 +1916,15 @@ changes.
   network-off default still needs an owner confirmation. The C1.6 Unix
   process-group reaping path compiles but has not run on a Unix host.
 - Symlink tests need Developer Mode or elevation on Windows: two core tests,
-  the C2.1 edit/patch symlink cases and the C2.2 scheduler symlink case skip on
-  this host. The non-symlink `resolve_no_follow` path runs here; the symlink
-  path needs Linux/macOS or an elevated Windows host. V8 source build
-  (code-mode-host) is the other host-bound test, documented in section 7.
+  the C2.1 edit/patch symlink cases, the C2.2 scheduler symlink case and the
+  C2.4 checkpoint symlink restore case skip on this host. The non-symlink
+  `resolve_no_follow` path runs here; the symlink path needs Linux/macOS or an
+  elevated Windows host. V8 source build (code-mode-host) is the other
+  host-bound test, documented in section 7.
+- Checkpoints are not wired into the tool pipeline yet and there is no
+  pruning or garbage collection. The `dispatch.rs` hook and the durable
+  `tool.started` barrier land in C2.7; retention needs a policy before GA.
+  `create` and `plan_rewind` also hash every snapshot file on every call.
 - MXC cannot cancel a call that has already launched: the SDK call blocks and
   exposes no cancel handle. A cancelled batch stops launching new containers,
   but the in-flight container runs to its own timeout. `LocalBackend` does kill

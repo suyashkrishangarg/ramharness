@@ -502,7 +502,7 @@ edited approval to `.git/config` refused, 40 ms timeout and a two-client race.
 
 ### C2.4 — Checkpoints and git
 
-**Status:** pending
+**Status:** done on 28 October 2026.
 **Goal:** rewind a session without losing work or touching the user's index.
 **Tasks:**
 - Add the shadow git repo, worktree and rewind.
@@ -516,6 +516,26 @@ edited approval to `.git/config` refused, 40 ms timeout and a two-client race.
 - The user's git index is never mutated.
 
 **Artifacts:** checkpoint manager, restore suite.
+
+**Completion note (28 October 2026):** new `ram-checkpoint` crate with a
+private bare shadow repository under the engine data directory. Every git
+command runs with `GIT_DIR` and `GIT_INDEX_FILE` inside the shadow store,
+`GIT_CONFIG_NOSYSTEM=1`, a private `GIT_CONFIG_GLOBAL`, and the inherited
+`GIT_WORK_TREE`/object-directory variables removed, so the user's repository
+and index are unreachable. A commit's tree holds one manifest blob listing
+every file's mode, blob id, size and hex-encoded path plus the empty
+directories git cannot represent. Content is hashed with
+`hash-object -w --stdin-paths` and no `--path`, so `.gitattributes`, filters
+and EOL conversion cannot rewrite bytes. Rewind is a `RewindPlan` with
+`restore`, `delete`, `remove_dirs`, `create_dirs`, warnings and a workspace
+fingerprint; `apply` refuses unacknowledged warnings, a stale plan, a plan
+entry that disagrees with the manifest, and a restore target that became a
+non-empty directory. Restores stream from one `cat-file --batch` process into
+a temp file that is synced, mode-set and renamed; symlinks are created at the
+temp name and renamed. Evidence: `docs/checkpoints.md`, ADR 0011; 46 tests
+(40 unit, 6 integration) including a deterministic 100-case byte-identical
+restore matrix, a filter/EOL test, index/HEAD/refs invariance and a full
+`.git` path-set comparison. The symlink restore case skips on this host.
 
 ### C2.5 — Context v1
 

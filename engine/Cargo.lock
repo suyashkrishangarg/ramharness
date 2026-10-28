@@ -10140,6 +10140,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ram-checkpoint"
+version = "0.1.0"
+dependencies = [
+ "dunce",
+ "ignore",
+ "pretty_assertions",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "ram-core"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,20 @@
+[package]
+name = "ram-checkpoint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shadow git checkpoints and byte-identical rewind for the Ramya engine"
+publish = false
+
+[dependencies]
+dunce = { workspace = true }
+ignore = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }
+
+[lints]
+workspace = true

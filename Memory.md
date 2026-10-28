@@ -5,7 +5,7 @@ say by themselves. `PROGRESS.md` stays the live status file; this file holds
 working knowledge, gotchas and in-flight state. Append at the end of a session;
 do not duplicate checkpoint status here beyond a pointer.
 
-**Last updated:** 28 October 2026 (C2.3 done, C2.4 next).
+**Last updated:** 28 October 2026 (C2.4 done, C2.5 next).
 
 ## Where things stand
 
@@ -86,11 +86,25 @@ do not duplicate checkpoint status here beyond a pointer.
   edited arguments go back through `ToolDispatcher::prepare`. Suggestions are
   narrow prefixes or path globs and refuse compound commands. `docs/policy.md`
   and ADR 0010; 69 tests.
-- Next: Phase 2 C2.4 — checkpoints and git. Shadow repo, worktree, rewind,
-  byte-identical restore and warnings about uncheckpointed side effects. The
-  scheduler and policy engine are not yet driven by the actor; that wiring
-  moves to C2.7. Owner directed autonomous continuation; do not stop between
-  checkpoints and do not start UI work.
+- C2.4 done: `ram-checkpoint` owns a private bare shadow git repository under
+  the engine data directory. Every git command runs with `GIT_DIR` and
+  `GIT_INDEX_FILE` inside the store, `GIT_CONFIG_NOSYSTEM=1`, a private
+  `GIT_CONFIG_GLOBAL`, and `GIT_WORK_TREE`/`GIT_OBJECT_DIRECTORY`/
+  `GIT_ALTERNATE_OBJECT_DIRECTORIES` removed. A commit's tree holds one
+  manifest blob (mode, blob id, size, hex path, empty dirs). Content is hashed
+  with `hash-object -w --stdin-paths` and no `--path`, so filters and EOL
+  conversion cannot rewrite bytes; restore streams from one
+  `cat-file --batch`. `plan_rewind` returns restore/delete/remove_dirs/
+  create_dirs/warnings plus a sha256 fingerprint; `apply` refuses
+  unacknowledged warnings, a stale plan, a mismatched entry and a non-empty
+  directory in the way. `docs/checkpoints.md` and ADR 0011; 46 tests including
+  a 100-case byte-identical matrix and index/HEAD/refs invariance.
+- Next: Phase 2 C2.5 — context v1. Cache-stable layout, token ledger, T0–T2
+  compaction, the memory and AGENTS.md chain, the provider-neutral base prompt
+  split and the Prioritized Constraint Ledger (15% verbatim cap). The
+  scheduler, policy engine and checkpoint store are not yet driven by the
+  actor; that wiring moves to C2.7. Owner directed autonomous continuation; do
+  not stop between checkpoints and do not start UI work.
 
 ## How to resume a session
 
@@ -411,6 +425,35 @@ do not duplicate checkpoint status here beyond a pointer.
   runs in a temp workspace, so a relative `--out` puts `CODEX_HOME` under the
   wrong cwd. Child stdin is null, and a timeout kills the tree then drains
   output with a 250 ms silence bound.
+- `git hash-object -w --stdin-paths` only skips filters when there is **no**
+  `--path`. Adding `--path` re-enables `.gitattributes`, clean/smudge and EOL
+  conversion, which would make a restore rewrite bytes. The checkpoint tests
+  pin this with `* text eol=crlf` and a named filter.
+- `git cat-file --batch` framing is `<oid> <type> <size>\n<bytes>\n`: the
+  trailing newline must be consumed or the next request reads a stale header.
+  The checkpoint store keeps one process alive and copies each blob with
+  `take(size)`.
+- A checkpoint's `created_at_ms` must come from the commit (`git show -s
+  --format=%ct` × 1000), not `SystemTime::now()`. Git records whole seconds, so
+  `create` and `list` only agree when both read the commit time. The ignored-file
+  warning compares mtimes `>=` that value for the same reason.
+- `Option::transpose` does not exist on `Option<Option<T>>`; it is
+  `Option<Result<T, E>>`. `next_id` uses a `match` on `last()` instead.
+- The `ignore` crate does not skip `.git` on its own when `hidden(false)` is
+  set, and it needs `require_git(false)` outside a repository. The checkpoint
+  walk installs a `filter_entry` for `.git`, `.jj` and the store root, and uses
+  `git_global(false)`/`parents(false)` so the snapshot set is machine-independent.
+- The store may live inside the workspace. `filter_entry` must not skip the
+  workspace root itself (check `entry.depth() != 0` or `path != workspace`), and
+  `prune_empty_dirs` must stop at the store root as well as the workspace root.
+- Windows without Developer Mode/elevation cannot create symlinks
+  (`os error 1314`). `create_symlink` returns `SymlinkUnsupported` rather than
+  writing a regular file, and the checkpoint symlink test returns early on that
+  error.
+- Clippy wants `as_chunks::<2>()` instead of `chunks_exact(2)` for a constant
+  chunk size, and `b"\0"` instead of `[0u8]` (`byte_char_slices`). The 100-case
+  restore matrix is one `#[test]` on purpose; 100 separate tests would pay the
+  harness overhead 100 times and still cost ~74 s of git work.
 
 ## Working agreements
 
@@ -467,6 +510,9 @@ do not duplicate checkpoint status here beyond a pointer.
 - CLI integration tests: `engine/crates/ram-cli/tests/cli.rs`
 - CLI contract: `docs/cli.md`; CLI/daemon ADR: `docs/adr/0008-cli-and-daemon.md`
 - Conversation resume: `engine/crates/ram-core/src/history.rs`
+- Checkpoints: `engine/crates/ram-checkpoint/src/{store,repo,manifest,walk}.rs`;
+  restore suite `engine/crates/ram-checkpoint/tests/restore.rs`;
+  `docs/checkpoints.md`; ADR 0011
 - Test scaffolding (temp, not committed):
   `%TEMP%\opencode\c03_mock_chat.py`, `c03_run_chat_headless.ps1`,
   `c04_proxy.py`, `c04_nim_mock.py`, `c04-nim-*`
