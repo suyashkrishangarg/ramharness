@@ -1544,7 +1544,7 @@ without duplicating a side effect.
 | 25 Oct 2026 | C1.3 Session actor and turn loop | done | 349ca15 | ram-core actor: one writer/thread per session, bounded queue, turn state machine, root/child cancellation, budgets, broadcast resync; 13 tests incl. golden session; ADR 0006 |
 | 25 Oct 2026 | C1.4 Tools v1 | done | 9e585be | ram-sandbox + ram-tools: policy seam, exact argv, prepare/execute barrier, protected paths, model-visible denials, MXC evidence; 96 tests; Git Bash limitation documented; ADR 0007 |
 | 25 Oct 2026 | C1.5 CLI and daemon | done | 15470a5 | ram-server JSON-RPC over stdio/UDS; ramya run/serve/sessions/log/version/doctor; NDJSON; resume from log; exit codes 0-6; 54 tests in the new surface; ADR 0008 |
-| 28 Oct 2026 | C1.6 Crash recovery | done | PENDING | Marker-based repair, idle resume, system notice, durable process identity + reaping; 50/50 chaos incl. torn frames; no provider/tool re-execution; ADR 0009 |
+| 28 Oct 2026 | C1.6 Crash recovery | done | 70e2a59 | Marker-based repair, idle resume, system notice, durable process identity + reaping; 50/50 chaos incl. torn frames; no provider/tool re-execution; ADR 0009 |
 
 ## 20. Blockers
 
