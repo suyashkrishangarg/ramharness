@@ -5,7 +5,7 @@ say by themselves. `PROGRESS.md` stays the live status file; this file holds
 working knowledge, gotchas and in-flight state. Append at the end of a session;
 do not duplicate checkpoint status here beyond a pointer.
 
-**Last updated:** 28 October 2026 (C2.2 done, C2.3 next).
+**Last updated:** 28 October 2026 (C2.3 done, C2.4 next).
 
 ## Where things stand
 
@@ -40,7 +40,7 @@ do not duplicate checkpoint status here beyond a pointer.
   in `docs/cli.md`. Resume rebuilds the conversation from the log and records
   `session.resumed`. `ramya exec` still uses the fork path. ADR 0008 records
   the design and the text-only limit: the C1.4 tool dispatcher is not yet
-  driven by the actor; the multi-step tool loop moves to C2.2/C2.3.
+  driven by the actor; the multi-step tool loop moves to C2.7.
 - C1.6 done: crash recovery is marker-based. `SessionLog::open` truncates a torn
   final frame and appends `turn.interrupted`, `tool.interrupted` and
   `log.recovered`; the actor resumes Idle, reaps recorded processes, adds
@@ -74,11 +74,23 @@ do not duplicate checkpoint status here beyond a pointer.
   `ram-sandbox::CancelToken` reaches every worker; `LocalBackend` kills the
   tree, `MxcBackend` only stops before launch. Design and evidence:
   `docs/scheduler.md`; 160 `ram-tools` and 42 `ram-sandbox` tests.
-- Next: Phase 2 C2.3 — policy and approvals. Modes, rules, protected paths,
-  project trust, the approval state machine, edited args, timeout and rule
-  suggestions, plus wiring the scheduler into the actor's multi-step loop.
-  Owner directed autonomous continuation; do not stop between checkpoints and
-  do not start UI work.
+- C2.3 done: `ram-policy` sits above `ram-tools`. `PermissionMode` gives
+  read-only, workspace-write and danger-full-access baselines (full access
+  needs an explicit opt-in and a sandbox; workspace writes without a sandbox
+  ask). JSON rules match tool, non-compound command prefix, path glob and
+  access; precedence is deny > ask > allow and an allow must cover every
+  resource. Protected paths are checked before rules; executable calls are
+  denied until the project is trusted and project rules are ignored until
+  then. `ApprovalRegistry` is in-memory: first client wins, later clients get
+  `AlreadyResolved`, timeout becomes `TimedOut` and cannot be flipped, and
+  edited arguments go back through `ToolDispatcher::prepare`. Suggestions are
+  narrow prefixes or path globs and refuse compound commands. `docs/policy.md`
+  and ADR 0010; 69 tests.
+- Next: Phase 2 C2.4 — checkpoints and git. Shadow repo, worktree, rewind,
+  byte-identical restore and warnings about uncheckpointed side effects. The
+  scheduler and policy engine are not yet driven by the actor; that wiring
+  moves to C2.7. Owner directed autonomous continuation; do not stop between
+  checkpoints and do not start UI work.
 
 ## How to resume a session
 

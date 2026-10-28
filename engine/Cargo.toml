@@ -3,6 +3,7 @@ members = [
     "crates/ram-cli",
     "crates/ram-core",
     "crates/ram-events",
+    "crates/ram-policy",
     "crates/ram-protocol",
     "crates/ram-runtime",
     "crates/ram-sandbox",
@@ -162,6 +163,7 @@ license = "Apache-2.0"
 ram-events = { path = "crates/ram-events" }
 ram-core = { path = "crates/ram-core" }
 ram-protocol = { path = "crates/ram-protocol" }
+ram-policy = { path = "crates/ram-policy" }
 ram-runtime = { path = "crates/ram-runtime" }
 ram-sandbox = { path = "crates/ram-sandbox" }
 ram-seams = { path = "crates/ram-seams" }

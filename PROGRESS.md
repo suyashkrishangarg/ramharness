@@ -2,8 +2,8 @@
 
 **Last updated:** 28 October 2026
 **Current phase:** 2 — Tool plane, context and RAG v1
-**Current checkpoint:** C2.2 — Parallel scheduler — done
-**Next action:** Start C2.3 — policy and approvals: modes, rules, protected paths, project trust, the approval state machine, edited args, timeout and rule suggestions.
+**Current checkpoint:** C2.3 — Policy and approvals — done
+**Next action:** Start C2.4 — checkpoints and git: shadow repo, worktree, rewind, byte-identical restore and side-effect warnings.
 **Do not start:** any UI, TUI, desktop, web or IDE work without owner go.
 
 ---
@@ -14,7 +14,7 @@
 | --- | --- |
 | Product | Ramya Engine, seam-first model-agnostic agent harness |
 | Base | OpenAI Codex CLI fork, pinned at f970f4be6783428af0d39527102917a5305c71d7; copied to `engine/` at C1.1 with the C0.3/C0.4 patches applied; all fork edits now happen in `engine/` |
-| Engine workspace | `engine/`: 144 packages (135 fork + 9 Ramya), Cargo-only, binary `ramya` 0.1.0; prune contract in `engine/ENGINE_ALLOWLIST.md` |
+| Engine workspace | `engine/`: 145 packages (135 fork + 10 Ramya), Cargo-only, binary `ramya` 0.1.0; prune contract in `engine/ENGINE_ALLOWLIST.md` |
 | Development model | NIM; Nemotron 3.5 Super health-probed and answering, Lightning fallback |
 | Sandbox | MXC ProcessContainer verified on this Windows 11 host; `pwsh` and `read`/`grep` run through it; Git Bash cannot start inside the container (ADR 0007); Windows 10 AppContainer fallback still unprobed |
 | Toolchain | Visual Studio BuildTools 17.14, MSVC 14.44, Windows SDK 10.0.26100, Rust 1.99.1 |
@@ -26,7 +26,7 @@
 | Harness Lab | `harness/ram-harness`; 20 tasks × 3 harnesses, 55/60 in C0.6; Phase 1 gate latest-run 20/20 (19/20 first pass, 0001 rerun); parallel `--jobs` and narrow 429 retries |
 | Event log | `ram-events` segments + BLAKE3 blobs + SQLite WAL index; `ramya exec` writes a durable segment; `ramya sessions`/`ramya log` replay it |
 | Session actor | `ram-core`: one actor thread and one log writer per session; bounded command queue; turn state machine with budgets; root/child cancellation; broadcast fan-out with log-backed resync; marker-based crash recovery that resumes Idle, reaps recorded processes and seeds a system notice |
-| Tools | `ram-tools`: `read`, `glob`, `grep`, `list_dir`, `edit`, `apply_patch`, `bash`, `pwsh`; prepare/execute split; exact argv; protected paths and model-visible remedies. `edit` has exact/whitespace/indentation/fuzzy matching with unique-match enforcement and atomic writes; `apply_patch` is transactional across files. Typed `Resource` conflicts and a bounded parallel scheduler return results in call order with cooperative cancellation. `ram-sandbox`: policy, backend seam, `LocalBackend`, `MxcBackend`, process identity, tree reaping and `CancelToken` |
+| Tools | `ram-tools`: `read`, `glob`, `grep`, `list_dir`, `edit`, `apply_patch`, `bash`, `pwsh`; prepare/execute split; exact argv; protected paths and model-visible remedies. `edit` has exact/whitespace/indentation/fuzzy matching with unique-match enforcement and atomic writes; `apply_patch` is transactional across files. Typed `Resource` conflicts and a bounded parallel scheduler return results in call order with cooperative cancellation. `ram-policy`: permission modes, JSON rules with deny > ask > allow, protected-path and project-trust gates, rule suggestions and an in-memory approval registry with first-writer-wins, edited arguments and fail-closed timeout. `ram-sandbox`: policy, backend seam, `LocalBackend`, `MxcBackend`, process identity, tree reaping and `CancelToken` |
 | Control plane | `ram-server`: line-delimited JSON-RPC 2.0 over stdio and UDS; `echo` and NIM Chat Completions providers; session registry; doctor; recovery detail on `session/resume`. `ramya run/serve/sessions/log/version/doctor`; `ramya exec` keeps the fork path |
 | UI | deferred to Phase 9 |
 
@@ -1426,8 +1426,8 @@ stable documented exit codes.
 
 - The control plane runs text turns. The C1.4 tool dispatcher is not yet driven
   by the actor; the multi-step tool loop and the durable `tool.started` barrier
-  move to C2.2 (parallel scheduler) and C2.3 (policy and approvals). `ramya
-  exec` still uses the fork's own tool loop.
+  move to C2.7 (server and SDK skeleton), after the C2.2 scheduler and C2.3
+  policy engine. `ramya exec` still uses the fork's own tool loop.
 - A connection buffers request lines without a bound. A single client can grow
   that buffer; a request-size limit and per-connection backpressure are a
   hardening item.
@@ -1702,6 +1702,81 @@ changes.
 - Symlink aliasing relies on `ToolDispatcher::prepare` canonicalizing paths
   before the scheduler sees them.
 
+## 18d. C2.3 — Policy and approvals
+
+**Status:** done on 28 October 2026. Design, schema and evidence:
+`docs/policy.md`; decision record: ADR 0010.
+
+### What changed
+
+- New `ram-policy` crate above `ram-tools` (policy depends on tools; no
+  reverse edge). It owns permission modes, the JSON rule schema, project
+  trust, the approval state machine, rule suggestions and the evaluation
+  engine. It reuses `ram_tools::path::{Workspace, ProtectedPaths}` and
+  `ToolClass` instead of re-deriving path policy.
+- `mode.rs`: `read-only`, `workspace-write` and `danger-full-access`
+  baselines. `danger-full-access` needs an explicit opt-in and a sandbox;
+  `workspace-write` without a sandbox asks for writes.
+- `rule.rs`: rules with `tool`, `command_prefix`, `path` glob, `access`,
+  `source` and `reason`. Evaluation is deny > ask > allow. An allow rule only
+  applies when it covers every resource. Project rules are ignored until the
+  project is trusted. Compound shell commands never match an allow prefix
+  rule, but a deny or ask prefix rule still applies to the matching first
+  command.
+- `trust.rs`: `ProjectTrust` (`Trusted`/`Untrusted`/`Unknown`, default
+  `Unknown`) and an in-memory `TrustStore`. Executable calls are denied while
+  the project is not trusted; reads and writes continue.
+- `approval.rs`: `ApprovalRegistry` with `register`, `resolve`, `wait`,
+  `cancel`, `pending` and `forget`. The first client wins; later clients get
+  `AlreadyResolved` with the winning outcome. A timeout is stored as
+  `TimedOut`, returned as a denial, and cannot be flipped by a late approval.
+  `pending` expires stale entries even without a waiter. Approved calls may
+  carry edited JSON arguments.
+- `suggest.rs`: narrow allow suggestions (two-token prefix for known runners,
+  one-token otherwise, exact file path or `dir/**`), with glob escaping and
+  no suggestion for compound commands.
+- `engine.rs`: `PolicyRequest::from_plan` adapts a dispatcher `ToolPlan`; the
+  engine checks protected paths, then trust, then rules, then the mode
+  baseline. `PolicyDecision` carries the reason, the matched rule and an
+  optional suggestion.
+- `ResourceAccess` in `ram-tools` now also derives `Deserialize` so the rule
+  schema can name `read`/`write`/`execute`.
+
+### Acceptance evidence
+
+| Criterion | Result |
+| --- | --- |
+| allow/ask/deny tests pass | **Met.** Mode baselines, rule decisions and protected paths; `deny_beats_ask_beats_allow_on_a_real_plan` uses a real dispatcher plan |
+| Edited args | **Met.** An approval replaces the arguments; the edited call is prepared again and runs. An edit aimed at `.git/config` is refused by the dispatcher, so edited args cannot bypass path policy |
+| Timeout | **Met.** A 40 ms approval returns `TimedOut`, a late approval gets `AlreadyResolved` and the file is unchanged |
+| Deny beats ask beats allow | **Met.** Rule precedence and the mode baseline cannot override a deny |
+| Two clients resolve one approval once | **Met.** Two threads race on one id: exactly one `Ok`, one `AlreadyResolved`, and both `wait` calls return the same outcome |
+| Protected paths | **Met.** Denied before rules and the mode baseline, including through edited approval arguments |
+| Project trust | **Met.** Untrusted projects deny exec, ignore project rules and still allow reads |
+| Rule suggestions | **Met.** Command prefixes, exact paths, directory globs, escaping and the compound-command refusal |
+
+### Tests run
+
+| Command | Result |
+| --- | --- |
+| `cargo test -p ram-policy --offline` | 69 passed: 62 unit (3 mode, 15 rule, 4 trust, 13 approval, 8 suggest, 19 engine) and 7 integration |
+| `cargo clippy -p ram-policy -p ram-tools --all-targets --offline -- -D warnings` | clean |
+| `cargo fmt --all -- --check` | clean |
+
+### Limits
+
+- Trust and approvals are in memory. A restart drops pending approvals and
+  trust decisions; a missing approval must be treated as denied. Persistence
+  is a later checkpoint.
+- Command-prefix rules are approximate. The sandbox remains the enforcement
+  layer; a rule narrows prompts, it does not confine a process.
+- A protected path inside a shell command is invisible to the policy engine;
+  the sandbox policy denies it at runtime.
+- The server does not expose approvals yet and the actor does not drive the
+  policy engine. C2.7 wires transports, token auth and the SDK; the
+  multi-step tool loop lands with that work.
+- No rule hot-reload: a `PolicyEngine` is immutable after construction.
+
 ## 19. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
@@ -1723,6 +1798,7 @@ changes.
 | 28 Oct 2026 | Phase 1 gate | evidence complete; owner-directed | pending | 20/20 latest (19/20 first pass + 0001 rerun); NIM direct; MXC; 50/50 recovery; 328 s at `--jobs 2`; `docs/phase1-gate.md` |
 | 28 Oct 2026 | C2.1 Edit and patch | done | 1b0a175 | Matching ladder, unique-match enforcement, atomic writes, transactional patch; 134 `ram-tools` tests; baseline 37 cases / 31 applied / 6 refusals / 0 unexpected |
 | 28 Oct 2026 | C2.2 Parallel scheduler | done | 982cf63 | Typed resources, conflict matrix, eager reads, ordered results, 8-way parallelism, cooperative cancellation; 160 `ram-tools` + 42 `ram-sandbox` tests; `docs/scheduler.md` |
+| 28 Oct 2026 | C2.3 Policy and approvals | done | pending | `ram-policy`: modes, JSON rules (deny > ask > allow), protected paths, project trust, suggestions, approval registry with edited args, timeout and first-writer-wins; 69 tests; `docs/policy.md`, ADR 0010 |
 
 ## 20. Blockers
 
@@ -1734,9 +1810,10 @@ changes.
   confirm this is acceptable for the checkpoint.
 - The engine has two paths: `ramya exec` still runs the fork's exec loop and
   writes the C1.2 `EventTap` log, while `ramya run`/`serve` drive the
-  `ram-core` actor and `ram-server`. The C2.2 scheduler is not yet driven by the
-  actor; the multi-step tool loop and the durable `tool.started` barrier move to
-  C2.3. This is recorded in ADR 0008 and `docs/cli.md`.
+  `ram-core` actor and `ram-server`. The C2.2 scheduler and the C2.3 policy
+  engine are not yet driven by the actor; the multi-step tool loop and the
+  durable `tool.started` barrier move to C2.7. This is recorded in ADR 0008,
+  ADR 0010 and `docs/cli.md`.
 - `ram-server` buffers request lines per connection without a bound and `serve`
   has no authentication or socket-ACL hardening; it is a local control plane
   for now.

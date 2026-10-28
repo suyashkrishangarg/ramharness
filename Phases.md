@@ -469,7 +469,7 @@ path and case tests run.
 
 ### C2.3 — Policy and approvals
 
-**Status:** pending
+**Status:** done on 28 October 2026.
 **Goal:** enforceable allow, ask and deny decisions.
 **Tasks:**
 - Add modes, rules, protected paths and project trust.
@@ -484,6 +484,21 @@ path and case tests run.
 - Two clients resolve one approval once.
 
 **Artifacts:** policy engine, approval tests, rule schema.
+
+**Completion note (28 October 2026):** new `ram-policy` crate above
+`ram-tools` (no reverse edge). `PermissionMode` supplies read-only,
+workspace-write and danger-full-access baselines; danger-full-access needs an
+explicit opt-in and a sandbox. JSON rules match tool, non-compound command
+prefix, path glob and access, with global deny > ask > allow precedence and
+full-resource coverage for allow. Protected paths are denied before rules;
+executable calls are denied until the project is trusted, and project rules
+are ignored while it is not. `ApprovalRegistry` is in-memory with a condvar:
+first client wins, later clients get `AlreadyResolved`, timeouts become
+`TimedOut` and cannot be flipped, `pending` expires stale entries, and edited
+arguments are re-prepared before execution. Suggestions produce narrow prefix
+or path rules and refuse compound commands. Evidence: `docs/policy.md`,
+ADR 0010; 69 tests (62 unit, 7 integration) including a real dispatcher,
+edited approval to `.git/config` refused, 40 ms timeout and a two-client race.
 
 ### C2.4 — Checkpoints and git
 

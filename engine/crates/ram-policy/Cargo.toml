@@ -1,0 +1,22 @@
+[package]
+name = "ram-policy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Permission modes, rules, project trust and approvals for the Ramya engine"
+publish = false
+
+[dependencies]
+ram-tools = { workspace = true }
+globset = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }
+ram-sandbox = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

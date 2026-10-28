@@ -10172,6 +10172,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ram-policy"
+version = "0.1.0"
+dependencies = [
+ "globset",
+ "pretty_assertions",
+ "ram-sandbox",
+ "ram-tools",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "ram-protocol"
 version = "0.1.0"
 dependencies = [
