@@ -1663,7 +1663,7 @@ changes.
 | 25 Oct 2026 | C1.5 CLI and daemon | done | 15470a5 | ram-server JSON-RPC over stdio/UDS; ramya run/serve/sessions/log/version/doctor; NDJSON; resume from log; exit codes 0-6; 54 tests in the new surface; ADR 0008 |
 | 28 Oct 2026 | C1.6 Crash recovery | done | 70e2a59 | Marker-based repair, idle resume, system notice, durable process identity + reaping; 50/50 chaos incl. torn frames; no provider/tool re-execution; ADR 0009 |
 | 28 Oct 2026 | Phase 1 gate | evidence complete; owner-directed | pending | 20/20 latest (19/20 first pass + 0001 rerun); NIM direct; MXC; 50/50 recovery; 328 s at `--jobs 2`; `docs/phase1-gate.md` |
-| 28 Oct 2026 | C2.1 Edit and patch | done | pending | Matching ladder, unique-match enforcement, atomic writes, transactional patch; 134 `ram-tools` tests; baseline 37 cases / 31 applied / 6 refusals / 0 unexpected |
+| 28 Oct 2026 | C2.1 Edit and patch | done | 1b0a175 | Matching ladder, unique-match enforcement, atomic writes, transactional patch; 134 `ram-tools` tests; baseline 37 cases / 31 applied / 6 refusals / 0 unexpected |
 
 ## 20. Blockers
 
