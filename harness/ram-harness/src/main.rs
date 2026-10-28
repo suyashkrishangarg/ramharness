@@ -51,7 +51,7 @@ fn usage() -> String {
     [
         "ram-harness commands:",
         "  run --harness <ramya|codex|claude> --task <0001> [--manifest PATH] [--out DIR] [--model ID] [--sandboxed]",
-        "  run-all --harness <ramya|codex|claude> [--limit N] [--manifest PATH] [--out DIR] [--model ID] [--sandboxed]",
+        "  run-all --harness <ramya|codex|claude> [--limit N] [--jobs N] [--retries N] [--retry-delay-secs N] [--manifest PATH] [--out DIR] [--model ID] [--sandboxed]",
         "  report [--out DIR] [--markdown PATH]",
         "  gateway [--log PATH] [--model ID]",
         "",
@@ -101,11 +101,82 @@ fn run_all_command(args: &[String]) -> Result<(), String> {
         .transpose()
         .map_err(|error| format!("invalid --limit: {error}"))?
         .unwrap_or(usize::MAX);
+    let jobs = flag(args, "--jobs")
+        .map(|value| value.parse::<usize>())
+        .transpose()
+        .map_err(|error| format!("invalid --jobs: {error}"))?
+        .unwrap_or(1)
+        .max(1);
+    // NIM's free tier rate-limits the whole account, so a parallel sweep can
+    // fail a task before the agent starts. Retrying only a rate-limited run
+    // keeps the benchmark honest: model and verification failures are never
+    // retried, and every attempt stays in the run directory for the report.
+    let retries = flag(args, "--retries")
+        .map(|value| value.parse::<usize>())
+        .transpose()
+        .map_err(|error| format!("invalid --retries: {error}"))?
+        .unwrap_or(0);
+    let retry_delay = std::time::Duration::from_secs(
+        flag(args, "--retry-delay-secs")
+            .map(|value| value.parse::<u64>())
+            .transpose()
+            .map_err(|error| format!("invalid --retry-delay-secs: {error}"))?
+            .unwrap_or(30),
+    );
+    let tasks: Vec<_> = context.manifest.tasks.iter().take(limit).cloned().collect();
+
+    // Each task has its own workspace, CODEX_HOME and run directory, so the
+    // only shared state is the task cursor and the result list. Scope the
+    // threads to this call so a panic in one run still unwinds cleanly.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..jobs.min(tasks.len().max(1)) {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(task) = tasks.get(index) else {
+                        break;
+                    };
+                    let mut attempt = 0usize;
+                    let result = loop {
+                        let result = context.run_one(harness, task, args);
+                        let retryable = match &result {
+                            Ok(summary) => {
+                                !summary.passed && !summary.timed_out && is_rate_limited(summary)
+                            }
+                            Err(_) => false,
+                        };
+                        if !retryable || attempt >= retries {
+                            break result;
+                        }
+                        attempt += 1;
+                        println!(
+                            "{} {}: rate limited, retry {attempt}/{retries} in {}s",
+                            task.id,
+                            harness.name(),
+                            retry_delay.as_secs()
+                        );
+                        std::thread::sleep(retry_delay);
+                    };
+                    results
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push((index, task.id.clone(), result));
+                }
+            });
+        }
+    });
+
+    let mut results = results
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    results.sort_by_key(|(index, _, _)| *index);
 
     let mut passed = 0usize;
     let mut failed = Vec::new();
-    for task in context.manifest.tasks.iter().take(limit) {
-        match context.run_one(harness, task, args) {
+    for (_, task_id, result) in results {
+        match result {
             Ok(summary) if summary.passed => {
                 passed += 1;
                 println!(
@@ -125,8 +196,8 @@ fn run_all_command(args: &[String]) -> Result<(), String> {
                 failed.push(summary.task_id);
             }
             Err(error) => {
-                println!("{} {}: ERROR {error}", task.id, harness.name());
-                failed.push(task.id.clone());
+                println!("{} {}: ERROR {error}", task_id, harness.name());
+                failed.push(task_id);
             }
         }
     }
@@ -141,6 +212,23 @@ fn run_all_command(args: &[String]) -> Result<(), String> {
     } else {
         Err(format!("failed tasks: {}", failed.join(", ")))
     }
+}
+
+/// A run is retryable only when its last recorded error is a rate limit.
+fn is_rate_limited(summary: &trace::RunSummary) -> bool {
+    std::fs::read_to_string(&summary.trace_path)
+        .map(|trace| last_error_is_rate_limit(&trace))
+        .unwrap_or(false)
+}
+
+fn last_error_is_rate_limit(trace: &str) -> bool {
+    trace
+        .lines()
+        .rev()
+        .find(|line| line.contains("\"kind\":\"harness_error\""))
+        .is_some_and(|line| {
+            line.contains("429 Too Many Requests") || line.contains("exceeded retry limit")
+        })
 }
 
 fn report_command(args: &[String]) -> Result<(), String> {
@@ -240,16 +328,20 @@ impl Context {
             ));
         }
         let model = flag(args, "--model").unwrap_or_else(|| DEFAULT_MODEL.to_string());
-        let out_dir = flag(args, "--out")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| self.harness_root.join(".runs"));
+        // The child runs in a temporary workspace, so a relative out directory
+        // would make its CODEX_HOME point somewhere that does not exist.
+        let out_dir = absolute(
+            &flag(args, "--out")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| self.harness_root.join(".runs")),
+        )?;
         run_task(&RunOptions {
             harness,
             task: task.clone(),
             harness_root: self.harness_root.clone(),
             out_dir,
             model,
-            codex_exe: self.codex_exe.clone(),
+            codex_exe: absolute(&self.codex_exe)?,
             claude_command: self.claude_command.clone(),
             nim_key: self.nim_key.clone(),
             unsandboxed: !args.iter().any(|arg| arg == "--sandboxed"),
@@ -316,4 +408,35 @@ fn absolute(path: &Path) -> Result<PathBuf, String> {
     std::env::current_dir()
         .map(|cwd| cwd.join(path))
         .map_err(|error| format!("could not resolve {}: {error}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::last_error_is_rate_limit;
+
+    #[test]
+    fn a_rate_limit_is_retryable() {
+        let trace = concat!(
+            "{\"kind\":\"harness_event\"}\n",
+            "{\"kind\":\"harness_error\",\"data\":{\"message\":\"exceeded retry limit, ",
+            "last status: 429 Too Many Requests\"}}\n",
+        );
+        assert!(last_error_is_rate_limit(trace));
+    }
+
+    #[test]
+    fn a_later_model_error_is_not_retryable() {
+        let trace = concat!(
+            "{\"kind\":\"harness_error\",\"data\":{\"message\":\"429 Too Many Requests\"}}\n",
+            "{\"kind\":\"harness_error\",\"data\":{\"message\":\"model wrote the wrong file\"}}\n",
+        );
+        assert!(!last_error_is_rate_limit(trace));
+    }
+
+    #[test]
+    fn a_trace_without_an_error_is_not_retryable() {
+        assert!(!last_error_is_rate_limit(
+            "{\"kind\":\"harness_exit\",\"data\":{\"exitCode\":0}}\n"
+        ));
+    }
 }

@@ -5,7 +5,7 @@ say by themselves. `PROGRESS.md` stays the live status file; this file holds
 working knowledge, gotchas and in-flight state. Append at the end of a session;
 do not duplicate checkpoint status here beyond a pointer.
 
-**Last updated:** 28 October 2026 (C1.6).
+**Last updated:** 28 October 2026 (Phase 1 gate, C2.1 start).
 
 ## Where things stand
 
@@ -54,10 +54,15 @@ do not duplicate checkpoint status here beyond a pointer.
 - Fork edits now happen in `engine/`; `vendor/codex` stays the pinned,
   gitignored evaluation clone. `patches/0001` and `patches/0002` are already
   applied inside the `engine/` copy.
-- Next: Phase 1 gate — 20-task benchmark runs, NIM works, MXC works,
-  crash-recovery report, no P0 data loss, then owner sign-off. Owner directed
-  autonomous continuation through Phase 1; do not stop between checkpoints and
-  do not start UI work.
+- Phase 1 gate evidence is complete (`docs/phase1-gate.md`): 20/20 latest
+  (19/20 first pass; 0001 failed on PowerShell `echo` and passed on a rerun),
+  NIM direct, MXC, 50/50 crash recovery, no P0 data loss. The owner directed the
+  move to Phase 2; formal sign-off is open decision 7.
+- Next: Phase 2 C2.1 — edit and patch. Implement exact/whitespace/indentation/
+  fuzzy matching, atomic writes with EOL/BOM/symlink handling, all-or-nothing
+  `apply_patch`, property/fuzz tests, and the edit-failure baseline. Owner
+  directed autonomous continuation; do not stop between checkpoints and do not
+  start UI work.
 
 ## How to resume a session
 
@@ -332,12 +337,28 @@ do not duplicate checkpoint status here beyond a pointer.
   `session/start` could silently reopen a durable session.
 - The CLI package is `ramya-cli` (`cargo test -p ramya-cli`); `ram-cli` is the
   directory name only.
+- The session actor's current-thread runtime must use `enable_all()`, not
+  `enable_time()`: the NIM provider is polled on that runtime, and `reqwest`
+  panics with "A Tokio 1.x context was found, but IO is disabled" otherwise.
+  `ram-core` also needs Tokio's `net` feature. The regression test binds a real
+  `TcpListener` inside a provider turn (`ram-core/tests/network.rs`).
+- The Harness Lab's `run-all --jobs N` runs tasks on scoped worker threads with
+  unique workspaces. NIM's free-tier 429 limit is account-wide; four workers
+  fail fast, two workers with `--retries 3 --retry-delay-secs 30` is the fastest
+  stable gate setting. Retries are narrow: only a run whose last
+  `harness_error` is a 429/retry-limit error is retried, never a model or
+  verification failure.
+- `--out`, `--codex` and `RAM_HARNESS_WORK_ROOT` must be absolute: the child
+  runs in a temp workspace, so a relative `--out` puts `CODEX_HOME` under the
+  wrong cwd. Child stdin is null, and a timeout kills the tree then drains
+  output with a 250 ms silence bound.
 
 ## Working agreements
 
 - The owner directed autonomous continuation through Phase 1 on 25 October
-  2026: continue checkpoint by checkpoint and commit/test at regular intervals
-  until manually halted. UI work still needs an explicit go.
+  2026, then completion of Phase 1 and the move to Phase 2 on 28 October 2026:
+  continue checkpoint by checkpoint and commit/test at regular intervals until
+  manually halted. UI work still needs an explicit go.
 - Do not mark a checkpoint done without tests and evidence in `PROGRESS.md`.
 - NIM is development-only; the key lives in `.env.local` and never appears in
   logs, commits or `config.toml`.
@@ -361,7 +382,8 @@ do not duplicate checkpoint status here beyond a pointer.
 - Lab tasks and verifier: `harness/tasks/manifest.json`,
   `harness/tasks/verify.ps1`
 - Lab report and evidence: `harness/reports/c06.md`,
-  `harness/reports/c06/evidence/`
+  `harness/reports/c06/evidence/`; Phase 1 gate: `harness/reports/phase1-gate.md`,
+  `docs/phase1-gate.md`
 - Lab wrapper: `scripts/harness.ps1`
 - Fork gate report: `docs/fork-gate/report.md`, `docs/fork-gate/metrics.json`
 - Fork metrics script: `scripts/fork-metrics.ps1`

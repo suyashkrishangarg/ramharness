@@ -402,6 +402,14 @@ evidence only; the Unix process-group path is unverified. ADR 0009 and
 
 **Phase 1 gate:** 20-task benchmark runs; NIM works; MXC works; crash recovery passes; no P0 data loss.
 
+**Gate evidence (28 October 2026):** `docs/phase1-gate.md` and
+`harness/reports/phase1-gate.md`. The gate run finished 20/20 on the latest run
+per task (19/20 first pass; task 0001 failed on PowerShell `echo` semantics and
+passed on a documented rerun). NIM Chat Completions works directly through the
+engine; the actor runtime now enables Tokio I/O. MXC and 50/50 crash recovery
+are unchanged from C1.4/C1.6. Formal owner sign-off is still pending; the owner
+directed the transition to Phase 2.
+
 ---
 
 ## 6. Phase 2 — Tool plane, context and RAG v1
@@ -412,7 +420,7 @@ evidence only; the Unix process-group path is unverified. ADR 0009 and
 
 ### C2.1 — Edit and patch
 
-**Status:** pending
+**Status:** in progress
 **Goal:** reliable, atomic edits across one or many files.
 **Tasks:**
 - Add exact, whitespace, indentation and fuzzy matching.

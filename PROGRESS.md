@@ -1,9 +1,9 @@
 # PROGRESS — Ramya Engine
 
 **Last updated:** 28 October 2026
-**Current phase:** 1 — Core engine skeleton
-**Current checkpoint:** C1.6 — Crash recovery — done
-**Next action:** Phase 1 gate — 20-task benchmark runs, NIM and MXC confirmation, crash-recovery report, then owner sign-off.
+**Current phase:** 2 — Tool plane, context and RAG v1
+**Current checkpoint:** C2.1 — Edit and patch — in progress
+**Next action:** Implement C2.1: exact/whitespace/indentation/fuzzy edit matching, atomic writes with EOL/BOM/symlink handling, all-or-nothing `apply_patch`, property/fuzz tests, and the edit-failure baseline.
 **Do not start:** any UI, TUI, desktop, web or IDE work without owner go.
 
 ---
@@ -23,7 +23,7 @@
 | Git branch | main, clean, pushed |
 | Fork gate | keep and refactor, owner-approved; ADR 0003; Phase 0 exit gate passed |
 | Trail | initialized; graph refreshed for the C1.6 recovery, sandbox and CLI crates, exec tap and probes/Lab; learnings recorded |
-| Harness Lab | `harness/ram-harness`; 20 tasks × 3 harnesses, 55/60 passed; gateway and traces in `harness/` |
+| Harness Lab | `harness/ram-harness`; 20 tasks × 3 harnesses, 55/60 in C0.6; Phase 1 gate latest-run 20/20 (19/20 first pass, 0001 rerun); parallel `--jobs` and narrow 429 retries |
 | Event log | `ram-events` segments + BLAKE3 blobs + SQLite WAL index; `ramya exec` writes a durable segment; `ramya sessions`/`ramya log` replay it |
 | Session actor | `ram-core`: one actor thread and one log writer per session; bounded command queue; turn state machine with budgets; root/child cancellation; broadcast fan-out with log-backed resync; marker-based crash recovery that resumes Idle, reaps recorded processes and seeds a system notice |
 | Tools | `ram-tools`: `read`, `glob`, `grep`, `list_dir`, `bash`, `pwsh`; prepare/execute split; exact argv; protected paths and model-visible remedies. `ram-sandbox`: policy, backend seam, `LocalBackend`, `MxcBackend`, process identity and tree reaping |
@@ -1527,6 +1527,61 @@ without duplicating a side effect.
 - Recovery deliberately leaves the interrupted turn unfinished; it does not
   retry the provider or reconstruct a partial assistant message.
 
+## 18a. Phase 1 gate — evidence
+
+**Status:** evidence complete on 28 October 2026; owner directed the transition
+to Phase 2; formal owner sign-off pending. Full report:
+`docs/phase1-gate.md`; benchmark report: `harness/reports/phase1-gate.md`.
+
+### What was proven
+
+- **20-task benchmark:** the gate ran all 20 tasks through the fork `exec` path
+  with NIM Lightning, two workers and a fresh output directory. Wall clock
+  328 s. The first pass was 19/20; task 0001 failed because the model used
+  PowerShell `echo hello lab`, which writes two lines. It passed on a
+  documented rerun (10.28 s), so the latest run per task is 20/20. Four tasks
+  hit NIM `429 Too Many Requests`; the harness retried only those rate-limited
+  runs once each and all four passed.
+- **NIM:** `ramya run --provider nim` returned `ready` in 6 s. The actor
+  runtime now builds with `enable_all()`, and `ram-core` enables Tokio `net`;
+  `ram-core/tests/network.rs` binds a real socket inside a provider turn as the
+  regression. The engine calls Chat Completions directly; no Lab gateway is in
+  the engine path.
+- **MXC:** unchanged C0.5/C1.4 evidence; the three MXC `ram-sandbox` tests pass
+  in the full suite. Git Bash remains a documented host limitation (ADR 0007).
+- **Crash recovery and P0 data loss:** the C1.6 chaos test resumes 50/50 after a
+  real kill, including torn frames; recovery appends one `system.notice`, never
+  calls the provider, never re-enters the tool loop, records one side-effect
+  line and reaps the recorded process tree.
+
+### Harness changes
+
+`run-all` gained `--jobs N` with per-run workspaces and sorted results, plus
+narrow `--retries`/`--retry-delay-secs` handling for 429s. `--out`, `--codex`
+and the work root are absolutized; child stdin is null; a timeout kills the
+tree and drains output with a silence bound. These are Lab changes, not engine
+changes.
+
+### Tests run
+
+| Command | Result |
+| --- | --- |
+| Full 9-crate `cargo test` | green; 0 failed |
+| `cargo clippy ... --all-targets -- -D warnings` | clean |
+| `cargo fmt --all -- --check` | clean |
+| Branding audit | PASS |
+| `ram-core` network regression | 1 passed |
+| Gate benchmark | 20/20 latest; 328 s at `--jobs 2` |
+
+### Limits
+
+- NIM's free-tier 429 limit is account-wide; two workers with narrow retries is
+  the fastest stable setting observed, and four workers fail fast.
+- Windows 11 only; Windows 10 AppContainer, macOS, Linux and ARM64 remain
+  untested. The Unix process-group reaping path compiles but is unverified.
+- The gate is not signed by the AI. The owner's direction is recorded; formal
+  sign-off is open decision 7.
+
 ## 19. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
@@ -1545,6 +1600,7 @@ without duplicating a side effect.
 | 25 Oct 2026 | C1.4 Tools v1 | done | 9e585be | ram-sandbox + ram-tools: policy seam, exact argv, prepare/execute barrier, protected paths, model-visible denials, MXC evidence; 96 tests; Git Bash limitation documented; ADR 0007 |
 | 25 Oct 2026 | C1.5 CLI and daemon | done | 15470a5 | ram-server JSON-RPC over stdio/UDS; ramya run/serve/sessions/log/version/doctor; NDJSON; resume from log; exit codes 0-6; 54 tests in the new surface; ADR 0008 |
 | 28 Oct 2026 | C1.6 Crash recovery | done | 70e2a59 | Marker-based repair, idle resume, system notice, durable process identity + reaping; 50/50 chaos incl. torn frames; no provider/tool re-execution; ADR 0009 |
+| 28 Oct 2026 | Phase 1 gate | evidence complete; owner-directed | pending | 20/20 latest (19/20 first pass + 0001 rerun); NIM direct; MXC; 50/50 recovery; 328 s at `--jobs 2`; `docs/phase1-gate.md` |
 
 ## 20. Blockers
 
@@ -1574,6 +1630,10 @@ without duplicating a side effect.
 - NIM can stall a stream; the preset bounds this with two reconnects and a
   60-second idle timeout. NIM model metadata is missing until the C1 provider
   seam, so runs show a fallback-metadata warning.
+- NIM's free-tier `429 Too Many Requests` limit is account-wide. Parallel gate
+  runs above two workers fail fast; the Harness Lab retries only rate-limited
+  runs, with a 30 s delay. This is a development-provider limit, not an engine
+  limit.
 - The Harness Lab is not an engine component: the gateway, the
   `danger-full-access` Codex default and the NIM cost model must not be copied
   into the engine. Sandbox, approvals and audit for agent runs are C1 work.
@@ -1603,6 +1663,9 @@ without duplicating a side effect.
 6. Confirm the C1.4 Windows shell deviation is acceptable: `pwsh` is the
    working shell under MXC, and `bash` reports the MSYS2/`BaseNamedObjects`
    limitation instead of running (ADR 0007).
+7. Formally sign off the Phase 1 gate. The evidence is in
+   `docs/phase1-gate.md`; the owner directed the move to Phase 2, but the AI
+   does not sign the gate on the owner's behalf.
 
 ## 22. How to update this file
 

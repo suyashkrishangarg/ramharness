@@ -469,7 +469,7 @@ fn run_actor_thread(
     ready: std_mpsc::Sender<Result<RecoveryReport, CoreError>>,
 ) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_time()
+        .enable_all()
         .build()
     {
         Ok(runtime) => runtime,

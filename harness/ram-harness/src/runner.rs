@@ -98,6 +98,15 @@ pub fn run_task(options: &RunOptions) -> Result<RunSummary, String> {
     let work_root = std::env::var_os("RAM_HARNESS_WORK_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("ramya-harness"));
+    // The child's working directory is this path; an env override must not be
+    // relative to the parent's cwd or verification would run elsewhere.
+    let work_root = if work_root.is_absolute() {
+        work_root
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(&work_root))
+            .map_err(|error| format!("could not resolve work root: {error}"))?
+    };
     let workdir = work_root.join(&run_id).join("workspace");
     let codex_home = run_dir.join("codex-home");
     let trace_path = run_dir.join("trace.jsonl");
@@ -314,7 +323,8 @@ fn build_command(
             command
                 .env("CODEX_HOME", codex_home)
                 .env("RUST_LOG", "error")
-                .env("NVIDIA_API_KEY", &options.nim_key);
+                .env("NVIDIA_API_KEY", &options.nim_key)
+                .stdin(Stdio::null());
             Ok(command)
         }
         Harness::Codex => {
@@ -338,7 +348,8 @@ fn build_command(
             command
                 .env("CODEX_HOME", codex_home)
                 .env("RUST_LOG", "error")
-                .env("LAB_GATEWAY_TOKEN", "lab-local");
+                .env("LAB_GATEWAY_TOKEN", "lab-local")
+                .stdin(Stdio::null());
             Ok(command)
         }
         Harness::Claude => {
@@ -373,7 +384,8 @@ fn build_command(
                         .join("claude-config"),
                 )
                 .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
-                .env("DISABLE_AUTOUPDATER", "1");
+                .env("DISABLE_AUTOUPDATER", "1")
+                .stdin(Stdio::null());
             Ok(command)
         }
     }
@@ -439,8 +451,38 @@ fn run_child(command: &mut Command, timeout: Duration) -> Result<ChildOutput, St
         .stderr
         .take()
         .ok_or_else(|| "no stderr pipe".to_string())?;
-    let stdout_reader = std::thread::spawn(move || read_all(stdout));
-    let stderr_reader = std::thread::spawn(move || read_all(stderr));
+    let (stdout_tx, stdout_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let (stderr_tx, stderr_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        let mut reader = stdout;
+        let mut chunk = vec![0u8; 8192];
+        loop {
+            match reader.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => {
+                    if stdout_tx.send(chunk[..read].to_vec()).is_err() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    std::thread::spawn(move || {
+        let mut reader = stderr;
+        let mut chunk = vec![0u8; 8192];
+        loop {
+            match reader.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => {
+                    if stderr_tx.send(chunk[..read].to_vec()).is_err() {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    });
 
     let mut timed_out = false;
     let exit_status = loop {
@@ -451,18 +493,35 @@ fn run_child(command: &mut Command, timeout: Duration) -> Result<ChildOutput, St
         }
         if started.elapsed() >= timeout {
             timed_out = true;
+            // A wedged GUI grandchild (a model that runs `notepad`) can make
+            // taskkill slow, so sweep the tree in the background and make sure
+            // the direct child dies immediately. Never wait on taskkill.
+            let pid = child.id().to_string();
             let _ = Command::new("taskkill")
-                .args(["/PID", &child.id().to_string(), "/T", "/F"])
+                .args(["/PID", &pid, "/T", "/F"])
+                .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .status();
+                .spawn();
+            let _ = child.kill();
             break child.wait().ok();
         }
         std::thread::sleep(Duration::from_millis(50));
     };
 
-    let stdout = stdout_reader.join().unwrap_or_default();
-    let stderr = stderr_reader.join().unwrap_or_default();
+    // A surviving grandchild can hold the pipes open. The timeout already
+    // declared the run failed, so drain what arrived and stop after a short
+    // silence instead of waiting for an EOF that may never come.
+    let mut stdout_bytes = Vec::new();
+    while let Ok(chunk) = stdout_rx.recv_timeout(Duration::from_millis(250)) {
+        stdout_bytes.extend_from_slice(&chunk);
+    }
+    let mut stderr_bytes = Vec::new();
+    while let Ok(chunk) = stderr_rx.recv_timeout(Duration::from_millis(250)) {
+        stderr_bytes.extend_from_slice(&chunk);
+    }
+    let stdout = String::from_utf8_lossy(&stdout_bytes).into_owned();
+    let stderr = String::from_utf8_lossy(&stderr_bytes).into_owned();
 
     Ok(ChildOutput {
         exit_code: exit_status.and_then(|status| status.code()),
@@ -471,12 +530,6 @@ fn run_child(command: &mut Command, timeout: Duration) -> Result<ChildOutput, St
         stderr,
         duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
     })
-}
-
-fn read_all(mut reader: impl Read) -> String {
-    let mut buffer = Vec::new();
-    let _ = reader.read_to_end(&mut buffer);
-    String::from_utf8_lossy(&buffer).into_owned()
 }
 
 fn record_stream(
@@ -762,7 +815,7 @@ pub fn write_report(out_dir: &Path, markdown_path: &Path) -> Result<usize, Strin
     }
 
     let mut markdown = String::new();
-    markdown.push_str("# C0.6 Harness Lab report\n\n");
+    markdown.push_str("# Harness Lab report\n\n");
     let mut sandboxes = std::collections::BTreeSet::new();
     for summary in &summaries {
         sandboxes.insert(summary.sandbox.clone());
