@@ -1798,7 +1798,7 @@ changes.
 | 28 Oct 2026 | Phase 1 gate | evidence complete; owner-directed | pending | 20/20 latest (19/20 first pass + 0001 rerun); NIM direct; MXC; 50/50 recovery; 328 s at `--jobs 2`; `docs/phase1-gate.md` |
 | 28 Oct 2026 | C2.1 Edit and patch | done | 1b0a175 | Matching ladder, unique-match enforcement, atomic writes, transactional patch; 134 `ram-tools` tests; baseline 37 cases / 31 applied / 6 refusals / 0 unexpected |
 | 28 Oct 2026 | C2.2 Parallel scheduler | done | 982cf63 | Typed resources, conflict matrix, eager reads, ordered results, 8-way parallelism, cooperative cancellation; 160 `ram-tools` + 42 `ram-sandbox` tests; `docs/scheduler.md` |
-| 28 Oct 2026 | C2.3 Policy and approvals | done | pending | `ram-policy`: modes, JSON rules (deny > ask > allow), protected paths, project trust, suggestions, approval registry with edited args, timeout and first-writer-wins; 69 tests; `docs/policy.md`, ADR 0010 |
+| 28 Oct 2026 | C2.3 Policy and approvals | done | cc4e7ca | `ram-policy`: modes, JSON rules (deny > ask > allow), protected paths, project trust, suggestions, approval registry with edited args, timeout and first-writer-wins; 69 tests; `docs/policy.md`, ADR 0010 |
 
 ## 20. Blockers
 
