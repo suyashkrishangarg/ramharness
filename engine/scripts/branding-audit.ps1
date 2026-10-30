@@ -73,6 +73,7 @@ $owners = @(
     'crates\ram-events\src',
     'crates\ram-policy\src',
     'crates\ram-protocol\src',
+    'crates\ram-rag\src',
     'crates\ram-runtime\src',
     'crates\ram-sandbox\src',
     'crates\ram-seams\src',

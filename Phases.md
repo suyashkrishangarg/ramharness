@@ -594,7 +594,7 @@ dedupe.
 
 ### C2.6 — RAG v1
 
-**Status:** pending
+**Status:** done on 29 October 2026.
 **Goal:** cited hybrid retrieval with a swappable embedding provider.
 **Tasks:**
 - Add the loader, tree-sitter chunker and NIM embedding.
@@ -609,6 +609,31 @@ dedupe.
 - An embedding change creates a new index generation.
 
 **Artifacts:** ram-rag, eval baseline, index tooling.
+
+**Completion note (29 October 2026):** new `ram-rag` crate, independent of the
+actor. `Loader` walks with the `ignore` crate in sorted order, honours
+`.gitignore` and `.git/info/exclude`, never follows a symlink and reserves
+`.git`, `.jj`, `.ram` and `.ramya`; oversized, binary and non-UTF-8 files are
+reported as skipped. `chunk_source` uses tree-sitter for rust, python,
+javascript, typescript, tsx, json, bash, powershell and markdown, packs
+top-level items up to a character budget and falls back to deterministic line
+windows; every chunk satisfies `source[start_byte..end_byte] == text` and
+carries a blake3 hash. `EmbeddingSpec::generation` hashes the schema, chunker,
+provider, model and dimension; each generation is one SQLite file at
+`.ramya/index/rag/<generation>.sqlite` with `meta`, `files`, `chunks`, a
+contentless FTS5 table and a `vec0` table of binary-quantized vectors.
+`HashEmbedding` is the local default (384 dimensions, signed feature hashing,
+L2-normalized); `NimEmbedding` is opt-in (1024 dimensions,
+`nvidia/nv-embedqa-e5-v5`, passage/query input types, three attempts, no
+fallback). `Index::sync` is incremental by blake3 and commits one file per
+transaction. `Index::search` fuses BM25 and binary-KNN candidates with RRF
+(`k = 60`) after an exact float32 cosine rerank, and every result carries path,
+line and byte range, blake3 and generation. `ramya index build|status|search`
+exposes it. Evidence: `docs/rag.md`, ADR 0013; 50 `ram-rag` tests (40 unit, 9
+retrieval integration, 1 eval baseline) plus a doctest, 24 `ramya-cli` tests,
+baseline recall@5 and recall@10 both 1.0000 on the recorded corpus, and a
+release-only 100k-chunk benchmark at p50 50.3 ms / p95 55.5 ms / max 77.9 ms /
+208 MiB against the 150 ms budget.
 
 ### C2.7 — Server and SDK skeleton
 

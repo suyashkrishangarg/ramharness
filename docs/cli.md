@@ -102,6 +102,23 @@ and whether its key is present, available sandbox backends, discovered shells
 and live session count. Secrets are never printed: the report says whether a
 key is configured, not what it is.
 
+### `ramya index build|status|search ...`
+
+Builds, inspects and queries the local retrieval index described in
+[`rag.md`](rag.md).
+
+| Command | Meaning |
+| --- | --- |
+| `ramya index build` | index the workspace, updating only changed files |
+| `ramya index status` | print the generation, provider, counters and sizes |
+| `ramya index search <QUERY>` | run one hybrid query and print cited results |
+
+All three accept `--root DIR`, `--provider local|nim`, `--model ID` and
+`--dimension N`. `build` adds `--max-chars N`; `search` adds `--limit N`,
+`--candidates N`, `--path-prefix P` and repeatable `--language L`. `--json`
+prints one object or array. `status` and `search` require the exact generation
+to exist; they print the build command when it does not.
+
 ### `ramya exec ...`
 
 Runs one non-interactive turn through the fork's exec loop. Its flags are the

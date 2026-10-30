@@ -101,6 +101,9 @@ enum Command {
         #[arg(long)]
         root: Option<PathBuf>,
     },
+
+    /// Build, inspect or query the local retrieval index.
+    Index(IndexArgs),
 }
 
 #[derive(Debug, clap::Args)]
@@ -183,6 +186,96 @@ struct DoctorArgs {
     root: Option<PathBuf>,
 }
 
+#[derive(Debug, clap::Args)]
+struct IndexArgs {
+    #[command(subcommand)]
+    command: IndexCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum IndexCommand {
+    /// Index the workspace, updating only changed files.
+    Build(IndexBuildArgs),
+
+    /// Print the generation, counters and sizes of an existing index.
+    Status(IndexStatusArgs),
+
+    /// Run one hybrid query and print cited results.
+    Search(IndexSearchArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct IndexCommon {
+    /// Workspace root; defaults to the current directory.
+    #[arg(long)]
+    root: Option<PathBuf>,
+
+    /// Embedding provider: local or nim.
+    #[arg(long, default_value = "local")]
+    provider: String,
+
+    /// Model id override for the provider.
+    #[arg(long)]
+    model: Option<String>,
+
+    /// Embedding dimension override for the provider.
+    #[arg(long)]
+    dimension: Option<usize>,
+}
+
+#[derive(Debug, clap::Args)]
+struct IndexBuildArgs {
+    #[command(flatten)]
+    common: IndexCommon,
+
+    /// Largest chunk, in characters.
+    #[arg(long, default_value_t = ram_rag::DEFAULT_MAX_CHARS)]
+    max_chars: usize,
+
+    /// Print one JSON object instead of text.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, clap::Args)]
+struct IndexStatusArgs {
+    #[command(flatten)]
+    common: IndexCommon,
+
+    /// Print one JSON object instead of text.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, clap::Args)]
+struct IndexSearchArgs {
+    #[command(flatten)]
+    common: IndexCommon,
+
+    /// The query text.
+    query: String,
+
+    /// Results to return.
+    #[arg(long, default_value_t = ram_rag::DEFAULT_LIMIT)]
+    limit: usize,
+
+    /// Candidates per retrieval path.
+    #[arg(long, default_value_t = ram_rag::DEFAULT_CANDIDATES)]
+    candidates: usize,
+
+    /// Restrict to a path prefix, for example `engine/crates/`.
+    #[arg(long)]
+    path_prefix: Option<String>,
+
+    /// Restrict to a language; repeatable.
+    #[arg(long = "language")]
+    languages: Vec<String>,
+
+    /// Print one JSON array instead of text.
+    #[arg(long)]
+    json: bool,
+}
+
 /// Stable process exit codes. Documented in `docs/cli.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ExitCode {
@@ -222,6 +315,7 @@ fn main() -> std::process::ExitCode {
                 json,
                 root,
             } => log(&session_id, full, json, root)?,
+            Command::Index(args) => index(args)?,
         }
         Ok(())
     });
@@ -251,7 +345,19 @@ fn exit_code(err: &anyhow::Error) -> u8 {
     if let Some(core) = err.downcast_ref::<ram_core::CoreError>() {
         return core_exit_code(core);
     }
+    if let Some(rag) = err.downcast_ref::<ram_rag::RagError>() {
+        return rag_exit_code(rag);
+    }
     ExitCode::Runtime as u8
+}
+
+fn rag_exit_code(err: &ram_rag::RagError) -> u8 {
+    match err {
+        ram_rag::RagError::Embedding { .. } | ram_rag::RagError::UnknownProvider(_) => {
+            ExitCode::ProviderUnavailable as u8
+        }
+        _ => ExitCode::Runtime as u8,
+    }
 }
 
 fn server_exit_code(err: &ServerError) -> u8 {
@@ -661,6 +767,145 @@ impl Notifier for Printer {
     }
 }
 
+fn index(args: IndexArgs) -> anyhow::Result<()> {
+    match args.command {
+        IndexCommand::Build(args) => index_build(args),
+        IndexCommand::Status(args) => index_status(args),
+        IndexCommand::Search(args) => index_search(args),
+    }
+}
+
+fn index_root(root: Option<PathBuf>) -> anyhow::Result<PathBuf> {
+    match root {
+        Some(root) => Ok(root),
+        None => Ok(std::env::current_dir()?),
+    }
+}
+
+fn index_provider(common: &IndexCommon) -> anyhow::Result<Box<dyn ram_rag::EmbeddingProvider>> {
+    Ok(ram_rag::build_provider(
+        &common.provider,
+        common.model.as_deref(),
+        common.dimension,
+    )?)
+}
+
+fn index_build(args: IndexBuildArgs) -> anyhow::Result<()> {
+    let root = index_root(args.common.root.clone())?;
+    let provider = index_provider(&args.common)?;
+    let mut index = ram_rag::Index::open_or_create(&root, provider.spec())?;
+    let loader = ram_rag::Loader::new(&root);
+    let report = index.sync(
+        &loader,
+        provider.as_ref(),
+        ram_rag::SyncConfig {
+            chunker: ram_rag::ChunkerConfig {
+                max_chars: args.max_chars,
+                overlap_lines: 0,
+            },
+            ..ram_rag::SyncConfig::default()
+        },
+    )?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+    println!("index {} at {}", report.generation, index.path().display());
+    println!(
+        "files +{} ~{} -{} ={} of {} scanned",
+        report.added, report.updated, report.removed, report.unchanged, report.scanned
+    );
+    println!(
+        "chunks {} inserted in {} ms",
+        report.inserted_chunks, report.duration_ms
+    );
+    if !report.skipped.is_empty() {
+        println!("skipped {}", report.skipped.len());
+        for skipped in report.skipped.iter().take(10) {
+            println!("  {} ({})", skipped.path, skipped.reason.as_str());
+        }
+    }
+    Ok(())
+}
+
+fn index_status(args: IndexStatusArgs) -> anyhow::Result<()> {
+    let root = index_root(args.common.root.clone())?;
+    let provider = index_provider(&args.common)?;
+    let path = ram_rag::Index::path_for(&root, provider.spec());
+    if !path.exists() {
+        anyhow::bail!(
+            "no index for generation {} at {}; run `ramya index build`",
+            provider.spec().generation(),
+            path.display()
+        );
+    }
+    let index = ram_rag::Index::open(&path)?;
+    let stats = index.stats()?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&stats)?);
+        return Ok(());
+    }
+    println!("index   {}", stats.path);
+    println!("generation {}", stats.generation);
+    println!(
+        "provider {}:{}:{}",
+        stats.provider, stats.model, stats.dimension
+    );
+    println!("files   {}", stats.files);
+    println!("chunks  {}", stats.chunks);
+    println!("source  {} bytes", stats.source_bytes);
+    println!("database {} bytes", stats.database_bytes);
+    Ok(())
+}
+
+fn index_search(args: IndexSearchArgs) -> anyhow::Result<()> {
+    let root = index_root(args.common.root.clone())?;
+    let provider = index_provider(&args.common)?;
+    let path = ram_rag::Index::path_for(&root, provider.spec());
+    if !path.exists() {
+        anyhow::bail!(
+            "no index for generation {} at {}; run `ramya index build`",
+            provider.spec().generation(),
+            path.display()
+        );
+    }
+    let index = ram_rag::Index::open(&path)?;
+    let mut languages = Vec::with_capacity(args.languages.len());
+    for name in &args.languages {
+        let language = ram_rag::Language::from_name(name)
+            .ok_or_else(|| anyhow::anyhow!("unknown language {name:?}"))?;
+        languages.push(language);
+    }
+    let results = index.search(
+        provider.as_ref(),
+        &args.query,
+        &ram_rag::SearchOptions {
+            limit: args.limit,
+            candidates: args.candidates,
+            languages,
+            path_prefix: args.path_prefix,
+        },
+    )?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&results)?);
+        return Ok(());
+    }
+    if results.is_empty() {
+        println!("no results");
+        return Ok(());
+    }
+    for result in results {
+        println!(
+            "{:.4}  {}  {}",
+            result.score, result.citation.source, result.citation.hash
+        );
+        for line in result.text.lines().take(3) {
+            println!("    {line}");
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -762,6 +1007,49 @@ mod tests {
                 assert_eq!(session_id, "thread-1");
                 assert!(full);
                 assert!(json);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_the_index_subcommands() {
+        let cli = TopCli::try_parse_from([
+            "ramya",
+            "index",
+            "search",
+            "reciprocal rank fusion",
+            "--root",
+            ".",
+            "--provider",
+            "local",
+            "--limit",
+            "5",
+            "--language",
+            "rust",
+            "--json",
+        ])
+        .expect("ramya index search must parse");
+        match cli.command {
+            Command::Index(IndexArgs {
+                command: IndexCommand::Search(args),
+            }) => {
+                assert_eq!(args.query, "reciprocal rank fusion");
+                assert_eq!(args.limit, 5);
+                assert_eq!(args.languages, vec!["rust".to_string()]);
+                assert!(args.json);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+
+        let cli = TopCli::try_parse_from(["ramya", "index", "build", "--max-chars", "512"])
+            .expect("ramya index build must parse");
+        match cli.command {
+            Command::Index(IndexArgs {
+                command: IndexCommand::Build(args),
+            }) => {
+                assert_eq!(args.max_chars, 512);
+                assert_eq!(args.common.provider, "local");
             }
             other => panic!("unexpected command: {other:?}"),
         }

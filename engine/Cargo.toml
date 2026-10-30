@@ -7,6 +7,7 @@ members = [
     "crates/ram-events",
     "crates/ram-policy",
     "crates/ram-protocol",
+    "crates/ram-rag",
     "crates/ram-runtime",
     "crates/ram-sandbox",
     "crates/ram-seams",
@@ -168,6 +169,7 @@ ram-core = { path = "crates/ram-core" }
 ram-events = { path = "crates/ram-events" }
 ram-policy = { path = "crates/ram-policy" }
 ram-protocol = { path = "crates/ram-protocol" }
+ram-rag = { path = "crates/ram-rag" }
 ram-runtime = { path = "crates/ram-runtime" }
 ram-sandbox = { path = "crates/ram-sandbox" }
 ram-seams = { path = "crates/ram-seams" }
@@ -432,6 +434,7 @@ regex-syntax = "0.8.8"
 reqwest = { version = "0.12", features = ["cookies"] }
 rmcp = { git = "https://github.com/modelcontextprotocol/rust-sdk", rev = "98a54789b80110ad210495c4ad845c89e1980471", version = "=3.5.1", default-features = false }
 runfiles = { git = "https://github.com/dzbarsky/rules_rust", rev = "b56cbaa8465e74127f1ea216f813cd377295ad81" }
+rusqlite = { version = "=0.39.0", features = ["bundled"] }
 rustix = { version = "1.1.4", features = ["net"] }
 rustls = { version = "0.23.46", default-features = false, features = [
     "aws_lc_rs",
@@ -453,6 +456,7 @@ serial_test = "3.2.0"
 sha1 = "0.10.6"
 scopeguard = "1.2.0"
 sha2 = "0.10"
+sqlite-vec = "=0.1.9"
 shlex = "1.3.0"
 signal-hook = "0.3.18"
 similar = "2.7.0"
@@ -512,7 +516,13 @@ tonic = { version = "0.14.3", default-features = false, features = ["channel", "
 tonic-prost = "0.14.3"
 tree-sitter = "0.25.10"
 tree-sitter-bash = "0.25"
+tree-sitter-javascript = "=0.25.0"
+tree-sitter-json = "=0.24.8"
+tree-sitter-md = "=0.5.4"
 tree-sitter-powershell = "=0.26.4"
+tree-sitter-python = "=0.25.0"
+tree-sitter-rust = "=0.24.2"
+tree-sitter-typescript = "=0.23.2"
 ts-rs = "11"
 tungstenite = { version = "0.27.0", features = ["deflate", "proxy"] }
 uds_windows = "1.1.0"

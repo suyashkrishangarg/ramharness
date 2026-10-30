@@ -5,7 +5,7 @@ say by themselves. `PROGRESS.md` stays the live status file; this file holds
 working knowledge, gotchas and in-flight state. Append at the end of a session;
 do not duplicate checkpoint status here beyond a pointer.
 
-**Last updated:** 28 October 2026 (C2.5 done, C2.6 next).
+**Last updated:** 29 October 2026 (C2.6 done, C2.7 next).
 
 ## Where things stand
 
@@ -116,10 +116,26 @@ do not duplicate checkpoint status here beyond a pointer.
   wording lives only in `nim_overlay()`. `MemoryChain` reads `AGENTS.md` root
   to cwd, then `.ramya/memory.md`, bounded at 32 KiB. `docs/context.md` and
   ADR 0012; 58 tests.
-- Next: Phase 2 C2.6 — RAG v1. Loader, tree-sitter chunker, NIM embeddings,
-  SQLite-vec and FTS5 hybrid retrieval, citations and a swappable embedding
-  provider. The scheduler, policy engine, checkpoint store and context engine
-  are not yet driven by the actor; that wiring moves to C2.7. Owner directed
+- C2.6 done: `ram-rag` is local-first hybrid retrieval. The loader uses the
+  same `ignore` semantics as the checkpoint store (sorted, no parent/global
+  rules, no symlinks, reserved dirs); tree-sitter chunks known languages and
+  line windows cover the rest, and every chunk satisfies
+  `source[start_byte..end_byte] == text` with a blake3 hash. One SQLite file per
+  embedding generation at `.ramya/index/rag/<generation>.sqlite`: `chunks`
+  holds the float32 embedding, `chunks_fts` is contentless FTS5 and
+  `chunks_vec` is `bit[dim]`. `HashEmbedding` is the local default (384-dim
+  signed feature hashing, L2-normalized); `NimEmbedding` is opt-in (1024-dim,
+  passage/query, three attempts, no fallback). Search fuses BM25 and
+  binary-KNN candidates with RRF k=60 after an exact float32 cosine rerank;
+  every result carries path, line/byte range, blake3 and generation.
+  `ramya index build|status|search` is the CLI. Baseline recall@5/10 = 1.0000
+  on the recorded corpus; 100k-chunk release benchmark p50 50.3 ms / p95
+  55.5 ms / max 77.9 ms / 208 MiB. `docs/rag.md` and ADR 0013; 50 `ram-rag`
+  tests plus a doctest and 24 `ramya-cli` tests.
+- Next: Phase 2 C2.7 — server and SDK skeleton. TCP, WS and HTTP+SSE
+  transports, token auth, multi-client sessions and generated TypeScript/Python
+  types. The scheduler, policy engine, checkpoint store, context engine and
+  RAG are not yet driven by the actor; that wiring is C2.7. Owner directed
   autonomous continuation; do not stop between checkpoints and do not start UI
   work.
 
@@ -497,6 +513,37 @@ do not duplicate checkpoint status here beyond a pointer.
 - `std::fs::File` implements both `Read` and `Write`, so `file.by_ref()` is
   ambiguous when both traits are imported. Use `file.take(n)` for the bounded
   read instead. `Option::is_none_or` is available on this toolchain.
+- RAG: `rusqlite` is pinned to `0.39.0` because it reuses the already-linked
+  `libsqlite3-sys 0.37.0`. A newer rusqlite pulls a second
+  `links = "sqlite3"` and the workspace refuses to build. Check the
+  `libsqlite3-sys` version before any bump.
+- RAG: sqlite-vec must be registered with `sqlite3_auto_extension` before the
+  first connection opens. `register_sqlite_vec` is idempotent via `Once`, and
+  `Index::open`/`create` call it; a bare `rusqlite::Connection::open` in a new
+  test needs the call too.
+- RAG: `vec0` bit vectors are written through `vec_bit(?1)` and queried with
+  `where embedding match vec_bit(?1) and k = <literal>`. The `k` must be an
+  integer literal in the SQL text, not a bound parameter.
+- RAG: bit packing is bit `i` of dimension `i` at byte `i / 8`, bit `i % 8`.
+  Query and stored vectors must use the same `pack_bits`; a sign flip silently
+  destroys recall instead of erroring.
+- RAG: FTS5 contentless tables reject a plain `delete from chunks_fts`. Use
+  `insert into chunks_fts(chunks_fts, rowid, text) values ('delete', ?, ?)`
+  with the original text, then delete the chunk rows.
+- RAG: `tree_sitter_md` exports `LANGUAGE` (block) and `INLINE_LANGUAGE`;
+  `tree_sitter_typescript` exports `LANGUAGE_TYPESCRIPT` and `LANGUAGE_TSX`.
+  Using the wrong one compiles and produces useless ranges.
+- RAG: `ignore::Error` has no `.path()`; its `Display` names the path. Push the
+  message into `SkipReason::Unreadable` instead of trying to recover a path.
+- RAG: the 100k benchmark must run in release. Debug builds compile SQLite and
+  sqlite-vec unoptimized and miss the budget by an order of magnitude. The
+  `cache_size = -65536` and `mmap_size = 268435456` pragmas are load-bearing:
+  without them the same corpus measured p95 152 ms.
+- RAG: `Index::create` must not write a `.gitignore`. Only `open_or_create`
+  writes one, and only in the standard `.ramya/index/rag` directory; writing it
+  next to an arbitrary index path hides unrelated files from git.
+- RAG: a doctest that calls `provider.spec()` needs `EmbeddingProvider` in
+  scope. `cargo test --doc` catches what `cargo test --lib` does not.
 
 ## Working agreements
 
@@ -560,6 +607,11 @@ do not duplicate checkpoint status here beyond a pointer.
   acceptance suite `engine/crates/ram-context/tests/context.rs`; provider
   ledger test `engine/crates/ram-core/tests/context_ledger.rs`;
   `docs/context.md`; ADR 0012
+- RAG: `engine/crates/ram-rag/src/{chunk,embed,loader,index,retrieve,error}.rs`;
+  integration `engine/crates/ram-rag/tests/retrieval.rs`; baseline
+  `engine/crates/ram-rag/tests/eval.rs`; 100k benchmark
+  `engine/crates/ram-rag/tests/perf_100k.rs`; CLI `ramya index` in
+  `engine/crates/ram-cli/src/main.rs`; `docs/rag.md`; ADR 0013
 - Test scaffolding (temp, not committed):
   `%TEMP%\opencode\c03_mock_chat.py`, `c03_run_chat_headless.ps1`,
   `c04_proxy.py`, `c04_nim_mock.py`, `c04-nim-*`

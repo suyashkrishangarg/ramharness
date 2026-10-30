@@ -1,9 +1,9 @@
 # PROGRESS — Ramya Engine
 
-**Last updated:** 28 October 2026
+**Last updated:** 29 October 2026
 **Current phase:** 2 — Tool plane, context and RAG v1
-**Current checkpoint:** C2.5 — Context v1 — done
-**Next action:** Start C2.6 — RAG v1: loader, tree-sitter chunker, NIM embeddings, SQLite-vec and FTS5 hybrid retrieval with citations.
+**Current checkpoint:** C2.6 — RAG v1 — done
+**Next action:** Start C2.7 — Server and SDK skeleton: TCP, WS and HTTP+SSE transports, token auth, multi-client sessions and generated TypeScript/Python types.
 **Do not start:** any UI, TUI, desktop, web or IDE work without owner go.
 
 ---
@@ -14,7 +14,7 @@
 | --- | --- |
 | Product | Ramya Engine, seam-first model-agnostic agent harness |
 | Base | OpenAI Codex CLI fork, pinned at f970f4be6783428af0d39527102917a5305c71d7; copied to `engine/` at C1.1 with the C0.3/C0.4 patches applied; all fork edits now happen in `engine/` |
-| Engine workspace | `engine/`: 147 packages (135 fork + 12 Ramya), Cargo-only, binary `ramya` 0.1.0; prune contract in `engine/ENGINE_ALLOWLIST.md` |
+| Engine workspace | `engine/`: 148 packages (135 fork + 13 Ramya), Cargo-only, binary `ramya` 0.1.0; prune contract in `engine/ENGINE_ALLOWLIST.md` |
 | Development model | NIM; Nemotron 3.5 Super health-probed and answering, Lightning fallback |
 | Sandbox | MXC ProcessContainer verified on this Windows 11 host; `pwsh` and `read`/`grep` run through it; Git Bash cannot start inside the container (ADR 0007); Windows 10 AppContainer fallback still unprobed |
 | Toolchain | Visual Studio BuildTools 17.14, MSVC 14.44, Windows SDK 10.0.26100, Rust 1.99.1 |
@@ -26,8 +26,8 @@
 | Harness Lab | `harness/ram-harness`; 20 tasks × 3 harnesses, 55/60 in C0.6; Phase 1 gate latest-run 20/20 (19/20 first pass, 0001 rerun); parallel `--jobs` and narrow 429 retries |
 | Event log | `ram-events` segments + BLAKE3 blobs + SQLite WAL index; `ramya exec` writes a durable segment; `ramya sessions`/`ramya log` replay it |
 | Session actor | `ram-core`: one actor thread and one log writer per session; bounded command queue; turn state machine with budgets; root/child cancellation; broadcast fan-out with log-backed resync; marker-based crash recovery that resumes Idle, reaps recorded processes and seeds a system notice |
-| Tools | `ram-tools`: `read`, `glob`, `grep`, `list_dir`, `edit`, `apply_patch`, `bash`, `pwsh`; prepare/execute split; exact argv; protected paths and model-visible remedies. `edit` has exact/whitespace/indentation/fuzzy matching with unique-match enforcement and atomic writes; `apply_patch` is transactional across files. Typed `Resource` conflicts and a bounded parallel scheduler return results in call order with cooperative cancellation. `ram-policy`: permission modes, JSON rules with deny > ask > allow, protected-path and project-trust gates, rule suggestions and an in-memory approval registry with first-writer-wins, edited arguments and fail-closed timeout. `ram-checkpoint`: a shadow bare git repo with its own `GIT_DIR`/`GIT_INDEX_FILE`, a manifest blob per commit, byte-identical rewind through `cat-file --batch`, and side-effect warnings that must be acknowledged. `ram-context`: seven cache-stable segments with a sha256 prefix hash, a token ledger that keeps estimates and provider usage separate, a prioritized constraint ledger with a 15% raw verbatim cap, T0–T2 pure compaction with one durable `context.reduced` event per reduction, summary v0 with a deterministic fallback, the `AGENTS.md`/memory chain, and a provider-neutral base prompt with a `nim` overlay. `ram-sandbox`: policy, backend seam, `LocalBackend`, `MxcBackend`, process identity, tree reaping and `CancelToken` |
-| Control plane | `ram-server`: line-delimited JSON-RPC 2.0 over stdio and UDS; `echo` and NIM Chat Completions providers; session registry; doctor; recovery detail on `session/resume`. `ramya run/serve/sessions/log/version/doctor`; `ramya exec` keeps the fork path |
+| Tools | `ram-tools`: `read`, `glob`, `grep`, `list_dir`, `edit`, `apply_patch`, `bash`, `pwsh`; prepare/execute split; exact argv; protected paths and model-visible remedies. `edit` has exact/whitespace/indentation/fuzzy matching with unique-match enforcement and atomic writes; `apply_patch` is transactional across files. Typed `Resource` conflicts and a bounded parallel scheduler return results in call order with cooperative cancellation. `ram-policy`: permission modes, JSON rules with deny > ask > allow, protected-path and project-trust gates, rule suggestions and an in-memory approval registry with first-writer-wins, edited arguments and fail-closed timeout. `ram-checkpoint`: a shadow bare git repo with its own `GIT_DIR`/`GIT_INDEX_FILE`, a manifest blob per commit, byte-identical rewind through `cat-file --batch`, and side-effect warnings that must be acknowledged. `ram-context`: seven cache-stable segments with a sha256 prefix hash, a token ledger that keeps estimates and provider usage separate, a prioritized constraint ledger with a 15% raw verbatim cap, T0–T2 pure compaction with one durable `context.reduced` event per reduction, summary v0 with a deterministic fallback, the `AGENTS.md`/memory chain, and a provider-neutral base prompt with a `nim` overlay. `ram-rag`: local-first hybrid retrieval over one SQLite file per embedding generation, tree-sitter chunking with byte-exact citations, binary-quantized `sqlite-vec` candidates reranked with float32 cosine, contentless FTS5 BM25, RRF fusion, an opt-in NIM embedder that fails closed, and `ramya index build/status/search`. `ram-sandbox`: policy, backend seam, `LocalBackend`, `MxcBackend`, process identity, tree reaping and `CancelToken` |
+| Control plane | `ram-server`: line-delimited JSON-RPC 2.0 over stdio and UDS; `echo` and NIM Chat Completions providers; session registry; doctor; recovery detail on `session/resume`. `ramya run/serve/sessions/log/version/doctor/index`; `ramya exec` keeps the fork path |
 | UI | deferred to Phase 9 |
 
 ## 2. Completed checkpoints
@@ -1937,6 +1937,90 @@ changes.
 - There is no cross-session memory store beyond the workspace file, and no
   retention policy for old summaries yet.
 
+## 18g. C2.6 — RAG v1
+
+**Status:** done on 29 October 2026. Design and evidence: `docs/rag.md`;
+decision record: ADR 0013.
+
+### What changed
+
+- New `ram-rag` crate, independent of the actor and the tool plane. It is a
+  library: the actor will call it on a blocking pool in C2.7, and the CLI wraps
+  it for humans.
+- `chunk.rs`: `Language` (rust, python, javascript, typescript, tsx, json, bash,
+  powershell, markdown, text), `ChunkerConfig`, `Chunk` and `chunk_source`.
+  Tree-sitter packs top-level items up to `max_chars`; oversized items and
+  unknown files fall back to deterministic line windows; oversized lines split
+  at character boundaries. Every chunk satisfies
+  `source[start_byte..end_byte] == text`, so a citation is verifiable.
+  `CHUNKER_VERSION = "ramya-chunker-v1"` is part of the generation.
+- `embed.rs`: `EmbeddingSpec`, `EmbeddingProvider`, `HashEmbedding`,
+  `NimEmbedding` and `NimConfig`. `HashEmbedding` is the local default:
+  384 dimensions, signed feature hashing over words, identifier parts and
+  adjacent pairs, `1 + ln(count)` damping and L2 normalization. `NimEmbedding`
+  is opt-in: 1024 dimensions, `nvidia/nv-embedqa-e5-v5`, `input_type`
+  `passage`/`query`, 32-input batches, three attempts on 429/5xx, and
+  `RagError::Embedding` on failure. It never falls back to the local provider.
+- `loader.rs`: deterministic `ignore` walk with sorted paths, `.gitignore` and
+  `.git/info/exclude`, no parent/global rules, no symlinks, and `.git`/`.jj`/
+  `.ram`/`.ramya` reserved. Oversized (1 MiB), binary and non-UTF-8 files are
+  reported in `skipped` with a reason.
+- `index.rs`: one SQLite file per generation at
+  `.ramya/index/rag/<generation>.sqlite`; `meta`, `files`, `chunks`, contentless
+  FTS5 `chunks_fts` and `vec0` `chunks_vec` of `bit[dimension]`. Incremental
+  `sync` compares the blake3 of each file, re-chunks and re-embeds changed
+  files, removes deleted ones and commits one file per transaction.
+  `open_or_create` writes the directory `.gitignore`; `create` does not.
+- `retrieve.rs`: `SearchOptions` (limit 1–100, candidates 8–1024, language and
+  path-prefix filters), `Citation`, `RetrievalResult`, BM25 over FTS5,
+  binary-quantized KNN, exact float32 cosine rerank and RRF with `k = 60`.
+  Every result carries path, byte and line range, blake3 and generation.
+- `lib.rs`: `register_sqlite_vec` registers the statically linked extension
+  once through `sqlite3_auto_extension`, `estimate_tokens` matches the context
+  crate, and `build_provider` is the explicit provider factory.
+- `ram-cli`: `ramya index build|status|search` with `--root`, `--provider`,
+  `--model`, `--dimension`, `--max-chars`, `--limit`, `--candidates`,
+  `--path-prefix`, `--language` and `--json`. Embedding and unknown-provider
+  errors exit with 6.
+- Workspace: `ram-rag` member and dependencies. `rusqlite` is pinned to
+  `0.39.0` so it reuses the already-linked `libsqlite3-sys 0.37`; a newer
+  rusqlite would duplicate `links = "sqlite3"`. `sqlite-vec` is `0.1.9`; the
+  grammars are rust, python, javascript, typescript, json and md, plus bash and
+  powershell.
+
+### Acceptance evidence
+
+| Criterion | Result |
+| --- | --- |
+| Recall and faithfulness baseline is recorded | **Met.** `the_baseline_records_recall_and_fidelity` builds a 10-file corpus and ten queries: recall@5 = 10/10 (1.0000), recall@10 = 10/10 (1.0000), generation `cbf34e2a695cfb47`; every result's byte slice equals its text and hashes to its citation hash |
+| p95 is under 150 ms on 100k | **Met.** `a_100k_corpus_searches_under_budget` indexes 100,000 chunks over 2,000 files, reopens the index and measures p95 = 55.5 ms, p50 = 50.3 ms, max 77.9 ms, 208 MiB, in a release build |
+| Every result carries citation metadata | **Met.** `Citation` is a required field of every `RetrievalResult`; `verify_citation` in `tests/retrieval.rs` and `tests/eval.rs` re-reads each result's file, slices the byte range and recomputes the blake3 |
+| An embedding change creates a new index generation | **Met.** `changing_the_embedding_writes_a_new_generation_and_the_old_one_still_opens` writes two generations, proves the files differ, reopens the first, and asserts a search with the other provider is `RagError::Generation` |
+
+### Tests run
+
+| Command | Result |
+| --- | --- |
+| `cargo test -p ram-rag --offline` | 50 passed: 40 unit and 9 `retrieval` integration plus 1 `eval` baseline; 1 doctest passed |
+| `cargo test -p ramya-cli --offline` | 24 passed: 13 unit and 11 integration |
+| `cargo test -p ram-rag --test perf_100k --release --offline -- --ignored --nocapture` | p50 50.3 ms, p95 55.5 ms, max 77.9 ms at 100k chunks / 208 MiB, reopened index |
+| `cargo clippy -p ram-rag -p ramya-cli --all-targets --offline -- -D warnings` | clean |
+| `cargo fmt --all -- --check` | clean |
+
+### Limits
+
+- The FTS expression is `OR`-of-tokens; there is no phrase or `AND` mode.
+- Filters apply after candidate generation, so a narrow filter can return fewer
+  than `limit` results.
+- There is no index pruning or GC; old generations are reclaimed by deleting
+  the file.
+- The NIM provider has no live integration test in this environment (no key);
+  request shape, retries, dimension checks and reordering are unit tested.
+- `index status`/`search` require the exact generation on disk; there is no
+  "latest generation" shortcut, by design.
+- The local embedder is lexical and weak on paraphrase; hybrid retrieval
+  compensates for the common case.
+
 ## 19. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
@@ -1961,6 +2045,7 @@ changes.
 | 28 Oct 2026 | C2.3 Policy and approvals | done | cc4e7ca | `ram-policy`: modes, JSON rules (deny > ask > allow), protected paths, project trust, suggestions, approval registry with edited args, timeout and first-writer-wins; 69 tests; `docs/policy.md`, ADR 0010 |
 | 28 Oct 2026 | C2.4 Checkpoints and git | done | 5b1055a | `ram-checkpoint`: shadow bare git repo with private `GIT_DIR`/`GIT_INDEX_FILE`, manifest blob per commit, filter-free hashing, atomic streaming restore, ignored-file and side-effect warnings with acknowledgement, stale-plan refusal; 46 tests incl. 100-case byte-identical matrix and index invariance; `docs/checkpoints.md`, ADR 0011 |
 | 28 Oct 2026 | C2.5 Context v1 | done | baf1f85 | `ram-context`: seven cache-stable segments with sha256 prefix hash, estimate/reported token ledger, prioritized constraint ledger with 15% raw cap and protected user/critical constraints, T0–T2 pure compaction with one durable `context.reduced` event per reduction, summary v0 with deterministic fallback, `AGENTS.md`/memory chain, provider-neutral base prompt plus `nim` overlay; 58 tests (46 unit, 11 integration, 1 provider-usage); `docs/context.md`, ADR 0012 |
+| 29 Oct 2026 | C2.6 RAG v1 | done | pending | `ram-rag`: local-first hybrid retrieval, one SQLite file per embedding generation, tree-sitter chunking with byte-exact citations, binary-quantized `sqlite-vec` candidates reranked with float32 cosine, contentless FTS5 BM25, RRF k=60, opt-in NIM embedder that fails closed; baseline recall@5/10 = 1.0000, 100k-chunk p95 55.5 ms; 50 `ram-rag` tests + 24 `ramya-cli` tests; `ramya index`; `docs/rag.md`, ADR 0013 |
 
 ## 20. Blockers
 
@@ -2015,6 +2100,13 @@ changes.
   the seam; the turn loop calls them in C2.7. Summary v0 is mechanical, the
   token estimate is a heuristic, and there is no retention policy for old
   summaries or cross-session memory yet. A symlinked `AGENTS.md` is followed.
+- RAG v1 is not wired into the actor or the context assembler yet; `ram-rag` is
+  a library and `ramya index` is the only caller. The FTS query is
+  `OR`-of-tokens, filters run after candidate generation, and there is no index
+  pruning/GC. The NIM embedder has no live integration test here (no key), and
+  `index status`/`search` require the exact generation. The 100k benchmark
+  measures chunks over 2,000 files, not 100k files; chunk count is what the
+  scan touches.
 - MXC cannot cancel a call that has already launched: the SDK call blocks and
   exposes no cancel handle. A cancelled batch stops launching new containers,
   but the in-flight container runs to its own timeout. `LocalBackend` does kill

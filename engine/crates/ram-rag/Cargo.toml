@@ -1,0 +1,33 @@
+[package]
+name = "ram-rag"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Local-first hybrid retrieval with citations for the Ramya engine"
+publish = false
+
+[dependencies]
+blake3 = { workspace = true }
+ignore = { workspace = true }
+reqwest = { workspace = true, features = ["blocking", "json"] }
+rusqlite = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sqlite-vec = { workspace = true }
+thiserror = { workspace = true }
+tree-sitter = { workspace = true }
+tree-sitter-bash = { workspace = true }
+tree-sitter-javascript = { workspace = true }
+tree-sitter-json = { workspace = true }
+tree-sitter-md = { workspace = true }
+tree-sitter-powershell = { workspace = true }
+tree-sitter-python = { workspace = true }
+tree-sitter-rust = { workspace = true }
+tree-sitter-typescript = { workspace = true }
+
+[dev-dependencies]
+pretty_assertions = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true
