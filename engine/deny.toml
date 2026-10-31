@@ -244,6 +244,8 @@ deny = [
     { crate = "reqwest", wrappers = [
         # Intended owner.
         "codex-http-client",
+        "ram-rag",
+        "ram-server",
         # Intentional exception: gRPC uses reqwest directly as tonic's HTTP/2 transport.
         "codex-code-mode",
         # Intentional exception: this standalone, privileged Responses API proxy owns its blocking

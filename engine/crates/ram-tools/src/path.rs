@@ -472,7 +472,11 @@ mod tests {
         let target = temp.path().join("target.txt");
         std::fs::write(&target, "x").expect("write");
         let link = temp.path().join("link.txt");
-        if std::os::windows::fs::symlink_file(&target, &link).is_err() {
+        #[cfg(windows)]
+        let created = std::os::windows::fs::symlink_file(&target, &link).is_ok();
+        #[cfg(unix)]
+        let created = std::os::unix::fs::symlink(&target, &link).is_ok();
+        if !created {
             // Creating a symlink needs developer mode or elevation on Windows.
             return;
         }

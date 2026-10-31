@@ -48,3 +48,4 @@
     - The pinned Codex CLI fork was architected using `cargo-deny`, which provides equivalent automated gating for license compliance, known vulnerabilities, and prohibited dependencies.
     - Implementing `cargo-vet` from scratch for the legacy fork without Mozilla or Google upstream audit imports would either require blanket-exempting all 500 crates (defeating the security purpose of vetting) or halting the engine roadmap.
     - Therefore, `cargo-deny` serves as the authoritative supply-chain and dependency policy gate for engine GA.
+

@@ -155,4 +155,5 @@ jobs:
       - name: Cargo deny check
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          arguments: --manifest-path engine/Cargo.toml --config engine/deny.toml
+          manifest-path: engine/Cargo.toml
+          command-arguments: --config engine/deny.toml

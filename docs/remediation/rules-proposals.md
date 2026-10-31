@@ -36,3 +36,4 @@
 +2. Legacy fork execution paths (e.g. `ramya exec --legacy`) are retained for historical evaluation only and must never serve as the engine under test for phase exit gates or benchmark comparisons.
 +3. Every tool execution must structurally pass through the unified pipeline: parse -> validate -> classify -> policy/approval -> scheduler -> checkpoint -> durable tool.started -> sandbox exec -> reduce -> log -> return.
 ```
+

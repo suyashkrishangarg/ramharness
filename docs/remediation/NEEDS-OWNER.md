@@ -21,3 +21,4 @@
 ## 4. Independent Security Review (C8.5) Scope
 - **Context:** Remediation package R4 mandates dropping the claim "zero escapes" until independent review (C8.5).
 - **Needed Decision:** Direction on whether an external third-party security firm will be contracted for C8.5, or what independent audit protocol the owner intends to establish before GA sign-off.
+

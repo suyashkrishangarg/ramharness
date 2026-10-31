@@ -57,3 +57,4 @@
 ### Key Discrepancies Noted
 1. **P0 vs Cut Ladder Scope Drift:** MCP and Skills/Hooks are listed as P0 in PRD §7, but the Phase Plan GA Cut Ladder deferred them to Tier 1 post-GA. They are currently `not started` in the engine.
 2. **Actor Integration Gap (Convergence Item):** 6 key P0 features (`ram-policy`, `ram-tools::scheduler`, `ram-checkpoint`, `ram-context`, `ram-rag` retrieval, and `ram-sandbox::EgressProxy`) exist as thoroughly tested libraries, but are not yet wired into the `ram-core` actor turn loop. Unifying these into the single engine path is the explicit objective of **R2**.
+

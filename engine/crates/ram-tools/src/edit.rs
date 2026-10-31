@@ -651,7 +651,11 @@ mod tests {
         let target = dir.path().join("target.txt");
         let link = dir.path().join("link.txt");
         std::fs::write(&target, "old\n").expect("write");
-        if std::os::windows::fs::symlink_file(&target, &link).is_err() {
+        #[cfg(windows)]
+        let created = std::os::windows::fs::symlink_file(&target, &link).is_ok();
+        #[cfg(unix)]
+        let created = std::os::unix::fs::symlink(&target, &link).is_ok();
+        if !created {
             return;
         }
         edit(&request(link.clone(), "old", "new"), 1024).expect("edit");

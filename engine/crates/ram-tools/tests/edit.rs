@@ -46,6 +46,17 @@ fn read(temp: &tempfile::TempDir, relative: &str) -> Vec<u8> {
     }
 }
 
+fn try_symlink(target: &std::path::Path, link: &std::path::Path) -> bool {
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_file(target, link).is_ok()
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
+}
+
 fn edit_call(path: &str, old: &str, new: &str) -> ToolCall {
     ToolCall::new(
         "c1",
@@ -174,7 +185,7 @@ fn an_edit_through_a_symlink_updates_the_target_and_keeps_the_link() {
     if let Err(error) = std::fs::write(&target, b"old\n") {
         panic!("write target: {error}");
     }
-    if std::os::windows::fs::symlink_file(&target, &link).is_err() {
+    if !try_symlink(&target, &link) {
         // Creating a symlink needs developer mode or elevation on Windows.
         return;
     }
@@ -234,7 +245,7 @@ fn an_edit_does_not_follow_a_link_that_escapes_the_workspace() {
         panic!("write outside: {error}");
     }
     let link = temp.path().join("escape.txt");
-    if std::os::windows::fs::symlink_file(&outside_file, &link).is_err() {
+    if !try_symlink(&outside_file, &link) {
         return;
     }
     let tools = dispatcher(&temp);
