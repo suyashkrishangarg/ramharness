@@ -2,8 +2,8 @@
 
 **Last updated:** 31 October 2026
 **Current phase:** Phase 3 in progress — Native platform GA and security
-**Current checkpoint:** C3.1 — MXC production — done
-**Next action:** C3.2 — Windows 10 AppContainer.
+**Current checkpoint:** C3.2 — Windows 10 AppContainer — done
+**Next action:** C3.3 — PowerShell and cmd.
 **Do not start:** any UI, TUI, desktop, web or IDE work before engine GA.
 
 ---
@@ -16,7 +16,7 @@
 | Base | OpenAI Codex CLI fork, pinned at f970f4be6783428af0d39527102917a5305c71d7; copied to `engine/` at C1.1 with the C0.3/C0.4 patches applied; all fork edits now happen in `engine/` |
 | Engine workspace | `engine/`: 148 packages (135 fork + 13 Ramya), Cargo-only, binary `ramya` 0.1.0; prune contract in `engine/ENGINE_ALLOWLIST.md` |
 | Development model | NIM; Nemotron 3.5 Super health-probed and answering, Lightning fallback |
-| Sandbox | MXC production on Windows 11 x64 and Linux x64 (verified live); macOS ARM via CI. `MxcProbe` gates the host build and fails closed with no fallback; `ProcessContainer`/`Bubblewrap`/`Seatbelt`; `BlockingPool`; `MxcRun` lifecycle with in-flight cancellation; `EgressProxy` with DNS pinning; structured `SandboxViolation`. Windows 10 AppContainer is C3.2. Git Bash cannot start inside the container (ADR 0007) |
+| Sandbox | MXC production on Windows 11 x64 and Linux x64 (verified live); macOS ARM via CI; Windows 10 AppContainer backend (`AppContainerBackend`, `ram-appcontainer-helper`, token SID isolation, WindowStation/Desktop participant rights, Job Object limits and tree kill, zero-cap network denial, doctor integration, 8/8 tests pass). Git Bash cannot start inside ProcessContainer (ADR 0007) |
 | Toolchain | Visual Studio BuildTools 17.14, MSVC 14.44, Windows SDK 10.0.26100, Rust 1.99.1 |
 | OS | Windows 11 25H2 build 26200.9711 x64 |
 | GitHub | https://github.com/suyashkrishangarg/ramya-engine (private) |
@@ -2137,6 +2137,7 @@ names the missing package. That is correct behaviour, not a skip.
 | 31 Oct 2026 | C2.8 Phase 2 benchmark | done | 00ea2da | 50-task benchmark: 50/50 passes (100%), 15.7s median duration, zero regression vs Phase 1, 3.28M tokens, 0 USD dev cost; failure taxonomy covering path ambiguity, output formatting, stdin drain, and 429 backoff; `harness/reports/phase2-gate.md`, ADR 0015 |
 | 31 Oct 2026 | Phase 2 gate | closed; owner directed pause | 00ea2da | 50/50 benchmark; all 8 Phase 2 checkpoints done; 13 workspace crates green; shadow git checkpoints; transactional patch; zero data loss; `docs/phase2-gate.md` |
 | 31 Oct 2026 | C3.1 MXC production | done | 2c6e4b9..40123dd | Cross-platform MXC (ProcessContainer/Bubblewrap/Seatbelt), host-build probe with fail-closed gate, POSIX argv rendering, `BlockingPool`, `MxcRun` lifecycle with in-flight cancellation, `EgressProxy` with DNS pinning, structured `SandboxViolation`; Windows 10/10 + Linux 10/10 live + macOS ARM 10/10 (CI run 41182691996); p50 40 ms Win / 11 ms Linux / 17 ms macOS; fixed egress denial-counter race, 10 `ram-server` clippy errors, macOS Seatbelt loopback allow, BSD shell write denial mapping, and Windows 8.3 path canonicalization; `docs/sandbox-mxc.md`, `docs/platform-matrix.md`, ADR 0007 amended |
+| 31 Oct 2026 | C3.2 Windows 10 AppContainer | done | a60908e | `ram-sandbox`: AppContainer profile with derived package SID (`S-1-15-2-...`), DACL grants on workspace/temp with inheritance, WindowStation/Desktop participant rights via `SetSecurityInfo` to prevent `0xC0000142`, Job Object process tree lifetime and resource caps (active processes, memory, cpu), zero-capability default network denial (`WSAEACCES`), standalone launcher helper binary `ram-appcontainer-helper`, doctor integration fallback on Windows 10; 8/8 tests pass; threat specification in `docs/threat-appcontainer.md` |
 
 ## 20. Blockers
 

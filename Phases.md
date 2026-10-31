@@ -735,7 +735,7 @@ macOS ARM pending CI. Evidence in `docs/sandbox-mxc.md` and
 
 ### C3.2 — Windows 10 AppContainer
 
-**Status:** pending
+**Status:** done
 **Goal:** a first-class Windows 10 22H2 backend, not an unsandboxed fallback.
 **Tasks:**
 - Create a per-session AppContainer profile with ACL grants for workspace, temp and explicit toolchain paths.

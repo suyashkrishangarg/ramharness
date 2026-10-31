@@ -68,12 +68,27 @@ fn sandbox() -> Value {
                 "platform": probe.diagnostics(),
             },
             {
+                "name": "appcontainer",
+                "available": cfg!(windows),
+                "reason": if cfg!(windows) {
+                    None
+                } else {
+                    Some("Windows only (Windows 10 22H2 / Windows 11)")
+                },
+            },
+            {
                 "name": "local",
                 "available": true,
                 "requires": "allow_unconfined",
             },
         ],
-        "selected": if available { "mxc" } else { "local" },
+        "selected": if available {
+            "mxc"
+        } else if cfg!(windows) {
+            "appcontainer"
+        } else {
+            "local"
+        },
     })
 }
 

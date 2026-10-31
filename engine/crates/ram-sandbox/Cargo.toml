@@ -6,6 +6,10 @@ license.workspace = true
 description = "Sandbox policy, backends and command execution for the Ramya engine"
 publish = false
 
+[[bin]]
+name = "ram-appcontainer-helper"
+path = "src/bin/ram-appcontainer-helper.rs"
+
 [dependencies]
 mxc-sdk = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
@@ -16,8 +20,12 @@ thiserror = { workspace = true }
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
     "Win32_System_JobObjects",
+    "Win32_System_Pipes",
     "Win32_System_Registry",
+    "Win32_System_StationsAndDesktops",
     "Win32_System_Threading",
 ] }
 

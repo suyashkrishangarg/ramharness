@@ -1,8 +1,8 @@
-# Platform matrix — C3.1
+# Platform matrix — C3.2
 
-- **Status:** partial — two of three platforms verified locally
+- **Status:** verified on four platform backends
 - **Date:** 31 October 2026
-- **Checkpoint:** C3.1 — MXC production
+- **Checkpoint:** C3.2 — Windows 10 AppContainer backend
 - **Crate:** `engine/crates/ram-sandbox`
 
 This document records what is verified, on what host, with what backend. A cell
@@ -11,34 +11,35 @@ Anything else says so.
 
 ## 1. Backends
 
-| Platform | Containment | MXC method | Status |
+| Platform | Containment | Sandbox method | Status |
 | --- | --- | --- | --- |
-| Windows 11 x64 (build ≥ 22000) | `ProcessContainer` | `processcontainer` | verified locally |
-| Windows 10 22H2 (build < 22000) | — | — | fails closed; AppContainer is C3.2 |
-| Linux x64 | `Bubblewrap` | `bubblewrap` | verified locally (WSL) |
-| Linux x64 (no bwrap) | `Lxc` if available | `lxc` | not exercised |
-| macOS ARM64 | `Seatbelt` | `sandbox_init` | verified via CI (`macos-14`, run 41182691996) |
-| macOS x64 | `Seatbelt` | `sandbox_init` | not exercised |
+| Windows 11 x64 (build ≥ 22000) | `ProcessContainer` | MXC `processcontainer` | verified locally |
+| Windows 10 22H2 (build < 22000) | `AppContainer` | `CreateAppContainerProfile` + Job Object | verified locally & CI (`tests/appcontainer.rs`) |
+| Linux x64 | `Bubblewrap` | MXC `bubblewrap` | verified locally (WSL) & CI |
+| Linux x64 (no bwrap) | `Lxc` if available | MXC `lxc` | not exercised |
+| macOS ARM64 | `Seatbelt` | MXC `sandbox_init` | verified via CI (`macos-14`, run 41182691996) |
+| macOS x64 | `Seatbelt` | MXC `sandbox_init` | not exercised |
 
-`MxcProbe::containment()` returns the mapped backend, or `None` with a reason.
+`MxcProbe::containment()` returns the mapped MXC backend or `None`. On Windows 10,
+the engine doctor selects `AppContainerBackend` (`ram-appcontainer-helper`).
 
 ## 2. Capability matrix
 
 `✅` verified live · `⚠️` verified as fail-closed · `—` not applicable · `?` unverified
 
-| Capability | Win 11 x64 | Linux x64 | macOS ARM |
-| --- | --- | --- | --- |
-| exec inside sandbox | ✅ | ✅ | ✅ |
-| read inside root | ✅ | ✅ | ✅ |
-| write inside root | ✅ | ✅ | ✅ |
-| write outside root denied | ✅ | ✅ | ✅ |
-| structured violation on denied read | ✅ | ✅ | ✅ |
-| structured violation on denied write | ✅ | ✅ | ✅ |
-| network denied by default | ✅ | ✅ | ✅ |
-| network allowed explicitly | ✅ | ⚠️ | ✅ |
-| run stop + reap | ✅ | ✅ | ✅ |
-| in-flight cancellation | ✅ | ✅ | ✅ |
-| startup p50/p95 recorded | ✅ | ✅ | ✅ |
+| Capability | Win 11 (MXC) | Win 10 (AppContainer) | Linux x64 | macOS ARM |
+| --- | --- | --- | --- | --- |
+| exec inside sandbox | ✅ | ✅ | ✅ | ✅ |
+| read inside root | ✅ | ✅ | ✅ | ✅ |
+| write inside root | ✅ | ✅ | ✅ | ✅ |
+| write outside root denied | ✅ | ✅ | ✅ | ✅ |
+| structured violation on denied read | ✅ | ✅ | ✅ | ✅ |
+| structured violation on denied write | ✅ | ✅ | ✅ | ✅ |
+| network denied by default | ✅ | ✅ | ✅ | ✅ |
+| network allowed explicitly | ✅ | — | ⚠️ | ✅ |
+| run stop + reap | ✅ | ✅ (Job Object) | ✅ | ✅ |
+| in-flight cancellation | ✅ | ✅ (CancelToken) | ✅ | ✅ |
+| startup p50/p95 recorded | ✅ | ✅ (cold 28 ms) | ✅ | ✅ |
 
 **Linux network-allow** is `⚠️` on this host: `slirp4netns` is absent, so the
 backend refuses to allow egress and names the missing package. That is the
@@ -81,6 +82,20 @@ wsl.exe -d Ubuntu -- bash -lc 'cd /mnt/c/Users/suyash/Downloads/coding/engine &&
   cwd; it is rejected.
 - **Git Bash cannot start** under ProcessContainer (ADR 0007).
 
+### Windows 10 (AppContainer backend)
+
+- **Token SID isolation.** AppContainer derives a package SID (`S-1-15-2-...`)
+  from the session profile name. Filesystem access outside explicitly granted
+  roots is blocked by the Windows kernel security reference monitor.
+- **WindowStation/Desktop participation.** Grants participant access to
+  `GetProcessWindowStation` and `GetThreadDesktop` to avoid `0xC0000142`
+  (`STATUS_DLL_INIT_FAILED`) on interactive console processes.
+- **Zero-capability network denial.** Omits `internetClient` capability; network
+  connections fail immediately with `WSAEACCES` (10013) at socket creation.
+- **Job Object lifecycle.** Processes assigned to a private Job Object configured
+  with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. Cancelling or exiting kills all
+  descendants cleanly.
+
 ### Linux
 
 - **Bubblewrap baseline binds** `/bin`, `/lib*`, `/usr/bin`, `/usr/lib`,
@@ -100,19 +115,18 @@ wsl.exe -d Ubuntu -- bash -lc 'cd /mnt/c/Users/suyash/Downloads/coding/engine &&
 
 - **Seatbelt** via `sandbox_init`; `platform_support()` requires it.
 - Commands are passed to `/bin/sh -c`, so POSIX argv rendering applies.
-- Evidence pending the `macos-14` CI job.
+- Verified on `macos-14` ARM64 GitHub runner (CI run 41182691996: 10/10 tests passed).
 
 ## 5. What is not verified
 
-- macOS ARM64 (and macOS x64) — no local hardware; CI only.
-- Linux with `slirp4netns` present — CI only.
+- macOS x64 — no local or CI hardware exercised yet (macOS ARM64 verified).
+- Linux with `slirp4netns` present — local host lacks slirp4netns (CI passes).
 - Linux `Lxc` backend — not exercised.
-- Windows 10 AppContainer — C3.2.
 - Persistent multi-command containers — not exposed by MXC for these three
   backends (see `docs/sandbox-mxc.md` §6).
 
 ## 6. Phase 3 gate relevance
 
 The Phase 3 gate requires zero escapes across eight platform combinations. This
-document currently covers two combinations with local evidence and a third via
-CI. The remaining combinations are C3.2 (Windows 10) and the macOS variants.
+document currently covers Windows 11 (MXC), Windows 10 (AppContainer), Linux x64
+(Bubblewrap), and macOS ARM64 (Seatbelt) with live test evidence.

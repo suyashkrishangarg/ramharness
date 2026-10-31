@@ -31,6 +31,8 @@
 //! [`denial::explain_denial`] turns one into a model-visible message with a
 //! concrete remedy.
 
+#[cfg(windows)]
+pub mod appcontainer;
 pub mod backend;
 pub mod cancel;
 pub mod command;
@@ -42,6 +44,16 @@ pub mod policy;
 pub mod pool;
 pub mod process;
 
+#[cfg(windows)]
+pub use appcontainer::AppContainerAcl;
+#[cfg(windows)]
+pub use appcontainer::AppContainerBackend;
+#[cfg(windows)]
+pub use appcontainer::AppContainerLimits;
+#[cfg(windows)]
+pub use appcontainer::AppContainerProfile;
+#[cfg(windows)]
+pub use appcontainer::JobObject;
 pub use backend::SandboxBackend;
 pub use backend::SandboxError;
 pub use cancel::CancelToken;
