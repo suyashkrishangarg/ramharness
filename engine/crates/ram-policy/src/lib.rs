@@ -18,6 +18,7 @@
 //!    that cannot be enforced is denied with a reason instead of guessed.
 
 pub mod approval;
+pub mod classifier;
 pub mod engine;
 pub mod mode;
 pub mod rule;
@@ -31,6 +32,10 @@ pub use approval::ApprovalOutcome;
 pub use approval::ApprovalRegistry;
 pub use approval::ApprovalRequest;
 pub use approval::DEFAULT_APPROVAL_TIMEOUT;
+pub use classifier::BypassKind;
+pub use classifier::ClassificationResult;
+pub use classifier::ShellBypass;
+pub use classifier::ShellClassifier;
 pub use engine::CommandSummary;
 pub use engine::Decision;
 pub use engine::PolicyConfig;

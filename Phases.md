@@ -756,7 +756,7 @@ macOS ARM pending CI. Evidence in `docs/sandbox-mxc.md` and
 
 ### C3.3 — PowerShell and cmd
 
-**Status:** pending
+**Status:** done
 **Goal:** native Windows shells execute inside the same policy boundary as bash.
 **Tasks:**
 - Classify cmdlets, aliases, pipelines, script blocks, redirections and wrappers.

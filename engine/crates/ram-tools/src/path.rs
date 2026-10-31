@@ -238,6 +238,12 @@ const STARTUP_FILES: &[&str] = &[
     ".zprofile",
     ".zshenv",
     "Microsoft.PowerShell_profile.ps1",
+    "Microsoft.VSCode_profile.ps1",
+    "Microsoft.PowerShellISE_profile.ps1",
+    "profile.ps1",
+    "autoexec.bat",
+    "autorun.cmd",
+    "autorun.bat",
 ];
 
 /// Workspace and home paths that tools may never read or write.

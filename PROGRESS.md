@@ -2,8 +2,8 @@
 
 **Last updated:** 31 October 2026
 **Current phase:** Phase 3 in progress — Native platform GA and security
-**Current checkpoint:** C3.2 — Windows 10 AppContainer — done
-**Next action:** C3.3 — PowerShell and cmd.
+**Current checkpoint:** C3.3 — PowerShell and cmd — done
+**Next action:** C3.4 — Full-tool sandbox.
 **Do not start:** any UI, TUI, desktop, web or IDE work before engine GA.
 
 ---
@@ -2138,6 +2138,7 @@ names the missing package. That is correct behaviour, not a skip.
 | 31 Oct 2026 | Phase 2 gate | closed; owner directed pause | 00ea2da | 50/50 benchmark; all 8 Phase 2 checkpoints done; 13 workspace crates green; shadow git checkpoints; transactional patch; zero data loss; `docs/phase2-gate.md` |
 | 31 Oct 2026 | C3.1 MXC production | done | 2c6e4b9..40123dd | Cross-platform MXC (ProcessContainer/Bubblewrap/Seatbelt), host-build probe with fail-closed gate, POSIX argv rendering, `BlockingPool`, `MxcRun` lifecycle with in-flight cancellation, `EgressProxy` with DNS pinning, structured `SandboxViolation`; Windows 10/10 + Linux 10/10 live + macOS ARM 10/10 (CI run 41182691996); p50 40 ms Win / 11 ms Linux / 17 ms macOS; fixed egress denial-counter race, 10 `ram-server` clippy errors, macOS Seatbelt loopback allow, BSD shell write denial mapping, and Windows 8.3 path canonicalization; `docs/sandbox-mxc.md`, `docs/platform-matrix.md`, ADR 0007 amended |
 | 31 Oct 2026 | C3.2 Windows 10 AppContainer | done | a60908e | `ram-sandbox`: AppContainer profile with derived package SID (`S-1-15-2-...`), DACL grants on workspace/temp with inheritance, WindowStation/Desktop participant rights via `SetSecurityInfo` to prevent `0xC0000142`, Job Object process tree lifetime and resource caps (active processes, memory, cpu), zero-capability default network denial (`WSAEACCES`), standalone launcher helper binary `ram-appcontainer-helper`, doctor integration fallback on Windows 10; 8/8 tests pass; threat specification in `docs/threat-appcontainer.md` |
+| 31 Oct 2026 | C3.3 PowerShell and cmd | done | 9257693 | `ram-policy`: shell classifier (`ShellClassifier`) for PowerShell and cmd; Base64 UTF-16LE/UTF-8 encoded command unwrapping; cmd caret escape normalization; cmdlet alias translation; protected profile and startup files (`$PROFILE`, autorun keys); 103-case adversarial corpus in `tests/shell_corpus.rs`: 0 escapes on bypass corpus, 0.0% false positives on benign developer workflows; report in `docs/bypass-corpus.md` |
 
 ## 20. Blockers
 

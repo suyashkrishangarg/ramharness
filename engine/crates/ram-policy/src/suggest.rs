@@ -36,7 +36,7 @@ pub fn suggest_rules(request: &PolicyRequest, decision: Decision, workspace: &Pa
     }
 
     if let Some(command) = &request.command {
-        if command.compound || command.tokens.is_empty() {
+        if command.compound || command.tokens.is_empty() || command.bypass.is_some() {
             return Vec::new();
         }
         let prefix = command_prefix(&command.tokens);

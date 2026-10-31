@@ -16,8 +16,11 @@ use ram_tools::ToolClass;
 use ram_tools::ToolPlan;
 use ram_tools::path::ProtectedPaths;
 use ram_tools::path::Workspace;
+use ram_tools::shell::ShellKind;
 use serde_json::Value;
 
+use crate::classifier::ShellBypass;
+use crate::classifier::ShellClassifier;
 use crate::mode::PermissionMode;
 pub use crate::rule::Decision;
 use crate::rule::MatchedRule;
@@ -50,15 +53,29 @@ pub struct PolicyRequest {
 pub struct CommandSummary {
     pub tokens: Vec<String>,
     pub compound: bool,
+    pub bypass: Option<ShellBypass>,
 }
 
 impl CommandSummary {
     pub fn parse(script: &str) -> Self {
+        Self::parse_shell(script, ShellKind::Bash)
+    }
+
+    pub fn parse_shell(script: &str, shell: ShellKind) -> Self {
+        let classification = ShellClassifier::classify(script, shell);
+        if let Some(bypass) = classification.bypass {
+            return Self {
+                tokens: classification.normalized_tokens,
+                compound: true,
+                bypass: Some(bypass),
+            };
+        }
+
         let mut tokens = Vec::new();
         let mut current = String::new();
         let mut quote: Option<char> = None;
         let mut escaped = false;
-        let mut compound = false;
+        let mut compound = classification.is_compound;
         let mut chars = script.chars().peekable();
 
         while let Some(ch) = chars.next() {
@@ -110,7 +127,11 @@ impl CommandSummary {
         if !current.is_empty() {
             tokens.push(current);
         }
-        Self { tokens, compound }
+        Self {
+            tokens,
+            compound,
+            bypass: None,
+        }
     }
 
     pub fn starts_with(&self, prefix: &[String]) -> bool {
@@ -157,7 +178,10 @@ impl PolicyRequest {
     /// confinement; the policy engine only decides whether to allow it.
     pub fn from_plan(plan: &ToolPlan, arguments: Value) -> Self {
         let command = match &plan.action {
-            ToolAction::Shell(request) => Some(CommandSummary::parse(&request.script)),
+            ToolAction::Shell(request) => Some(CommandSummary::parse_shell(
+                &request.script,
+                request.shell.kind,
+            )),
             _ => None,
         };
         Self {
@@ -363,6 +387,10 @@ impl PolicyEngine {
 
     /// Decides one prepared call.
     pub fn evaluate(&self, request: &PolicyRequest) -> PolicyDecision {
+        if let Some(bypass) = request.command.as_ref().and_then(|c| c.bypass.as_ref()) {
+            return PolicyDecision::deny(format!("rejected shell execution: {bypass}"));
+        }
+
         for resource in &request.resources {
             if let Some(path) = resource.path_ref()
                 && self.protected.is_protected(path)
