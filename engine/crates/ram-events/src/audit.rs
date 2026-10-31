@@ -36,10 +36,7 @@ pub enum AuditError {
         actual: u64,
     },
     #[error("signed head mismatch: expected hash {expected}, found {actual}")]
-    HeadMismatch {
-        expected: String,
-        actual: String,
-    },
+    HeadMismatch { expected: String, actual: String },
     #[error("audit signature verification failed for key id {key_id}")]
     InvalidSignature { key_id: String },
     #[error("audit chain is empty")]
@@ -208,14 +205,25 @@ impl AuditChain {
     }
 
     /// Cryptographically signs the current head of the audit chain.
-    pub fn sign_head(&self, key_id: &str, secret_key: &[u8]) -> Result<SignedAuditHead, AuditError> {
+    pub fn sign_head(
+        &self,
+        key_id: &str,
+        secret_key: &[u8],
+    ) -> Result<SignedAuditHead, AuditError> {
         if self.entries.is_empty() {
             return Err(AuditError::EmptyChain);
         }
 
         let last = self.entries.last().ok_or(AuditError::EmptyChain)?;
         let now_ms = crate::unix_time_ms();
-        let signature = compute_head_signature(&self.session_id, last.seq, &last.entry_hash, now_ms, key_id, secret_key);
+        let signature = compute_head_signature(
+            &self.session_id,
+            last.seq,
+            &last.entry_hash,
+            now_ms,
+            key_id,
+            secret_key,
+        );
 
         Ok(SignedAuditHead {
             session_id: self.session_id.clone(),
@@ -228,7 +236,11 @@ impl AuditChain {
     }
 
     /// Exports the complete audit bundle for external compliance verification.
-    pub fn export_bundle(&self, key_id: &str, secret_key: &[u8]) -> Result<AuditExportBundle, AuditError> {
+    pub fn export_bundle(
+        &self,
+        key_id: &str,
+        secret_key: &[u8],
+    ) -> Result<AuditExportBundle, AuditError> {
         let signed_head = self.sign_head(key_id, secret_key)?;
         Ok(AuditExportBundle {
             export_version: "1.0".to_string(),

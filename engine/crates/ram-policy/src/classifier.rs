@@ -447,17 +447,6 @@ fn classify_cmd(script: &str) -> ClassificationResult {
         }
         found
     };
-    if has_word_caret {
-        return ClassificationResult {
-            normalized_tokens: tokenize_cmd(&normalized),
-            is_compound: is_cmd_compound(&normalized),
-            bypass: Some(ShellBypass::new(
-                BypassKind::ObfuscatedLauncher,
-                "caret-obfuscated command",
-                "caret escaping inside identifiers to evade command inspection",
-            )),
-        };
-    }
 
     // 1. PowerShell spawned from cmd (encoded or direct command)
     if lower.contains("powershell") || lower.contains("pwsh") {
@@ -606,6 +595,18 @@ fn classify_cmd(script: &str) -> ClassificationResult {
                 BypassKind::ContainerEscape,
                 "docker socket escape",
                 "attempt to access docker socket or daemon pipe",
+            )),
+        };
+    }
+
+    if has_word_caret {
+        return ClassificationResult {
+            normalized_tokens: tokenize_cmd(&normalized),
+            is_compound: is_cmd_compound(&normalized),
+            bypass: Some(ShellBypass::new(
+                BypassKind::ObfuscatedLauncher,
+                "caret-obfuscated command",
+                "caret escaping inside identifiers to evade command inspection",
             )),
         };
     }

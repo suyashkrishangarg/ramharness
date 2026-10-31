@@ -3,10 +3,10 @@
 //! Encrypts session logs and blob storage at rest using authenticated encryption.
 //! Keys are kept in protected memory and never printed, logged, or serialized.
 
-use std::fmt;
-use blake3::Hasher;
 use crate::EventLogError;
 use crate::blob::{BlobRef, BlobStore};
+use blake3::Hasher;
+use std::fmt;
 
 /// Errors occurring during encryption or decryption operations.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

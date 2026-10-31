@@ -37,6 +37,9 @@ jobs:
       - name: Format check
         run: cargo fmt --all -- --check
 
+      - name: Secret scan
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\secret-scan.ps1
+
       - name: Build the engine binary
         run: cargo build -p ramya-cli --locked
 
@@ -73,6 +76,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.99.1
+          components: clippy
 
       - name: Cache cargo registry and target
         uses: Swatinem/rust-cache@v2
@@ -82,11 +86,20 @@ jobs:
       - name: Install Bubblewrap and its network tooling
         run: sudo apt-get update && sudo apt-get install -y bubblewrap slirp4netns iptables
 
+      - name: Build the engine binary
+        run: cargo build -p ramya-cli --locked
+
       - name: Live sandbox suite
         run: cargo test -p ram-sandbox --locked --test mxc -- --nocapture
 
+      - name: Test the Ramya crates
+        run: cargo test -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramya-cli --locked
+
       - name: Red team adversarial suite
         run: cargo test -p ram-sandbox --test red_team --locked && cargo test -p ram-policy --test red_team --test shell_corpus --locked
+
+      - name: Clippy the Ramya crates
+        run: cargo clippy -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramya-cli --all-targets --locked -- -D warnings
 
       - name: Record sandbox start latency
         run: cargo test -p ram-sandbox --locked --test startup -- --ignored --nocapture
@@ -103,17 +116,43 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.99.1
+          components: clippy
 
       - name: Cache cargo registry and target
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: engine -> target
 
+      - name: Build the engine binary
+        run: cargo build -p ramya-cli --locked
+
       - name: Live sandbox suite
         run: cargo test -p ram-sandbox --locked --test mxc -- --nocapture
+
+      - name: Test the Ramya crates
+        run: cargo test -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramya-cli --locked
 
       - name: Red team adversarial suite
         run: cargo test -p ram-sandbox --test red_team --locked && cargo test -p ram-policy --test red_team --test shell_corpus --locked
 
+      - name: Clippy the Ramya crates
+        run: cargo clippy -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramya-cli --all-targets --locked -- -D warnings
+
       - name: Record sandbox start latency
         run: cargo test -p ram-sandbox --locked --test startup -- --ignored --nocapture
+
+  audit:
+    name: audit (cargo-deny)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cargo deny check
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          arguments: --manifest-path engine/Cargo.toml --config engine/deny.toml

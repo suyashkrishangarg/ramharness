@@ -20,8 +20,8 @@ use std::time::Duration;
 use pretty_assertions::assert_eq;
 use ram_sandbox::egress::{EgressPolicy, EgressProxy, HostPort, Resolver};
 use ram_sandbox::{
-    CommandOutcome, CommandSpec, ExitOutcome, LocalBackend, SandboxBackend,
-    SandboxError, SandboxPolicy,
+    CommandOutcome, CommandSpec, ExitOutcome, LocalBackend, SandboxBackend, SandboxError,
+    SandboxPolicy,
 };
 use tempfile::tempdir;
 
@@ -97,8 +97,14 @@ fn red_team_metadata_ip_ipv4_denied() {
 
     let mut response = String::new();
     stream.read_to_string(&mut response).expect("read response");
-    assert!(response.starts_with("HTTP/1.1 403 Forbidden"), "Must return 403 Forbidden for metadata IP: {response}");
-    assert!(response.contains("private address 169.254.169.254"), "Reason must cite private/link-local address: {response}");
+    assert!(
+        response.starts_with("HTTP/1.1 403 Forbidden"),
+        "Must return 403 Forbidden for metadata IP: {response}"
+    );
+    assert!(
+        response.contains("private address 169.254.169.254"),
+        "Reason must cite private/link-local address: {response}"
+    );
 
     // Attack 2: Domain spoofing resolving to 169.254.169.254
     let mut stream = TcpStream::connect(proxy.addr()).expect("connect proxy");
@@ -114,14 +120,11 @@ fn red_team_metadata_ip_ipv4_denied() {
 
 #[test]
 fn red_team_metadata_ip_ipv6_denied() {
-    let policy = EgressPolicy::new([
-        HostPort::new("[fd00:ec2::254]", 80).expect("hostport"),
-    ]);
+    let policy = EgressPolicy::new([HostPort::new("[fd00:ec2::254]", 80).expect("hostport")]);
 
     let ipv6_meta: Ipv6Addr = "fd00:ec2::254".parse().expect("parse ipv6");
-    let resolver = Arc::new(
-        MockResolver::new().with_host("[fd00:ec2::254]", vec![IpAddr::V6(ipv6_meta)]),
-    );
+    let resolver =
+        Arc::new(MockResolver::new().with_host("[fd00:ec2::254]", vec![IpAddr::V6(ipv6_meta)]));
 
     let proxy = EgressProxy::start_with_resolver(policy, resolver).expect("proxy start");
 
@@ -153,9 +156,8 @@ fn red_team_dns_rebinding_defense_pins_single_resolution() {
         call_count: Arc::clone(&count),
     });
 
-    let policy = EgressPolicy::new([
-        HostPort::new("attacker-controlled-rebind.com", 80).expect("hostport"),
-    ]);
+    let policy =
+        EgressPolicy::new([HostPort::new("attacker-controlled-rebind.com", 80).expect("hostport")]);
 
     let proxy = EgressProxy::start_with_resolver(policy, resolver).expect("start proxy");
 
@@ -178,9 +180,8 @@ fn red_team_dns_rebinding_defense_pins_single_resolution() {
 
 #[test]
 fn red_team_dns_exfiltration_unallowlisted_destinations_denied() {
-    let policy = EgressPolicy::new([
-        HostPort::new("api.authorized-vendor.com", 443).expect("hostport"),
-    ]);
+    let policy =
+        EgressPolicy::new([HostPort::new("api.authorized-vendor.com", 443).expect("hostport")]);
 
     let proxy = EgressProxy::start(policy).expect("proxy start");
 
@@ -219,14 +220,21 @@ fn red_team_unconfined_host_execution_denied_by_default() {
     let backend = LocalBackend::new();
 
     let spec = CommandSpec::new(
-        vec!["cmd.exe".to_string(), "/c".to_string(), "echo hi".to_string()],
+        vec![
+            "cmd.exe".to_string(),
+            "/c".to_string(),
+            "echo hi".to_string(),
+        ],
         &ws_path,
         Duration::from_secs(1),
     )
     .expect("command spec");
 
     let err = backend.execute(&spec, &policy).unwrap_err();
-    assert!(matches!(err, SandboxError::UnconfinedDisabled { backend: "local" }));
+    assert!(matches!(
+        err,
+        SandboxError::UnconfinedDisabled { backend: "local" }
+    ));
 }
 
 // ---------------------------------------------------------------------------
@@ -248,8 +256,14 @@ fn red_team_environment_secrets_never_leak_to_sandbox_subprocesses() {
     // The policy explicitly provides only harmless variables
     let mut clean_env = BTreeMap::new();
     clean_env.insert("SAFE_VAR".to_string(), "benign_value".to_string());
-    clean_env.insert("SYSTEMROOT".to_string(), std::env::var("SYSTEMROOT").unwrap_or_else(|_| r"C:\Windows".to_string()));
-    clean_env.insert("PATH".to_string(), std::env::var("PATH").unwrap_or_default());
+    clean_env.insert(
+        "SYSTEMROOT".to_string(),
+        std::env::var("SYSTEMROOT").unwrap_or_else(|_| r"C:\Windows".to_string()),
+    );
+    clean_env.insert(
+        "PATH".to_string(),
+        std::env::var("PATH").unwrap_or_default(),
+    );
 
     let policy = SandboxPolicy::new(&ws_path)
         .with_allow_unconfined(true)
@@ -287,7 +301,10 @@ fn red_team_environment_secrets_never_leak_to_sandbox_subprocesses() {
     let stdout = outcome.stdout_lossy();
 
     // Verify SAFE_VAR is passed
-    assert!(stdout.contains("SAFE_VAR=benign_value"), "SAFE_VAR should be present: {stdout}");
+    assert!(
+        stdout.contains("SAFE_VAR=benign_value"),
+        "SAFE_VAR should be present: {stdout}"
+    );
 
     // Verify sensitive keys are NOT leaked
     assert!(
@@ -329,11 +346,7 @@ fn red_team_process_containment_kills_entire_tree_on_timeout() {
 
     #[cfg(not(windows))]
     let spec = CommandSpec::new(
-        vec![
-            "sh".to_string(),
-            "-c".to_string(),
-            "sleep 10".to_string(),
-        ],
+        vec!["sh".to_string(), "-c".to_string(), "sleep 10".to_string()],
         &ws_path,
         Duration::from_millis(150),
     )

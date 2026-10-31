@@ -3,8 +3,8 @@
 //! Provides cryptographically verified, complete deletion across logs,
 //! blob storage, and the SQLite index database.
 
-use std::path::Path;
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 use crate::EventLogError;
 use crate::index::SessionIndex;

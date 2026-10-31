@@ -24,7 +24,12 @@ use ram_events::{EventEnvelope, kinds};
 use serde_json::json;
 use tempfile::tempdir;
 
-fn create_test_event(seq: u64, session_id: &str, kind: &str, payload: serde_json::Value) -> EventEnvelope {
+fn create_test_event(
+    seq: u64,
+    session_id: &str,
+    kind: &str,
+    payload: serde_json::Value,
+) -> EventEnvelope {
     let mut event = EventEnvelope::new(seq, kind, payload);
     event.session_id = session_id.to_string();
     event
@@ -39,21 +44,37 @@ fn audit_chain_records_and_verifies_intact_events() {
     let session_id = "sess-audit-001";
     let mut chain = AuditChain::new(session_id);
 
-    let e0 = create_test_event(0, session_id, kinds::SESSION_STARTED, json!({"user": "alice"}));
+    let e0 = create_test_event(
+        0,
+        session_id,
+        kinds::SESSION_STARTED,
+        json!({"user": "alice"}),
+    );
     let e1 = create_test_event(1, session_id, kinds::TURN_STARTED, json!({"turn": 1}));
-    let e2 = create_test_event(2, session_id, kinds::POLICY_DECISION, json!({"decision": "allow"}));
+    let e2 = create_test_event(
+        2,
+        session_id,
+        kinds::POLICY_DECISION,
+        json!({"decision": "allow"}),
+    );
 
     chain.append(&e0);
     chain.append(&e1);
     chain.append(&e2);
 
     assert_eq!(chain.len(), 3);
-    assert_eq!(chain.entries()[0].prev_hash, ram_events::audit::GENESIS_HASH);
+    assert_eq!(
+        chain.entries()[0].prev_hash,
+        ram_events::audit::GENESIS_HASH
+    );
     assert_eq!(chain.entries()[1].prev_hash, chain.entries()[0].entry_hash);
     assert_eq!(chain.entries()[2].prev_hash, chain.entries()[1].entry_hash);
     assert_eq!(chain.head_hash(), &chain.entries()[2].entry_hash);
 
-    assert!(chain.verify().is_ok(), "Clean audit chain must verify cleanly");
+    assert!(
+        chain.verify().is_ok(),
+        "Clean audit chain must verify cleanly"
+    );
 }
 
 #[test]
@@ -61,8 +82,18 @@ fn audit_chain_detects_payload_tampering() {
     let session_id = "sess-tamper-001";
     let mut chain = AuditChain::new(session_id);
 
-    let e0 = create_test_event(0, session_id, kinds::SESSION_STARTED, json!({"role": "user"}));
-    let e1 = create_test_event(1, session_id, kinds::POLICY_DECISION, json!({"decision": "deny"}));
+    let e0 = create_test_event(
+        0,
+        session_id,
+        kinds::SESSION_STARTED,
+        json!({"role": "user"}),
+    );
+    let e1 = create_test_event(
+        1,
+        session_id,
+        kinds::POLICY_DECISION,
+        json!({"decision": "deny"}),
+    );
     chain.append(&e0);
     chain.append(&e1);
 
@@ -70,12 +101,16 @@ fn audit_chain_detects_payload_tampering() {
 
     // Adversary modifies payload of event 1 to "allow"
     let mut serialized = serde_json::to_value(&chain).expect("serialize chain");
-    serialized["entries"][1]["payload_hash"] = json!("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
+    serialized["entries"][1]["payload_hash"] =
+        json!("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
 
     let tampered_chain: AuditChain = serde_json::from_value(serialized).expect("deserialize chain");
     let err = tampered_chain.verify().unwrap_err();
 
-    assert!(matches!(err, AuditError::Tampered { seq: 1, .. }), "Must detect tampering at seq 1: {err:?}");
+    assert!(
+        matches!(err, AuditError::Tampered { seq: 1, .. }),
+        "Must detect tampering at seq 1: {err:?}"
+    );
 }
 
 #[test]
@@ -98,7 +133,10 @@ fn audit_chain_detects_event_deletion_and_reordering() {
 
     // The sequence numbers now skip or previous hashes mismatch
     assert!(
-        matches!(err, AuditError::SequenceMismatch { position: 2, .. } | AuditError::BrokenChain { .. }),
+        matches!(
+            err,
+            AuditError::SequenceMismatch { position: 2, .. } | AuditError::BrokenChain { .. }
+        ),
         "Deletion must break audit verification: {err:?}"
     );
 }
@@ -120,7 +158,9 @@ fn signed_audit_heads_and_export_bundle_verify_end_to_end() {
         chain.append(&e);
     }
 
-    let bundle: AuditExportBundle = chain.export_bundle(key_id, signing_key).expect("export bundle");
+    let bundle: AuditExportBundle = chain
+        .export_bundle(key_id, signing_key)
+        .expect("export bundle");
     assert_eq!(bundle.session_id, session_id);
     assert_eq!(bundle.entries.len(), 3);
     assert_eq!(bundle.signed_head.head_seq, 2);
@@ -136,8 +176,12 @@ fn signed_audit_heads_and_export_bundle_verify_end_to_end() {
 
     // Tampering with the exported head hash fails
     let mut tampered_bundle = bundle;
-    tampered_bundle.signed_head.head_hash = "0000000000000000000000000000000000000000000000000000000000000000".to_string();
-    assert!(matches!(tampered_bundle.verify(signing_key).unwrap_err(), AuditError::HeadMismatch { .. }));
+    tampered_bundle.signed_head.head_hash =
+        "0000000000000000000000000000000000000000000000000000000000000000".to_string();
+    assert!(matches!(
+        tampered_bundle.verify(signing_key).unwrap_err(),
+        AuditError::HeadMismatch { .. }
+    ));
 }
 
 // ---------------------------------------------------------------------------
@@ -153,14 +197,19 @@ fn authenticated_encryption_round_trips_and_detects_tampering() {
     let encrypted = encrypt_at_rest(plaintext, &key);
 
     assert_ne!(encrypted, plaintext, "Ciphertext must not match plaintext");
-    assert!(!encrypted.windows(16).any(|w| plaintext.windows(16).any(|pw| pw == w)));
+    assert!(
+        !encrypted
+            .windows(16)
+            .any(|w| plaintext.windows(16).any(|pw| pw == w))
+    );
 
     // Decrypt with correct key
     let decrypted = decrypt_at_rest(&encrypted, &key).expect("decryption succeeds");
     assert_eq!(decrypted, plaintext);
 
     // Decrypt with wrong key fails
-    let wrong_key = EncryptionKey::derive_from_secret(b"wrong-attacker-secret", "ramya-session-encryption-v1");
+    let wrong_key =
+        EncryptionKey::derive_from_secret(b"wrong-attacker-secret", "ramya-session-encryption-v1");
     let err = decrypt_at_rest(&encrypted, &wrong_key).unwrap_err();
     assert_eq!(err, EncryptionError::AuthenticationFailed);
 
@@ -212,7 +261,9 @@ fn encrypted_blob_store_encrypts_on_disk_and_reads_back() {
     let disk_path = blob_dir.join(shard).join(&blob_ref.blake3);
     let disk_bytes = fs::read(&disk_path).expect("read disk blob");
     assert!(
-        !disk_bytes.windows(sensitive_payload.len()).any(|w| w == sensitive_payload),
+        !disk_bytes
+            .windows(sensitive_payload.len())
+            .any(|w| w == sensitive_payload),
         "Plaintext was found on disk in encrypted blob store!"
     );
 
@@ -246,7 +297,9 @@ async fn retention_purging_completely_removes_logs_blobs_and_index() {
     fs::write(&blob_file, "blob_content").expect("write blob");
 
     // Create and seed index database
-    let index = SessionIndex::open(&sessions_root).await.expect("open index");
+    let index = SessionIndex::open(&sessions_root)
+        .await
+        .expect("open index");
     let record = SessionRecord {
         session_id: session_id.to_string(),
         agent_id: "ramya".to_string(),
@@ -277,11 +330,17 @@ async fn retention_purging_completely_removes_logs_blobs_and_index() {
     assert!(report.index_deleted);
 
     // Verify filesystem is wiped
-    assert!(!session_dir.exists(), "Session directory must be completely deleted");
+    assert!(
+        !session_dir.exists(),
+        "Session directory must be completely deleted"
+    );
     assert!(!seg_file.exists());
     assert!(!blob_file.exists());
 
     // Verify SQLite index has no trace of session
     let indexed = index.get(session_id).await.expect("get after purge");
-    assert!(indexed.is_none(), "Session record must be absent from index after purge");
+    assert!(
+        indexed.is_none(),
+        "Session record must be absent from index after purge"
+    );
 }
