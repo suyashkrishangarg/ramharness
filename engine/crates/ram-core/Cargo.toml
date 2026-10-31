@@ -7,8 +7,13 @@ description = "Session actor, turn loop, budgets and event fan-out for the Ramya
 publish = false
 
 [dependencies]
+ram-checkpoint = { workspace = true }
+ram-context = { workspace = true }
 ram-events = { workspace = true }
+ram-policy = { workspace = true }
+ram-rag = { workspace = true }
 ram-sandbox = { workspace = true }
+ram-tools = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }

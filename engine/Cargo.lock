@@ -10183,9 +10183,13 @@ name = "ram-core"
 version = "0.1.0"
 dependencies = [
  "pretty_assertions",
+ "ram-checkpoint",
  "ram-context",
  "ram-events",
+ "ram-policy",
+ "ram-rag",
  "ram-sandbox",
+ "ram-tools",
  "serde_json",
  "tempfile",
  "thiserror 2.0.18",

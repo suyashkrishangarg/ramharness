@@ -89,6 +89,15 @@ fn sandbox() -> Value {
         } else {
             "local"
         },
+        "network_egress": {
+            "mode": "fail-closed",
+            "egress_proxy_enforceable": probe.proxy_enforcement().unwrap_or(false),
+            "status": if probe.proxy_enforcement() == Some(true) {
+                "available"
+            } else {
+                "allowlisted egress not available"
+            },
+        },
     })
 }
 

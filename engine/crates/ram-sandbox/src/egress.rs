@@ -241,6 +241,7 @@ impl EgressProxy {
                     while !shutdown.load(Ordering::SeqCst) {
                         match listener.accept() {
                             Ok((stream, _peer)) => {
+                                let _ = stream.set_nonblocking(false);
                                 let policy = policy.clone();
                                 let resolver = Arc::clone(&resolver);
                                 let counters = Arc::clone(&counters);
