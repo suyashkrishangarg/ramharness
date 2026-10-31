@@ -2,8 +2,8 @@
 
 **Last updated:** 31 October 2026
 **Current phase:** Phase 3 in progress — Native platform GA and security
-**Current checkpoint:** C3.5 — Red team — done
-**Next action:** C3.6 — Audit and encryption.
+**Current checkpoint:** C3.6 — Audit and encryption — done
+**Next action:** C3.7 — Managed policy v1.
 **Do not start:** any UI, TUI, desktop, web or IDE work before engine GA.
 
 ---
@@ -2187,6 +2187,26 @@ Adversarial validation across native backends, proxy, policy, and tool planes wi
 - Shell evasions: PowerShell backtick (`` ` ``) and Cmd caret (`^`) normalization catches obfuscated commands; 103-case adversarial corpus clean with 0 escapes and 0.0% false positives.
 - Automated in CI: added red team test jobs in `.github/workflows/engine.yml`.
 
+## 18m. C3.6 — Audit and encryption
+
+**Status:** done
+**Date:** 31 October 2026
+**Crate:** `engine/crates/ram-events` (`audit.rs`, `encryption.rs`, `retention.rs`, `index.rs`, `blob.rs`)
+**Docs:** `docs/retention-runbook.md`
+
+### What it does
+
+Tamper-evident audit provenance, authenticated encryption at rest, and complete session purging:
+
+- `AuditChain`: BLAKE3 cryptographic hash chain linking all event envelopes from genesis (`GENESIS_HASH`). Detects payload alteration, sequence reordering, deletion, and insertion.
+- `SignedAuditHead`: Cryptographically signs the head hash and sequence of the audit stream.
+- `AuditExportBundle`: Self-contained audit package for regulatory and security provenance with end-to-end hash and signature verification (`verify()`).
+- `EncryptionKey`: Volatile zeroization on `Drop`, redacted from `Debug`/`Display`/serialization, guaranteeing zero key leakage in logs or traces.
+- `encrypt_at_rest` & `decrypt_at_rest`: Authenticated encryption at rest using BLAKE3 Keyed XOF and Keyed MAC (Encrypt-then-MAC). Bit flips and unauthorized keys fail authentication.
+- `EncryptedBlobStore`: Transparent at-rest encryption for offloaded payloads on disk.
+- `purge_session`: Complete deletion of all session log segments, blobs, and SQLite WAL index rows (`index.delete(session_id)`). Zero surviving traces.
+- 8/8 integration tests pass in `tests/audit_and_encryption.rs`; 28/28 `ram-events` tests pass.
+
 ## 19. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
@@ -2220,6 +2240,7 @@ Adversarial validation across native backends, proxy, policy, and tool planes wi
 | 31 Oct 2026 | C3.3 PowerShell and cmd | done | 9257693 | `ram-policy`: shell classifier (`ShellClassifier`) for PowerShell and cmd; Base64 UTF-16LE/UTF-8 encoded command unwrapping; cmd caret escape normalization; cmdlet alias translation; protected profile and startup files (`$PROFILE`, autorun keys); 103-case adversarial corpus in `tests/shell_corpus.rs`: 0 escapes on bypass corpus, 0.0% false positives on benign developer workflows; report in `docs/bypass-corpus.md` |
 | 31 Oct 2026 | C3.4 Full-tool sandbox | done | e9d82a1 | `ram-policy` + `ram-tools` + `ram-events`: 8 tool classes (`ReadOnly`, `Write`, `Exec`, `Mcp`, `Hook`, `Plugin`, `Forge`, `Browser`); cryptographic `CapabilityToken` with BLAKE3 keyed hashing and expiry; `DecisionLog` and `PolicyDecisionRecord` with JSON fixture import/export; canonical `policy.decision` events; 11/11 tests pass; `docs/policy-map.md`, `testdata/decision_log_fixture.json` |
 | 31 Oct 2026 | C3.5 Red team | done | 4bcda30 | Adversarial validation across backends, network, proxy, and shell with 0 escapes; symlinks, TOCTOU, `/proc`, `LD_PRELOAD`, `docker.sock`, metadata IP `169.254.169.254`, DNS pinning, environment isolation; 7/7 `ram-sandbox` + 9/9 `ram-policy` red team tests pass; `docs/red-team-report.md`, CI workflow |
+| 31 Oct 2026 | C3.6 Audit and encryption | done | pending | `ram-events`: BLAKE3 `AuditChain`, `SignedAuditHead`, and `AuditExportBundle` with tamper verification; authenticated encryption at rest (`encrypt_at_rest`, `decrypt_at_rest`) via BLAKE3-XOF/MAC; `EncryptionKey` zeroization on drop and zero key leaks in logs/traces; `EncryptedBlobStore`; complete `purge_session` across logs, blobs, and SQLite index; 8/8 tests pass; `docs/retention-runbook.md` |
 
 ## 20. Blockers
 

@@ -252,6 +252,15 @@ CREATE TABLE IF NOT EXISTS sessions (
         Ok(())
     }
 
+    /// Deletes a session record from the index database.
+    pub async fn delete(&self, session_id: &str) -> Result<bool, EventLogError> {
+        let result = sqlx::query("DELETE FROM sessions WHERE session_id = ?")
+            .bind(session_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
     /// Looks up one session.
     pub async fn get(&self, session_id: &str) -> Result<Option<SessionRecord>, EventLogError> {
         let row = sqlx::query(

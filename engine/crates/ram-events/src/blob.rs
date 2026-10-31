@@ -111,6 +111,25 @@ impl BlobStore {
         }
         Ok(bytes)
     }
+
+    /// Deletes a specific blob file if present.
+    pub fn delete(&self, blob: &BlobRef) -> Result<bool, EventLogError> {
+        let path = self.path_for(&blob.blake3);
+        if path.exists() {
+            std::fs::remove_file(&path)?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    /// Deletes the entire blob store directory.
+    pub fn purge(&self) -> Result<(), EventLogError> {
+        if self.root.exists() {
+            std::fs::remove_dir_all(&self.root)?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

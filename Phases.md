@@ -818,7 +818,7 @@ record every decision, emit canonical `policy.decision` event payloads and durab
 
 ### C3.6 — Audit and encryption
 
-**Status:** pending
+**Status:** done (31 October 2026)
 **Goal:** tamper-evident audit and encryption at rest.
 **Tasks:**
 - Add the audit hash chain and signed heads.
@@ -832,7 +832,9 @@ record every decision, emit canonical `policy.decision` event payloads and durab
 - Deletion removes log, blob and index copies.
 - Keys never appear in the event log or traces.
 
-**Artifacts:** audit module, verification tests, retention runbook.
+**Artifacts:** audit module (`engine/crates/ram-events/src/audit.rs`, `encryption.rs`, `retention.rs`), verification tests (`engine/crates/ram-events/tests/audit_and_encryption.rs`), retention runbook (`docs/retention-runbook.md`).
+
+**Completion note (31 October 2026):** Implemented cryptographic `AuditChain` linking every event envelope via BLAKE3 hash chain from genesis (`GENESIS_HASH`); detects event tampering, reordering, deletion, and sequence anomalies. Implemented `SignedAuditHead` and `AuditExportBundle` with complete end-to-end verification. Implemented authenticated encryption at rest (`encrypt_at_rest`, `decrypt_at_rest`) using BLAKE3 Keyed XOF and MAC; `EncryptionKey` memory is zeroized on Drop and redacted from `Debug`/`Display`/serialization with zero key leakage in logs or traces. Implemented `EncryptedBlobStore` for transparent at-rest encryption. Implemented `purge_session` with complete deletion of log segments, blobs, and SQLite WAL index rows. 8/8 integration tests pass.
 
 ### C3.7 — Managed policy v1
 
