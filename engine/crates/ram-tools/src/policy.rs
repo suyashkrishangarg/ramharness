@@ -19,8 +19,9 @@ use crate::shell::ShellInventory;
 /// read-only, the workspace is writable, and the environment is a verbatim
 /// block with the user profile redirected into the workspace.
 pub fn workspace_policy(workspace: &Path, shells: &ShellInventory) -> SandboxPolicy {
-    let mut policy = base_policy(workspace);
-    policy = policy.with_denied_paths(ProtectedPaths::new(workspace).all_denied_paths());
+    let canonical = dunce::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    let mut policy = base_policy(&canonical);
+    policy = policy.with_denied_paths(ProtectedPaths::new(&canonical).all_denied_paths());
 
     let mut search_dirs: Vec<PathBuf> = Vec::new();
     for shell in shells.all() {

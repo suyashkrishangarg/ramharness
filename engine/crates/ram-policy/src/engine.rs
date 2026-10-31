@@ -230,9 +230,11 @@ pub struct PolicyConfig {
 
 impl PolicyConfig {
     pub fn new(workspace: impl Into<PathBuf>, mode: PermissionMode) -> Self {
+        let workspace = workspace.into();
+        let workspace = std::fs::canonicalize(&workspace).unwrap_or(workspace);
         Self {
             mode,
-            workspace: workspace.into(),
+            workspace,
             rules: RuleSet::default(),
             trust: ProjectTrust::Unknown,
             sandboxed: true,
