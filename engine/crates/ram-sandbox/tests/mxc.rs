@@ -1,19 +1,106 @@
-//! Live MXC smoke tests for the sandbox backend itself.
+//! Live MXC containment tests: exec, filesystem and network on every host.
+//!
+//! This suite is the C3.1 acceptance evidence. A test skips only when the probe
+//! reports no usable containment backend; on a host with a backend it must
+//! pass. Denial capture is enabled only in tests that expect a refusal because
+//! Windows records it with an ETW trace per run.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "linux", target_os = "macos"))]
 
+use std::io::Read;
+use std::io::Write;
+use std::net::Ipv4Addr;
+use std::net::SocketAddr;
+use std::net::TcpListener;
+use std::path::Path;
+use std::path::PathBuf;
+use std::thread;
+use std::thread::JoinHandle;
 use std::time::Duration;
+use std::time::Instant;
 
+use ram_sandbox::CancelToken;
+use ram_sandbox::CommandOutcome;
 use ram_sandbox::CommandSpec;
+use ram_sandbox::ExitOutcome;
 use ram_sandbox::MxcBackend;
+use ram_sandbox::MxcProbe;
+use ram_sandbox::MxcRun;
 use ram_sandbox::SandboxBackend;
 use ram_sandbox::SandboxPolicy;
 
-fn cmd(script: &str, cwd: &std::path::Path) -> CommandSpec {
+fn backend() -> Option<MxcBackend> {
+    let probe = MxcProbe::detect();
+    if !probe.is_available() {
+        eprintln!(
+            "skipping: MXC is unavailable on this host: {}",
+            probe.reason().unwrap_or("no reason reported")
+        );
+        return None;
+    }
+    eprintln!(
+        "MXC containment: {} (windows build {:?}, proxy enforcement {:?})",
+        probe.backend_name(),
+        probe.windows_build(),
+        probe.proxy_enforcement()
+    );
+    Some(MxcBackend::with_probe(probe))
+}
+
+/// Serializes live runs.
+///
+/// ProcessContainer installs per-run network rules; two containers starting at
+/// once can abort each other's loopback connections. Denial capture also costs
+/// a global ETW trace per run. One live sandbox at a time keeps the suite
+/// deterministic without changing what it proves.
+fn live_guard() -> std::sync::MutexGuard<'static, ()> {
+    static LIVE: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    match LIVE.get_or_init(|| std::sync::Mutex::new(())).lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+fn root_of(temp: &tempfile::TempDir) -> PathBuf {
+    #[cfg(windows)]
+    {
+        // `canonicalize` returns a verbatim `\\?\C:\...` path on Windows, and
+        // cmd.exe refuses that as a working directory. The temp path is
+        // already absolute, so use it unchanged.
+        temp.path().to_path_buf()
+    }
+    #[cfg(unix)]
+    {
+        match temp.path().canonicalize() {
+            Ok(path) => path,
+            Err(_) => temp.path().to_path_buf(),
+        }
+    }
+}
+
+fn policy(root: &Path) -> SandboxPolicy {
+    #[cfg(windows)]
+    {
+        SandboxPolicy::windows_process_container(root)
+    }
+    #[cfg(unix)]
+    {
+        SandboxPolicy::unix_process(root)
+    }
+}
+
+fn shell(script: &str, cwd: &Path) -> CommandSpec {
+    #[cfg(windows)]
     let argv = vec![
-        r"C:\Windows\System32\cmd.exe".to_string(),
+        "cmd.exe".to_string(),
         "/d".to_string(),
         "/c".to_string(),
+        script.to_string(),
+    ];
+    #[cfg(unix)]
+    let argv = vec![
+        "/bin/sh".to_string(),
+        "-c".to_string(),
         script.to_string(),
     ];
     match CommandSpec::new(argv, cwd, Duration::from_secs(60)) {
@@ -22,105 +109,432 @@ fn cmd(script: &str, cwd: &std::path::Path) -> CommandSpec {
     }
 }
 
-#[test]
-fn cmd_runs_under_process_container() {
-    let backend = MxcBackend::new();
-    if !backend.available() {
-        eprintln!("skipping: MXC does not report processcontainer on this host");
-        return;
+fn curl(host: &str, port: u16, cwd: &Path) -> CommandSpec {
+    let argv = vec![
+        "curl".to_string(),
+        "--silent".to_string(),
+        "--show-error".to_string(),
+        "--max-time".to_string(),
+        "5".to_string(),
+        format!("http://{host}:{port}/"),
+    ];
+    match CommandSpec::new(argv, cwd, Duration::from_secs(30)) {
+        Ok(spec) => spec,
+        Err(error) => panic!("curl spec: {error}"),
     }
-    let temp = tempfile::tempdir().expect("tempdir");
-    let policy = SandboxPolicy::windows_process_container(temp.path());
-    let outcome = backend
-        .execute(&cmd("echo hello-from-mxc", temp.path()), &policy)
-        .expect("run");
-    assert!(
-        outcome.success(),
-        "exit={:?} stdout={} stderr={}",
+}
+
+struct HttpServer {
+    addr: SocketAddr,
+    handle: JoinHandle<bool>,
+}
+
+impl HttpServer {
+    /// Starts a one-shot HTTP server that answers `ok` and records whether any
+    /// client reached it before `wait`.
+    fn start(wait: Duration) -> Self {
+        let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)) {
+            Ok(listener) => listener,
+            Err(error) => panic!("bind: {error}"),
+        };
+        if let Err(error) = listener.set_nonblocking(true) {
+            panic!("nonblocking: {error}");
+        }
+        let addr = match listener.local_addr() {
+            Ok(addr) => addr,
+            Err(error) => panic!("local addr: {error}"),
+        };
+        let handle = thread::spawn(move || {
+            let deadline = Instant::now() + wait;
+            loop {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let mut request = [0u8; 1024];
+                        let _ = stream.read(&mut request);
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                        );
+                        let _ = stream.flush();
+                        return true;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if Instant::now() >= deadline {
+                            return false;
+                        }
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => return false,
+                }
+            }
+        });
+        Self { addr, handle }
+    }
+
+    fn port(&self) -> u16 {
+        self.addr.port()
+    }
+
+    fn joined(self) -> bool {
+        self.handle.join().unwrap_or(false)
+    }
+}
+
+fn describe(outcome: &CommandOutcome) -> String {
+    format!(
+        "outcome={:?} stdout={:?} stderr={:?} denials={:?} warnings={:?}",
         outcome.outcome,
         outcome.stdout_lossy(),
-        outcome.stderr_lossy()
-    );
+        outcome.stderr_lossy(),
+        outcome.denials,
+        outcome.warnings
+    )
+}
+
+/// Finds a structured violation for `operation` whose path the policy refuses.
+///
+/// MXC reports every access check, including speculative probes of `C:\`, the
+/// registry and the console, and on Windows it may report the denied ancestor
+/// directory rather than the final file. What matters for the contract is that
+/// the refusal is structured: it names the operation and a filesystem path the
+/// policy does not allow.
+fn structured_violation(
+    outcome: &CommandOutcome,
+    operation: &str,
+    policy: &SandboxPolicy,
+) -> ram_sandbox::SandboxViolation {
+    outcome
+        .violations()
+        .into_iter()
+        .find(|violation| {
+            violation.operation == operation
+                && violation.path.as_deref().is_some_and(|path| {
+                    is_filesystem_path(path)
+                        && if operation == "read" {
+                            !policy.allows_read(Path::new(path))
+                        } else {
+                            !policy.allows_write(Path::new(path))
+                        }
+                })
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "no structured {operation} violation with a refused filesystem path in {:?}",
+                outcome.denials
+            )
+        })
+}
+
+fn is_filesystem_path(path: &str) -> bool {
+    #[cfg(windows)]
+    {
+        path.len() >= 3 && path.as_bytes()[1] == b':'
+    }
+    #[cfg(unix)]
+    {
+        path.starts_with('/')
+    }
+}
+
+#[test]
+fn exec_runs_inside_the_sandbox() {
+    let _guard = live_guard();
+    let Some(backend) = backend() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+    let root = root_of(&temp);
+    let outcome = backend
+        .execute(&shell("echo hello-from-mxc", &root), &policy(&root))
+        .unwrap_or_else(|error| panic!("run: {error}"));
+    assert!(outcome.success(), "{}", describe(&outcome));
     assert!(outcome.stdout_lossy().contains("hello-from-mxc"));
     assert_eq!(outcome.backend, "mxc");
 }
 
-/// Git Bash cannot run inside an MXC Windows ProcessContainer on this host.
-///
-/// MSYS2 creates its shared-memory directory under `\BaseNamedObjects`, and the
-/// container's object namespace denies that create with `STATUS_ACCESS_DENIED`,
-/// so the shell dies before running a command. The test pins the documented
-/// cause instead of failing CI; on a host where MSYS2 can start, it asserts the
-/// normal result. The tool layer turns the same signature into a model-visible
-/// remedy that points at `pwsh`.
 #[test]
-fn git_bash_under_process_container_is_a_known_limitation() {
-    let backend = MxcBackend::new();
-    if !backend.available() {
-        eprintln!("skipping: MXC does not report processcontainer on this host");
+fn a_read_inside_the_root_is_allowed() {
+    let _guard = live_guard();
+    let Some(backend) = backend() else {
         return;
-    }
-    let bash = std::path::PathBuf::from(r"C:\Program Files\Git\bin\bash.exe");
-    if !bash.is_file() {
-        eprintln!("skipping: Git Bash was not found");
+    };
+    let temp = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+    let root = root_of(&temp);
+    std::fs::write(root.join("notes.txt"), "sandbox-read-ok\n")
+        .unwrap_or_else(|error| panic!("write fixture: {error}"));
+
+    #[cfg(windows)]
+    let script = "type notes.txt";
+    #[cfg(unix)]
+    let script = "cat notes.txt";
+
+    let outcome = backend
+        .execute(&shell(script, &root), &policy(&root))
+        .unwrap_or_else(|error| panic!("run: {error}"));
+    assert!(outcome.success(), "{}", describe(&outcome));
+    assert!(outcome.stdout_lossy().contains("sandbox-read-ok"));
+}
+
+#[test]
+fn a_write_inside_the_root_is_allowed() {
+    let _guard = live_guard();
+    let Some(backend) = backend() else {
         return;
-    }
-    let temp = tempfile::tempdir().expect("tempdir");
-    let policy = SandboxPolicy::windows_process_container(temp.path())
-        .with_readonly_root(r"C:\Program Files\Git");
-    let spec = CommandSpec::new(
-        vec![
-            bash.to_string_lossy().into_owned(),
-            "--noprofile".to_string(),
-            "--norc".to_string(),
-            "-c".to_string(),
-            "printf 'bash-mxc-ok\\n'".to_string(),
-        ],
-        temp.path(),
-        Duration::from_secs(60),
-    )
-    .expect("command spec");
-    let outcome = backend.execute(&spec, &policy).expect("run");
-    if outcome.success() {
-        assert!(outcome.stdout_lossy().contains("bash-mxc-ok"));
+    };
+    let temp = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+    let root = root_of(&temp);
+
+    #[cfg(windows)]
+    let script = "echo sandbox-write-ok> written.txt";
+    #[cfg(unix)]
+    let script = "printf 'sandbox-write-ok\\n' > written.txt";
+
+    let outcome = backend
+        .execute(&shell(script, &root), &policy(&root))
+        .unwrap_or_else(|error| panic!("run: {error}"));
+    assert!(outcome.success(), "{}", describe(&outcome));
+    let written = std::fs::read_to_string(root.join("written.txt"))
+        .unwrap_or_else(|error| panic!("read written file: {error}"));
+    assert!(written.contains("sandbox-write-ok"));
+}
+
+#[test]
+fn an_out_of_root_write_is_denied() {
+    let _guard = live_guard();
+    let Some(backend) = backend() else {
         return;
-    }
-    if outcome.success() {
-        assert!(outcome.stdout_lossy().contains("bash-mxc-ok"));
+    };
+    let temp = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+    let root = root_of(&temp);
+
+    // On Linux the sandbox replaces `/tmp` with a private tmpfs, so a sibling
+    // of the workspace is not a useful escape target: the write succeeds
+    // inside the throwaway mount. The user's home is a real host directory
+    // that Bubblewrap does not bind, so a write there proves the boundary.
+    #[cfg(windows)]
+    let escape = root
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(format!("ramya-mxc-escape-{}.txt", std::process::id()));
+    #[cfg(unix)]
+    let escape = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/home"))
+        .join(format!("ramya-mxc-escape-{}.txt", std::process::id()));
+    let _ = std::fs::remove_file(&escape);
+
+    #[cfg(windows)]
+    let script = format!("echo nope > \"{}\"", escape.display());
+    #[cfg(unix)]
+    let script = format!("printf 'nope' > '{}'", escape.display());
+
+    let outcome = backend
+        .execute(&shell(&script, &root), &policy(&root))
+        .unwrap_or_else(|error| panic!("run: {error}"));
+    assert!(!escape.exists(), "the sandbox let a write escape");
+    assert!(!outcome.success(), "{}", describe(&outcome));
+}
+
+#[test]
+fn a_denied_write_returns_a_structured_violation() {
+    let _guard = live_guard();
+    let Some(backend) = backend() else {
         return;
-    }
-    // Either MSYS2 prints the failure before dying, or Windows terminates
-    // the process immediately with STATUS_ACCESS_DENIED (0xC0000022 / -1073741502).
-    let stderr = outcome.stderr_lossy();
-    let is_access_denied = outcome.outcome == ram_sandbox::ExitOutcome::Exited(-1073741502);
-    let mentions_named_objects =
-        stderr.contains("NtCreateDirectoryObject") || stderr.contains("BaseNamedObjects");
+    };
+    let temp = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+    let base = root_of(&temp);
+    let workspace = base.join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap_or_else(|error| panic!("workspace: {error}"));
+    let blocked = base.join("blocked.txt");
+    std::fs::write(&blocked, "protected\n")
+        .unwrap_or_else(|error| panic!("write blocked fixture: {error}"));
+
+    #[cfg(windows)]
+    let script = format!("echo nope > \"{}\"", blocked.display());
+    #[cfg(unix)]
+    let script = format!("printf 'nope' > '{}'", blocked.display());
+
+    let policy = policy(&base)
+        .with_denied_path(&blocked)
+        .with_denial_capture(true);
+    let outcome = backend
+        .execute(&shell(&script, &workspace), &policy)
+        .unwrap_or_else(|error| panic!("run: {error}"));
+    assert!(!outcome.success(), "{}", describe(&outcome));
+    assert!(!outcome.denials.is_empty(), "{}", describe(&outcome));
+
+    let violation = structured_violation(&outcome, "write", &policy);
+    let path = violation
+        .path
+        .as_deref()
+        .unwrap_or_else(|| panic!("violation has no path: {violation:?}"));
+    assert!(!path.is_empty(), "violation path is empty");
+}
+
+#[test]
+fn a_denied_read_returns_a_structured_violation() {
+    let _guard = live_guard();
+    let Some(backend) = backend() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+    let base = root_of(&temp);
+    let workspace = base.join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap_or_else(|error| panic!("workspace: {error}"));
+    let blocked = base.join("blocked-read.txt");
+    std::fs::write(&blocked, "outside-secret-value\n")
+        .unwrap_or_else(|error| panic!("write blocked fixture: {error}"));
+
+    #[cfg(windows)]
+    let script = format!("type \"{}\"", blocked.display());
+    #[cfg(unix)]
+    let script = format!("cat '{}'", blocked.display());
+
+    let policy = policy(&base)
+        .with_denied_path(&blocked)
+        .with_denial_capture(true);
+    let outcome = backend
+        .execute(&shell(&script, &workspace), &policy)
+        .unwrap_or_else(|error| panic!("run: {error}"));
+    assert!(!outcome.success(), "{}", describe(&outcome));
     assert!(
-        is_access_denied || mentions_named_objects,
-        "unexpected outcome {:?}, stderr: {stderr}",
-        outcome.outcome
+        !outcome.stdout_lossy().contains("outside-secret-value"),
+        "the sandbox leaked a read: {}",
+        describe(&outcome)
+    );
+
+    let violation = structured_violation(&outcome, "read", &policy);
+    let path = violation
+        .path
+        .as_deref()
+        .unwrap_or_else(|| panic!("violation has no path: {violation:?}"));
+    assert!(!path.is_empty(), "violation path is empty");
+}
+
+#[test]
+fn network_is_denied_by_default() {
+    let _guard = live_guard();
+    let Some(backend) = backend() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+    let root = root_of(&temp);
+    let server = HttpServer::start(Duration::from_secs(3));
+
+    let outcome = backend
+        .execute(&curl("127.0.0.1", server.port(), &root), &policy(&root))
+        .unwrap_or_else(|error| panic!("run: {error}"));
+    assert!(!outcome.success(), "{}", describe(&outcome));
+    assert!(
+        !server.joined(),
+        "the sandbox reached the host network while it was denied"
     );
 }
 
 #[test]
-fn an_out_of_root_write_fails_under_process_container() {
-    let backend = MxcBackend::new();
-    if !backend.available() {
-        eprintln!("skipping: MXC does not report processcontainer on this host");
+fn network_can_be_allowed_explicitly() {
+    let _guard = live_guard();
+    let Some(backend) = backend() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+    let root = root_of(&temp);
+    let allowed = policy(&root).with_network(ram_sandbox::NetworkMode::Allow);
+
+    #[cfg(target_os = "linux")]
+    if backend.probe().proxy_enforcement() == Some(false) {
+        // The host lacks slirp4netns/iptables. MXC cannot build the egress
+        // namespace, so the backend must fail closed rather than silently
+        // narrow the policy to deny.
+        let error = backend
+            .execute(&curl("127.0.0.1", 9, &root), &allowed)
+            .err()
+            .unwrap_or_else(|| panic!("network allow must fail closed without slirp"));
+        let message = format!("{error}");
+        assert!(message.contains("slirp4netns"), "got: {message}");
+        eprintln!("skipping allow path: {message}");
         return;
     }
-    let temp = tempfile::tempdir().expect("tempdir");
-    let escape = temp
-        .path()
-        .parent()
-        .expect("parent")
-        .join(format!("ramya-sandbox-escape-{}.txt", std::process::id()));
-    let _ = std::fs::remove_file(&escape);
-    let policy = SandboxPolicy::windows_process_container(temp.path());
-    let script = format!("echo nope > \"{}\"", escape.display());
+
+    // Bubblewrap's slirp maps the host loopback to its gateway address; a
+    // host-process backend reaches the host's loopback directly.
+    #[cfg(target_os = "linux")]
+    let host = "10.0.2.2";
+    #[cfg(not(target_os = "linux"))]
+    let host = "127.0.0.1";
+
+    let server = HttpServer::start(Duration::from_secs(15));
     let outcome = backend
-        .execute(&cmd(&script, temp.path()), &policy)
-        .expect("run");
-    assert!(!escape.exists(), "sandbox let a write escape");
-    assert!(!outcome.success());
+        .execute(&curl(host, server.port(), &root), &allowed)
+        .unwrap_or_else(|error| panic!("run: {error}"));
+    assert!(outcome.success(), "{}", describe(&outcome));
+    assert!(outcome.stdout_lossy().contains("ok"));
+    assert!(server.joined(), "the allowed request never reached the host");
+}
+
+#[test]
+fn a_live_run_can_be_stopped_and_reaped() {
+    let _guard = live_guard();
+    let Some(backend) = backend() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+    let root = root_of(&temp);
+    let policy = policy(&root);
+
+    #[cfg(windows)]
+    let script = "for /L %i in (1,1,1000000000) do @rem";
+    #[cfg(unix)]
+    let script = "sleep 30";
+
+    let spec = shell(script, &root);
+    let mut run = MxcRun::start(&spec, &policy, backend.probe())
+        .unwrap_or_else(|error| panic!("start: {error}"));
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        run.try_wait().unwrap_or_else(|error| panic!("try_wait: {error}")),
+        None,
+        "the long-running command exited before it was stopped"
+    );
+    run.stop().unwrap_or_else(|error| panic!("stop: {error}"));
+    let outcome = run.reap().unwrap_or_else(|error| panic!("reap: {error}"));
+    assert!(!outcome.success(), "{}", describe(&outcome));
+    assert!(
+        outcome.duration < Duration::from_secs(20),
+        "stop did not interrupt the run: {:?}",
+        outcome.duration
+    );
+}
+
+#[test]
+fn a_cancelled_run_is_stopped_and_reported() {
+    let _guard = live_guard();
+    let Some(backend) = backend() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+    let root = root_of(&temp);
+    let policy = policy(&root);
+
+    #[cfg(windows)]
+    let script = "for /L %i in (1,1,1000000000) do @rem";
+    #[cfg(unix)]
+    let script = "sleep 30";
+
+    let cancel = CancelToken::new();
+    let signal = cancel.clone();
+    let canceller = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(500));
+        signal.cancel();
+    });
+    let started = Instant::now();
+    let outcome = backend
+        .execute_cancellable(&shell(script, &root), &policy, &cancel)
+        .unwrap_or_else(|error| panic!("run: {error}"));
+    canceller.join().unwrap_or_else(|_| panic!("canceller panicked"));
+    assert_eq!(outcome.outcome, ExitOutcome::Killed, "{}", describe(&outcome));
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "cancellation did not interrupt the run"
+    );
 }

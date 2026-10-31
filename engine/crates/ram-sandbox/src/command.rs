@@ -29,6 +29,9 @@ impl CommandSpec {
         if argv[0].trim().is_empty() {
             return Err(CommandSpecError::EmptyProgram);
         }
+        if argv.iter().any(|arg| arg.contains('\0')) {
+            return Err(CommandSpecError::NulByte);
+        }
         if timeout.is_zero() {
             return Err(CommandSpecError::ZeroTimeout);
         }
@@ -67,6 +70,8 @@ pub enum CommandSpecError {
     EmptyArgv,
     #[error("the program name is empty")]
     EmptyProgram,
+    #[error("an argument contains a NUL byte, which no operating system can pass to a process")]
+    NulByte,
     #[error("a command needs a non-zero timeout")]
     ZeroTimeout,
 }
@@ -103,6 +108,22 @@ impl ExitOutcome {
     }
 }
 
+/// One access the sandbox refused, in the shape clients receive.
+///
+/// Every violation names the refused `operation` and, when the backend could
+/// attribute it, the `path`. Network denials have no path: the operation is
+/// `network` and the reason names the destination.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SandboxViolation {
+    /// `read`, `write`, `execute`, `enumerate`, `delete`, `network` or `other`.
+    pub operation: String,
+    /// Canonical path the process tried to touch, when one was reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Human-readable reason from the sandbox.
+    pub reason: String,
+}
+
 /// One access the sandbox refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Denial {
@@ -120,6 +141,21 @@ impl Denial {
             path,
             access: access.into(),
             reason: reason.into(),
+        }
+    }
+
+    /// The wire-facing form of this denial.
+    ///
+    /// `Denial` is the backend's record; `SandboxViolation` is what tools and
+    /// clients see. Keeping the two names apart matters: a violation always
+    /// carries the refused operation, and it is the shape the protocol
+    /// promises, while a denial may be synthesized from a shell's stderr and
+    /// lack a path.
+    pub fn violation(&self) -> SandboxViolation {
+        SandboxViolation {
+            operation: self.access.clone(),
+            path: self.path.clone(),
+            reason: self.reason.clone(),
         }
     }
 }
@@ -164,6 +200,11 @@ impl CommandOutcome {
     pub fn stderr_lossy(&self) -> String {
         String::from_utf8_lossy(&self.stderr).into_owned()
     }
+
+    /// The denials in the wire-facing shape.
+    pub fn violations(&self) -> Vec<SandboxViolation> {
+        self.denials.iter().map(Denial::violation).collect()
+    }
 }
 
 /// Renders argv as a Windows command line that `CommandLineToArgvW` parses back
@@ -183,6 +224,39 @@ pub fn windows_command_line(argv: &[String]) -> String {
         line.push_str(&quote_windows_arg(arg));
     }
     line
+}
+
+/// Renders argv as a POSIX shell command line for MXC's Bubblewrap and Seatbelt
+/// backends.
+///
+/// Those backends run `sh -c <command>`, so each argv element must survive one
+/// round of shell parsing as exactly itself. Single-quoting every element is
+/// the only form with no metacharacter exceptions: spaces, `$`, backticks,
+/// quotes, globs and newlines are all literal inside single quotes, and an
+/// embedded single quote is written as `'\''`.
+pub fn posix_command_line(argv: &[String]) -> String {
+    let mut line = String::new();
+    for (index, arg) in argv.iter().enumerate() {
+        if index > 0 {
+            line.push(' ');
+        }
+        line.push_str(&quote_posix_arg(arg));
+    }
+    line
+}
+
+fn quote_posix_arg(arg: &str) -> String {
+    let mut quoted = String::with_capacity(arg.len() + 2);
+    quoted.push('\'');
+    for character in arg.chars() {
+        if character == '\'' {
+            quoted.push_str("'\\''");
+        } else {
+            quoted.push(character);
+        }
+    }
+    quoted.push('\'');
+    quoted
 }
 
 fn quote_windows_arg(arg: &str) -> String {
@@ -270,6 +344,41 @@ mod tests {
     #[test]
     fn empty_arguments_survive_round_tripping() {
         assert_eq!(windows_command_line(&argv(&["x", ""])), "x \"\"");
+    }
+
+    #[test]
+    fn posix_arguments_are_single_quoted_and_literal() {
+        assert_eq!(
+            posix_command_line(&argv(&["/bin/sh", "-c", "echo $HOME `id` *"])),
+            "'/bin/sh' '-c' 'echo $HOME `id` *'"
+        );
+        assert_eq!(posix_command_line(&argv(&["x", ""])), "'x' ''");
+    }
+
+    #[test]
+    fn posix_embedded_single_quotes_are_escaped() {
+        assert_eq!(
+            posix_command_line(&argv(&["/bin/echo", "it's", "a'b"])),
+            "'/bin/echo' 'it'\\''s' 'a'\\''b'"
+        );
+    }
+
+    #[test]
+    fn posix_newlines_stay_inside_one_argument() {
+        assert_eq!(
+            posix_command_line(&argv(&["/bin/echo", "a\nb"])),
+            "'/bin/echo' 'a\nb'"
+        );
+    }
+
+    #[test]
+    fn nul_bytes_are_refused_before_any_backend_sees_them() {
+        let nul = vec!["x".to_string(), "a\0b".to_string()];
+        assert_eq!(
+            CommandSpec::new(nul, std::env::temp_dir(), Duration::from_secs(1))
+                .expect_err("nul byte"),
+            CommandSpecError::NulByte
+        );
     }
 
     #[test]

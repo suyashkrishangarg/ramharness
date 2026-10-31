@@ -864,6 +864,7 @@ fn shell_result(
         exit_code: outcome.outcome.code(),
         truncated,
         denial_count: outcome.denials.len(),
+        violations: outcome.violations(),
         warnings: outcome.warnings.clone(),
     };
     (output, truncated, Some(metadata), failure)

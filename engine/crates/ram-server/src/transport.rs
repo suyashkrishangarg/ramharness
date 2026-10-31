@@ -161,7 +161,7 @@ async fn serve_tcp_connection(
     let line_writer = Arc::new(LineWriter::new(writer));
     let writer_notify = line_writer.clone();
 
-    let client_id = format!("tcp-{}", peer);
+    let client_id = format!("tcp-{peer}");
     let (broadcast_tx, mut broadcast_rx) = mpsc::unbounded_channel::<Value>();
 
     let fwd = tokio::spawn(async move {
@@ -218,24 +218,23 @@ async fn serve_tcp_connection(
                 }
             }
 
-            if let Some(params) = req.params.as_mut().and_then(Value::as_object_mut) {
-                if params.remove("auth_token").is_some() {
-                    clean_line = serde_json::to_string(&req).unwrap_or_else(|_| line.clone());
-                }
+            if let Some(params) = req.params.as_mut().and_then(Value::as_object_mut)
+                && params.remove("auth_token").is_some()
+            {
+                clean_line = serde_json::to_string(&req).unwrap_or_else(|_| line.clone());
             }
 
-            if req.method == "session/attach" {
-                if let Some(sid) = req
+            if req.method == "session/attach"
+                && let Some(sid) = req
                     .params
                     .as_ref()
                     .and_then(|p| p.get("session_id"))
                     .and_then(Value::as_str)
-                {
-                    server
-                        .broadcaster()
-                        .register(sid, &client_id, broadcast_tx.clone());
-                    attached_sessions.push(sid.to_string());
-                }
+            {
+                server
+                    .broadcaster()
+                    .register(sid, &client_id, broadcast_tx.clone());
+                attached_sessions.push(sid.to_string());
             }
         }
 
@@ -305,10 +304,9 @@ fn extract_token(headers: &HeaderMap, query_token: Option<&str>) -> Option<Strin
     if let Some(auth) = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
+        && let Some(token) = auth.strip_prefix("Bearer ")
     {
-        if let Some(token) = auth.strip_prefix("Bearer ") {
-            return Some(token.trim().to_string());
-        }
+        return Some(token.trim().to_string());
     }
     query_token.map(str::to_string)
 }
@@ -365,8 +363,8 @@ async fn http_events(
 
     let client_id = format!("sse-{}", uuid::Uuid::new_v4());
     let rx = server.broadcaster().attach(&query.session_id, &client_id);
-    let sid = query.session_id.clone();
-    let cid = client_id.clone();
+    let sid = query.session_id;
+    let cid = client_id;
     let broadcaster = server.broadcaster().clone();
 
     let stream = tokio_stream::wrappers::UnboundedReceiverStream::new(rx).map(move |val| {
@@ -436,10 +434,10 @@ async fn handle_websocket(server: Arc<Server>, socket: WebSocket) {
 
     let forwarder = tokio::spawn(async move {
         while let Some(msg) = rx.recv().await {
-            if let Ok(text) = serde_json::to_string(&msg) {
-                if ws_sink.send(Message::Text(text.into())).await.is_err() {
-                    break;
-                }
+            if let Ok(text) = serde_json::to_string(&msg)
+                && ws_sink.send(Message::Text(text.into())).await.is_err()
+            {
+                break;
             }
         }
     });
@@ -465,18 +463,16 @@ async fn handle_websocket(server: Arc<Server>, socket: WebSocket) {
     while let Some(Ok(msg)) = ws_stream.next().await {
         if let Message::Text(text) = msg {
             let parsed: Result<JsonRpcRequest, _> = serde_json::from_str(&text);
-            if let Ok(ref req) = parsed {
-                if req.method == "session/attach" {
-                    if let Some(sid) = req
-                        .params
-                        .as_ref()
-                        .and_then(|p| p.get("session_id"))
-                        .and_then(Value::as_str)
-                    {
-                        server.broadcaster().register(sid, &client_id, tx.clone());
-                        attached_sessions.push(sid.to_string());
-                    }
-                }
+            if let Ok(ref req) = parsed
+                && req.method == "session/attach"
+                && let Some(sid) = req
+                    .params
+                    .as_ref()
+                    .and_then(|p| p.get("session_id"))
+                    .and_then(Value::as_str)
+            {
+                server.broadcaster().register(sid, &client_id, tx.clone());
+                attached_sessions.push(sid.to_string());
             }
 
             if let Some(response) = dispatch(&server, &text, notifier.as_ref()).await {

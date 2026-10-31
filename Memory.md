@@ -570,6 +570,41 @@ do not duplicate checkpoint status here beyond a pointer.
   next to an arbitrary index path hides unrelated files from git.
 - RAG: a doctest that calls `provider.spec()` needs `EmbeddingProvider` in
   scope. `cargo test --doc` catches what `cargo test --lib` does not.
+- Sandbox: the egress proxy must record a denial **before** writing the 403.
+  Recording after `serve_connect`/`serve_absolute` returns is racy — the client
+  can read `diagnostics().denied == 0` for a refusal it just received. Fixed by
+  a `deny()` helper; the bug only showed up in the full suite, never in
+  isolation.
+- Sandbox: `desktop_access` must default to true on Windows. With
+  `ui.disable = true`, PowerShell 5.1, Node and `where.exe` die with
+  `STATUS_DLL_INIT_FAILED` inside ProcessContainer. Clipboard and input
+  injection stay closed regardless.
+- Sandbox: `host_loopback` follows `NetworkMode` on Windows (loopback egress
+  needs it) but is always deny on Unix — Bubblewrap rejects an allowing ingress
+  posture outright.
+- Sandbox: Linux network-allow needs `slirp4netns` plus `iptables`/`nftables`.
+  When `MxcProbe::proxy_enforcement()` reports unsupported, the backend fails
+  closed and names both packages. That is the correct path, not a skip.
+- Sandbox: `/tmp` inside bwrap is a private tmpfs. A test writing to `/tmp`
+  writes into a throwaway mount; target a real host directory outside the
+  workspace instead.
+- Sandbox: Windows `Path::canonicalize` returns `\\?\C:\...`, which `cmd.exe`
+  rejects as a cwd. Never pass a canonicalized path as cwd.
+- Sandbox: MXC ETW denial capture reports denied *ancestor* directories and
+  registry/console probes, not always the final blocked file. Assert a
+  matching-operation violation whose path the policy refuses, not an exact path.
+- Sandbox: MXC exposes typed persistent lifecycle only for `IsolationSession`
+  and `Wslc`. `ProcessContainer`/`Bubblewrap`/`Seatbelt` have no
+  provision/start/exec/stop, so each `exec` is a fresh container.
+- Clippy: `allow-expect-in-tests` does not cover helper functions in
+  `tests/*.rs`. Use `.unwrap_or_else(|error| panic!("...: {error}"))` for
+  `Result` and `.unwrap_or_else(|| panic!("... missing"))` for `Option`.
+- Clippy: `stream.next().await` yields `Option<Result<..>>`, so the `Option`
+  closure comes first and takes zero arguments, then the `Result` closure.
+  Getting the order backwards is a compile error, not a lint.
+- CI: `ram-server` had ten `-D warnings` clippy errors that CI never surfaced
+  because it had been failing at `cargo metadata` since C1.1. Run the full
+  13-crate clippy gate locally before trusting a green-looking push.
 
 ## Working agreements
 

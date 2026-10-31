@@ -157,6 +157,9 @@ pub struct ToolMetadata {
     pub truncated: bool,
     #[serde(default)]
     pub denial_count: usize,
+    /// Structured refusals, each naming the operation and, when known, the path.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub violations: Vec<ram_sandbox::SandboxViolation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
 }

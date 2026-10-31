@@ -1,30 +1,50 @@
-//! The MXC backend: Windows ProcessContainer (AppContainer) isolation.
+//! The MXC backend: ProcessContainer, Bubblewrap and Seatbelt isolation.
 //!
 //! MXC is the primary sandbox. This module translates a
-//! [`crate::SandboxPolicy`] into an MXC [`ContainerRequest`], runs it to
-//! completion and turns MXC's denial document into [`Denial`] records.
+//! [`crate::SandboxPolicy`] into an MXC [`ContainerRequest`], runs it on a
+//! dedicated blocking pool, and turns MXC's denial document into [`Denial`]
+//! records.
 //!
 //! Nothing here widens the policy: the filesystem roots, denied paths, network
-//! mode and environment are copied verbatim, and the backend refuses to run if
-//! the policy is missing the environment block MXC requires to launch a
-//! ProcessContainer.
+//! mode and environment are copied verbatim. The backend refuses to run when
+//! the host has no usable containment backend, when a Windows build is older
+//! than the ProcessContainer floor, or when the policy asks for an egress
+//! proxy the host cannot enforce.
 
+use std::io::Read;
 use std::path::Path;
 use std::path::PathBuf;
+use std::thread::JoinHandle;
+use std::time::Duration;
 use std::time::Instant;
 
 use mxc_sdk::v1::ContainerRequest;
 use mxc_sdk::v1::Containment;
+use mxc_sdk::v1::ExecutionMetadata;
+use mxc_sdk::v1::ExecutionResult;
 use mxc_sdk::v1::FilesystemPolicy;
+use mxc_sdk::v1::MxcProcess;
+use mxc_sdk::v1::MxcPtyProcess;
+use mxc_sdk::v1::MxcPtySize;
 use mxc_sdk::v1::NetworkAction;
 use mxc_sdk::v1::NetworkEgressPolicy;
 use mxc_sdk::v1::NetworkIngressPolicy;
 use mxc_sdk::v1::NetworkPolicy;
+use mxc_sdk::v1::NetworkRuntimeConfig;
+use mxc_sdk::v1::PlatformSupport;
+use mxc_sdk::v1::ProxyEnforcement;
+use mxc_sdk::v1::RunOptions;
+use mxc_sdk::v1::SpawnOptions;
+use mxc_sdk::v1::SpawnWithPtyOptions;
+use mxc_sdk::v1::TelemetryConfig;
 use mxc_sdk::v1::UiPolicy;
 use mxc_sdk::v1::WaitResult;
 use mxc_sdk::v1::configs::CaptureDenials;
 use mxc_sdk::v1::configs::CaptureDenialsMode;
 use mxc_sdk::v1::configs::ProcessContainerConfig;
+use mxc_sdk::v1::configs::SeatbeltConfig;
+#[cfg(windows)]
+use mxc_sdk::v1::ClipboardPolicy;
 
 use crate::backend::SandboxBackend;
 use crate::backend::SandboxError;
@@ -33,17 +53,336 @@ use crate::command::CommandOutcome;
 use crate::command::CommandSpec;
 use crate::command::Denial;
 use crate::command::ExitOutcome;
+#[cfg(not(windows))]
+use crate::command::posix_command_line;
+#[cfg(windows)]
 use crate::command::windows_command_line;
 use crate::policy::NetworkMode;
 use crate::policy::SandboxPolicy;
+use crate::pool::BlockingPool;
 
 /// Backend name MXC reports for Windows ProcessContainer.
 pub const PROCESS_CONTAINER_BACKEND: &str = "processcontainer";
+/// Backend name MXC reports for Linux Bubblewrap.
+pub const BUBBLEWRAP_BACKEND: &str = "bubblewrap";
+/// Backend name MXC reports for macOS Seatbelt.
+pub const SEATBELT_BACKEND: &str = "seatbelt";
 
-/// Runs commands under MXC's Windows ProcessContainer backend.
+/// Oldest Windows build with the ProcessContainer backend Ramya targets.
+///
+/// Windows 11 starts at build 22000. Windows 10 support is a separate backend
+/// (C3.2), so an older servicing build fails closed here instead of falling
+/// back to an unconfined launch.
+pub const MIN_WINDOWS_BUILD: u32 = 22_000;
+
+/// Which MXC containment backend this host will use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MxcContainment {
+    ProcessContainer,
+    Bubblewrap,
+    Seatbelt,
+}
+
+impl MxcContainment {
+    /// The backend name MXC uses on the wire.
+    pub fn backend_name(self) -> &'static str {
+        match self {
+            Self::ProcessContainer => PROCESS_CONTAINER_BACKEND,
+            Self::Bubblewrap => BUBBLEWRAP_BACKEND,
+            Self::Seatbelt => SEATBELT_BACKEND,
+        }
+    }
+}
+
+/// The result of probing the host for a usable MXC backend.
+#[derive(Debug, Clone)]
+pub struct MxcProbe {
+    support: PlatformSupport,
+    containment: Option<MxcContainment>,
+    windows_build: Option<u32>,
+    reason: Option<String>,
+}
+
+impl MxcProbe {
+    /// Probes the host once. The result is stable for the process lifetime.
+    pub fn detect() -> Self {
+        let support = mxc_sdk::v1::platform_support();
+        let windows_build = windows_build_number();
+        let (containment, reason) = choose_containment(&support, windows_build);
+        Self {
+            support,
+            containment,
+            windows_build,
+            reason,
+        }
+    }
+
+    /// Whether a containment backend is available and every host gate passed.
+    pub fn is_available(&self) -> bool {
+        self.containment.is_some() && self.reason.is_none()
+    }
+
+    /// The selected backend, or `None` when the host fails a gate.
+    pub fn containment(&self) -> Option<MxcContainment> {
+        self.containment
+    }
+
+    /// The backend name MXC will use, or `"mxc"` when none is available.
+    pub fn backend_name(&self) -> &'static str {
+        self.containment
+            .map_or("mxc", MxcContainment::backend_name)
+    }
+
+    /// Why this host cannot run MXC, when it cannot.
+    pub fn reason(&self) -> Option<&str> {
+        self.reason.as_deref()
+    }
+
+    /// The Windows build number, when it could be read.
+    pub fn windows_build(&self) -> Option<u32> {
+        self.windows_build
+    }
+
+    /// MXC's raw platform report.
+    pub fn platform(&self) -> &PlatformSupport {
+        &self.support
+    }
+
+    /// Whether this host can enforce a runtime egress proxy.
+    ///
+    /// Only Bubblewrap reports this. `None` means the host was not evaluated
+    /// (Windows, macOS) and the caller must not assume enforcement.
+    pub fn proxy_enforcement(&self) -> Option<bool> {
+        self.support
+            .bubblewrap_network
+            .as_ref()
+            .map(|support| support.proxy_enforcement == ProxyEnforcement::Supported)
+    }
+
+    /// A JSON-safe diagnostics record for `ramya doctor`.
+    pub fn diagnostics(&self) -> serde_json::Value {
+        serde_json::json!({
+            "supported": self.support.is_supported,
+            "methods": self.support.available_methods,
+            "containment": self.containment.map(MxcContainment::backend_name),
+            "windows_build": self.windows_build,
+            "minimum_windows_build": MIN_WINDOWS_BUILD,
+            "proxy_enforcement": self.proxy_enforcement(),
+            "reason": self.reason,
+            "warnings": self
+                .support
+                .bubblewrap_network
+                .as_ref()
+                .map(|support| support.warnings.clone())
+                .unwrap_or_default(),
+        })
+    }
+
+    /// Builds the MXC containment value, including per-run denial capture.
+    pub fn containment_for(
+        &self,
+        capture_path: Option<&Path>,
+    ) -> Result<Containment, SandboxError> {
+        match self.containment {
+            Some(MxcContainment::ProcessContainer) => {
+                let mut config = ProcessContainerConfig::default();
+                if let Some(path) = capture_path {
+                    let mut capture = CaptureDenials::default();
+                    capture.mode = CaptureDenialsMode::Block;
+                    capture.output_path = Some(path.to_string_lossy().into_owned());
+                    capture.retain_etl = false;
+                    config.capture_denials = Some(capture);
+                }
+                Ok(Containment::ProcessContainer(config))
+            }
+            Some(MxcContainment::Bubblewrap) => Ok(Containment::Bubblewrap),
+            Some(MxcContainment::Seatbelt) => {
+                Ok(Containment::Seatbelt(SeatbeltConfig::default()))
+            }
+            None => Err(self.unavailable_error()),
+        }
+    }
+
+    fn unavailable_error(&self) -> SandboxError {
+        SandboxError::Unavailable {
+            backend: "mxc",
+            reason: self.reason.clone().unwrap_or_else(|| {
+                "MXC reported no usable containment backend on this host".to_string()
+            }),
+        }
+    }
+}
+
+#[cfg(windows)]
+fn choose_containment(
+    support: &PlatformSupport,
+    windows_build: Option<u32>,
+) -> (Option<MxcContainment>, Option<String>) {
+    if !support.is_supported {
+        return (
+            None,
+            Some(support.reason.clone().unwrap_or_else(|| {
+                "MXC reports this Windows host as unsupported".to_string()
+            })),
+        );
+    }
+    match windows_build {
+        Some(build) if build >= MIN_WINDOWS_BUILD => {}
+        Some(build) => {
+            return (
+                None,
+                Some(format!(
+                    "MXC ProcessContainer needs Windows 11 build {MIN_WINDOWS_BUILD} or newer; \
+                     this host reports build {build}. Windows 10 uses the AppContainer backend (C3.2)."
+                )),
+            );
+        }
+        None => {
+            return (
+                None,
+                Some(
+                    "could not read the Windows build number from the registry; refusing to \
+                     start MXC without proving the servicing build is supported"
+                        .to_string(),
+                ),
+            );
+        }
+    }
+    if support
+        .available_methods
+        .iter()
+        .any(|method| method == PROCESS_CONTAINER_BACKEND)
+    {
+        (Some(MxcContainment::ProcessContainer), None)
+    } else {
+        (
+            None,
+            Some(format!(
+                "MXC does not report the `{PROCESS_CONTAINER_BACKEND}` backend; available: {:?}",
+                support.available_methods
+            )),
+        )
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn choose_containment(
+    support: &PlatformSupport,
+    _windows_build: Option<u32>,
+) -> (Option<MxcContainment>, Option<String>) {
+    if !support.is_supported {
+        return (
+            None,
+            Some(support.reason.clone().unwrap_or_else(|| {
+                "MXC reports this Linux host as unsupported".to_string()
+            })),
+        );
+    }
+    if support
+        .available_methods
+        .iter()
+        .any(|method| method == BUBBLEWRAP_BACKEND)
+    {
+        (Some(MxcContainment::Bubblewrap), None)
+    } else {
+        (
+            None,
+            Some(format!(
+                "MXC reports no `{BUBBLEWRAP_BACKEND}` backend. Install bubblewrap 0.11 or newer \
+                 (apt install bubblewrap); available: {:?}",
+                support.available_methods
+            )),
+        )
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn choose_containment(
+    support: &PlatformSupport,
+    _windows_build: Option<u32>,
+) -> (Option<MxcContainment>, Option<String>) {
+    if !support.is_supported {
+        return (
+            None,
+            Some(support.reason.clone().unwrap_or_else(|| {
+                "MXC reports this macOS host as unsupported".to_string()
+            })),
+        );
+    }
+    if support
+        .available_methods
+        .iter()
+        .any(|method| method == SEATBELT_BACKEND)
+    {
+        (Some(MxcContainment::Seatbelt), None)
+    } else {
+        (
+            None,
+            Some(format!(
+                "MXC reports no `{SEATBELT_BACKEND}` backend; available: {:?}",
+                support.available_methods
+            )),
+        )
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn choose_containment(
+    _support: &PlatformSupport,
+    _windows_build: Option<u32>,
+) -> (Option<MxcContainment>, Option<String>) {
+    (
+        None,
+        Some("MXC has no containment backend for this operating system".to_string()),
+    )
+}
+
+/// Reads the real Windows build number from the registry.
+///
+/// `GetVersionEx` lies without an application manifest, so the registry value
+/// is the only stable answer. A missing or malformed value fails the gate.
+#[cfg(windows)]
+fn windows_build_number() -> Option<u32> {
+    use windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE;
+    use windows_sys::Win32::System::Registry::RRF_RT_REG_SZ;
+    use windows_sys::Win32::System::Registry::RegGetValueW;
+
+    let subkey: Vec<u16> = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\0"
+        .encode_utf16()
+        .collect();
+    let value: Vec<u16> = "CurrentBuildNumber\0".encode_utf16().collect();
+    let mut buffer = [0u16; 64];
+    let mut size = u32::try_from(buffer.len() * 2).ok()?;
+    // SAFETY: both strings are NUL-terminated UTF-16 buffers that outlive the
+    // call, and `size` describes the writable buffer `buffer`.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            buffer.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    let length = usize::try_from(size).ok()?.saturating_div(2).saturating_sub(1);
+    let text = String::from_utf16_lossy(&buffer[..length.min(buffer.len())]);
+    text.trim().parse().ok()
+}
+
+#[cfg(not(windows))]
+fn windows_build_number() -> Option<u32> {
+    None
+}
+
+/// Runs commands under MXC's host containment backend.
 #[derive(Debug, Clone)]
 pub struct MxcBackend {
-    available: bool,
+    probe: MxcProbe,
 }
 
 impl Default for MxcBackend {
@@ -55,14 +394,26 @@ impl Default for MxcBackend {
 impl MxcBackend {
     /// Probes the host once; the result is stable for the process lifetime.
     pub fn new() -> Self {
-        Self {
-            available: process_container_available(),
-        }
+        Self::with_probe(MxcProbe::detect())
+    }
+
+    /// Builds a backend around an explicit probe, for tests and diagnostics.
+    pub fn with_probe(probe: MxcProbe) -> Self {
+        Self { probe }
+    }
+
+    /// The probe this backend selected its containment from.
+    pub fn probe(&self) -> &MxcProbe {
+        &self.probe
     }
 
     /// Whether MXC reports a usable ProcessContainer backend on this host.
     pub fn process_container_available() -> bool {
-        process_container_available()
+        MxcProbe::detect().containment() == Some(MxcContainment::ProcessContainer)
+    }
+
+    fn unavailable(&self) -> SandboxError {
+        self.probe.unavailable_error()
     }
 }
 
@@ -72,7 +423,7 @@ impl SandboxBackend for MxcBackend {
     }
 
     fn available(&self) -> bool {
-        self.available
+        self.probe.is_available()
     }
 
     fn execute(
@@ -80,56 +431,25 @@ impl SandboxBackend for MxcBackend {
         spec: &CommandSpec,
         policy: &SandboxPolicy,
     ) -> Result<CommandOutcome, SandboxError> {
-        if !self.available {
-            return Err(SandboxError::Unavailable {
-                backend: "mxc",
-                reason: format!(
-                    "MXC does not report the `{PROCESS_CONTAINER_BACKEND}` backend on this host"
-                ),
-            });
+        if !self.available() {
+            return Err(self.unavailable());
         }
 
         let capture_path = policy.capture_denials.then(denial_document_path);
         prepare_launch_directories(policy)?;
-        let request = build_request(spec, policy, capture_path.as_deref())?;
+        let request = build_request(spec, policy, &self.probe, capture_path.as_deref())?;
 
         let started = Instant::now();
-        let result =
-            mxc_sdk::v1::run(request, mxc_sdk::v1::RunOptions::default()).map_err(|error| {
-                SandboxError::Backend {
-                    backend: "mxc",
-                    message: error.to_string(),
-                }
-            })?;
+        let result = BlockingPool::global()
+            .run(move || mxc_sdk::v1::run(request, run_options()))
+            .map_err(|error| backend_error(error.to_string()))?
+            .map_err(|error| backend_error(error.to_string()))?;
         let duration = started.elapsed();
 
-        let outcome = match result.outcome {
-            WaitResult::Exited(code) => ExitOutcome::Exited(code),
-            WaitResult::TimedOut => ExitOutcome::TimedOut,
-        };
-        let (denials, denial_warnings) = if policy.capture_denials {
-            denials_from_metadata(result.output_metadata.as_ref())
-        } else {
-            (Vec::new(), Vec::new())
-        };
-        let mut warnings = result.warnings;
-        warnings.extend(denial_warnings);
-
-        Ok(CommandOutcome {
-            outcome,
-            stdout: result.stdout,
-            stderr: result.stderr,
-            duration,
-            denials,
-            warnings,
-            backend: self.name().to_string(),
-        })
+        Ok(outcome_from_result(result, policy.capture_denials, duration))
     }
 
-    /// MXC's SDK call blocks until the container exits and exposes no cancel
-    /// handle, so this stops a call that has not launched yet and lets an
-    /// in-flight call run to its own timeout. The scheduler records the real
-    /// outcome rather than pretending the call was cancelled.
+    /// Uses MXC's live process handle so an in-flight call can be stopped.
     fn execute_cancellable(
         &self,
         spec: &CommandSpec,
@@ -139,24 +459,370 @@ impl SandboxBackend for MxcBackend {
         if cancel.is_cancelled() {
             return Ok(CommandOutcome::cancelled(self.name()));
         }
-        self.execute(spec, policy)
+        if !self.available() {
+            return Err(self.unavailable());
+        }
+
+        let mut run = MxcRun::start(spec, policy, &self.probe)?;
+        loop {
+            if cancel.is_cancelled() {
+                run.stop()?;
+                let mut outcome = run.wait()?;
+                outcome.outcome = ExitOutcome::Killed;
+                return Ok(outcome);
+            }
+            if run.try_wait()?.is_some() {
+                return run.wait();
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
     }
 }
 
-/// Whether MXC reports ProcessContainer on this host.
-pub fn process_container_available() -> bool {
-    mxc_sdk::v1::available_backends()
-        .iter()
-        .any(|backend| backend.backend == PROCESS_CONTAINER_BACKEND)
+/// One live MXC process with its output capture and cleanup.
+///
+/// This is the lifecycle the C3.1 checkpoint asks for, expressed over the
+/// public `v1::spawn` API because MXC exposes typed persistent containers only
+/// for IsolationSession and WSLC:
+///
+/// - **create** — build and validate the request.
+/// - **start** — `spawn` or `spawn_with_pty`.
+/// - **exec** — `wait`, which drains both output streams and reports the exit.
+/// - **stop** — `kill`, including the backend's process tree.
+/// - **reap** — `wait` after a stop, plus drop-time cleanup when a caller
+///   forgets either.
+///
+/// Dropping a run kills and reaps it, so a cancelled turn cannot leak a
+/// container process.
+pub struct MxcRun {
+    child: Option<MxcChild>,
+    stdout: Option<JoinHandle<std::io::Result<Vec<u8>>>>,
+    stderr: Option<JoinHandle<std::io::Result<Vec<u8>>>>,
+    capture_denials: bool,
+    started: Instant,
+}
+
+enum MxcChild {
+    Plain(MxcProcess),
+    Pty(MxcPtyProcess),
+}
+
+impl MxcChild {
+    fn id(&self) -> u32 {
+        match self {
+            Self::Plain(process) => process.id(),
+            Self::Pty(process) => process.id(),
+        }
+    }
+
+    fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
+        match self {
+            Self::Plain(process) => process.try_wait(),
+            Self::Pty(process) => process.try_wait(),
+        }
+    }
+
+    fn kill(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Plain(process) => process.kill(),
+            Self::Pty(process) => process.kill(),
+        }
+    }
+
+    fn wait(&mut self) -> std::io::Result<WaitResult> {
+        match self {
+            Self::Plain(process) => process.wait(),
+            Self::Pty(process) => process.wait(),
+        }
+    }
+
+    fn warnings(&self) -> Vec<String> {
+        match self {
+            Self::Plain(process) => process.warnings(),
+            Self::Pty(process) => process.warnings(),
+        }
+    }
+
+    fn output_metadata(&self) -> Option<ExecutionMetadata> {
+        match self {
+            Self::Plain(process) => process.output_metadata().cloned(),
+            Self::Pty(process) => process.output_metadata(),
+        }
+    }
+
+    fn take_stdout(&mut self) -> Result<Option<Box<dyn Read + Send>>, SandboxError> {
+        match self {
+            Self::Plain(process) => Ok(process.take_stdout()),
+            Self::Pty(process) => process
+                .try_clone_reader()
+                .map(Some)
+                .map_err(SandboxError::Io),
+        }
+    }
+
+    fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+        match self {
+            Self::Plain(process) => process.take_stderr(),
+            Self::Pty(_) => None,
+        }
+    }
+
+    fn close_stdin(&mut self) -> Result<(), SandboxError> {
+        if let Self::Pty(process) = self {
+            let writer = process.take_writer().map_err(SandboxError::Io)?;
+            drop(writer);
+        }
+        Ok(())
+    }
+}
+
+impl MxcRun {
+    /// Builds the request and starts one contained process.
+    pub fn start(
+        spec: &CommandSpec,
+        policy: &SandboxPolicy,
+        probe: &MxcProbe,
+    ) -> Result<Self, SandboxError> {
+        if !probe.is_available() {
+            return Err(probe.unavailable_error());
+        }
+        let capture_path = policy.capture_denials.then(denial_document_path);
+        prepare_launch_directories(policy)?;
+        let request = build_request(spec, policy, probe, capture_path.as_deref())?;
+
+        let pty = policy.pty;
+        let child = if pty {
+            let process = BlockingPool::global()
+                .run(move || mxc_sdk::v1::spawn_with_pty(request, pty_options()))
+                .map_err(|error| backend_error(error.to_string()))?
+                .map_err(|error| backend_error(error.to_string()))?;
+            MxcChild::Pty(process)
+        } else {
+            let process = BlockingPool::global()
+                .run(move || mxc_sdk::v1::spawn(request, spawn_options()))
+                .map_err(|error| backend_error(error.to_string()))?
+                .map_err(|error| backend_error(error.to_string()))?;
+            MxcChild::Plain(process)
+        };
+
+        let mut run = Self {
+            child: Some(child),
+            stdout: None,
+            stderr: None,
+            capture_denials: policy.capture_denials,
+            started: Instant::now(),
+        };
+        run.begin_capture()?;
+        Ok(run)
+    }
+
+    fn begin_capture(&mut self) -> Result<(), SandboxError> {
+        let Some(child) = self.child.as_mut() else {
+            return Err(backend_error("run has no child process"));
+        };
+        child.close_stdin()?;
+        self.stdout = capture(child.take_stdout()?)?;
+        self.stderr = capture(child.take_stderr())?;
+        Ok(())
+    }
+
+    /// The contained process id, or `0` when the backend exposes none.
+    pub fn id(&self) -> u32 {
+        self.child.as_ref().map_or(0, MxcChild::id)
+    }
+
+    /// Non-blocking exit check.
+    pub fn try_wait(&mut self) -> Result<Option<i32>, SandboxError> {
+        match self.child.as_mut() {
+            Some(child) => child.try_wait().map_err(SandboxError::Io),
+            None => Ok(None),
+        }
+    }
+
+    /// Stops the process tree. Safe to call before or after a wait.
+    pub fn stop(&mut self) -> Result<(), SandboxError> {
+        match self.child.as_mut() {
+            Some(child) => child.kill().map_err(SandboxError::Io),
+            None => Ok(()),
+        }
+    }
+
+    /// Waits for exit, captures output and reaps the process.
+    pub fn wait(mut self) -> Result<CommandOutcome, SandboxError> {
+        let mut child = self
+            .child
+            .take()
+            .ok_or_else(|| backend_error("run already finished"))?;
+        let wait = child.wait().map_err(SandboxError::Io);
+        let warnings = child.warnings();
+        let metadata = child.output_metadata();
+        drop(child);
+
+        let wait = wait?;
+        let stdout = join_capture(self.stdout.take())?;
+        let stderr = join_capture(self.stderr.take())?;
+        let outcome = match wait {
+            WaitResult::Exited(code) => ExitOutcome::Exited(code),
+            WaitResult::TimedOut => ExitOutcome::TimedOut,
+        };
+        let (denials, denial_warnings) = denials_for(&metadata, &stderr, self.capture_denials);
+        let mut warnings = warnings;
+        warnings.extend(denial_warnings);
+
+        Ok(CommandOutcome {
+            outcome,
+            stdout,
+            stderr,
+            duration: self.started.elapsed(),
+            denials,
+            warnings,
+            backend: "mxc".to_string(),
+        })
+    }
+
+    /// Reaps a stopped run. Alias for [`Self::wait`], named for the lifecycle.
+    pub fn reap(self) -> Result<CommandOutcome, SandboxError> {
+        self.wait()
+    }
+}
+
+impl Drop for MxcRun {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+            drop(child);
+        }
+        if let Some(handle) = self.stdout.take() {
+            let _ = handle.join();
+        }
+        if let Some(handle) = self.stderr.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn capture(
+    stream: Option<Box<dyn Read + Send>>,
+) -> Result<Option<JoinHandle<std::io::Result<Vec<u8>>>>, SandboxError> {
+    let Some(mut stream) = stream else {
+        return Ok(None);
+    };
+    let handle = std::thread::Builder::new()
+        .name("ramya-mxc-output".to_string())
+        .spawn(move || {
+            let mut buffer = Vec::new();
+            stream.read_to_end(&mut buffer)?;
+            Ok(buffer)
+        })
+        .map_err(SandboxError::Io)?;
+    Ok(Some(handle))
+}
+
+fn join_capture(
+    handle: Option<JoinHandle<std::io::Result<Vec<u8>>>>,
+) -> Result<Vec<u8>, SandboxError> {
+    match handle {
+        Some(handle) => match handle.join() {
+            Ok(Ok(bytes)) => Ok(bytes),
+            Ok(Err(error)) => Err(SandboxError::Io(error)),
+            Err(_) => Err(backend_error("an output reader thread panicked")),
+        },
+        None => Ok(Vec::new()),
+    }
+}
+
+fn run_options() -> RunOptions {
+    RunOptions {
+        telemetry: Some(TelemetryConfig {
+            enabled: Some(false),
+        }),
+    }
+}
+
+fn spawn_options() -> SpawnOptions {
+    SpawnOptions {
+        telemetry: Some(TelemetryConfig {
+            enabled: Some(false),
+        }),
+    }
+}
+
+fn pty_options() -> SpawnWithPtyOptions {
+    SpawnWithPtyOptions {
+        telemetry: Some(TelemetryConfig {
+            enabled: Some(false),
+        }),
+        size: MxcPtySize::default(),
+    }
+}
+
+fn backend_error(message: impl Into<String>) -> SandboxError {
+    SandboxError::Backend {
+        backend: "mxc",
+        message: message.into(),
+    }
+}
+
+fn outcome_from_result(
+    result: ExecutionResult,
+    capture_denials: bool,
+    duration: Duration,
+) -> CommandOutcome {
+    let outcome = match result.outcome {
+        WaitResult::Exited(code) => ExitOutcome::Exited(code),
+        WaitResult::TimedOut => ExitOutcome::TimedOut,
+    };
+    let (denials, denial_warnings) = denials_for(
+        &result.output_metadata,
+        &result.stderr,
+        capture_denials,
+    );
+    let mut warnings = result.warnings;
+    warnings.extend(denial_warnings);
+    CommandOutcome {
+        outcome,
+        stdout: result.stdout,
+        stderr: result.stderr,
+        duration,
+        denials,
+        warnings,
+        backend: "mxc".to_string(),
+    }
+}
+
+fn denials_for(
+    metadata: &Option<ExecutionMetadata>,
+    _stderr: &[u8],
+    capture_denials: bool,
+) -> (Vec<Denial>, Vec<String>) {
+    if !capture_denials {
+        return (Vec::new(), Vec::new());
+    }
+    #[cfg(windows)]
+    {
+        denials_from_metadata(metadata.as_ref())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = metadata;
+        (denials_from_stderr(_stderr), Vec::new())
+    }
 }
 
 /// MXC refuses to create a process security environment when a directory in
-/// the verbatim environment block does not exist. `LOCALAPPDATA` is redirected
-/// into the workspace, so create it first; it is inside the writable root and
-/// carries nothing but scratch data.
+/// the verbatim environment block does not exist. The Windows profile directory
+/// and the Unix home/scratch directories are redirected into the workspace, so
+/// create them first; they sit inside the writable root.
 fn prepare_launch_directories(policy: &SandboxPolicy) -> Result<(), SandboxError> {
-    if let Some(local_app_data) = policy.environment.get("LOCALAPPDATA") {
-        let path = Path::new(local_app_data);
+    for key in ["LOCALAPPDATA", "HOME", "TMPDIR"] {
+        let Some(value) = policy.environment.get(key) else {
+            continue;
+        };
+        let path = Path::new(value);
+        if !policy.allows_write(path) {
+            continue;
+        }
         if !path.is_dir() {
             std::fs::create_dir_all(path)?;
         }
@@ -167,37 +833,32 @@ fn prepare_launch_directories(policy: &SandboxPolicy) -> Result<(), SandboxError
 fn build_request(
     spec: &CommandSpec,
     policy: &SandboxPolicy,
+    probe: &MxcProbe,
     capture_path: Option<&Path>,
 ) -> Result<ContainerRequest, SandboxError> {
     policy.validate()?;
 
     if !policy.allows_write(spec.cwd()) {
-        return Err(SandboxError::Backend {
-            backend: "mxc",
-            message: format!(
-                "working directory {} is not inside a writable root",
-                spec.cwd().display()
-            ),
-        });
-    }
-    for key in ["SystemDrive", "LOCALAPPDATA"] {
-        if !policy.environment.contains_key(key) {
-            return Err(SandboxError::Backend {
-                backend: "mxc",
-                message: format!(
-                    "policy environment is missing `{key}`; build it with SandboxPolicy::windows_process_container"
-                ),
-            });
-        }
+        return Err(backend_error(format!(
+            "working directory {} is not inside a writable root",
+            spec.cwd().display()
+        )));
     }
 
-    let mut process_container = ProcessContainerConfig::default();
-    if let Some(path) = capture_path {
-        let mut capture = CaptureDenials::default();
-        capture.mode = CaptureDenialsMode::Block;
-        capture.output_path = Some(path.to_string_lossy().into_owned());
-        capture.retain_etl = false;
-        process_container.capture_denials = Some(capture);
+    #[cfg(windows)]
+    for key in ["SystemDrive", "LOCALAPPDATA"] {
+        if !policy.environment.contains_key(key) {
+            return Err(backend_error(format!(
+                "policy environment is missing `{key}`; build it with \
+                 SandboxPolicy::windows_process_container"
+            )));
+        }
+    }
+    #[cfg(unix)]
+    if !policy.environment.contains_key("PATH") {
+        return Err(backend_error(
+            "policy environment is missing `PATH`; build it with SandboxPolicy::unix_process",
+        ));
     }
 
     let timeout_ms = u32::try_from(spec.timeout().as_millis())
@@ -205,17 +866,17 @@ fn build_request(
         .max(1);
 
     Ok(ContainerRequest {
-        command: windows_command_line(spec.argv()),
+        command: command_line(spec.argv()),
         filesystem: Some(FilesystemPolicy {
             readwrite_paths: strings(&policy.writable_roots),
             readonly_paths: strings(&policy.readonly_roots),
             denied_paths: denied_paths_for_mxc(policy),
             clear_policy_on_exit: Some(true),
         }),
-        network: Some(network_policy(policy.network)),
-        ui: Some(shell_ui_policy()),
+        network: Some(network_policy(policy, probe)?),
+        ui: ui_policy(policy),
         timeout_ms: Some(timeout_ms),
-        containment: Containment::ProcessContainer(process_container),
+        containment: probe.containment_for(capture_path)?,
         container_name: None,
         working_directory: Some(spec.cwd().to_string_lossy().into_owned()),
         environment: Some(
@@ -229,6 +890,16 @@ fn build_request(
     })
 }
 
+#[cfg(windows)]
+fn command_line(argv: &[String]) -> String {
+    windows_command_line(argv)
+}
+
+#[cfg(not(windows))]
+fn command_line(argv: &[String]) -> String {
+    posix_command_line(argv)
+}
+
 /// UI policy for a sandboxed shell.
 ///
 /// MXC's default is `ui.disable = true`, and that default is fatal to any
@@ -238,31 +909,99 @@ fn build_request(
 ///
 /// The remaining UI settings stay closed: no clipboard access and no input
 /// injection, so the shell cannot read or drive the user's desktop.
-fn shell_ui_policy() -> UiPolicy {
-    UiPolicy {
-        disable: false,
-        clipboard: mxc_sdk::v1::ClipboardPolicy::None,
+#[cfg(windows)]
+fn ui_policy(policy: &SandboxPolicy) -> Option<UiPolicy> {
+    Some(UiPolicy {
+        disable: !policy.desktop_access,
+        clipboard: ClipboardPolicy::None,
         allow_input_injection: false,
-    }
+    })
 }
 
-fn network_policy(mode: NetworkMode) -> NetworkPolicy {
-    let action = match mode {
+#[cfg(not(windows))]
+fn ui_policy(_policy: &SandboxPolicy) -> Option<UiPolicy> {
+    None
+}
+
+fn network_policy(
+    policy: &SandboxPolicy,
+    probe: &MxcProbe,
+) -> Result<NetworkPolicy, SandboxError> {
+    let action = match policy.network {
         NetworkMode::Deny => NetworkAction::Deny,
         NetworkMode::Allow => NetworkAction::Allow,
     };
-    NetworkPolicy {
+
+    // Bubblewrap enforces direct egress through a slirp-backed namespace and
+    // iptables/nftables rules. Without that tooling MXC can only isolate the
+    // network, so an "allow" policy would be silently narrower than requested.
+    // Fail closed and name the missing dependency instead.
+    #[cfg(target_os = "linux")]
+    if policy.network == NetworkMode::Allow && probe.proxy_enforcement() == Some(false) {
+        let detail = probe
+            .platform()
+            .bubblewrap_network
+            .as_ref()
+            .map(|support| support.warnings.join("; "))
+            .unwrap_or_default();
+        return Err(SandboxError::Unavailable {
+            backend: "mxc",
+            reason: format!(
+                "this Linux host cannot enforce allowed network egress: {detail}. \
+                 Install slirp4netns and iptables (or nftables) so Bubblewrap can build the \
+                 sandbox network namespace, or run with network denied."
+            ),
+        });
+    }
+
+    let runtime_config = match &policy.network_proxy {
+        Some(proxy) => {
+            if probe.proxy_enforcement() == Some(false) {
+                return Err(SandboxError::Unavailable {
+                    backend: "mxc",
+                    reason: format!(
+                        "this host cannot enforce the runtime egress proxy required by \
+                         `{proxy}`; install the private-network tooling MXC reports in \
+                         `platform_support().bubblewrap_network` or remove the proxy"
+                    ),
+                });
+            }
+            Some(NetworkRuntimeConfig {
+                network_proxy: Some(proxy.clone()),
+            })
+        }
+        None => None,
+    };
+    Ok(NetworkPolicy {
         egress: Some(NetworkEgressPolicy {
             default: Some(action),
             allow: None,
             deny: None,
         }),
+        // Inbound is never part of a coding sandbox. `NetworkMode::Allow`
+        // governs egress only, and Bubblewrap rejects an allowing ingress
+        // posture outright, so keep both directions closed on every platform.
+        // Windows ProcessContainer folds outbound loopback into
+        // `host_loopback`, so a loopback egress request needs it allowed there.
         ingress: Some(NetworkIngressPolicy {
-            default: Some(action),
-            host_loopback: Some(action),
+            default: Some(NetworkAction::Deny),
+            host_loopback: Some(host_loopback_action(policy)),
         }),
-        runtime_config: None,
+        runtime_config,
+    })
+}
+
+#[cfg(windows)]
+fn host_loopback_action(policy: &SandboxPolicy) -> NetworkAction {
+    match policy.network {
+        NetworkMode::Deny => NetworkAction::Deny,
+        NetworkMode::Allow => NetworkAction::Allow,
     }
+}
+
+#[cfg(not(windows))]
+fn host_loopback_action(_policy: &SandboxPolicy) -> NetworkAction {
+    NetworkAction::Deny
 }
 
 fn strings(paths: &[PathBuf]) -> Vec<String> {
@@ -300,6 +1039,7 @@ fn denial_document_path() -> PathBuf {
     std::env::temp_dir().join(format!("ramya-denials-{}-{stamp}.json", std::process::id()))
 }
 
+#[cfg(windows)]
 #[derive(Debug, Default, serde::Deserialize)]
 struct DenialDocument {
     #[serde(default)]
@@ -308,6 +1048,7 @@ struct DenialDocument {
     summary: Option<DenialSummary>,
 }
 
+#[cfg(windows)]
 #[derive(Debug, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DenialSummary {
@@ -315,6 +1056,7 @@ struct DenialSummary {
     denied_resources_truncated: bool,
 }
 
+#[cfg(windows)]
 #[derive(Debug, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DenialRecord {
@@ -331,9 +1073,8 @@ struct DenialRecord {
 /// MXC reports every refused access, including probes that the shell makes
 /// speculatively. The records are kept as reported; the tool layer decides
 /// which ones matter to the result.
-fn denials_from_metadata(
-    metadata: Option<&mxc_sdk::v1::ExecutionMetadata>,
-) -> (Vec<Denial>, Vec<String>) {
+#[cfg(windows)]
+fn denials_from_metadata(metadata: Option<&ExecutionMetadata>) -> (Vec<Denial>, Vec<String>) {
     let mut warnings = Vec::new();
     let Some(metadata) = metadata else {
         warnings.push("denial capture requested but MXC returned no output metadata".to_string());
@@ -361,6 +1102,7 @@ fn denials_from_metadata(
             return (Vec::new(), warnings);
         }
     };
+    let _ = std::fs::remove_file(&capture.output_path);
     let parsed: DenialDocument = match serde_json::from_str(&document) {
         Ok(parsed) => parsed,
         Err(error) => {
@@ -399,6 +1141,87 @@ fn denials_from_metadata(
     (denials, warnings)
 }
 
+/// Bubblewrap and Seatbelt have no denial stream: the kernel refuses the
+/// operation and the program prints why. Turn the common refusal messages into
+/// structured denials so a model sees an operation and a path rather than an
+/// opaque exit code.
+#[cfg(not(windows))]
+fn denials_from_stderr(stderr: &[u8]) -> Vec<Denial> {
+    let text = String::from_utf8_lossy(stderr);
+    let mut denials = Vec::new();
+    for line in text.lines() {
+        let lower = line.to_ascii_lowercase();
+        let marker = if lower.contains("read-only file system") {
+            "read-only file system"
+        } else if lower.contains("permission denied") {
+            "permission denied"
+        } else if lower.contains("operation not permitted") {
+            "operation not permitted"
+        } else {
+            continue;
+        };
+        let access = denial_access(&lower);
+        let path = denial_path(line, marker);
+        denials.push(Denial::new(path, access, line.trim().to_string()));
+    }
+    denials
+}
+
+#[cfg(not(windows))]
+fn denial_access(line: &str) -> String {
+    if line.contains("cannot create")
+        || line.contains("cannot remove")
+        || line.contains("cannot rename")
+        || line.contains("cannot touch")
+        || line.contains("cannot mkdir")
+        || line.contains("read-only file system")
+        || line.contains("for writing")
+        || line.contains("touch:")
+        || line.contains("mkdir:")
+        || line.contains("tee:")
+    {
+        "write".to_string()
+    } else if line.contains("rm:")
+        || line.contains("unlink:")
+        || line.contains("cannot delete")
+    {
+        "delete".to_string()
+    } else if line.contains("cannot execute") || line.contains("not executable") {
+        "execute".to_string()
+    } else if line.contains("cannot open")
+        || line.contains("cannot stat")
+        || line.contains("cannot read")
+        || line.contains("cat:")
+        || line.contains("head:")
+        || line.contains("tail:")
+        || line.contains("grep:")
+        || line.contains("sed:")
+        || line.contains("awk:")
+        || line.contains("stat:")
+    {
+        "read".to_string()
+    } else if line.contains("ls:") {
+        "enumerate".to_string()
+    } else {
+        "other".to_string()
+    }
+}
+
+#[cfg(not(windows))]
+fn denial_path(line: &str, marker: &str) -> Option<String> {
+    let position = line.to_ascii_lowercase().find(marker)?;
+    let prefix = line.get(..position)?.trim_end();
+    let token = prefix.split_whitespace().next_back()?;
+    let token = token.trim_end_matches(':');
+    let token = token.trim_matches(['\'', '"']);
+    if token.contains('/') || token.contains('\\') {
+        Some(token.to_string())
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
 fn normalize_access(raw: &str) -> String {
     let lower = raw.to_ascii_lowercase();
     if lower.contains("write") || lower.contains("append") || lower.contains("create") {
@@ -419,16 +1242,18 @@ fn normalize_access(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mxc_sdk::v1::BubblewrapNetworkSupport;
     use pretty_assertions::assert_eq;
     use std::path::PathBuf;
     use std::time::Duration;
 
     fn workspace() -> PathBuf {
         std::path::absolute(std::env::temp_dir())
-            .expect("absolute temp dir")
+            .unwrap_or_else(|_| std::env::temp_dir())
             .join("ramya-mxc-backend-test")
     }
 
+    #[cfg(windows)]
     fn spec() -> CommandSpec {
         CommandSpec::new(
             vec![
@@ -440,29 +1265,120 @@ mod tests {
             workspace(),
             Duration::from_secs(30),
         )
-        .expect("command spec")
+        .unwrap_or_else(|error| panic!("command spec: {error}"))
     }
 
+    #[cfg(not(windows))]
+    fn spec() -> CommandSpec {
+        CommandSpec::new(
+            vec![
+                "/bin/sh".to_string(),
+                "-c".to_string(),
+                "echo hi".to_string(),
+            ],
+            workspace(),
+            Duration::from_secs(30),
+        )
+        .unwrap_or_else(|error| panic!("command spec: {error}"))
+    }
+
+    #[cfg(windows)]
     fn policy() -> SandboxPolicy {
         SandboxPolicy::windows_process_container(workspace())
             .with_denied_path(workspace().join(".env"))
     }
 
+    #[cfg(not(windows))]
+    fn policy() -> SandboxPolicy {
+        SandboxPolicy::unix_process(workspace()).with_denied_path(workspace().join(".env"))
+    }
+
+    fn platform(methods: &[&str]) -> PlatformSupport {
+        PlatformSupport {
+            is_supported: true,
+            available_methods: methods.iter().map(|method| (*method).to_string()).collect(),
+            ..PlatformSupport::default()
+        }
+    }
+
+    #[test]
+    fn probe_invariants_hold_on_this_host() {
+        let probe = MxcProbe::detect();
+        assert_eq!(probe.is_available(), probe.containment().is_some());
+        assert_eq!(probe.is_available(), probe.reason().is_none());
+        if let Some(reason) = probe.reason() {
+            assert!(!reason.is_empty(), "an unavailable probe must explain itself");
+        }
+        let diagnostics = probe.diagnostics();
+        assert!(diagnostics["supported"].is_boolean());
+        assert!(diagnostics["minimum_windows_build"].is_number());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_build_gate_fails_closed_below_windows_11() {
+        let support = platform(&[PROCESS_CONTAINER_BACKEND]);
+        let (containment, reason) = choose_containment(&support, Some(19_045));
+        assert_eq!(containment, None);
+        let reason = reason.unwrap_or_default();
+        assert!(reason.contains("Windows 11"), "got: {reason}");
+        assert!(reason.contains("19045"), "got: {reason}");
+
+        let (containment, reason) = choose_containment(&support, Some(22_621));
+        assert_eq!(containment, Some(MxcContainment::ProcessContainer));
+        assert_eq!(reason, None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_missing_windows_build_fails_closed() {
+        let support = platform(&[PROCESS_CONTAINER_BACKEND]);
+        let (containment, reason) = choose_containment(&support, None);
+        assert_eq!(containment, None);
+        assert!(reason.unwrap_or_default().contains("build number"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_prefers_bubblewrap_and_explains_a_missing_one() {
+        let (containment, reason) = choose_containment(&platform(&[BUBBLEWRAP_BACKEND]), None);
+        assert_eq!(containment, Some(MxcContainment::Bubblewrap));
+        assert_eq!(reason, None);
+
+        let (containment, reason) = choose_containment(&platform(&["lxc"]), None);
+        assert_eq!(containment, None);
+        assert!(reason.unwrap_or_default().contains("bubblewrap"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_requires_seatbelt() {
+        let (containment, reason) = choose_containment(&platform(&[SEATBELT_BACKEND]), None);
+        assert_eq!(containment, Some(MxcContainment::Seatbelt));
+        assert_eq!(reason, None);
+
+        let (containment, reason) = choose_containment(&platform(&[]), None);
+        assert_eq!(containment, None);
+        assert!(reason.unwrap_or_default().contains("seatbelt"));
+    }
+
     #[test]
     fn filesystem_roots_are_copied_verbatim() {
-        std::fs::create_dir_all(workspace()).expect("workspace");
-        std::fs::write(workspace().join(".env"), "A=1").expect("env");
-        let request = build_request(&spec(), &policy(), None).expect("request");
-        let filesystem = request.filesystem.expect("filesystem");
+        std::fs::create_dir_all(workspace()).unwrap_or_else(|error| panic!("workspace: {error}"));
+        std::fs::write(workspace().join(".env"), "A=1")
+            .unwrap_or_else(|error| panic!("env: {error}"));
+        let probe = MxcProbe {
+            support: platform(&[]),
+            containment: Some(host_containment()),
+            windows_build: None,
+            reason: None,
+        };
+        let request = build_request(&spec(), &policy(), &probe, None)
+            .unwrap_or_else(|error| panic!("request: {error}"));
+        let filesystem = request.filesystem.unwrap_or_else(|| panic!("filesystem"));
         assert_eq!(
             filesystem.readwrite_paths,
             vec![workspace().display().to_string()]
-        );
-        assert!(
-            filesystem
-                .readonly_paths
-                .iter()
-                .any(|path| path.ends_with("Windows"))
         );
         assert_eq!(
             filesystem.denied_paths,
@@ -471,46 +1387,225 @@ mod tests {
         assert_eq!(filesystem.clear_policy_on_exit, Some(true));
     }
 
+    fn host_containment() -> MxcContainment {
+        #[cfg(windows)]
+        {
+            MxcContainment::ProcessContainer
+        }
+        #[cfg(target_os = "linux")]
+        {
+            MxcContainment::Bubblewrap
+        }
+        #[cfg(target_os = "macos")]
+        {
+            MxcContainment::Seatbelt
+        }
+    }
+
     #[test]
     fn network_is_denied_by_default_and_explicitly_allowable() {
-        let request = build_request(&spec(), &policy(), None).expect("request");
-        let network = request.network.expect("network");
-        let egress = network.egress.expect("egress");
+        let probe = MxcProbe {
+            support: platform(&[]),
+            containment: Some(host_containment()),
+            windows_build: None,
+            reason: None,
+        };
+        let request = build_request(&spec(), &policy(), &probe, None)
+            .unwrap_or_else(|error| panic!("request: {error}"));
+        let network = request.network.unwrap_or_else(|| panic!("network"));
+        let egress = network.egress.unwrap_or_else(|| panic!("egress"));
         assert_eq!(egress.default, Some(NetworkAction::Deny));
-        let ingress = network.ingress.expect("ingress");
+        let ingress = network.ingress.unwrap_or_else(|| panic!("ingress"));
         assert_eq!(ingress.host_loopback, Some(NetworkAction::Deny));
 
         let allowed = policy().with_network(NetworkMode::Allow);
-        let request = build_request(&spec(), &allowed, None).expect("request");
-        let network = request.network.expect("network");
+        let request = build_request(&spec(), &allowed, &probe, None)
+            .unwrap_or_else(|error| panic!("request: {error}"));
+        let network = request.network.unwrap_or_else(|| panic!("network"));
         assert_eq!(
-            network.egress.expect("egress").default,
+            network.egress.unwrap_or_else(|| panic!("egress")).default,
             Some(NetworkAction::Allow)
         );
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_network_allow_fails_closed_without_slirp() {
+        let mut support = platform(&[]);
+        support.bubblewrap_network = Some(BubblewrapNetworkSupport {
+            proxy_enforcement: ProxyEnforcement::Unsupported,
+            warnings: vec!["slirp4netns not found".to_string()],
+        });
+        let probe = MxcProbe {
+            support,
+            containment: Some(host_containment()),
+            windows_build: None,
+            reason: None,
+        };
+        let policy = policy().with_network(NetworkMode::Allow);
+        let error = build_request(&spec(), &policy, &probe, None)
+            .err()
+            .unwrap_or_else(|| panic!("network allow must fail closed without slirp"));
+        match error {
+            SandboxError::Unavailable { reason, .. } => {
+                assert!(reason.contains("slirp4netns"), "got: {reason}");
+                assert!(reason.contains("iptables"), "got: {reason}");
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    #[test]
+    fn an_unenforceable_egress_proxy_fails_closed() {
+        let mut support = platform(&[]);
+        support.bubblewrap_network = Some(BubblewrapNetworkSupport {
+            proxy_enforcement: ProxyEnforcement::Unsupported,
+            warnings: vec!["slirp4netns not found".to_string()],
+        });
+        let probe = MxcProbe {
+            support,
+            containment: Some(host_containment()),
+            windows_build: None,
+            reason: None,
+        };
+        let policy = policy()
+            .with_network(NetworkMode::Allow)
+            .with_network_proxy("http://127.0.0.1:8080");
+        let error = build_request(&spec(), &policy, &probe, None)
+            .err()
+            .unwrap_or_else(|| panic!("proxy must fail closed"));
+        match error {
+            SandboxError::Unavailable { reason, .. } => {
+                assert!(reason.contains("cannot enforce"), "got: {reason}");
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    #[test]
+    fn an_enforceable_proxy_is_copied_into_the_request() {
+        let mut support = platform(&[]);
+        support.bubblewrap_network = Some(BubblewrapNetworkSupport {
+            proxy_enforcement: ProxyEnforcement::Supported,
+            warnings: Vec::new(),
+        });
+        let probe = MxcProbe {
+            support,
+            containment: Some(host_containment()),
+            windows_build: None,
+            reason: None,
+        };
+        let policy = policy()
+            .with_network(NetworkMode::Allow)
+            .with_network_proxy("http://127.0.0.1:8080");
+        let request = build_request(&spec(), &policy, &probe, None)
+            .unwrap_or_else(|error| panic!("request: {error}"));
+        let runtime = request
+            .network
+            .and_then(|network| network.runtime_config)
+            .unwrap_or_else(|| panic!("runtime config"));
+        assert_eq!(
+            runtime.network_proxy,
+            Some("http://127.0.0.1:8080".to_string())
+        );
+    }
+
+    #[test]
+    fn an_unavailable_probe_is_refused_before_launch() {
+        let probe = MxcProbe {
+            support: PlatformSupport::default(),
+            containment: None,
+            windows_build: None,
+            reason: Some("no containment backend".to_string()),
+        };
+        let error = build_request(&spec(), &policy(), &probe, None)
+            .err()
+            .unwrap_or_else(|| panic!("unavailable probe must be refused"));
+        assert!(matches!(
+            error,
+            SandboxError::Unavailable { backend: "mxc", .. }
+        ));
+    }
+
+    #[cfg(windows)]
     #[test]
     fn the_environment_is_verbatim_and_disables_inheritance() {
-        let request = build_request(&spec(), &policy(), None).expect("request");
+        let probe = MxcProbe {
+            support: platform(&[]),
+            containment: Some(host_containment()),
+            windows_build: None,
+            reason: None,
+        };
+        let request = build_request(&spec(), &policy(), &probe, None)
+            .unwrap_or_else(|error| panic!("request: {error}"));
         assert_eq!(request.inherit_default_environment, Some(false));
-        let environment = request.environment.expect("environment");
+        let environment = request.environment.unwrap_or_else(|| panic!("environment"));
         let names: Vec<&str> = environment.iter().map(|(key, _)| key.as_str()).collect();
         assert!(names.contains(&"SystemDrive"));
         assert!(names.contains(&"LOCALAPPDATA"));
         assert!(!names.contains(&"USERPROFILE"));
     }
 
+    #[cfg(not(windows))]
     #[test]
-    fn the_command_line_round_trips_argv() {
-        let request = build_request(&spec(), &policy(), None).expect("request");
+    fn the_environment_is_verbatim_and_has_a_path() {
+        let probe = MxcProbe {
+            support: platform(&[]),
+            containment: Some(host_containment()),
+            windows_build: None,
+            reason: None,
+        };
+        let request = build_request(&spec(), &policy(), &probe, None)
+            .unwrap_or_else(|error| panic!("request: {error}"));
+        assert_eq!(request.inherit_default_environment, Some(false));
+        let environment = request.environment.unwrap_or_else(|| panic!("environment"));
+        let names: Vec<&str> = environment.iter().map(|(key, _)| key.as_str()).collect();
+        assert!(names.contains(&"PATH"));
+        assert!(names.contains(&"HOME"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_command_line_round_trips_windows_argv() {
+        let probe = MxcProbe {
+            support: platform(&[]),
+            containment: Some(host_containment()),
+            windows_build: None,
+            reason: None,
+        };
+        let request = build_request(&spec(), &policy(), &probe, None)
+            .unwrap_or_else(|error| panic!("request: {error}"));
         assert_eq!(request.command, "cmd.exe /d /c \"echo hi\"");
+        assert_eq!(request.timeout_ms, Some(30_000));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn the_command_line_round_trips_posix_argv() {
+        let probe = MxcProbe {
+            support: platform(&[]),
+            containment: Some(host_containment()),
+            windows_build: None,
+            reason: None,
+        };
+        let request = build_request(&spec(), &policy(), &probe, None)
+            .unwrap_or_else(|error| panic!("request: {error}"));
+        assert_eq!(request.command, "'/bin/sh' '-c' 'echo hi'");
         assert_eq!(request.timeout_ms, Some(30_000));
     }
 
     #[test]
     fn a_policy_without_the_launch_environment_is_refused() {
+        let probe = MxcProbe {
+            support: platform(&[]),
+            containment: Some(host_containment()),
+            windows_build: None,
+            reason: None,
+        };
         let bare = SandboxPolicy::new(workspace());
-        let error = build_request(&spec(), &bare, None).expect_err("missing environment");
+        let error = build_request(&spec(), &bare, &probe, None)
+            .err()
+            .unwrap_or_else(|| panic!("missing environment"));
         assert!(matches!(
             error,
             SandboxError::Backend { backend: "mxc", .. }
@@ -519,31 +1614,60 @@ mod tests {
 
     #[test]
     fn a_working_directory_outside_the_roots_is_refused() {
+        let probe = MxcProbe {
+            support: platform(&[]),
+            containment: Some(host_containment()),
+            windows_build: None,
+            reason: None,
+        };
         let elsewhere = CommandSpec::new(
-            vec!["cmd.exe".to_string()],
+            spec().argv().to_vec(),
             workspace().join("..").join("outside"),
             Duration::from_secs(5),
         )
-        .expect("spec");
-        let error = build_request(&elsewhere, &policy(), None).expect_err("outside cwd");
+        .unwrap_or_else(|error| panic!("spec: {error}"));
+        let error = build_request(&elsewhere, &policy(), &probe, None)
+            .err()
+            .unwrap_or_else(|| panic!("outside cwd"));
         assert!(matches!(
             error,
             SandboxError::Backend { backend: "mxc", .. }
         ));
     }
 
+    #[cfg(windows)]
     #[test]
-    fn the_shell_ui_policy_keeps_the_desktop_closed() {
-        let request = build_request(&spec(), &policy(), None).expect("request");
-        let ui = request.ui.expect("ui");
+    fn the_ui_policy_follows_the_desktop_flag() {
+        let probe = MxcProbe {
+            support: platform(&[]),
+            containment: Some(host_containment()),
+            windows_build: None,
+            reason: None,
+        };
+        let request = build_request(&spec(), &policy(), &probe, None)
+            .unwrap_or_else(|error| panic!("request: {error}"));
+        let ui = request.ui.unwrap_or_else(|| panic!("ui"));
         assert!(!ui.disable);
-        assert_eq!(ui.clipboard, mxc_sdk::v1::ClipboardPolicy::None);
+        assert_eq!(ui.clipboard, ClipboardPolicy::None);
         assert!(!ui.allow_input_injection);
+
+        let closed = policy().with_desktop_access(false);
+        let request = build_request(&spec(), &closed, &probe, None)
+            .unwrap_or_else(|error| panic!("request: {error}"));
+        assert!(request.ui.unwrap_or_else(|| panic!("ui")).disable);
     }
 
+    #[cfg(windows)]
     #[test]
-    fn denial_capture_is_opt_in() {
-        let request = build_request(&spec(), &policy(), None).expect("request");
+    fn denial_capture_is_opt_in_and_only_for_process_container() {
+        let probe = MxcProbe {
+            support: platform(&[]),
+            containment: Some(MxcContainment::ProcessContainer),
+            windows_build: None,
+            reason: None,
+        };
+        let request = build_request(&spec(), &policy(), &probe, None)
+            .unwrap_or_else(|error| panic!("request: {error}"));
         match request.containment {
             Containment::ProcessContainer(config) => assert!(config.capture_denials.is_none()),
             other => panic!("unexpected containment: {other:?}"),
@@ -551,10 +1675,11 @@ mod tests {
 
         let capturing = policy().with_denial_capture(true);
         let path = denial_document_path();
-        let request = build_request(&spec(), &capturing, Some(&path)).expect("request");
+        let request = build_request(&spec(), &capturing, &probe, Some(&path))
+            .unwrap_or_else(|error| panic!("request: {error}"));
         match request.containment {
             Containment::ProcessContainer(config) => {
-                let capture = config.capture_denials.expect("capture");
+                let capture = config.capture_denials.unwrap_or_else(|| panic!("capture"));
                 assert_eq!(capture.mode, CaptureDenialsMode::Block);
                 assert_eq!(capture.output_path, Some(path.display().to_string()));
                 assert!(!capture.retain_etl);
@@ -563,6 +1688,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn denial_documents_map_to_structured_denials() {
         let document = serde_json::json!({
@@ -574,8 +1700,9 @@ mod tests {
                 "pid": 42
             }]
         });
-        let parsed: DenialDocument = serde_json::from_value(document).expect("document");
-        let record = parsed.denials.first().expect("record");
+        let parsed: DenialDocument = serde_json::from_value(document)
+            .unwrap_or_else(|error| panic!("document: {error}"));
+        let record = parsed.denials.first().unwrap_or_else(|| panic!("record"));
         assert_eq!(record.resource.as_deref(), Some("C:\\work\\escape.txt"));
         assert_eq!(
             normalize_access(record.access_type.as_deref().unwrap_or("")),
@@ -585,5 +1712,40 @@ mod tests {
         assert_eq!(normalize_access("ListDirectory"), "enumerate");
         assert_eq!(normalize_access("Execute"), "execute");
         assert_eq!(normalize_access("SomethingElse"), "other");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn unix_denial_messages_become_structured_denials() {
+        let stderr = b"/bin/sh: 1: cannot create /tmp/outside/escape.txt: Permission denied\n";
+        let denials = denials_from_stderr(stderr);
+        let denial = denials.first().unwrap_or_else(|| panic!("denial"));
+        assert_eq!(denial.access, "write");
+        assert_eq!(denial.path.as_deref(), Some("/tmp/outside/escape.txt"));
+
+        let read = denials_from_stderr(b"cat: /etc/shadow: Permission denied\n");
+        assert_eq!(read.first().map(|denial| denial.access.as_str()), Some("read"));
+    }
+
+    #[test]
+    fn telemetry_is_explicitly_disabled_for_every_entry_point() {
+        assert_eq!(
+            run_options().telemetry,
+            Some(TelemetryConfig {
+                enabled: Some(false)
+            })
+        );
+        assert_eq!(
+            spawn_options().telemetry,
+            Some(TelemetryConfig {
+                enabled: Some(false)
+            })
+        );
+        assert_eq!(
+            pty_options().telemetry,
+            Some(TelemetryConfig {
+                enabled: Some(false)
+            })
+        );
     }
 }

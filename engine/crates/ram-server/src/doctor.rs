@@ -56,43 +56,25 @@ pub fn report(config: &ServerConfig, live_sessions: usize) -> Value {
 }
 
 fn sandbox() -> Value {
-    #[cfg(windows)]
-    {
-        let available = ram_sandbox::MxcBackend::process_container_available();
-        json!({
-            "backends": [
-                {
-                    "name": "mxc",
-                    "container": ram_sandbox::mxc::PROCESS_CONTAINER_BACKEND,
-                    "available": available,
-                },
-                {
-                    "name": "local",
-                    "available": true,
-                    "requires": "allow_unconfined",
-                },
-            ],
-            "selected": if available { "mxc" } else { "local" },
-        })
-    }
-    #[cfg(not(windows))]
-    {
-        json!({
-            "backends": [
-                {
-                    "name": "mxc",
-                    "available": false,
-                    "reason": "MXC ProcessContainer is a Windows backend",
-                },
-                {
-                    "name": "local",
-                    "available": true,
-                    "requires": "allow_unconfined",
-                },
-            ],
-            "selected": "local",
-        })
-    }
+    let probe = ram_sandbox::MxcProbe::detect();
+    let available = probe.is_available();
+    json!({
+        "backends": [
+            {
+                "name": "mxc",
+                "container": probe.backend_name(),
+                "available": available,
+                "reason": probe.reason(),
+                "platform": probe.diagnostics(),
+            },
+            {
+                "name": "local",
+                "available": true,
+                "requires": "allow_unconfined",
+            },
+        ],
+        "selected": if available { "mxc" } else { "local" },
+    })
 }
 
 fn shells() -> Value {

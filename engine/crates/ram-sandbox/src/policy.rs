@@ -5,6 +5,7 @@
 //! policy, or "not enforced" for the local backend) and never widen it.
 
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
@@ -38,6 +39,19 @@ pub struct SandboxPolicy {
     /// Asks the backend to record structured denials. Costs extra on Windows
     /// (an ETW trace per run), so it is off unless a caller expects a denial.
     pub capture_denials: bool,
+    /// HTTP proxy URL handed to the sandbox for cooperative egress. Only
+    /// meaningful with [`NetworkMode::Allow`], and only a loopback URL is
+    /// accepted so a policy cannot redirect the child at a remote proxy.
+    pub network_proxy: Option<String>,
+    /// Whether the child may load desktop DLLs and reach the window station.
+    ///
+    /// This is not permission to read the clipboard or inject input; those
+    /// stay closed. Windows shells (PowerShell 5.1, Node, `where.exe`) abort at
+    /// startup with `STATUS_DLL_INIT_FAILED` when MXC's UI isolation is left at
+    /// its default, so the default is on. It has no effect off Windows.
+    pub desktop_access: bool,
+    /// Whether the child is attached to a pseudo-terminal instead of pipes.
+    pub pty: bool,
 }
 
 impl SandboxPolicy {
@@ -51,6 +65,9 @@ impl SandboxPolicy {
             environment: BTreeMap::new(),
             allow_unconfined: false,
             capture_denials: false,
+            network_proxy: None,
+            desktop_access: true,
+            pty: false,
         }
     }
 
@@ -66,6 +83,40 @@ impl SandboxPolicy {
         let system_root = host_system_root();
         let environment = required_windows_environment(&system_root, &writable_root);
         let mut policy = Self::new(&writable_root).with_readonly_root(&system_root);
+        policy.environment = environment.into_iter().collect();
+        policy
+    }
+
+    /// A Unix policy that MXC's Bubblewrap (Linux) or Seatbelt (macOS) backend
+    /// can launch.
+    ///
+    /// MXC's Unix baselines already bind the system directories a shell needs;
+    /// these roots are the same set, listed explicitly so the policy remains
+    /// meaningful to backends that do not carry a baseline. `/usr/local` is
+    /// deliberately absent: it is user-managed software, not part of the
+    /// operating system.
+    #[cfg(unix)]
+    pub fn unix_process(writable_root: impl Into<PathBuf>) -> Self {
+        let writable_root = writable_root.into();
+        let mut policy = Self::new(&writable_root);
+        for root in ["/bin", "/usr/bin", "/usr/lib", "/usr/lib64", "/usr/share", "/etc"] {
+            if Path::new(root).is_dir() {
+                policy = policy.with_readonly_root(root);
+            }
+        }
+        let path = std::env::var("PATH")
+            .unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin".to_string());
+        let home = writable_root.join("home");
+        let environment = [
+            ("PATH".to_string(), path),
+            ("HOME".to_string(), home.to_string_lossy().into_owned()),
+            (
+                "TMPDIR".to_string(),
+                writable_root.to_string_lossy().into_owned(),
+            ),
+            ("LANG".to_string(), "C.UTF-8".to_string()),
+            ("TERM".to_string(), "dumb".to_string()),
+        ];
         policy.environment = environment.into_iter().collect();
         policy
     }
@@ -100,6 +151,25 @@ impl SandboxPolicy {
         self
     }
 
+    /// Hands the child a loopback HTTP proxy for cooperative egress.
+    pub fn with_network_proxy(mut self, proxy: impl Into<String>) -> Self {
+        self.network_proxy = Some(proxy.into());
+        self
+    }
+
+    /// Whether the child may load desktop DLLs. Clipboard and input injection
+    /// stay closed either way.
+    pub fn with_desktop_access(mut self, access: bool) -> Self {
+        self.desktop_access = access;
+        self
+    }
+
+    /// Runs the child attached to a pseudo-terminal instead of pipes.
+    pub fn with_pty(mut self, pty: bool) -> Self {
+        self.pty = pty;
+        self
+    }
+
     /// The only root a caller should treat as "the workspace".
     pub fn primary_writable_root(&self) -> Option<&Path> {
         self.writable_roots.first().map(PathBuf::as_path)
@@ -121,6 +191,14 @@ impl SandboxPolicy {
         for key in self.environment.keys() {
             if key.is_empty() || key.contains('=') {
                 return Err(SandboxPolicyError::BadEnvironmentKey(key.clone()));
+            }
+        }
+        if let Some(proxy) = &self.network_proxy {
+            if self.network != NetworkMode::Allow {
+                return Err(SandboxPolicyError::ProxyRequiresNetwork);
+            }
+            if !is_loopback_http_proxy(proxy) {
+                return Err(SandboxPolicyError::BadNetworkProxy(proxy.clone()));
             }
         }
         Ok(())
@@ -164,6 +242,52 @@ pub enum SandboxPolicyError {
     UnnormalizedPath { path: PathBuf },
     #[error("environment key {0:?} is not a valid variable name")]
     BadEnvironmentKey(String),
+    #[error("network proxy {0:?} must be an http:// loopback URL")]
+    BadNetworkProxy(String),
+    #[error("a network proxy is only usable when the policy allows the network")]
+    ProxyRequiresNetwork,
+}
+
+/// Whether an HTTP proxy URL names a loopback endpoint.
+///
+/// MXC's host-process backends require a localhost proxy, and accepting a
+/// remote URL would turn the policy into an egress redirect rather than a
+/// restriction. Only `http://` is accepted: a `https://` proxy needs TLS
+/// termination inside the proxy, which this build does not provide.
+pub fn is_loopback_http_proxy(value: &str) -> bool {
+    let Some(rest) = value.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    let Some((host, port)) = split_authority(authority) else {
+        return false;
+    };
+    if port == 0 {
+        return false;
+    }
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Splits `host:port`, `[v6]:port` or a bare host (default port 80).
+fn split_authority(authority: &str) -> Option<(&str, u16)> {
+    if let Some(rest) = authority.strip_prefix('[') {
+        let (host, tail) = rest.split_once(']')?;
+        let port = match tail.strip_prefix(':') {
+            Some(port) => port.parse().ok()?,
+            None if tail.is_empty() => 80,
+            None => return None,
+        };
+        return Some((host, port));
+    }
+    match authority.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') => Some((host, port.parse().ok()?)),
+        Some(_) => None,
+        None if authority.is_empty() => None,
+        None => Some((authority, 80)),
+    }
 }
 
 fn validate_absolute(path: &Path) -> Result<(), SandboxPolicyError> {

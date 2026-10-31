@@ -712,7 +712,9 @@ ADR 0015.
 
 ### C3.1 — MXC production
 
-**Status:** pending
+**Status:** done (31 October 2026) — Windows 11 x64 and Linux x64 verified live;
+macOS ARM pending CI. Evidence in `docs/sandbox-mxc.md` and
+`docs/platform-matrix.md`.
 **Goal:** make MXC the production sandbox backend on Windows 11, macOS and Linux.
 **Tasks:**
 - Implement lifecycle: create, start, exec, stop, reap.

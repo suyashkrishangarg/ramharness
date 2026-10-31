@@ -5,6 +5,12 @@
 - **Checkpoint:** C1.4
 - **Crates:** `engine/crates/ram-sandbox`, `engine/crates/ram-tools`
 - **Backend:** MXC `processcontainer` (Windows ProcessContainer)
+- **Amended by:** C3.1 — see `docs/sandbox-mxc.md` and
+  `docs/platform-matrix.md`. The Windows-only backend described here became
+  cross-platform (`ProcessContainer` / `Bubblewrap` / `Seatbelt`), gained a
+  host-build probe, a blocking pool, in-flight cancellation, an egress proxy
+  and structured `SandboxViolation`s. The Git Bash limitation recorded below
+  still stands.
 
 ## Context
 
@@ -227,7 +233,10 @@ Negative:
 - `engine/crates/ram-sandbox/src/command.rs`
 - `engine/crates/ram-sandbox/src/denial.rs`
 - `engine/crates/ram-sandbox/src/mxc.rs`
+- `engine/crates/ram-sandbox/src/egress.rs`
+- `engine/crates/ram-sandbox/src/pool.rs`
 - `engine/crates/ram-sandbox/tests/mxc.rs`
+- `engine/crates/ram-sandbox/tests/startup.rs`
 - `engine/crates/ram-tools/src/dispatch.rs`
 - `engine/crates/ram-tools/src/path.rs`
 - `engine/crates/ram-tools/src/policy.rs`
@@ -236,3 +245,5 @@ Negative:
 - `engine/crates/ram-tools/tests/mxc.rs`
 - `Phases.md` §5 (C1.4)
 - `PROGRESS.md` §16
+- `docs/sandbox-mxc.md` (C3.1)
+- `docs/platform-matrix.md` (C3.1)

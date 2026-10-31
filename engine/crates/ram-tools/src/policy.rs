@@ -76,15 +76,7 @@ fn base_policy(workspace: &Path) -> SandboxPolicy {
 
 #[cfg(not(windows))]
 fn base_policy(workspace: &Path) -> SandboxPolicy {
-    let mut policy = SandboxPolicy::new(workspace);
-    for root in ["/usr", "/bin", "/etc", "/opt"] {
-        if Path::new(root).is_dir() {
-            policy = policy.with_readonly_root(root);
-        }
-    }
-    let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_string());
-    policy.environment.insert("PATH".to_string(), path);
-    policy
+    SandboxPolicy::unix_process(workspace)
 }
 
 fn build_path(policy: &SandboxPolicy, search_dirs: &[PathBuf]) -> String {

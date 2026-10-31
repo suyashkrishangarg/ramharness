@@ -8,7 +8,8 @@
 //! - [`command::CommandSpec`] — *what* to run: exact argv, working directory and
 //!   timeout. No shell string is ever assembled here.
 //! - [`backend::SandboxBackend`] — *how* it runs: `mxc` (Windows
-//!   ProcessContainer) or `local` (unconfined, opt-in only).
+//!   ProcessContainer, Linux Bubblewrap or macOS Seatbelt) or `local`
+//!   (unconfined, opt-in only).
 //!
 //! The separation is deliberate. A tool cannot ask for a shell string and hope
 //! the backend quotes it; it builds argv, and [`command::windows_command_line`]
@@ -34,10 +35,11 @@ pub mod backend;
 pub mod cancel;
 pub mod command;
 pub mod denial;
+pub mod egress;
 pub mod local;
-#[cfg(windows)]
 pub mod mxc;
 pub mod policy;
+pub mod pool;
 pub mod process;
 
 pub use backend::SandboxBackend;
@@ -47,18 +49,33 @@ pub use command::CommandOutcome;
 pub use command::CommandSpec;
 pub use command::Denial;
 pub use command::ExitOutcome;
+pub use command::SandboxViolation;
+pub use command::posix_command_line;
 pub use command::windows_command_line;
 pub use denial::DenialExplanation;
 pub use denial::explain_denial;
+pub use egress::EgressDiagnostics;
+pub use egress::EgressError;
+pub use egress::EgressPolicy;
+pub use egress::EgressProxy;
+pub use egress::HostPort;
+pub use egress::Resolver;
+pub use egress::SystemResolver;
+pub use egress::is_private_ip;
+pub use egress::parse_authority;
 pub use local::LocalBackend;
-#[cfg(windows)]
 pub use mxc::MxcBackend;
+pub use mxc::MxcContainment;
+pub use mxc::MxcProbe;
+pub use mxc::MxcRun;
 pub use policy::NetworkMode;
 pub use policy::SandboxPolicy;
 pub use policy::SandboxPolicyError;
 #[cfg(windows)]
 pub use policy::host_system_root;
 pub use policy::required_windows_environment;
+pub use pool::BlockingPool;
+pub use pool::PoolError;
 pub use process::ProcessGuard;
 pub use process::ProcessIdentity;
 pub use process::ReapOutcome;

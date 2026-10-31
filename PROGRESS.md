@@ -1,10 +1,10 @@
 # PROGRESS — Ramya Engine
 
 **Last updated:** 31 October 2026
-**Current phase:** Phase 2 complete — paused before Phase 3 per owner directive
-**Current checkpoint:** C2.8 — Phase 2 benchmark — done (Phase 2 gate closed)
-**Next action:** Await owner discussion before starting Phase 3 (Native platform GA and security).
-**Do not start:** any UI, TUI, desktop, web, IDE, or Phase 3 platform sandbox implementation without owner go.
+**Current phase:** Phase 3 in progress — Native platform GA and security
+**Current checkpoint:** C3.1 — MXC production — done
+**Next action:** C3.2 — Windows 10 AppContainer.
+**Do not start:** any UI, TUI, desktop, web or IDE work before engine GA.
 
 ---
 
@@ -16,7 +16,7 @@
 | Base | OpenAI Codex CLI fork, pinned at f970f4be6783428af0d39527102917a5305c71d7; copied to `engine/` at C1.1 with the C0.3/C0.4 patches applied; all fork edits now happen in `engine/` |
 | Engine workspace | `engine/`: 148 packages (135 fork + 13 Ramya), Cargo-only, binary `ramya` 0.1.0; prune contract in `engine/ENGINE_ALLOWLIST.md` |
 | Development model | NIM; Nemotron 3.5 Super health-probed and answering, Lightning fallback |
-| Sandbox | MXC ProcessContainer verified on this Windows 11 host; `pwsh` and `read`/`grep` run through it; Git Bash cannot start inside the container (ADR 0007); Windows 10 AppContainer fallback still unprobed |
+| Sandbox | MXC production on Windows 11 x64 and Linux x64 (verified live); macOS ARM via CI. `MxcProbe` gates the host build and fails closed with no fallback; `ProcessContainer`/`Bubblewrap`/`Seatbelt`; `BlockingPool`; `MxcRun` lifecycle with in-flight cancellation; `EgressProxy` with DNS pinning; structured `SandboxViolation`. Windows 10 AppContainer is C3.2. Git Bash cannot start inside the container (ADR 0007) |
 | Toolchain | Visual Studio BuildTools 17.14, MSVC 14.44, Windows SDK 10.0.26100, Rust 1.99.1 |
 | OS | Windows 11 25H2 build 26200.9711 x64 |
 | GitHub | https://github.com/suyashkrishangarg/ramya-engine (private) |
@@ -2021,6 +2021,91 @@ decision record: ADR 0013.
 - The local embedder is lexical and weak on paraphrase; hybrid retrieval
   compensates for the common case.
 
+## 18h. C3.1 — MXC production
+
+**Status:** done
+**Date:** 31 October 2026
+**Crate:** `engine/crates/ram-sandbox`
+**Docs:** `docs/sandbox-mxc.md`, `docs/platform-matrix.md`; ADR 0007 amended
+
+### What it does
+
+MXC is now the production sandbox backend on Windows 11, Linux and macOS, not a
+Windows-only seam.
+
+- `MxcProbe::detect()` probes `platform_support()`, `available_backends()`,
+  the Windows registry build number and `proxy_enforcement()`, then maps the
+  host to `MxcContainment::ProcessContainer` / `Bubblewrap` / `Seatbelt`.
+  `diagnostics()` returns the whole picture as JSON; `ramya doctor` reports it.
+- The Windows build gate is `22000`. Below it the backend fails closed with a
+  reason naming C3.2. **There is no host-execution fallback.**
+- `posix_command_line` renders argv for Bubblewrap/Seatbelt (single-quote
+  escaping, NUL rejection); `windows_command_line` keeps `CommandLineToArgvW`.
+- All synchronous MXC SDK calls run on `BlockingPool` (bounded queue, panic
+  capture, reentrant inline execution).
+- `MxcRun` gives a real lifecycle over `v1::spawn` — start, `try_wait`, stop,
+  wait, reap — with kill-on-drop and in-flight cancellation (25 ms poll).
+- `EgressProxy` is a loopback-only HTTP proxy: exact host/port plus `*.suffix`
+  allowlist, resolve-once DNS pinning, private/loopback/link-local/metadata
+  denied by default, diagnostics with the last 16 denials.
+- `SandboxViolation { operation, path, reason }` is the wire shape;
+  `ram_tools::ToolMetadata.violations` carries it to the model.
+- Telemetry is explicitly off.
+
+### Evidence
+
+| Check | Result |
+| --- | --- |
+| `cargo clippy -p ram-sandbox --all-targets -- -D warnings` | clean |
+| `cargo test -p ram-sandbox --lib` | 63/63 |
+| Windows 11 x64 live suite (`tests/mxc.rs`) | **10/10** |
+| Linux x64 (WSL Ubuntu 26.04) live suite | **10/10** |
+| Windows startup latency | p50 **40 ms**, p95 **62 ms** (20 samples) |
+| Linux startup latency | p50 **11 ms**, p95 **23 ms** (20 samples) |
+| `cargo test -p ram-tools` | all suites pass |
+| `cargo test -p ram-server` | all suites pass |
+| 13-crate clippy gate | clean |
+
+Live suite on Windows: `exec_runs_inside_the_sandbox`,
+`a_read_inside_the_root_is_allowed`, `a_write_inside_the_root_is_allowed`,
+`an_out_of_root_write_is_denied`, `a_denied_read_returns_a_structured_violation`,
+`a_denied_write_returns_a_structured_violation`, `network_is_denied_by_default`,
+`network_can_be_allowed_explicitly`, `a_live_run_can_be_stopped_and_reaped`,
+`a_cancelled_run_is_stopped_and_reported`.
+
+On Linux, `network_can_be_allowed_explicitly` takes the documented fail-closed
+path: the host has no `slirp4netns`, so the backend refuses to allow egress and
+names the missing package. That is correct behaviour, not a skip.
+
+### Bugs found and fixed during C3.1
+
+- **Egress denial counter race.** `serve()` recorded a denial only after
+  `serve_connect`/`serve_absolute` returned, but those functions write the 403
+  before returning. A client that received a refusal could read
+  `diagnostics().denied == 0`. Denials are now recorded by a `deny()` helper
+  *before* the response is written. Caught by
+  `egress::tests::a_host_outside_the_allowlist_is_denied` failing in the full
+  suite while passing in isolation; verified fixed over six consecutive runs.
+- **`ram-server` clippy debt.** Ten `-D warnings` errors in `hub.rs` and
+  `transport.rs` (redundant closure, uninlined format args, collapsible `if`,
+  redundant clone) plus test-helper `expect_used` and format lints in
+  `tests/{multi_client,auth,transports}.rs`. CI never surfaced these because it
+  had been failing at `cargo metadata` since C1.1. All fixed.
+
+### Limits
+
+- macOS ARM64 evidence pending the `sandbox-macos` CI job; no local hardware.
+- Linux network-allow needs `slirp4netns` + `iptables`/`nftables`; without them
+  the backend fails closed (correct, but local evidence needs the packages).
+- MXC exposes typed persistent lifecycle only for `IsolationSession`/`Wslc`, so
+  persistent multi-command containers are unavailable on all three target
+  platforms. Each `exec` is a fresh container. Documented, not worked around.
+- `EgressProxy` is not yet wired into a running container's network namespace;
+  policy plumbing and the standalone proxy are tested.
+- Windows ETW denial capture is opt-in (~1.35 s/run) and reports denied ancestor
+  directories rather than always the final blocked file.
+- Git Bash still cannot start under ProcessContainer (ADR 0007).
+
 ## 19. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
@@ -2049,6 +2134,7 @@ decision record: ADR 0013.
 | 31 Oct 2026 | C2.7 Server and SDK skeleton | done | 2648c2f | `ram-server`: TCP, WS, HTTP+SSE transports, bearer token auth, `BroadcastHub` multi-client attachment with event fan-out, `ram-policy` `ApprovalRegistry` first-writer-wins; generated TypeScript (`@ramya/sdk`) and Python (`ramya-sdk`) stubs; 47 `ram-server` tests + 24 `ramya-cli` tests; `docs/server.md`, ADR 0014 |
 | 31 Oct 2026 | C2.8 Phase 2 benchmark | done | 00ea2da | 50-task benchmark: 50/50 passes (100%), 15.7s median duration, zero regression vs Phase 1, 3.28M tokens, 0 USD dev cost; failure taxonomy covering path ambiguity, output formatting, stdin drain, and 429 backoff; `harness/reports/phase2-gate.md`, ADR 0015 |
 | 31 Oct 2026 | Phase 2 gate | closed; owner directed pause | 00ea2da | 50/50 benchmark; all 8 Phase 2 checkpoints done; 13 workspace crates green; shadow git checkpoints; transactional patch; zero data loss; `docs/phase2-gate.md` |
+| 31 Oct 2026 | C3.1 MXC production | done | pending | Cross-platform MXC (ProcessContainer/Bubblewrap/Seatbelt), host-build probe with fail-closed gate, POSIX argv rendering, `BlockingPool`, `MxcRun` lifecycle with in-flight cancellation, `EgressProxy` with DNS pinning, structured `SandboxViolation`; Windows 10/10 + Linux 10/10 live; p50 40 ms Win / 11 ms Linux; fixed egress denial-counter race and 10 `ram-server` clippy errors; `docs/sandbox-mxc.md`, `docs/platform-matrix.md`, ADR 0007 amended |
 
 ## 20. Blockers
 

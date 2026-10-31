@@ -82,6 +82,6 @@ impl BroadcastHub {
             .clients
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        map.get(session_id).map(|l| l.len()).unwrap_or(0)
+        map.get(session_id).map_or(0, std::vec::Vec::len)
     }
 }

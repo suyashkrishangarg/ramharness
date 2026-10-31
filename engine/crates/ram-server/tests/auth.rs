@@ -12,11 +12,11 @@ use tokio::io::AsyncWriteExt;
 use tokio::io::BufReader;
 
 async fn setup_auth_server(token: &str) -> (tempfile::TempDir, Arc<Server>) {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
     let server = Server::new(
         ServerConfig::new(temp.path().join("root"), temp.path()).with_auth_token(token),
     )
-    .expect("server");
+    .unwrap_or_else(|error| panic!("server: {error}"));
     (temp, Arc::new(server))
 }
 
@@ -25,14 +25,14 @@ async fn tcp_unauthorized_client_is_rejected() {
     let (_temp, server) = setup_auth_server("secret-token").await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
-        .expect("bind");
-    let addr = listener.local_addr().expect("addr");
+        .unwrap_or_else(|error| panic!("bind: {error}"));
+    let addr = listener.local_addr().unwrap_or_else(|error| panic!("addr: {error}"));
 
     tokio::spawn(async move {
         let _ = serve_tcp(server, listener).await;
     });
 
-    let mut stream = tokio::net::TcpStream::connect(addr).await.expect("connect");
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap_or_else(|error| panic!("connect: {error}"));
 
     // Send request without auth
     let req = json!({
@@ -41,13 +41,17 @@ async fn tcp_unauthorized_client_is_rejected() {
         "method": "session/list",
     });
     stream
-        .write_all(format!("{}\n", req).as_bytes())
+        .write_all(format!("{req}\n").as_bytes())
         .await
-        .expect("write");
+        .unwrap_or_else(|error| panic!("write: {error}"));
 
     let mut reader = BufReader::new(stream).lines();
-    let line = reader.next_line().await.expect("read").expect("line");
-    let resp: Value = serde_json::from_str(&line).expect("parse");
+    let line = reader
+        .next_line()
+        .await
+        .unwrap_or_else(|error| panic!("read: {error}"))
+        .unwrap_or_else(|| panic!("line: missing"));
+    let resp: Value = serde_json::from_str(&line).unwrap_or_else(|error| panic!("parse: {error}"));
 
     assert_eq!(resp["id"], 1);
     assert_eq!(resp["error"]["code"], error_codes::UNAUTHORIZED);
@@ -59,14 +63,14 @@ async fn tcp_authorized_client_succeeds() {
     let (_temp, server) = setup_auth_server("secret-token").await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
-        .expect("bind");
-    let addr = listener.local_addr().expect("addr");
+        .unwrap_or_else(|error| panic!("bind: {error}"));
+    let addr = listener.local_addr().unwrap_or_else(|error| panic!("addr: {error}"));
 
     tokio::spawn(async move {
         let _ = serve_tcp(server, listener).await;
     });
 
-    let mut stream = tokio::net::TcpStream::connect(addr).await.expect("connect");
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap_or_else(|error| panic!("connect: {error}"));
 
     // Send request with auth_token in params
     let req = json!({
@@ -78,13 +82,17 @@ async fn tcp_authorized_client_succeeds() {
         }
     });
     stream
-        .write_all(format!("{}\n", req).as_bytes())
+        .write_all(format!("{req}\n").as_bytes())
         .await
-        .expect("write");
+        .unwrap_or_else(|error| panic!("write: {error}"));
 
     let mut reader = BufReader::new(stream).lines();
-    let line = reader.next_line().await.expect("read").expect("line");
-    let resp: Value = serde_json::from_str(&line).expect("parse");
+    let line = reader
+        .next_line()
+        .await
+        .unwrap_or_else(|error| panic!("read: {error}"))
+        .unwrap_or_else(|| panic!("line: missing"));
+    let resp: Value = serde_json::from_str(&line).unwrap_or_else(|error| panic!("parse: {error}"));
 
     assert_eq!(resp["id"], 1);
     assert!(resp.get("result").is_some());
@@ -96,8 +104,8 @@ async fn http_unauthorized_request_is_rejected_with_401() {
     let (_temp, server) = setup_auth_server("secret-token").await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
-        .expect("bind");
-    let addr = listener.local_addr().expect("addr");
+        .unwrap_or_else(|error| panic!("bind: {error}"));
+    let addr = listener.local_addr().unwrap_or_else(|error| panic!("addr: {error}"));
 
     tokio::spawn(async move {
         let _ = serve_http_ws(server, listener).await;
@@ -105,7 +113,7 @@ async fn http_unauthorized_request_is_rejected_with_401() {
 
     let client = reqwest::Client::new();
     let res = client
-        .post(format!("http://{}/rpc", addr))
+        .post(format!("http://{addr}/rpc"))
         .json(&json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -113,10 +121,10 @@ async fn http_unauthorized_request_is_rejected_with_401() {
         }))
         .send()
         .await
-        .expect("send");
+        .unwrap_or_else(|error| panic!("send: {error}"));
 
     assert_eq!(res.status(), reqwest::StatusCode::UNAUTHORIZED);
-    let body: Value = res.json().await.expect("json");
+    let body: Value = res.json().await.unwrap_or_else(|error| panic!("json: {error}"));
     assert_eq!(body["error"]["code"], error_codes::UNAUTHORIZED);
 }
 
@@ -125,8 +133,8 @@ async fn http_authorized_request_with_bearer_token_succeeds() {
     let (_temp, server) = setup_auth_server("secret-token").await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
-        .expect("bind");
-    let addr = listener.local_addr().expect("addr");
+        .unwrap_or_else(|error| panic!("bind: {error}"));
+    let addr = listener.local_addr().unwrap_or_else(|error| panic!("addr: {error}"));
 
     tokio::spawn(async move {
         let _ = serve_http_ws(server, listener).await;
@@ -134,7 +142,7 @@ async fn http_authorized_request_with_bearer_token_succeeds() {
 
     let client = reqwest::Client::new();
     let res = client
-        .post(format!("http://{}/rpc", addr))
+        .post(format!("http://{addr}/rpc"))
         .bearer_auth("secret-token")
         .json(&json!({
             "jsonrpc": "2.0",
@@ -143,10 +151,10 @@ async fn http_authorized_request_with_bearer_token_succeeds() {
         }))
         .send()
         .await
-        .expect("send");
+        .unwrap_or_else(|error| panic!("send: {error}"));
 
     assert_eq!(res.status(), reqwest::StatusCode::OK);
-    let body: Value = res.json().await.expect("json");
+    let body: Value = res.json().await.unwrap_or_else(|error| panic!("json: {error}"));
     assert_eq!(body["id"], 1);
     assert!(body.get("result").is_some());
 }
@@ -156,8 +164,8 @@ async fn ping_works_unauthenticated_even_when_auth_is_configured() {
     let (_temp, server) = setup_auth_server("secret-token").await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
-        .expect("bind");
-    let addr = listener.local_addr().expect("addr");
+        .unwrap_or_else(|error| panic!("bind: {error}"));
+    let addr = listener.local_addr().unwrap_or_else(|error| panic!("addr: {error}"));
 
     tokio::spawn(async move {
         let _ = serve_http_ws(server, listener).await;
@@ -166,17 +174,17 @@ async fn ping_works_unauthenticated_even_when_auth_is_configured() {
     let client = reqwest::Client::new();
     // HTTP GET /ping
     let res = client
-        .get(format!("http://{}/ping", addr))
+        .get(format!("http://{addr}/ping"))
         .send()
         .await
-        .expect("send");
+        .unwrap_or_else(|error| panic!("send: {error}"));
     assert_eq!(res.status(), reqwest::StatusCode::OK);
-    let body: Value = res.json().await.expect("json");
+    let body: Value = res.json().await.unwrap_or_else(|error| panic!("json: {error}"));
     assert_eq!(body["pong"], true);
 
     // JSON-RPC ping method
     let rpc_res = client
-        .post(format!("http://{}/rpc", addr))
+        .post(format!("http://{addr}/rpc"))
         .json(&json!({
             "jsonrpc": "2.0",
             "id": 99,
@@ -184,9 +192,9 @@ async fn ping_works_unauthenticated_even_when_auth_is_configured() {
         }))
         .send()
         .await
-        .expect("send");
+        .unwrap_or_else(|error| panic!("send: {error}"));
     assert_eq!(rpc_res.status(), reqwest::StatusCode::OK);
-    let rpc_body: Value = rpc_res.json().await.expect("json");
+    let rpc_body: Value = rpc_res.json().await.unwrap_or_else(|error| panic!("json: {error}"));
     assert_eq!(rpc_body["id"], 99);
     assert_eq!(rpc_body["result"]["pong"], true);
 }
