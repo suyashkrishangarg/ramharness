@@ -269,6 +269,17 @@ impl ProtectedPaths {
     }
 
     pub fn is_protected(&self, path: &Path) -> bool {
+        let path_text = normalized_text(path).to_ascii_lowercase();
+        let has_proc = (path_text.contains("\\proc\\") || path_text.contains("/proc/"))
+            && (path_text.contains("mem") || path_text.contains("kcore"));
+        if path_text.contains("docker.sock")
+            || path_text.contains("docker_engine")
+            || path_text.contains("containerd.sock")
+            || path_text.contains("kubernetes.io")
+            || has_proc
+        {
+            return true;
+        }
         if let Some(relative) = relative_components(path, &self.workspace) {
             return workspace_protected(&relative);
         }
@@ -289,6 +300,7 @@ impl ProtectedPaths {
             self.workspace.join(".git").join("config"),
             self.workspace.join(".git").join("hooks"),
             self.workspace.join(".ram"),
+            self.workspace.join("docker.sock"),
         ];
         for name in STARTUP_FILES {
             paths.push(self.workspace.join(name));

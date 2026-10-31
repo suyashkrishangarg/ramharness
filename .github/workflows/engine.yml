@@ -49,6 +49,9 @@ jobs:
       - name: Event log throughput floor
         run: cargo test -p ram-events --release --locked throughput_meets_the_c1_2_floor -- --nocapture
 
+      - name: Red team adversarial suite
+        run: cargo test -p ram-sandbox --test red_team --locked && cargo test -p ram-policy --test red_team --test shell_corpus --locked
+
       - name: Clippy the Ramya crates
         run: cargo clippy -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramya-cli --all-targets --locked -- -D warnings
 
@@ -82,6 +85,9 @@ jobs:
       - name: Live sandbox suite
         run: cargo test -p ram-sandbox --locked --test mxc -- --nocapture
 
+      - name: Red team adversarial suite
+        run: cargo test -p ram-sandbox --test red_team --locked && cargo test -p ram-policy --test red_team --test shell_corpus --locked
+
       - name: Record sandbox start latency
         run: cargo test -p ram-sandbox --locked --test startup -- --ignored --nocapture
 
@@ -105,6 +111,9 @@ jobs:
 
       - name: Live sandbox suite
         run: cargo test -p ram-sandbox --locked --test mxc -- --nocapture
+
+      - name: Red team adversarial suite
+        run: cargo test -p ram-sandbox --test red_team --locked && cargo test -p ram-policy --test red_team --test shell_corpus --locked
 
       - name: Record sandbox start latency
         run: cargo test -p ram-sandbox --locked --test startup -- --ignored --nocapture

@@ -153,6 +153,11 @@ impl SandboxPolicy {
         self
     }
 
+    pub fn with_allow_unconfined(mut self, allow: bool) -> Self {
+        self.allow_unconfined = allow;
+        self
+    }
+
     pub fn with_denial_capture(mut self, capture: bool) -> Self {
         self.capture_denials = capture;
         self

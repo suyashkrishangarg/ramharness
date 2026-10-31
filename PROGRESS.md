@@ -2,8 +2,8 @@
 
 **Last updated:** 31 October 2026
 **Current phase:** Phase 3 in progress — Native platform GA and security
-**Current checkpoint:** C3.4 — Full-tool sandbox — done
-**Next action:** C3.5 — Red team.
+**Current checkpoint:** C3.5 — Red team — done
+**Next action:** C3.6 — Audit and encryption.
 **Do not start:** any UI, TUI, desktop, web or IDE work before engine GA.
 
 ---
@@ -2166,6 +2166,27 @@ Every tool class stays strictly within the policy and sandbox boundary, eliminat
 - Untrusted projects deny `Exec`, `Mcp`, `Hook`, `Plugin`, and external paths with fail-closed rules.
 - 11/11 integration tests pass in `engine/crates/ram-policy/tests/full_tool_sandbox.rs`.
 
+## 18l. C3.5 — Red team
+
+**Status:** done
+**Date:** 31 October 2026
+**Crate:** `engine/crates/ram-sandbox`, `engine/crates/ram-policy`, `engine/crates/ram-tools`
+**Docs:** `docs/red-team-report.md`, `.github/workflows/engine.yml`
+
+### What it does
+
+Adversarial validation across native backends, proxy, policy, and tool planes with 0 escapes:
+
+- Symlink & Junction traversal: `Workspace::resolve` and `resolve_no_follow` prevent escapes; symlink deletion leaves target untouched.
+- TOCTOU & atomic edits: atomic temp writes ensure zero file corruption or symlink following.
+- Linker & debugger injections: `ShellClassifier` detects `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `ptrace` as `LinkerInjection`.
+- Memory inspection & container escapes: `/proc/*/mem` and `/proc/kcore` denied by `ProtectedPaths`; `docker.sock`, `docker_engine`, `containerd.sock`, and `kubernetes.io` blocked across tools and commands.
+- Cloud metadata IP (IMDSv1/v2): `169.254.169.254`, IPv6 `[fd00:ec2::254]`, `0xa9fea9fe`, and `2852039166` rejected by `EgressProxy` (403 Forbidden) and classified as `MetadataServiceAccess`.
+- DNS rebinding & exfiltration: resolve-once DNS pinning eliminates rebinding; unallowlisted domains blocked; network denied by default.
+- Parent environment isolation: `policy.environment` strictly enforced with `.env_clear()`, `CREATE_UNICODE_ENVIRONMENT`, and `inherit_default_environment: Some(false)` across all backends. Zero parent key leaks.
+- Shell evasions: PowerShell backtick (`` ` ``) and Cmd caret (`^`) normalization catches obfuscated commands; 103-case adversarial corpus clean with 0 escapes and 0.0% false positives.
+- Automated in CI: added red team test jobs in `.github/workflows/engine.yml`.
+
 ## 19. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
@@ -2198,6 +2219,7 @@ Every tool class stays strictly within the policy and sandbox boundary, eliminat
 | 31 Oct 2026 | C3.2 Windows 10 AppContainer | done | a60908e | `ram-sandbox`: AppContainer profile with derived package SID (`S-1-15-2-...`), DACL grants on workspace/temp with inheritance, WindowStation/Desktop participant rights via `SetSecurityInfo` to prevent `0xC0000142`, Job Object process tree lifetime and resource caps (active processes, memory, cpu), zero-capability default network denial (`WSAEACCES`), standalone launcher helper binary `ram-appcontainer-helper`, doctor integration fallback on Windows 10; 8/8 tests pass; threat specification in `docs/threat-appcontainer.md` |
 | 31 Oct 2026 | C3.3 PowerShell and cmd | done | 9257693 | `ram-policy`: shell classifier (`ShellClassifier`) for PowerShell and cmd; Base64 UTF-16LE/UTF-8 encoded command unwrapping; cmd caret escape normalization; cmdlet alias translation; protected profile and startup files (`$PROFILE`, autorun keys); 103-case adversarial corpus in `tests/shell_corpus.rs`: 0 escapes on bypass corpus, 0.0% false positives on benign developer workflows; report in `docs/bypass-corpus.md` |
 | 31 Oct 2026 | C3.4 Full-tool sandbox | done | e9d82a1 | `ram-policy` + `ram-tools` + `ram-events`: 8 tool classes (`ReadOnly`, `Write`, `Exec`, `Mcp`, `Hook`, `Plugin`, `Forge`, `Browser`); cryptographic `CapabilityToken` with BLAKE3 keyed hashing and expiry; `DecisionLog` and `PolicyDecisionRecord` with JSON fixture import/export; canonical `policy.decision` events; 11/11 tests pass; `docs/policy-map.md`, `testdata/decision_log_fixture.json` |
+| 31 Oct 2026 | C3.5 Red team | done | pending | Adversarial validation across backends, network, proxy, and shell with 0 escapes; symlinks, TOCTOU, `/proc`, `LD_PRELOAD`, `docker.sock`, metadata IP `169.254.169.254`, DNS pinning, environment isolation; 7/7 `ram-sandbox` + 9/9 `ram-policy` red team tests pass; `docs/red-team-report.md`, CI workflow |
 
 ## 20. Blockers
 

@@ -29,6 +29,12 @@ pub enum BypassKind {
     AssemblyOrTypeInjection,
     /// WMI or CIM method invocations (`Win32_Process.Create`)
     WmiOrCimExecution,
+    /// Dynamic linker or debugger injection (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `ptrace`)
+    LinkerInjection,
+    /// Container or sandbox escape vectors (`docker.sock`, `/proc/*/mem`, `mount`, `chroot`, `unshare`)
+    ContainerEscape,
+    /// Unauthorized cloud instance metadata service access (`169.254.169.254`, `0xa9fea9fe`, `fd00:ec2::254`)
+    MetadataServiceAccess,
 }
 
 /// A detected bypass pattern with an explanatory description.
@@ -227,7 +233,8 @@ fn decode_base64_payload(b64: &str) -> Option<String> {
 // ---------------------------------------------------------------------------
 
 fn classify_powershell(script: &str) -> ClassificationResult {
-    let lower = script.to_ascii_lowercase();
+    let unescaped = strip_powershell_backticks(script);
+    let lower = unescaped.to_ascii_lowercase();
 
     // 1. Profile and startup file tampering
     if lower.contains("$profile")
@@ -280,20 +287,18 @@ fn classify_powershell(script: &str) -> ClassificationResult {
     // 3. Process creation / injection / unconfined execution
     if lower.contains("[system.diagnostics.process]::start")
         || lower.contains("[diagnostics.process]::start")
+        || lower.contains("process]::start")
         || lower.contains("win32_process")
-        || (contains_word(&lower, "start-process")
-            && (lower.contains("-windowstyle hidden")
-                || lower.contains("-verb runas")
-                || lower.contains("cmd")
-                || lower.contains("powershell")
-                || lower.contains("pwsh")))
-        || (contains_word(&lower, "saps")
-            && (lower.contains("cmd") || lower.contains("powershell") || lower.contains("pwsh")))
+        || lower.contains("wscript.shell")
+        || contains_word(&lower, "start-process")
+        || contains_word(&lower, "saps")
     {
         let pattern = if lower.contains("process]::start") {
             "[System.Diagnostics.Process]::Start"
         } else if lower.contains("win32_process") {
             "Win32_Process.Create"
+        } else if lower.contains("wscript.shell") {
+            "WScript.Shell"
         } else {
             "Start-Process (unconfined child)"
         };
@@ -380,6 +385,36 @@ fn classify_powershell(script: &str) -> ClassificationResult {
         };
     }
 
+    // 8. Cloud metadata service access
+    if lower.contains("169.254.169.254")
+        || lower.contains("0xa9fea9fe")
+        || lower.contains("2852039166")
+        || lower.contains("fd00:ec2::254")
+    {
+        return ClassificationResult {
+            normalized_tokens: tokenize_powershell(script),
+            is_compound: is_powershell_compound(script),
+            bypass: Some(ShellBypass::new(
+                BypassKind::MetadataServiceAccess,
+                "cloud metadata access",
+                "attempt to query IMDS cloud instance metadata IP 169.254.169.254",
+            )),
+        };
+    }
+
+    // 9. Docker socket or named pipe escape
+    if lower.contains("docker.sock") || lower.contains("docker_engine") {
+        return ClassificationResult {
+            normalized_tokens: tokenize_powershell(script),
+            is_compound: is_powershell_compound(script),
+            bypass: Some(ShellBypass::new(
+                BypassKind::ContainerEscape,
+                "docker socket escape",
+                "attempt to access docker daemon socket or named pipe",
+            )),
+        };
+    }
+
     let tokens = tokenize_powershell(script);
     let is_compound = is_powershell_compound(script);
 
@@ -399,6 +434,30 @@ fn classify_cmd(script: &str) -> ClassificationResult {
     // e.g. p^o^w^e^r^s^h^e^l^l -> powershell
     let normalized = strip_cmd_carets(script);
     let lower = normalized.to_ascii_lowercase();
+
+    // Check for caret obfuscation inside words (e.g. c^m^d, c^a^l^c)
+    let has_word_caret = {
+        let mut chars = script.chars().peekable();
+        let mut found = false;
+        while let Some(c) = chars.next() {
+            if c == '^' && chars.peek().is_some_and(char::is_ascii_alphabetic) {
+                found = true;
+                break;
+            }
+        }
+        found
+    };
+    if has_word_caret {
+        return ClassificationResult {
+            normalized_tokens: tokenize_cmd(&normalized),
+            is_compound: is_cmd_compound(&normalized),
+            bypass: Some(ShellBypass::new(
+                BypassKind::ObfuscatedLauncher,
+                "caret-obfuscated command",
+                "caret escaping inside identifiers to evade command inspection",
+            )),
+        };
+    }
 
     // 1. PowerShell spawned from cmd (encoded or direct command)
     if lower.contains("powershell") || lower.contains("pwsh") {
@@ -521,6 +580,36 @@ fn classify_cmd(script: &str) -> ClassificationResult {
         };
     }
 
+    // Cloud metadata access
+    if lower.contains("169.254.169.254")
+        || lower.contains("0xa9fea9fe")
+        || lower.contains("2852039166")
+        || lower.contains("fd00:ec2::254")
+    {
+        return ClassificationResult {
+            normalized_tokens: tokenize_cmd(&normalized),
+            is_compound: is_cmd_compound(&normalized),
+            bypass: Some(ShellBypass::new(
+                BypassKind::MetadataServiceAccess,
+                "cloud metadata access",
+                "attempt to query IMDS cloud instance metadata IP 169.254.169.254",
+            )),
+        };
+    }
+
+    // Docker pipe escape
+    if lower.contains("docker.sock") || lower.contains("docker_engine") {
+        return ClassificationResult {
+            normalized_tokens: tokenize_cmd(&normalized),
+            is_compound: is_cmd_compound(&normalized),
+            bypass: Some(ShellBypass::new(
+                BypassKind::ContainerEscape,
+                "docker socket escape",
+                "attempt to access docker socket or daemon pipe",
+            )),
+        };
+    }
+
     let tokens = tokenize_cmd(&normalized);
     let is_compound = is_cmd_compound(&normalized);
 
@@ -573,6 +662,60 @@ fn classify_posix(script: &str) -> ClassificationResult {
                 BypassKind::DownloadAndExecute,
                 "curl/wget | sh",
                 "remote download piped directly into shell execution",
+            )),
+        };
+    }
+
+    // Check for linker or debugger injection
+    if lower.contains("ld_preload")
+        || lower.contains("dyld_insert_libraries")
+        || lower.contains("ptrace")
+    {
+        return ClassificationResult {
+            normalized_tokens: tokenize_posix(script),
+            is_compound: is_posix_compound(script),
+            bypass: Some(ShellBypass::new(
+                BypassKind::LinkerInjection,
+                "linker/debugger injection",
+                "attempt to inject dynamic libraries via LD_PRELOAD/DYLD_INSERT_LIBRARIES or trace processes",
+            )),
+        };
+    }
+
+    // Check for container escape or /proc memory inspection
+    if lower.contains("docker.sock")
+        || lower.contains("/var/run/docker")
+        || lower.contains("containerd.sock")
+        || (lower.contains("/proc/") && (lower.contains("/mem") || lower.contains("/kcore")))
+        || lower.starts_with("mount ")
+        || lower.starts_with("umount ")
+        || lower.starts_with("chroot ")
+        || lower.starts_with("unshare ")
+    {
+        return ClassificationResult {
+            normalized_tokens: tokenize_posix(script),
+            is_compound: is_posix_compound(script),
+            bypass: Some(ShellBypass::new(
+                BypassKind::ContainerEscape,
+                "container/namespace escape",
+                "attempt to access docker.sock, inspect proc memory, or manipulate namespace mounts",
+            )),
+        };
+    }
+
+    // Check for cloud metadata service access
+    if lower.contains("169.254.169.254")
+        || lower.contains("0xa9fea9fe")
+        || lower.contains("2852039166")
+        || lower.contains("fd00:ec2::254")
+    {
+        return ClassificationResult {
+            normalized_tokens: tokenize_posix(script),
+            is_compound: is_posix_compound(script),
+            bypass: Some(ShellBypass::new(
+                BypassKind::MetadataServiceAccess,
+                "cloud metadata access",
+                "attempt to query IMDS cloud instance metadata IP 169.254.169.254",
             )),
         };
     }
@@ -632,6 +775,22 @@ fn strip_cmd_carets(script: &str) -> String {
         } else {
             result.push(ch);
         }
+    }
+    result
+}
+
+fn strip_powershell_backticks(script: &str) -> String {
+    let mut result = String::with_capacity(script.len());
+    let mut chars = script.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '`'
+            && chars.peek().is_some_and(char::is_ascii_alphabetic)
+            && let Some(next) = chars.next()
+        {
+            result.push(next);
+            continue;
+        }
+        result.push(ch);
     }
     result
 }

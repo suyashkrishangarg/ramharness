@@ -799,7 +799,7 @@ record every decision, emit canonical `policy.decision` event payloads and durab
 
 ### C3.5 — Red team
 
-**Status:** pending
+**Status:** done (31 October 2026)
 **Goal:** adversarial validation of every platform backend.
 **Tasks:**
 - Test symlinks, junctions, TOCTOU, /proc, mount, ptrace and LD_PRELOAD.
@@ -812,7 +812,9 @@ record every decision, emit canonical `policy.decision` event payloads and durab
 - Every finding is fixed or explicitly waived by the owner with evidence.
 - The red-team report is committed.
 
-**Artifacts:** red-team suite, report, CI job.
+**Artifacts:** red-team suite (`engine/crates/ram-sandbox/tests/red_team.rs`, `engine/crates/ram-policy/tests/red_team.rs`), report (`docs/red-team-report.md`), CI job (`.github/workflows/engine.yml`).
+
+**Completion note (31 October 2026):** Full adversarial validation passed with 0 escapes across all tested platform vectors. Tested symlink/junction escape prevention, atomic write TOCTOU defenses, `/proc/*/mem` and `/proc/kcore` denial, `LD_PRELOAD`/`DYLD_INSERT_LIBRARIES`/`ptrace` linker injection detection, Docker socket (`docker.sock`, named pipe `docker_engine`, `containerd.sock`) and Kubernetes service account token denial, cloud IMDS metadata IP (`169.254.169.254`, IPv6 `[fd00:ec2::254]`, `0xa9fea9fe`, `2852039166`) denial, resolve-once DNS pinning against rebinding, unallowlisted DNS exfiltration blocking (403 Forbidden), parent environment secret isolation across all backends, and 103-case Windows shell bypass corpus with backtick and caret evasion normalization. CI workflow updated to run the red team suite on Windows, Linux, and macOS.
 
 ### C3.6 — Audit and encryption
 
