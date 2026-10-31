@@ -26,13 +26,17 @@ async fn tcp_unauthorized_client_is_rejected() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .unwrap_or_else(|error| panic!("bind: {error}"));
-    let addr = listener.local_addr().unwrap_or_else(|error| panic!("addr: {error}"));
+    let addr = listener
+        .local_addr()
+        .unwrap_or_else(|error| panic!("addr: {error}"));
 
     tokio::spawn(async move {
         let _ = serve_tcp(server, listener).await;
     });
 
-    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap_or_else(|error| panic!("connect: {error}"));
+    let mut stream = tokio::net::TcpStream::connect(addr)
+        .await
+        .unwrap_or_else(|error| panic!("connect: {error}"));
 
     // Send request without auth
     let req = json!({
@@ -64,13 +68,17 @@ async fn tcp_authorized_client_succeeds() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .unwrap_or_else(|error| panic!("bind: {error}"));
-    let addr = listener.local_addr().unwrap_or_else(|error| panic!("addr: {error}"));
+    let addr = listener
+        .local_addr()
+        .unwrap_or_else(|error| panic!("addr: {error}"));
 
     tokio::spawn(async move {
         let _ = serve_tcp(server, listener).await;
     });
 
-    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap_or_else(|error| panic!("connect: {error}"));
+    let mut stream = tokio::net::TcpStream::connect(addr)
+        .await
+        .unwrap_or_else(|error| panic!("connect: {error}"));
 
     // Send request with auth_token in params
     let req = json!({
@@ -105,7 +113,9 @@ async fn http_unauthorized_request_is_rejected_with_401() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .unwrap_or_else(|error| panic!("bind: {error}"));
-    let addr = listener.local_addr().unwrap_or_else(|error| panic!("addr: {error}"));
+    let addr = listener
+        .local_addr()
+        .unwrap_or_else(|error| panic!("addr: {error}"));
 
     tokio::spawn(async move {
         let _ = serve_http_ws(server, listener).await;
@@ -124,7 +134,10 @@ async fn http_unauthorized_request_is_rejected_with_401() {
         .unwrap_or_else(|error| panic!("send: {error}"));
 
     assert_eq!(res.status(), reqwest::StatusCode::UNAUTHORIZED);
-    let body: Value = res.json().await.unwrap_or_else(|error| panic!("json: {error}"));
+    let body: Value = res
+        .json()
+        .await
+        .unwrap_or_else(|error| panic!("json: {error}"));
     assert_eq!(body["error"]["code"], error_codes::UNAUTHORIZED);
 }
 
@@ -134,7 +147,9 @@ async fn http_authorized_request_with_bearer_token_succeeds() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .unwrap_or_else(|error| panic!("bind: {error}"));
-    let addr = listener.local_addr().unwrap_or_else(|error| panic!("addr: {error}"));
+    let addr = listener
+        .local_addr()
+        .unwrap_or_else(|error| panic!("addr: {error}"));
 
     tokio::spawn(async move {
         let _ = serve_http_ws(server, listener).await;
@@ -154,7 +169,10 @@ async fn http_authorized_request_with_bearer_token_succeeds() {
         .unwrap_or_else(|error| panic!("send: {error}"));
 
     assert_eq!(res.status(), reqwest::StatusCode::OK);
-    let body: Value = res.json().await.unwrap_or_else(|error| panic!("json: {error}"));
+    let body: Value = res
+        .json()
+        .await
+        .unwrap_or_else(|error| panic!("json: {error}"));
     assert_eq!(body["id"], 1);
     assert!(body.get("result").is_some());
 }
@@ -165,7 +183,9 @@ async fn ping_works_unauthenticated_even_when_auth_is_configured() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .unwrap_or_else(|error| panic!("bind: {error}"));
-    let addr = listener.local_addr().unwrap_or_else(|error| panic!("addr: {error}"));
+    let addr = listener
+        .local_addr()
+        .unwrap_or_else(|error| panic!("addr: {error}"));
 
     tokio::spawn(async move {
         let _ = serve_http_ws(server, listener).await;
@@ -179,7 +199,10 @@ async fn ping_works_unauthenticated_even_when_auth_is_configured() {
         .await
         .unwrap_or_else(|error| panic!("send: {error}"));
     assert_eq!(res.status(), reqwest::StatusCode::OK);
-    let body: Value = res.json().await.unwrap_or_else(|error| panic!("json: {error}"));
+    let body: Value = res
+        .json()
+        .await
+        .unwrap_or_else(|error| panic!("json: {error}"));
     assert_eq!(body["pong"], true);
 
     // JSON-RPC ping method
@@ -194,7 +217,10 @@ async fn ping_works_unauthenticated_even_when_auth_is_configured() {
         .await
         .unwrap_or_else(|error| panic!("send: {error}"));
     assert_eq!(rpc_res.status(), reqwest::StatusCode::OK);
-    let rpc_body: Value = rpc_res.json().await.unwrap_or_else(|error| panic!("json: {error}"));
+    let rpc_body: Value = rpc_res
+        .json()
+        .await
+        .unwrap_or_else(|error| panic!("json: {error}"));
     assert_eq!(rpc_body["id"], 99);
     assert_eq!(rpc_body["result"]["pong"], true);
 }

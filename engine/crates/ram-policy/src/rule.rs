@@ -331,11 +331,18 @@ impl RuleSet {
 /// second. Matching both lets a rule say `src/**` or the full path.
 fn path_candidates(path: &Path, workspace: &Path) -> Vec<String> {
     let absolute = normalized(path);
-    let relative = path
-        .strip_prefix(workspace)
-        .map(normalized)
-        .unwrap_or_else(|_| absolute.clone());
-    vec![relative, absolute]
+    let mut candidates = Vec::new();
+    if let Ok(rel) = path.strip_prefix(workspace) {
+        candidates.push(normalized(rel));
+    } else {
+        let can_path = ram_tools::path::canonicalize_best_effort(path);
+        let can_ws = ram_tools::path::canonicalize_best_effort(workspace);
+        if let Ok(rel) = can_path.strip_prefix(&can_ws) {
+            candidates.push(normalized(rel));
+        }
+    }
+    candidates.push(absolute);
+    candidates
 }
 
 fn normalized(path: &Path) -> String {

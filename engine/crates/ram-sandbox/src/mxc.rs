@@ -18,6 +18,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use std::time::Instant;
 
+#[cfg(windows)]
+use mxc_sdk::v1::ClipboardPolicy;
 use mxc_sdk::v1::ContainerRequest;
 use mxc_sdk::v1::Containment;
 use mxc_sdk::v1::ExecutionMetadata;
@@ -43,8 +45,6 @@ use mxc_sdk::v1::configs::CaptureDenials;
 use mxc_sdk::v1::configs::CaptureDenialsMode;
 use mxc_sdk::v1::configs::ProcessContainerConfig;
 use mxc_sdk::v1::configs::SeatbeltConfig;
-#[cfg(windows)]
-use mxc_sdk::v1::ClipboardPolicy;
 
 use crate::backend::SandboxBackend;
 use crate::backend::SandboxError;
@@ -129,8 +129,7 @@ impl MxcProbe {
 
     /// The backend name MXC will use, or `"mxc"` when none is available.
     pub fn backend_name(&self) -> &'static str {
-        self.containment
-            .map_or("mxc", MxcContainment::backend_name)
+        self.containment.map_or("mxc", MxcContainment::backend_name)
     }
 
     /// Why this host cannot run MXC, when it cannot.
@@ -196,9 +195,7 @@ impl MxcProbe {
                 Ok(Containment::ProcessContainer(config))
             }
             Some(MxcContainment::Bubblewrap) => Ok(Containment::Bubblewrap),
-            Some(MxcContainment::Seatbelt) => {
-                Ok(Containment::Seatbelt(SeatbeltConfig::default()))
-            }
+            Some(MxcContainment::Seatbelt) => Ok(Containment::Seatbelt(SeatbeltConfig::default())),
             None => Err(self.unavailable_error()),
         }
     }
@@ -221,9 +218,12 @@ fn choose_containment(
     if !support.is_supported {
         return (
             None,
-            Some(support.reason.clone().unwrap_or_else(|| {
-                "MXC reports this Windows host as unsupported".to_string()
-            })),
+            Some(
+                support
+                    .reason
+                    .clone()
+                    .unwrap_or_else(|| "MXC reports this Windows host as unsupported".to_string()),
+            ),
         );
     }
     match windows_build {
@@ -273,9 +273,12 @@ fn choose_containment(
     if !support.is_supported {
         return (
             None,
-            Some(support.reason.clone().unwrap_or_else(|| {
-                "MXC reports this Linux host as unsupported".to_string()
-            })),
+            Some(
+                support
+                    .reason
+                    .clone()
+                    .unwrap_or_else(|| "MXC reports this Linux host as unsupported".to_string()),
+            ),
         );
     }
     if support
@@ -304,9 +307,12 @@ fn choose_containment(
     if !support.is_supported {
         return (
             None,
-            Some(support.reason.clone().unwrap_or_else(|| {
-                "MXC reports this macOS host as unsupported".to_string()
-            })),
+            Some(
+                support
+                    .reason
+                    .clone()
+                    .unwrap_or_else(|| "MXC reports this macOS host as unsupported".to_string()),
+            ),
         );
     }
     if support
@@ -369,7 +375,10 @@ fn windows_build_number() -> Option<u32> {
     if status != 0 {
         return None;
     }
-    let length = usize::try_from(size).ok()?.saturating_div(2).saturating_sub(1);
+    let length = usize::try_from(size)
+        .ok()?
+        .saturating_div(2)
+        .saturating_sub(1);
     let text = String::from_utf16_lossy(&buffer[..length.min(buffer.len())]);
     text.trim().parse().ok()
 }
@@ -446,7 +455,11 @@ impl SandboxBackend for MxcBackend {
             .map_err(|error| backend_error(error.to_string()))?;
         let duration = started.elapsed();
 
-        Ok(outcome_from_result(result, policy.capture_denials, duration))
+        Ok(outcome_from_result(
+            result,
+            policy.capture_denials,
+            duration,
+        ))
     }
 
     /// Uses MXC's live process handle so an in-flight call can be stopped.
@@ -773,11 +786,8 @@ fn outcome_from_result(
         WaitResult::Exited(code) => ExitOutcome::Exited(code),
         WaitResult::TimedOut => ExitOutcome::TimedOut,
     };
-    let (denials, denial_warnings) = denials_for(
-        &result.output_metadata,
-        &result.stderr,
-        capture_denials,
-    );
+    let (denials, denial_warnings) =
+        denials_for(&result.output_metadata, &result.stderr, capture_denials);
     let mut warnings = result.warnings;
     warnings.extend(denial_warnings);
     CommandOutcome {
@@ -923,10 +933,7 @@ fn ui_policy(_policy: &SandboxPolicy) -> Option<UiPolicy> {
     None
 }
 
-fn network_policy(
-    policy: &SandboxPolicy,
-    probe: &MxcProbe,
-) -> Result<NetworkPolicy, SandboxError> {
+fn network_policy(policy: &SandboxPolicy, probe: &MxcProbe) -> Result<NetworkPolicy, SandboxError> {
     let action = match policy.network {
         NetworkMode::Deny => NetworkAction::Deny,
         NetworkMode::Allow => NetworkAction::Allow,
@@ -991,7 +998,7 @@ fn network_policy(
     })
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn host_loopback_action(policy: &SandboxPolicy) -> NetworkAction {
     match policy.network {
         NetworkMode::Deny => NetworkAction::Deny,
@@ -999,7 +1006,7 @@ fn host_loopback_action(policy: &SandboxPolicy) -> NetworkAction {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn host_loopback_action(_policy: &SandboxPolicy) -> NetworkAction {
     NetworkAction::Deny
 }
@@ -1179,12 +1186,11 @@ fn denial_access(line: &str) -> String {
         || line.contains("touch:")
         || line.contains("mkdir:")
         || line.contains("tee:")
+        || ((line.contains("sh:") || line.contains("bash:") || line.contains("zsh:"))
+            && (line.contains("operation not permitted") || line.contains("permission denied")))
     {
         "write".to_string()
-    } else if line.contains("rm:")
-        || line.contains("unlink:")
-        || line.contains("cannot delete")
-    {
+    } else if line.contains("rm:") || line.contains("unlink:") || line.contains("cannot delete") {
         "delete".to_string()
     } else if line.contains("cannot execute") || line.contains("not executable") {
         "execute".to_string()
@@ -1307,7 +1313,10 @@ mod tests {
         assert_eq!(probe.is_available(), probe.containment().is_some());
         assert_eq!(probe.is_available(), probe.reason().is_none());
         if let Some(reason) = probe.reason() {
-            assert!(!reason.is_empty(), "an unavailable probe must explain itself");
+            assert!(
+                !reason.is_empty(),
+                "an unavailable probe must explain itself"
+            );
         }
         let diagnostics = probe.diagnostics();
         assert!(diagnostics["supported"].is_boolean());
@@ -1700,8 +1709,8 @@ mod tests {
                 "pid": 42
             }]
         });
-        let parsed: DenialDocument = serde_json::from_value(document)
-            .unwrap_or_else(|error| panic!("document: {error}"));
+        let parsed: DenialDocument =
+            serde_json::from_value(document).unwrap_or_else(|error| panic!("document: {error}"));
         let record = parsed.denials.first().unwrap_or_else(|| panic!("record"));
         assert_eq!(record.resource.as_deref(), Some("C:\\work\\escape.txt"));
         assert_eq!(
@@ -1724,7 +1733,10 @@ mod tests {
         assert_eq!(denial.path.as_deref(), Some("/tmp/outside/escape.txt"));
 
         let read = denials_from_stderr(b"cat: /etc/shadow: Permission denied\n");
-        assert_eq!(read.first().map(|denial| denial.access.as_str()), Some("read"));
+        assert_eq!(
+            read.first().map(|denial| denial.access.as_str()),
+            Some("read")
+        );
     }
 
     #[test]

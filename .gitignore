@@ -42,3 +42,4 @@ harness/.runs/
 Thumbs.db
 .idea/
 .vscode/
+.perch/

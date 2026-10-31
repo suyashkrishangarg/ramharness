@@ -57,20 +57,22 @@ impl BlockingPool {
             let _ = thread::Builder::new()
                 .name(format!("ramya-blocking-{index}"))
                 .stack_size(8 * 1024 * 1024)
-                .spawn(move || loop {
-                    let job = {
-                        let guard = match receiver.lock() {
-                            Ok(guard) => guard,
-                            Err(poisoned) => poisoned.into_inner(),
+                .spawn(move || {
+                    loop {
+                        let job = {
+                            let guard = match receiver.lock() {
+                                Ok(guard) => guard,
+                                Err(poisoned) => poisoned.into_inner(),
+                            };
+                            guard.recv()
                         };
-                        guard.recv()
-                    };
-                    let Ok(job) = job else {
-                        return;
-                    };
-                    ON_POOL.with(|flag| flag.set(true));
-                    job();
-                    ON_POOL.with(|flag| flag.set(false));
+                        let Ok(job) = job else {
+                            return;
+                        };
+                        ON_POOL.with(|flag| flag.set(true));
+                        job();
+                        ON_POOL.with(|flag| flag.set(false));
+                    }
                 });
         }
         Self { sender, workers }

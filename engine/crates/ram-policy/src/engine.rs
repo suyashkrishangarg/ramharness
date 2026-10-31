@@ -468,7 +468,8 @@ impl PolicyEngine {
         for resource in &request.resources {
             if let Some(path) = resource.path_ref() {
                 saw_path = true;
-                if !path.starts_with(&self.workspace) {
+                let canonical = ram_tools::path::canonicalize_best_effort(path);
+                if !canonical.starts_with(&self.workspace) && !path.starts_with(&self.workspace) {
                     return false;
                 }
             }

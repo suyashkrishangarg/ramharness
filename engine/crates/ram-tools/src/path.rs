@@ -389,7 +389,22 @@ fn is_env_file(name: &str) -> bool {
 fn relative_components(path: &Path, root: &Path) -> Option<Vec<String>> {
     let path_text = normalized_text(path);
     let root_text = normalized_text(root);
-    let rest = path_text.strip_prefix(&root_text)?;
+    if let Some(rest) = path_text.strip_prefix(&root_text) {
+        if rest.is_empty() || rest.starts_with('\\') || rest.starts_with('/') {
+            return Some(
+                rest.split(['\\', '/'])
+                    .filter(|part| !part.is_empty())
+                    .map(str::to_string)
+                    .collect(),
+            );
+        }
+    }
+
+    let can_path = canonicalize_best_effort(path);
+    let can_root = canonicalize_best_effort(root);
+    let can_path_text = normalized_text(&can_path);
+    let can_root_text = normalized_text(&can_root);
+    let rest = can_path_text.strip_prefix(&can_root_text)?;
     if !(rest.is_empty() || rest.starts_with('\\') || rest.starts_with('/')) {
         return None;
     }

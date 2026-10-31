@@ -17,8 +17,8 @@ use tokio_tungstenite::tungstenite::Message;
 
 async fn test_server() -> (tempfile::TempDir, Arc<Server>) {
     let temp = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
-    let server =
-        Server::new(ServerConfig::new(temp.path().join("root"), temp.path())).unwrap_or_else(|error| panic!("server: {error}"));
+    let server = Server::new(ServerConfig::new(temp.path().join("root"), temp.path()))
+        .unwrap_or_else(|error| panic!("server: {error}"));
     (temp, Arc::new(server))
 }
 
@@ -28,13 +28,17 @@ async fn tcp_transport_serves_json_rpc_requests_and_responses() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .unwrap_or_else(|error| panic!("bind: {error}"));
-    let addr = listener.local_addr().unwrap_or_else(|error| panic!("addr: {error}"));
+    let addr = listener
+        .local_addr()
+        .unwrap_or_else(|error| panic!("addr: {error}"));
 
     tokio::spawn(async move {
         let _ = serve_tcp(server, listener).await;
     });
 
-    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap_or_else(|error| panic!("connect: {error}"));
+    let mut stream = tokio::net::TcpStream::connect(addr)
+        .await
+        .unwrap_or_else(|error| panic!("connect: {error}"));
 
     // Ping request
     let req = json!({
@@ -66,7 +70,9 @@ async fn http_rpc_and_sse_streaming() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .unwrap_or_else(|error| panic!("bind: {error}"));
-    let addr = listener.local_addr().unwrap_or_else(|error| panic!("addr: {error}"));
+    let addr = listener
+        .local_addr()
+        .unwrap_or_else(|error| panic!("addr: {error}"));
 
     let s = server.clone();
     tokio::spawn(async move {
@@ -82,7 +88,10 @@ async fn http_rpc_and_sse_streaming() {
         .await
         .unwrap_or_else(|error| panic!("ping: {error}"));
     assert_eq!(ping_res.status(), reqwest::StatusCode::OK);
-    let ping_body: Value = ping_res.json().await.unwrap_or_else(|error| panic!("json: {error}"));
+    let ping_body: Value = ping_res
+        .json()
+        .await
+        .unwrap_or_else(|error| panic!("json: {error}"));
     assert_eq!(ping_body["pong"], true);
 
     // 2. Start session via POST /rpc
@@ -98,14 +107,15 @@ async fn http_rpc_and_sse_streaming() {
         .await
         .unwrap_or_else(|error| panic!("start: {error}"));
     assert_eq!(start_res.status(), reqwest::StatusCode::OK);
-    let start_body: Value = start_res.json().await.unwrap_or_else(|error| panic!("json: {error}"));
+    let start_body: Value = start_res
+        .json()
+        .await
+        .unwrap_or_else(|error| panic!("json: {error}"));
     assert_eq!(start_body["result"]["session_id"], "sse-test-session");
 
     // 3. Connect to SSE stream: GET /events?session_id=sse-test-session
     let events_res = client
-        .get(format!(
-            "http://{addr}/events?session_id=sse-test-session"
-        ))
+        .get(format!("http://{addr}/events?session_id=sse-test-session"))
         .send()
         .await
         .unwrap_or_else(|error| panic!("events: {error}"));
@@ -139,7 +149,8 @@ async fn http_rpc_and_sse_streaming() {
         .unwrap_or_else(|| panic!("item: missing"))
         .unwrap_or_else(|error| panic!("event: {error}"));
     assert_eq!(event.event, "notification");
-    let notif_data: Value = serde_json::from_str(&event.data).unwrap_or_else(|error| panic!("json: {error}"));
+    let notif_data: Value =
+        serde_json::from_str(&event.data).unwrap_or_else(|error| panic!("json: {error}"));
     assert_eq!(notif_data["method"], "approval/request");
     assert_eq!(notif_data["params"]["tool"], "file_read");
 }
@@ -150,14 +161,18 @@ async fn websocket_transport_serves_json_rpc() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .unwrap_or_else(|error| panic!("bind: {error}"));
-    let addr = listener.local_addr().unwrap_or_else(|error| panic!("addr: {error}"));
+    let addr = listener
+        .local_addr()
+        .unwrap_or_else(|error| panic!("addr: {error}"));
 
     tokio::spawn(async move {
         let _ = serve_http_ws(server, listener).await;
     });
 
     let url = format!("ws://{addr}/ws");
-    let (mut ws_stream, _) = connect_async(&url).await.unwrap_or_else(|error| panic!("ws connect: {error}"));
+    let (mut ws_stream, _) = connect_async(&url)
+        .await
+        .unwrap_or_else(|error| panic!("ws connect: {error}"));
 
     // Send ping over websocket
     let req = json!({
@@ -180,7 +195,8 @@ async fn websocket_transport_serves_json_rpc() {
         .unwrap_or_else(|| panic!("ok: missing"))
         .unwrap_or_else(|error| panic!("msg: {error}"));
     if let Message::Text(text) = msg {
-        let resp: Value = serde_json::from_str(&text).unwrap_or_else(|error| panic!("parse: {error}"));
+        let resp: Value =
+            serde_json::from_str(&text).unwrap_or_else(|error| panic!("parse: {error}"));
         assert_eq!(resp["id"], 88);
         assert_eq!(resp["result"]["pong"], true);
     } else {

@@ -99,7 +99,14 @@ impl SandboxPolicy {
     pub fn unix_process(writable_root: impl Into<PathBuf>) -> Self {
         let writable_root = writable_root.into();
         let mut policy = Self::new(&writable_root);
-        for root in ["/bin", "/usr/bin", "/usr/lib", "/usr/lib64", "/usr/share", "/etc"] {
+        for root in [
+            "/bin",
+            "/usr/bin",
+            "/usr/lib",
+            "/usr/lib64",
+            "/usr/share",
+            "/etc",
+        ] {
             if Path::new(root).is_dir() {
                 policy = policy.with_readonly_root(root);
             }

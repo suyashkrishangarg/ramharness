@@ -13,12 +13,15 @@ use tokio::io::BufReader;
 async fn setup_test_server() -> (tempfile::TempDir, Arc<Server>, std::net::SocketAddr) {
     let temp = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
     let server = Arc::new(
-        Server::new(ServerConfig::new(temp.path().join("root"), temp.path())).unwrap_or_else(|error| panic!("server: {error}")),
+        Server::new(ServerConfig::new(temp.path().join("root"), temp.path()))
+            .unwrap_or_else(|error| panic!("server: {error}")),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .unwrap_or_else(|error| panic!("bind: {error}"));
-    let addr = listener.local_addr().unwrap_or_else(|error| panic!("addr: {error}"));
+    let addr = listener
+        .local_addr()
+        .unwrap_or_else(|error| panic!("addr: {error}"));
 
     let s = server.clone();
     tokio::spawn(async move {

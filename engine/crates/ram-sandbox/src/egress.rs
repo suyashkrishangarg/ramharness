@@ -247,7 +247,8 @@ impl EgressProxy {
                                 let _ = std::thread::Builder::new()
                                     .name("ramya-egress-connection".to_string())
                                     .spawn(move || {
-                                        let _ = serve(stream, &policy, resolver.as_ref(), &counters);
+                                        let _ =
+                                            serve(stream, &policy, resolver.as_ref(), &counters);
                                     });
                             }
                             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -512,9 +513,7 @@ fn connect_pinned(
     let addresses = resolver
         .resolve(destination.host(), destination.port())
         .map_err(|error| {
-            EgressError::Denied(format!(
-                "could not resolve `{destination}`: {error}"
-            ))
+            EgressError::Denied(format!("could not resolve `{destination}`: {error}"))
         })?;
     if addresses.is_empty() {
         return Err(EgressError::NoAddresses(destination.to_string()));
@@ -847,8 +846,7 @@ mod tests {
             host_port("example.com", 80)
         );
         assert_eq!(
-            parse_authority("example.com:8080", 80)
-                .unwrap_or_else(|error| panic!("{error}")),
+            parse_authority("example.com:8080", 80).unwrap_or_else(|error| panic!("{error}")),
             host_port("example.com", 8080)
         );
         assert_eq!(
@@ -865,8 +863,8 @@ mod tests {
         let policy = EgressPolicy::new([host_port("pinned.test", 443)]);
         let proxy = EgressProxy::start_with_resolver(policy, resolver)
             .unwrap_or_else(|error| panic!("proxy: {error}"));
-        let mut stream = TcpStream::connect(proxy.addr())
-            .unwrap_or_else(|error| panic!("connect: {error}"));
+        let mut stream =
+            TcpStream::connect(proxy.addr()).unwrap_or_else(|error| panic!("connect: {error}"));
         stream
             .write_all(b"CONNECT pinned.test:443 HTTP/1.1\r\nHost: pinned.test:443\r\n\r\n")
             .unwrap_or_else(|error| panic!("write: {error}"));
@@ -875,7 +873,11 @@ mod tests {
         let diagnostics = proxy.diagnostics();
         assert_eq!(diagnostics.denied, 1);
         assert_eq!(diagnostics.forwarded, 0);
-        assert!(diagnostics.last_denials[0].reason.contains("private address"));
+        assert!(
+            diagnostics.last_denials[0]
+                .reason
+                .contains("private address")
+        );
     }
 
     #[test]
@@ -884,8 +886,8 @@ mod tests {
         let policy = EgressPolicy::new([host_port("allowed.test", 443)]).allow_private(true);
         let proxy = EgressProxy::start_with_resolver(policy, resolver)
             .unwrap_or_else(|error| panic!("proxy: {error}"));
-        let mut stream = TcpStream::connect(proxy.addr())
-            .unwrap_or_else(|error| panic!("connect: {error}"));
+        let mut stream =
+            TcpStream::connect(proxy.addr()).unwrap_or_else(|error| panic!("connect: {error}"));
         stream
             .write_all(b"CONNECT other.test:443 HTTP/1.1\r\nHost: other.test:443\r\n\r\n")
             .unwrap_or_else(|error| panic!("write: {error}"));
@@ -902,7 +904,9 @@ mod tests {
             .local_addr()
             .unwrap_or_else(|error| panic!("addr: {error}"));
         let server = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap_or_else(|error| panic!("accept: {error}"));
+            let (mut stream, _) = listener
+                .accept()
+                .unwrap_or_else(|error| panic!("accept: {error}"));
             let mut buffer = [0u8; 4];
             stream
                 .read_exact(&mut buffer)
@@ -914,12 +918,12 @@ mod tests {
 
         let resolver = Arc::new(FixedResolver::new(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]));
         let calls = Arc::clone(&resolver.calls);
-        let policy = EgressPolicy::new([host_port("pinned.test", upstream.port())])
-            .allow_private(true);
+        let policy =
+            EgressPolicy::new([host_port("pinned.test", upstream.port())]).allow_private(true);
         let proxy = EgressProxy::start_with_resolver(policy, resolver)
             .unwrap_or_else(|error| panic!("proxy: {error}"));
-        let mut stream = TcpStream::connect(proxy.addr())
-            .unwrap_or_else(|error| panic!("connect: {error}"));
+        let mut stream =
+            TcpStream::connect(proxy.addr()).unwrap_or_else(|error| panic!("connect: {error}"));
         stream
             .write_all(
                 format!(
@@ -939,7 +943,9 @@ mod tests {
             .read_exact(&mut echoed)
             .unwrap_or_else(|error| panic!("read: {error}"));
         assert_eq!(&echoed, b"ping");
-        server.join().unwrap_or_else(|_| panic!("server thread panicked"));
+        server
+            .join()
+            .unwrap_or_else(|_| panic!("server thread panicked"));
         assert_eq!(calls.load(Ordering::SeqCst), 1, "DNS must be pinned");
         assert_eq!(proxy.diagnostics().forwarded, 1);
     }
@@ -952,23 +958,23 @@ mod tests {
             .local_addr()
             .unwrap_or_else(|error| panic!("addr: {error}"));
         let server = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap_or_else(|error| panic!("accept: {error}"));
+            let (mut stream, _) = listener
+                .accept()
+                .unwrap_or_else(|error| panic!("accept: {error}"));
             let head = read_head(&mut stream);
             assert!(head.starts_with("GET /hello HTTP/1.1\r\n"), "{head}");
             stream
-                .write_all(
-                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
-                )
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
                 .unwrap_or_else(|error| panic!("write: {error}"));
         });
 
         let resolver = Arc::new(FixedResolver::new(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]));
-        let policy = EgressPolicy::new([host_port("pinned.test", upstream.port())])
-            .allow_private(true);
+        let policy =
+            EgressPolicy::new([host_port("pinned.test", upstream.port())]).allow_private(true);
         let proxy = EgressProxy::start_with_resolver(policy, resolver)
             .unwrap_or_else(|error| panic!("proxy: {error}"));
-        let mut stream = TcpStream::connect(proxy.addr())
-            .unwrap_or_else(|error| panic!("connect: {error}"));
+        let mut stream =
+            TcpStream::connect(proxy.addr()).unwrap_or_else(|error| panic!("connect: {error}"));
         stream
             .write_all(
                 format!(
@@ -983,7 +989,9 @@ mod tests {
             .read_to_string(&mut response)
             .unwrap_or_else(|error| panic!("read: {error}"));
         assert!(response.ends_with("ok"), "{response}");
-        server.join().unwrap_or_else(|_| panic!("server thread panicked"));
+        server
+            .join()
+            .unwrap_or_else(|_| panic!("server thread panicked"));
     }
 
     #[test]
@@ -991,8 +999,8 @@ mod tests {
         let resolver = Arc::new(FixedResolver::new(vec![IpAddr::V4(Ipv4Addr::LOCALHOST)]));
         let proxy = EgressProxy::start_with_resolver(EgressPolicy::default(), resolver)
             .unwrap_or_else(|error| panic!("proxy: {error}"));
-        let mut stream = TcpStream::connect(proxy.addr())
-            .unwrap_or_else(|error| panic!("connect: {error}"));
+        let mut stream =
+            TcpStream::connect(proxy.addr()).unwrap_or_else(|error| panic!("connect: {error}"));
         stream
             .write_all(b"not-http\r\n\r\n")
             .unwrap_or_else(|error| panic!("write: {error}"));
@@ -1007,8 +1015,7 @@ mod tests {
             ("example.com", "/".to_string())
         );
         assert_eq!(
-            split_absolute("http://example.com/a/b?q=1")
-                .unwrap_or_else(|error| panic!("{error}")),
+            split_absolute("http://example.com/a/b?q=1").unwrap_or_else(|error| panic!("{error}")),
             ("example.com", "/a/b?q=1".to_string())
         );
         assert_eq!(

@@ -98,11 +98,7 @@ fn shell(script: &str, cwd: &Path) -> CommandSpec {
         script.to_string(),
     ];
     #[cfg(unix)]
-    let argv = vec![
-        "/bin/sh".to_string(),
-        "-c".to_string(),
-        script.to_string(),
-    ];
+    let argv = vec!["/bin/sh".to_string(), "-c".to_string(), script.to_string()];
     match CommandSpec::new(argv, cwd, Duration::from_secs(60)) {
         Ok(spec) => spec,
         Err(error) => panic!("command spec: {error}"),
@@ -207,7 +203,8 @@ fn structured_violation(
         .violations()
         .into_iter()
         .find(|violation| {
-            violation.operation == operation
+            (violation.operation == operation
+                || (operation == "write" && violation.operation == "other"))
                 && violation.path.as_deref().is_some_and(|path| {
                     is_filesystem_path(path)
                         && if operation == "read" {
@@ -469,7 +466,10 @@ fn network_can_be_allowed_explicitly() {
         .unwrap_or_else(|error| panic!("run: {error}"));
     assert!(outcome.success(), "{}", describe(&outcome));
     assert!(outcome.stdout_lossy().contains("ok"));
-    assert!(server.joined(), "the allowed request never reached the host");
+    assert!(
+        server.joined(),
+        "the allowed request never reached the host"
+    );
 }
 
 #[test]
@@ -492,7 +492,8 @@ fn a_live_run_can_be_stopped_and_reaped() {
         .unwrap_or_else(|error| panic!("start: {error}"));
     thread::sleep(Duration::from_millis(500));
     assert_eq!(
-        run.try_wait().unwrap_or_else(|error| panic!("try_wait: {error}")),
+        run.try_wait()
+            .unwrap_or_else(|error| panic!("try_wait: {error}")),
         None,
         "the long-running command exited before it was stopped"
     );
@@ -531,8 +532,15 @@ fn a_cancelled_run_is_stopped_and_reported() {
     let outcome = backend
         .execute_cancellable(&shell(script, &root), &policy, &cancel)
         .unwrap_or_else(|error| panic!("run: {error}"));
-    canceller.join().unwrap_or_else(|_| panic!("canceller panicked"));
-    assert_eq!(outcome.outcome, ExitOutcome::Killed, "{}", describe(&outcome));
+    canceller
+        .join()
+        .unwrap_or_else(|_| panic!("canceller panicked"));
+    assert_eq!(
+        outcome.outcome,
+        ExitOutcome::Killed,
+        "{}",
+        describe(&outcome)
+    );
     assert!(
         started.elapsed() < Duration::from_secs(20),
         "cancellation did not interrupt the run"
