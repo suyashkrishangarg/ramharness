@@ -205,6 +205,11 @@ mod tests {
         spec("cmd.exe", &["/d", "/c", script], Duration::from_secs(20))
     }
 
+    #[cfg(unix)]
+    fn echo_spec(script: &str) -> CommandSpec {
+        spec("sh", &["-c", script], Duration::from_secs(20))
+    }
+
     fn unconfined_policy() -> SandboxPolicy {
         let mut policy =
             SandboxPolicy::new(workspace()).with_environment(std::env::vars().collect::<Vec<_>>());

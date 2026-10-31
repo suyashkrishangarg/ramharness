@@ -404,7 +404,9 @@ fn process_start_time(pid: u32) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
     use super::*;
+    #[cfg(windows)]
     use pretty_assertions::assert_eq;
 
     #[cfg(windows)]

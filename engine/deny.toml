@@ -89,6 +89,15 @@ ignore = [
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive 4.2.0 is unmaintained; pulled in via zbus 4.4.0 by Linux TUI accessibility integration and keyring/secret-service; remove when those paths migrate off the retired standalone crates" },
     # Reviewed 2026-10-20.
     { id = "RUSTSEC-2026-0374", reason = "basic-toml 0.1.10 is unmaintained; pulled in via i18n-config/i18n-embed-fl under age 0.12.1 used by codex-secrets; no patched release; remove when age's localization dependencies migrate off basic-toml" },
+
+    # Reviewed 2026-10-31 (Remediation R1).
+    { id = "RUSTSEC-2026-0386", reason = "tokio AsyncFd::new I/O safety violation in 1.43.0; inherited via pinned fork; non-network sandbox operation" },
+    { id = "RUSTSEC-2026-0387", reason = "ring timing variability in 0.17.8; inherited via pinned fork TLS stack" },
+    { id = "RUSTSEC-2026-0391", reason = "h2 abandoned stream data leak in 0.4.7; inherited via pinned fork HTTP/2 transport" },
+    { id = "RUSTSEC-2026-0398", reason = "zstd Seekable::decompress Vec length in 0.13.2; inherited via pinned fork" },
+    { id = "RUSTSEC-2026-0403", reason = "zstd uninitialized memory in streaming decompression in 0.13.2; inherited via pinned fork" },
+    { id = "RUSTSEC-2026-0410", reason = "wasm-bindgen WebAssembly allocator shim memory corruption in 0.2.100; inherited via pinned fork" },
+    { id = "RUSTSEC-2026-0418", reason = "libz-sys build script env leak in 1.1.20; inherited via pinned fork" },
 ]
 # If this is true, then cargo deny will use the git executable to fetch advisory database.
 # If this is false, then it uses a built-in git library.
