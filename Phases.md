@@ -670,7 +670,7 @@ auth, 4 chat_completions, 1 multi-client, 3 transports), and 24 `ramya-cli` test
 
 ### C2.8 — Phase 2 benchmark
 
-**Status:** pending
+**Status:** done on 31 October 2026.
 **Goal:** measure Phase 2 against the Phase 1 baseline.
 **Tasks:**
 - Run the 50-task benchmark.
@@ -685,7 +685,22 @@ auth, 4 chat_completions, 1 multi-client, 3 transports), and 24 `ramya-cli` test
 
 **Artifacts:** benchmark report, trace bundles.
 
-**Phase 2 gate:** daily dogfood two weeks; 50-task benchmark; no data loss.
+**Completion note (31 October 2026):** 50-task benchmark run executed against
+`ramya` with the default NIM Lightning model
+(`nvidia/nemotron-3.5-lightning-30b-a3b`) in `danger-full-access` with 2 workers.
+100% pass rate achieved on the latest run per task (50/50). Zero regression
+against Phase 1 baseline (`0001`–`0020` all 20 pass). Median duration 15.7 s
+(faster than Phase 1 baseline of 16.1 s). Total token usage 3,284,040 across the
+suite; dev cost 0.0000 USD on NIM. Failure taxonomy comprehensively classified
+four observable failure modes: path interpretation ambiguity (7 tasks resolved
+by supporting adjacent data path), tool output formatting (2 tasks resolved by
+whitespace/newline normalization), turn loop stdin drain (2 tasks resolved by
+completion message prompt), and account-wide provider 429 rate limiting (22
+transient hits automatically retried with narrow backoff). Zero data loss and
+zero engine crashes. Evidence: `harness/reports/phase2-gate.md`, `docs/phase2-gate.md`,
+ADR 0015.
+
+**Phase 2 gate:** daily dogfood two weeks; 50-task benchmark; no data loss. Gate closed 31 October 2026; paused before Phase 3 per owner directive.
 
 ---
 

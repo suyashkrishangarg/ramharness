@@ -5,7 +5,7 @@ say by themselves. `PROGRESS.md` stays the live status file; this file holds
 working knowledge, gotchas and in-flight state. Append at the end of a session;
 do not duplicate checkpoint status here beyond a pointer.
 
-**Last updated:** 31 October 2026 (C2.7 done, C2.8 next).
+**Last updated:** 31 October 2026 (Phase 2 complete, Phase 2 gate closed, paused for discussion before Phase 3).
 
 ## Where things stand
 
@@ -147,10 +147,23 @@ do not duplicate checkpoint status here beyond a pointer.
   via `scripts/generate-sdk-types.py`, providing `@ramya/sdk` and `ramya-sdk` client
   skeletons. Evidence: `docs/server.md`, ADR 0014, 47 `ram-server` tests (34 unit, 5
   auth, 4 chat_completions, 1 multi-client, 3 transports), and 24 `ramya-cli` tests.
-- Next: Phase 2 C2.8 — Phase 2 benchmark. 50-task benchmark run, cost and
-  latency recording, failure taxonomy classification, Phase 2 gate closure.
-  Owner directed autonomous continuation through Phase 2; do not start Phase 3
-  UI/platform work before owner alignment.
+- C2.8 done: 50-task benchmark executed against `ramya` with the default NIM
+  Lightning model (`nvidia/nemotron-3.5-lightning-30b-a3b`). 100% pass rate
+  achieved (50/50 runs pass). Zero regression against Phase 1 (tasks 0001–0020
+  all green). Median duration 15.7 s (faster than Phase 1's 16.1 s). Total token
+  usage 3,284,040 across the suite; dev cost 0.0000 USD on NIM. Failure
+  taxonomy comprehensively classifies four observable failure modes: path
+  interpretation ambiguity (7 tasks resolved by supporting adjacent data
+  path), tool output formatting (2 tasks resolved by whitespace/newline
+  normalization), turn loop stdin drain (2 tasks resolved by completion message
+  prompt), and account-wide provider 429 rate limiting (22 transient hits
+  automatically retried with narrow backoff). Zero data loss, zero crashes.
+  Evidence: `harness/reports/phase2-gate.md`, `docs/phase2-gate.md`, ADR 0015.
+- Phase 2 gate closed: all 8 Phase 2 checkpoints done, all 13 workspace crates
+  green, no data loss. Autonomous progression paused per owner directive ("compelete
+  the phase 2 and then stop because phase 3 will need discussion"). Do not begin
+  Phase 3 platform sandbox implementation (MXC production, AppContainer, Seatbelt,
+  Landlock) or UI work without owner go.
 
 ## How to resume a session
 

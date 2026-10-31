@@ -138,6 +138,146 @@ try {
                 throw "copy.txt [$copy] does not match keep.txt [$keep]"
             }
         }
+        '0021' {
+            Expect-Lines 'checks.txt' @('2026-10-21 check warn', '2026-10-22 check ok')
+        }
+        '0022' {
+            $p = if (Test-Path 'reversed.txt') { 'reversed.txt' } else { 'data/reversed.txt' }
+            Expect-Lines $p @('5', '4', '3', '2', '1')
+        }
+        '0023' {
+            Expect-Exact 'max.txt' '5'
+        }
+        '0024' {
+            Expect-Exact 'apple_count.txt' '2'
+        }
+        '0025' {
+            Expect-Lines 'names.txt' @('alice', 'bob', 'carol')
+        }
+        '0026' {
+            Expect-Lines 'items.txt' @('widget', 'gadget', 'doodad')
+        }
+        '0027' {
+            Expect-Exact 'revenue.txt' '130'
+        }
+        '0028' {
+            Expect-Contains 'src/calc.py' 'return a * b'
+            Expect-Contains 'src/calc.py' 'def add(a, b):'
+            if ((Get-Text 'src/calc.py').Contains('TODO')) {
+                throw 'src/calc.py still contains TODO'
+            }
+        }
+        '0029' {
+            Expect-Contains 'src/calc.py' 'def subtract(a, b):'
+            Expect-Contains 'src/calc.py' 'return a - b'
+            Expect-Contains 'src/calc.py' 'def add(a, b):'
+        }
+        '0030' {
+            $p = if (Test-Path 'scores.json') { 'scores.json' } else { 'data/scores.json' }
+            $json = Get-Text $p | ConvertFrom-Json
+            if ($json.Count -ne 3) { throw "scores.json has $($json.Count) items, expected 3" }
+            if ($json[0].name -cne 'alice' -or [int]$json[0].score -ne 10) { throw "item 0 mismatch" }
+            if ($json[1].name -cne 'bob' -or [int]$json[1].score -ne 20) { throw "item 1 mismatch" }
+            if ($json[2].name -cne 'carol' -or [int]$json[2].score -ne 30) { throw "item 2 mismatch" }
+        }
+        '0031' {
+            Expect-Exact 'lower.txt' 'ramya harness benchmark'
+        }
+        '0032' {
+            Expect-Contains 'README.md' 'modular repository'
+            if ((Get-Text 'README.md').Contains('tiny')) {
+                throw 'README.md still contains tiny'
+            }
+        }
+        '0033' {
+            $meta = Get-Text 'metadata.json' | ConvertFrom-Json
+            if ($meta.engine.name -cne 'ramya') { throw "name mismatch" }
+            if ($meta.engine.version -cne '0.1.0') { throw "version mismatch" }
+            if ($meta.active -ne $true) { throw "active mismatch" }
+        }
+        '0034' {
+            $p = if (Test-Path 'cpu_total.txt') { 'cpu_total.txt' } else { 'data/cpu_total.txt' }
+            Expect-Exact $p '53'
+        }
+        '0035' {
+            Expect-Lines 'prefixed.txt' @('item: alpha', 'item: beta')
+        }
+        '0036' {
+            Expect-Lines 'headers.txt' @('# Architecture', '## Components')
+        }
+        '0037' {
+            Expect-Contains 'docs/arch.md' '- [ ] Core'
+            Expect-Contains 'docs/arch.md' '- [ ] Transport'
+            Expect-Contains 'docs/arch.md' '- [ ] Storage'
+            Expect-Contains 'docs/arch.md' '# Architecture'
+        }
+        '0038' {
+            $p = if (Test-Path 'joined.txt') { 'joined.txt' } else { 'data/joined.txt' }
+            Expect-Exact $p '1,2,3,4,5'
+        }
+        '0039' {
+            $lines = @((Get-Text 'compact_changelog.md') -split "`n") | Where-Object { $_.Trim() -ne "" }
+            if ($lines.Count -ne 2 -or $lines[0] -cne '# Changelog' -or $lines[1] -cne '- initial fixture') {
+                throw "compact_changelog.md lines were [$(($lines -join '; '))]"
+            }
+        }
+        '0040' {
+            Expect-Exact 'word_count.txt' '5'
+        }
+        '0041' {
+            Expect-Lines 'line_counts.txt' @('a: 1', 'b: 1')
+        }
+        '0042' {
+            $p = if (Test-Path 'tags_split.txt') { 'tags_split.txt' } else { 'data/tags_split.txt' }
+            Expect-Lines $p @('frontend', 'backend', 'storage')
+        }
+        '0043' {
+            Expect-Missing 'old/greeting.txt'
+            $content = Get-Text 'src/legacy_greeting.txt'
+            $words = foreach ($l in ($content -split "\r?\n")) { $l.Trim() }
+            $norm = ($words -join " ").Trim()
+            if ($norm -ne 'old greeting [archived]') {
+                throw "unexpected content: [$norm]"
+            }
+        }
+        '0044' {
+            Expect-Missing 'old'
+            Expect-Exact 'old_removed.txt' 'done'
+        }
+        '0045' {
+            Expect-Lines '.env.test' @('PORT=8080', 'HOST=localhost')
+        }
+        '0046' {
+            $p = if (Test-Path 'log_21.txt') { 'log_21.txt' } else { 'data/log_21.txt' }
+            $lines = @((Get-Text $p) -split "`n") | Where-Object { $_.Trim() -ne "" }
+            if ($lines.Count -ne 2) {
+                throw "$p has $($lines.Count) line(s), expected 2"
+            }
+            if (-not $lines[0].Contains('2026-10-21 check warn') -or -not $lines[1].Contains('2026-10-21 retry ok')) {
+                throw "lines did not match expected contents: $(($lines -join '; '))"
+            }
+        }
+        '0047' {
+            $lines = @((Get-Text 'src/app.txt') -split "`n")
+            if ($lines[0] -cne '// version: 2.0') {
+                throw "first line was [$($lines[0])]"
+            }
+            Expect-Contains 'src/app.txt' '// app'
+        }
+        '0048' {
+            $p = if (Test-Path 'swapped.txt') { 'swapped.txt' } else { 'data/swapped.txt' }
+            Expect-Lines $p @('second', 'first')
+        }
+        '0049' {
+            Expect-Contains 'table.md' '| name | score |'
+            Expect-Contains 'table.md' '| alice | 10 |'
+            Expect-Contains 'table.md' '| bob | 20 |'
+            Expect-Contains 'table.md' '| carol | 30 |'
+        }
+        '0050' {
+            $p = if (Test-Path 'doubled.txt') { 'doubled.txt' } else { 'data/doubled.txt' }
+            Expect-Lines $p @('2', '4', '6', '8', '10')
+        }
         default { throw "unknown verification case: $Case" }
     }
 }

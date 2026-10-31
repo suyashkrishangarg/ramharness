@@ -903,7 +903,10 @@ fn msys2_container_limitation(tool: &str, outcome: &CommandOutcome) -> Option<To
         return None;
     }
     let stderr = outcome.stderr_lossy();
-    if !stderr.contains("NtCreateDirectoryObject") || !stderr.contains("BaseNamedObjects") {
+    let is_access_denied = outcome.outcome == ram_sandbox::ExitOutcome::Exited(-1073741502);
+    let mentions_named_objects =
+        stderr.contains("NtCreateDirectoryObject") || stderr.contains("BaseNamedObjects");
+    if !is_access_denied && !mentions_named_objects {
         return None;
     }
     Some(ToolFailure::new(

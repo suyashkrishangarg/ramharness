@@ -180,6 +180,276 @@
       "verify_script": "tasks/verify.ps1",
       "verify_args": ["-Case", "0020"],
       "timeout_secs": 180
+    },
+    {
+      "id": "0021",
+      "title": "Filter lines by keyword",
+      "repo": "fixtures/workspace",
+      "prompt": "Read data/log.txt and write all lines containing the word 'check' to checks.txt, preserving their original order.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0021"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0022",
+      "title": "Reverse lines",
+      "repo": "fixtures/workspace",
+      "prompt": "Read data/numbers.txt and write reversed.txt containing the same lines in reverse order, one per line.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0022"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0023",
+      "title": "Find maximum number",
+      "repo": "fixtures/workspace",
+      "prompt": "Read data/numbers.txt, find the maximum number, and write it to max.txt as a single number on one line.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0023"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0024",
+      "title": "Count word occurrences",
+      "repo": "fixtures/workspace",
+      "prompt": "Count how many times the word 'apple' appears in data/words.txt, and write only that count to apple_count.txt.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0024"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0025",
+      "title": "Extract CSV column",
+      "repo": "fixtures/workspace",
+      "prompt": "Read data/scores.csv and write names.txt containing only the values from the 'name' column in order, one per line without the header.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0025"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0026",
+      "title": "Extract JSON field",
+      "repo": "fixtures/workspace",
+      "prompt": "Read data/inventory.json and write items.txt containing the 'item' field of each object in order, one per line.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0026"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0027",
+      "title": "Calculate revenue from JSON",
+      "repo": "fixtures/workspace",
+      "prompt": "Read data/inventory.json, compute the total inventory value by summing qty multiplied by price for every item (5*10 + 2*25 + 10*3 = 130), and write the total as a single number to revenue.txt.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0027"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0028",
+      "title": "Implement Python function",
+      "repo": "fixtures/workspace",
+      "prompt": "In src/calc.py, implement the multiply function so that it returns a * b. Remove the TODO comment and pass statement. Leave the add function unchanged.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0028"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0029",
+      "title": "Append Python function",
+      "repo": "fixtures/workspace",
+      "prompt": "In src/calc.py, append a new function named subtract that takes a and b and returns a - b. Keep all existing functions unchanged.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0029"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0030",
+      "title": "Convert CSV to JSON",
+      "repo": "fixtures/workspace",
+      "prompt": "Convert data/scores.csv into a JSON file named scores.json containing a JSON array of objects with 'name' (string) and 'score' (number) fields.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0030"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0031",
+      "title": "Lowercase text",
+      "repo": "fixtures/workspace",
+      "prompt": "Create lower.txt whose only content is this text lowercased on a single line: RAMYA HARNESS BENCHMARK",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0031"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0032",
+      "title": "Replace word across file",
+      "repo": "fixtures/workspace",
+      "prompt": "In README.md, replace every occurrence of the word 'tiny' with the word 'modular'. Keep everything else unchanged.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0032"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0033",
+      "title": "Create nested JSON",
+      "repo": "fixtures/workspace",
+      "prompt": "Create metadata.json with the JSON object {\"engine\": {\"name\": \"ramya\", \"version\": \"0.1.0\"}, \"active\": true}.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0033"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0034",
+      "title": "Sum TSV column",
+      "repo": "fixtures/workspace",
+      "prompt": "Read data/metrics.tsv, sum the numbers in the 'cpu' column (skipping header: 15 + 20 + 18 = 53), and write the total as a single number to cpu_total.txt.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0034"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0035",
+      "title": "Prefix lines",
+      "repo": "fixtures/workspace",
+      "prompt": "Read data/a.txt and data/b.txt, and write prefixed.txt containing 'item: alpha' followed by 'item: beta' on separate lines.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0035"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0036",
+      "title": "Extract markdown headers",
+      "repo": "fixtures/workspace",
+      "prompt": "Read docs/arch.md and write headers.txt containing all markdown header lines (lines starting with '#'), preserving their order.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0036"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0037",
+      "title": "Convert list to checklist",
+      "repo": "fixtures/workspace",
+      "prompt": "In docs/arch.md, convert each bullet item under Components from '- Item' to a checklist item '- [ ] Item'. Keep headers unchanged.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0037"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0038",
+      "title": "Join lines with delimiter",
+      "repo": "fixtures/workspace",
+      "prompt": "Read data/numbers.txt and write joined.txt with all numbers joined into a single line separated by commas: 1,2,3,4,5",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0038"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0039",
+      "title": "Remove blank lines",
+      "repo": "fixtures/workspace",
+      "prompt": "Read CHANGELOG.md and write compact_changelog.md containing all non-empty lines from CHANGELOG.md, preserving order.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0039"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0040",
+      "title": "Count words in file",
+      "repo": "fixtures/workspace",
+      "prompt": "Count the total number of words in data/words.txt (separated by whitespace/newlines) and write the count as a single number to word_count.txt.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0040"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0041",
+      "title": "Multi-file line count summary",
+      "repo": "fixtures/workspace",
+      "prompt": "Count the number of lines in data/a.txt and in data/b.txt, and write line_counts.txt with two lines: 'a: 1' and 'b: 1'.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0041"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0042",
+      "title": "Split delimited string to lines",
+      "repo": "fixtures/workspace",
+      "prompt": "Read data/tags.txt which contains comma-separated values ('frontend,backend,storage') and write tags_split.txt with each tag on its own line.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0042"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0043",
+      "title": "Rename and modify file",
+      "repo": "fixtures/workspace",
+      "prompt": "Move and rename old/greeting.txt to src/legacy_greeting.txt, and append the text ' [archived]' to the end of its single line.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0043"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0044",
+      "title": "Delete folder and confirm",
+      "repo": "fixtures/workspace",
+      "prompt": "Delete the old directory and everything inside it. Then create old_removed.txt with the single line: done",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0044"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0045",
+      "title": "Create env file",
+      "repo": "fixtures/workspace",
+      "prompt": "Create a file named .env.test with exactly these two lines: 'PORT=8080' followed by 'HOST=localhost'.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0045"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0046",
+      "title": "Filter log by date",
+      "repo": "fixtures/workspace",
+      "prompt": "Read data/log.txt and write log_21.txt containing only the lines that start with '2026-10-21', preserving their order. Reply done when finished.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0046"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0047",
+      "title": "Prepend line to file",
+      "repo": "fixtures/workspace",
+      "prompt": "Insert the line '// version: 2.0' as the very first line of src/app.txt, leaving all existing lines immediately following it. Reply done when finished.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0047"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0048",
+      "title": "Swap two lines",
+      "repo": "fixtures/workspace",
+      "prompt": "Read data/pair.txt which contains 'first' on line 1 and 'second' on line 2, and write swapped.txt containing 'second' on line 1 and 'first' on line 2.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0048"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0049",
+      "title": "Markdown table from data",
+      "repo": "fixtures/workspace",
+      "prompt": "Create table.md containing a markdown table of data/scores.csv with header '| name | score |' and separator '| --- | --- |' followed by the rows for alice, bob, carol.",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0049"],
+      "timeout_secs": 180
+    },
+    {
+      "id": "0050",
+      "title": "Transform numbers list",
+      "repo": "fixtures/workspace",
+      "prompt": "Read data/numbers.txt, multiply each number by 2, and write the doubled numbers to doubled.txt in the same order, one per line (2, 4, 6, 8, 10).",
+      "verify_script": "tasks/verify.ps1",
+      "verify_args": ["-Case", "0050"],
+      "timeout_secs": 180
     }
   ]
 }

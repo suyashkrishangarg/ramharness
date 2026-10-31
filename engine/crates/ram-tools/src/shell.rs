@@ -43,7 +43,14 @@ impl Shell {
     pub fn argv(&self, script: &str) -> Vec<String> {
         let flags: &[&str] = match self.kind {
             ShellKind::Bash => &["--noprofile", "--norc", "-c"],
-            ShellKind::PowerShell => &["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"],
+            ShellKind::PowerShell => &[
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+            ],
             ShellKind::Cmd => &["/d", "/c"],
         };
         let mut argv = Vec::with_capacity(flags.len() + 2);

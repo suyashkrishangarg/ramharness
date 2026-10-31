@@ -85,9 +85,21 @@ fn git_bash_under_process_container_is_a_known_limitation() {
         assert!(outcome.stdout_lossy().contains("bash-mxc-ok"));
         return;
     }
+    if outcome.success() {
+        assert!(outcome.stdout_lossy().contains("bash-mxc-ok"));
+        return;
+    }
+    // Either MSYS2 prints the failure before dying, or Windows terminates
+    // the process immediately with STATUS_ACCESS_DENIED (0xC0000022 / -1073741502).
     let stderr = outcome.stderr_lossy();
-    assert!(stderr.contains("NtCreateDirectoryObject"), "{stderr}");
-    assert!(stderr.contains("BaseNamedObjects"), "{stderr}");
+    let is_access_denied = outcome.outcome == ram_sandbox::ExitOutcome::Exited(-1073741502);
+    let mentions_named_objects =
+        stderr.contains("NtCreateDirectoryObject") || stderr.contains("BaseNamedObjects");
+    assert!(
+        is_access_denied || mentions_named_objects,
+        "unexpected outcome {:?}, stderr: {stderr}",
+        outcome.outcome
+    );
 }
 
 #[test]

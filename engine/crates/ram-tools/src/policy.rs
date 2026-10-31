@@ -42,6 +42,14 @@ pub fn workspace_policy(workspace: &Path, shells: &ShellInventory) -> SandboxPol
         .environment
         .insert("HOME".to_string(), workspace.to_string_lossy().into_owned());
     policy.environment.insert(
+        "USERPROFILE".to_string(),
+        workspace.to_string_lossy().into_owned(),
+    );
+    policy.environment.insert(
+        "APPDATA".to_string(),
+        workspace.join("appdata").to_string_lossy().into_owned(),
+    );
+    policy.environment.insert(
         "TMPDIR".to_string(),
         workspace.to_string_lossy().into_owned(),
     );
