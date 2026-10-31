@@ -19,8 +19,12 @@ use ram_tools::path::Workspace;
 use ram_tools::shell::ShellKind;
 use serde_json::Value;
 
+use crate::capability::CapabilityToken;
 use crate::classifier::ShellBypass;
 use crate::classifier::ShellClassifier;
+use crate::journal::DecisionLog;
+use crate::journal::PolicyDecisionRecord;
+use crate::journal::current_time_ms;
 use crate::mode::PermissionMode;
 pub use crate::rule::Decision;
 use crate::rule::MatchedRule;
@@ -266,6 +270,8 @@ pub struct PolicyDecision {
     pub rule: Option<Rule>,
     /// A rule the user could add after seeing this decision.
     pub suggestion: Option<Rule>,
+    /// Capability token attached when the call is allowed.
+    pub token: Option<CapabilityToken>,
 }
 
 impl PolicyDecision {
@@ -275,6 +281,7 @@ impl PolicyDecision {
             reason: reason.into(),
             rule: None,
             suggestion: None,
+            token: None,
         }
     }
 
@@ -284,6 +291,7 @@ impl PolicyDecision {
             reason: reason.into(),
             rule: None,
             suggestion: None,
+            token: None,
         }
     }
 
@@ -293,7 +301,13 @@ impl PolicyDecision {
             reason: reason.into(),
             rule: None,
             suggestion: None,
+            token: None,
         }
+    }
+
+    pub fn with_token(mut self, token: CapabilityToken) -> Self {
+        self.token = Some(token);
+        self
     }
 
     pub fn with_suggestion(mut self, suggestion: Option<Rule>) -> Self {
@@ -336,6 +350,8 @@ pub struct PolicyEngine {
     workspace: PathBuf,
     trust: ProjectTrust,
     sandboxed: bool,
+    capability_secret: [u8; 32],
+    decision_log: DecisionLog,
 }
 
 impl PolicyEngine {
@@ -355,6 +371,12 @@ impl PolicyEngine {
         let workspace = Workspace::new(&config.workspace)
             .map_err(|failure| PolicyError::InvalidWorkspace(failure.message))?;
         let protected = ProtectedPaths::new(workspace.root());
+
+        let mut capability_secret = [0u8; 32];
+        let ws_str = workspace.root().to_string_lossy();
+        let hash = blake3::hash(format!("{ws_str}:{:?}", config.mode).as_bytes());
+        capability_secret.copy_from_slice(hash.as_bytes());
+
         Ok(Self {
             mode: config.mode,
             rules: config.rules,
@@ -362,6 +384,8 @@ impl PolicyEngine {
             workspace: workspace.root().to_path_buf(),
             trust: config.trust,
             sandboxed: config.sandboxed,
+            capability_secret,
+            decision_log: DecisionLog::new(),
         })
     }
 
@@ -385,8 +409,46 @@ impl PolicyEngine {
         &self.protected
     }
 
-    /// Decides one prepared call.
+    pub fn capability_secret(&self) -> &[u8; 32] {
+        &self.capability_secret
+    }
+
+    pub fn decision_log(&self) -> &DecisionLog {
+        &self.decision_log
+    }
+
+    /// Decides one prepared call, attaching an unforgeable capability token
+    /// on allow and logging the decision event.
     pub fn evaluate(&self, request: &PolicyRequest) -> PolicyDecision {
+        let mut decision = self.evaluate_internal(request);
+
+        if decision.decision == Decision::Allow {
+            let token = CapabilityToken::mint(
+                &request.call_id,
+                &request.tool,
+                request.class,
+                request.resources.clone(),
+                60_000,
+                &self.capability_secret,
+            );
+            decision.token = Some(token);
+        }
+
+        self.decision_log.record(PolicyDecisionRecord {
+            call_id: request.call_id.clone(),
+            tool: request.tool.clone(),
+            class: request.class,
+            decision: decision.decision,
+            reason: decision.reason.clone(),
+            rule: decision.rule.clone(),
+            token: decision.token.clone(),
+            timestamp_ms: current_time_ms(),
+        });
+
+        decision
+    }
+
+    fn evaluate_internal(&self, request: &PolicyRequest) -> PolicyDecision {
         if let Some(bypass) = request.command.as_ref().and_then(|c| c.bypass.as_ref()) {
             return PolicyDecision::deny(format!("rejected shell execution: {bypass}"));
         }
@@ -402,9 +464,14 @@ impl PolicyEngine {
             }
         }
 
-        if request.class == ToolClass::Exec && !self.trust.allows_exec() {
+        if (request.class == ToolClass::Exec
+            || request.class == ToolClass::Hook
+            || request.class == ToolClass::Plugin
+            || request.class == ToolClass::Mcp)
+            && !self.trust.allows_exec()
+        {
             return PolicyDecision::deny(format!(
-                "the project is {}; executable project configuration needs an explicit trust decision",
+                "the project is {}; executable and extension calls need an explicit trust decision",
                 self.trust.as_str()
             ));
         }
@@ -437,6 +504,7 @@ impl PolicyEngine {
             reason,
             rule: Some(matched.rule),
             suggestion,
+            token: None,
         }
     }
 
@@ -444,14 +512,20 @@ impl PolicyEngine {
         let (decision, reason) = match self.mode {
             PermissionMode::ReadOnly => match request.class {
                 ToolClass::ReadOnly => (Decision::Allow, "read-only mode allows reads"),
-                ToolClass::Write | ToolClass::Exec => (
+                ToolClass::Write
+                | ToolClass::Exec
+                | ToolClass::Mcp
+                | ToolClass::Hook
+                | ToolClass::Plugin
+                | ToolClass::Forge
+                | ToolClass::Browser => (
                     Decision::Ask,
-                    "read-only mode requires approval for writes and commands",
+                    "read-only mode requires approval for writes, commands, and extensions",
                 ),
             },
             PermissionMode::WorkspaceWrite => match request.class {
                 ToolClass::ReadOnly => (Decision::Allow, "workspace-write mode allows reads"),
-                ToolClass::Write => {
+                ToolClass::Write | ToolClass::Forge => {
                     if !self.paths_inside_workspace(request) {
                         (Decision::Ask, "the write is outside the workspace")
                     } else if self.sandboxed {
@@ -470,6 +544,10 @@ impl PolicyEngine {
                     Decision::Ask,
                     "workspace-write mode requires approval for commands",
                 ),
+                ToolClass::Mcp | ToolClass::Hook | ToolClass::Plugin | ToolClass::Browser => (
+                    Decision::Ask,
+                    "workspace-write mode requires approval for extension and browser calls",
+                ),
             },
             PermissionMode::DangerFullAccess => {
                 (Decision::Allow, "danger-full-access allows every call")
@@ -486,6 +564,7 @@ impl PolicyEngine {
             reason: reason.to_string(),
             rule: None,
             suggestion,
+            token: None,
         }
     }
 

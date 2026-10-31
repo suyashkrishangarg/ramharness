@@ -10216,8 +10216,10 @@ name = "ram-policy"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "blake3",
  "globset",
  "pretty_assertions",
+ "ram-events",
  "ram-sandbox",
  "ram-tools",
  "serde",

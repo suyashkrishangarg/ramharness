@@ -4,17 +4,54 @@
 //! schemas. A provider adapter serializes [`catalog`] directly; tests use the
 //! same list to catch a tool that exists in code but not in the schema.
 
+use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
 use serde_json::json;
 
-/// How a tool affects the workspace.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// How a tool affects the workspace and system resources.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolClass {
     ReadOnly,
     Write,
     Exec,
+    Mcp,
+    Hook,
+    Plugin,
+    Forge,
+    Browser,
+}
+
+impl ToolClass {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "read_only",
+            Self::Write => "write",
+            Self::Exec => "exec",
+            Self::Mcp => "mcp",
+            Self::Hook => "hook",
+            Self::Plugin => "plugin",
+            Self::Forge => "forge",
+            Self::Browser => "browser",
+        }
+    }
+
+    pub fn is_read_only(self) -> bool {
+        matches!(self, Self::ReadOnly)
+    }
+
+    pub fn is_write(self) -> bool {
+        matches!(self, Self::Write | Self::Forge)
+    }
+
+    pub fn is_exec(self) -> bool {
+        matches!(self, Self::Exec | Self::Hook)
+    }
+
+    pub fn is_extension(self) -> bool {
+        matches!(self, Self::Mcp | Self::Plugin | Self::Browser)
+    }
 }
 
 /// One tool's public definition.

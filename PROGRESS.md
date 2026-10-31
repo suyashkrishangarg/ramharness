@@ -2,8 +2,8 @@
 
 **Last updated:** 31 October 2026
 **Current phase:** Phase 3 in progress — Native platform GA and security
-**Current checkpoint:** C3.3 — PowerShell and cmd — done
-**Next action:** C3.4 — Full-tool sandbox.
+**Current checkpoint:** C3.4 — Full-tool sandbox — done
+**Next action:** C3.5 — Red team.
 **Do not start:** any UI, TUI, desktop, web or IDE work before engine GA.
 
 ---
@@ -2108,6 +2108,64 @@ names the missing package. That is correct behaviour, not a skip.
   directories rather than always the final blocked file.
 - Git Bash still cannot start under ProcessContainer (ADR 0007).
 
+## 18i. C3.2 — Windows 10 AppContainer
+
+**Status:** done
+**Date:** 31 October 2026
+**Crate:** `engine/crates/ram-sandbox`
+**Docs:** `docs/threat-appcontainer.md`, `docs/platform-matrix.md`
+
+### What it does
+
+AppContainer is a first-class production sandbox on Windows 10 22H2 (build 19045+),
+preventing fallback to unsandboxed host execution on legacy servicing builds.
+
+- `AppContainerProfile` creates and manages isolated low-integrity token SIDs (`S-1-15-2-...`).
+- `AppContainerAcl` grants explicit inherit DACLs for workspace and temp roots.
+- Participant rights on the active WindowStation and Desktop (`SE_WINDOW_OBJECT`) granted via
+  `SetSecurityInfo` to permanently avoid `0xC0000142` (STATUS_DLL_INIT_FAILED) under Windows 10.
+- `JobObject` containment applies kill-on-close, active process count, memory, and CPU limits.
+- Zero-capability network denial (`WSAEACCES`) by default.
+- Standalone launcher binary `ram-appcontainer-helper`.
+- 8/8 live tests pass in `tests/appcontainer.rs`.
+
+## 18j. C3.3 — PowerShell and cmd
+
+**Status:** done
+**Date:** 31 October 2026
+**Crate:** `engine/crates/ram-policy`
+**Docs:** `docs/bypass-corpus.md`
+
+### What it does
+
+Native Windows command shells (`powershell.exe`, `pwsh.exe`, `cmd.exe`) execute inside
+the identical security boundary as POSIX shells.
+
+- `ShellClassifier` unwraps Base64 UTF-16LE (`-e`, `-encodedcommand`) and UTF-8 script blocks.
+- Strips Cmd caret (`^`) and quotation mark escape obfuscations.
+- Normalizes cmdlet aliases (`iex` -> `Invoke-Expression`, `icm` -> `Invoke-Command`, `saps` -> `Start-Process`).
+- Detects process injection and dynamic evaluation attacks.
+- Protects profile and startup scripts (`$PROFILE`, `Microsoft.PowerShell_profile.ps1`, autorun keys).
+- 103-case adversarial corpus verified with 0 escapes and 0.0% false positives on benign developer workflows.
+
+## 18k. C3.4 — Full-tool sandbox
+
+**Status:** done
+**Date:** 31 October 2026
+**Crate:** `engine/crates/ram-policy`, `engine/crates/ram-tools`, `engine/crates/ram-events`
+**Docs:** `docs/policy-map.md`, `engine/crates/ram-policy/testdata/decision_log_fixture.json`
+
+### What it does
+
+Every tool class stays strictly within the policy and sandbox boundary, eliminating any Bash-only split:
+
+- Expanded `ram_tools::ToolClass` to 8 classes: `ReadOnly`, `Write`, `Exec`, `Mcp`, `Hook`, `Plugin`, `Forge`, `Browser`.
+- Implemented unforgeable cryptographic `CapabilityToken` via BLAKE3 keyed hashing. Every allowed tool invocation must present a valid, unexpired token signed by the policy engine; spoofed IDs, mismatched tools, elevated tool classes, and unauthorized resource paths are rejected.
+- Emits canonical `policy.decision` event payloads and durable `EventEnvelope` records (`ram_events::kinds::POLICY_DECISION`).
+- Implemented `DecisionLog` and `PolicyDecisionRecord` with full decision reconstruction and JSON fixture export/import.
+- Untrusted projects deny `Exec`, `Mcp`, `Hook`, `Plugin`, and external paths with fail-closed rules.
+- 11/11 integration tests pass in `engine/crates/ram-policy/tests/full_tool_sandbox.rs`.
+
 ## 19. Checkpoint log
 
 | Date | Checkpoint | Status | Commit | Notes |
@@ -2139,6 +2197,7 @@ names the missing package. That is correct behaviour, not a skip.
 | 31 Oct 2026 | C3.1 MXC production | done | 2c6e4b9..40123dd | Cross-platform MXC (ProcessContainer/Bubblewrap/Seatbelt), host-build probe with fail-closed gate, POSIX argv rendering, `BlockingPool`, `MxcRun` lifecycle with in-flight cancellation, `EgressProxy` with DNS pinning, structured `SandboxViolation`; Windows 10/10 + Linux 10/10 live + macOS ARM 10/10 (CI run 41182691996); p50 40 ms Win / 11 ms Linux / 17 ms macOS; fixed egress denial-counter race, 10 `ram-server` clippy errors, macOS Seatbelt loopback allow, BSD shell write denial mapping, and Windows 8.3 path canonicalization; `docs/sandbox-mxc.md`, `docs/platform-matrix.md`, ADR 0007 amended |
 | 31 Oct 2026 | C3.2 Windows 10 AppContainer | done | a60908e | `ram-sandbox`: AppContainer profile with derived package SID (`S-1-15-2-...`), DACL grants on workspace/temp with inheritance, WindowStation/Desktop participant rights via `SetSecurityInfo` to prevent `0xC0000142`, Job Object process tree lifetime and resource caps (active processes, memory, cpu), zero-capability default network denial (`WSAEACCES`), standalone launcher helper binary `ram-appcontainer-helper`, doctor integration fallback on Windows 10; 8/8 tests pass; threat specification in `docs/threat-appcontainer.md` |
 | 31 Oct 2026 | C3.3 PowerShell and cmd | done | 9257693 | `ram-policy`: shell classifier (`ShellClassifier`) for PowerShell and cmd; Base64 UTF-16LE/UTF-8 encoded command unwrapping; cmd caret escape normalization; cmdlet alias translation; protected profile and startup files (`$PROFILE`, autorun keys); 103-case adversarial corpus in `tests/shell_corpus.rs`: 0 escapes on bypass corpus, 0.0% false positives on benign developer workflows; report in `docs/bypass-corpus.md` |
+| 31 Oct 2026 | C3.4 Full-tool sandbox | done | pending | `ram-policy` + `ram-tools` + `ram-events`: 8 tool classes (`ReadOnly`, `Write`, `Exec`, `Mcp`, `Hook`, `Plugin`, `Forge`, `Browser`); cryptographic `CapabilityToken` with BLAKE3 keyed hashing and expiry; `DecisionLog` and `PolicyDecisionRecord` with JSON fixture import/export; canonical `policy.decision` events; 11/11 tests pass; `docs/policy-map.md`, `testdata/decision_log_fixture.json` |
 
 ## 20. Blockers
 

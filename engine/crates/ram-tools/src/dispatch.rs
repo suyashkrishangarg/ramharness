@@ -84,7 +84,7 @@ impl ToolCall {
 /// Paths are the common case. The other variants exist because a shell, a port,
 /// the git index or an unknown plugin resource cannot be reasoned about as a
 /// file path; the scheduler serializes those instead of guessing.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Resource {
     Path {

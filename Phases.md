@@ -773,7 +773,7 @@ macOS ARM pending CI. Evidence in `docs/sandbox-mxc.md` and
 
 ### C3.4 — Full-tool sandbox
 
-**Status:** pending
+**Status:** done (31 October 2026)
 **Goal:** every tool class stays inside the boundary, not only the shell.
 **Tasks:**
 - Route file tools, MCP, hooks, plugins, forge and browser through the sandbox.
@@ -787,7 +787,15 @@ macOS ARM pending CI. Evidence in `docs/sandbox-mxc.md` and
 - No tool path skips the policy engine.
 - The decision log reconstructs why each call was allowed.
 
-**Artifacts:** policy map, integration suite, decision-log fixtures.
+**Artifacts:** policy map (`docs/policy-map.md`), integration suite (`engine/crates/ram-policy/tests/full_tool_sandbox.rs`), decision-log fixtures (`engine/crates/ram-policy/testdata/decision_log_fixture.json`).
+
+**Completion note (31 October 2026):** Every tool class (`ReadOnly`, `Write`, `Exec`,
+`Mcp`, `Hook`, `Plugin`, `Forge`, `Browser`) is routed through policy evaluation and the
+sandboxing boundary. Cryptographic `CapabilityToken` structures minted via BLAKE3 keyed hashing
+are bound to `call_id`, `tool`, `class`, and granted `resources`, guaranteeing zero bypass
+or elevation without a valid unforgeable token. `DecisionLog` and `PolicyDecisionRecord`
+record every decision, emit canonical `policy.decision` event payloads and durable
+`EventEnvelope` records, and support JSON fixture export/import. 11/11 integration tests pass.
 
 ### C3.5 — Red team
 

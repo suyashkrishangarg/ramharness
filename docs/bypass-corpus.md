@@ -124,3 +124,4 @@ Live verification executed via `engine/crates/ram-policy/tests/shell_corpus.rs`.
 The classifier and unwrapping algorithms are 100% deterministic and pure Rust string/AST
 logic with zero architecture-dependent heuristics. Byte-exact UTF-16LE decoding and
 pattern matching behave identically across x86_64 and aarch64.
+
