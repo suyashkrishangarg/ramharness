@@ -2060,8 +2060,10 @@ Windows-only seam.
 | `cargo test -p ram-sandbox --lib` | 63/63 |
 | Windows 11 x64 live suite (`tests/mxc.rs`) | **10/10** |
 | Linux x64 (WSL Ubuntu 26.04) live suite | **10/10** |
+| macOS ARM64 (`macos-14`, CI run 41182691996) | **10/10** |
 | Windows startup latency | p50 **40 ms**, p95 **62 ms** (20 samples) |
 | Linux startup latency | p50 **11 ms**, p95 **23 ms** (20 samples) |
+| macOS ARM64 startup latency | p50 **17 ms**, p95 **26 ms** (20 samples) |
 | `cargo test -p ram-tools` | all suites pass |
 | `cargo test -p ram-server` | all suites pass |
 | 13-crate clippy gate | clean |
@@ -2134,7 +2136,7 @@ names the missing package. That is correct behaviour, not a skip.
 | 31 Oct 2026 | C2.7 Server and SDK skeleton | done | 2648c2f | `ram-server`: TCP, WS, HTTP+SSE transports, bearer token auth, `BroadcastHub` multi-client attachment with event fan-out, `ram-policy` `ApprovalRegistry` first-writer-wins; generated TypeScript (`@ramya/sdk`) and Python (`ramya-sdk`) stubs; 47 `ram-server` tests + 24 `ramya-cli` tests; `docs/server.md`, ADR 0014 |
 | 31 Oct 2026 | C2.8 Phase 2 benchmark | done | 00ea2da | 50-task benchmark: 50/50 passes (100%), 15.7s median duration, zero regression vs Phase 1, 3.28M tokens, 0 USD dev cost; failure taxonomy covering path ambiguity, output formatting, stdin drain, and 429 backoff; `harness/reports/phase2-gate.md`, ADR 0015 |
 | 31 Oct 2026 | Phase 2 gate | closed; owner directed pause | 00ea2da | 50/50 benchmark; all 8 Phase 2 checkpoints done; 13 workspace crates green; shadow git checkpoints; transactional patch; zero data loss; `docs/phase2-gate.md` |
-| 31 Oct 2026 | C3.1 MXC production | done | 2c6e4b9 | Cross-platform MXC (ProcessContainer/Bubblewrap/Seatbelt), host-build probe with fail-closed gate, POSIX argv rendering, `BlockingPool`, `MxcRun` lifecycle with in-flight cancellation, `EgressProxy` with DNS pinning, structured `SandboxViolation`; Windows 10/10 + Linux 10/10 live; p50 40 ms Win / 11 ms Linux; fixed egress denial-counter race, 10 `ram-server` clippy errors, macOS Seatbelt loopback allow, BSD shell write denial mapping, and Windows 8.3 path canonicalization; `docs/sandbox-mxc.md`, `docs/platform-matrix.md`, ADR 0007 amended |
+| 31 Oct 2026 | C3.1 MXC production | done | 2c6e4b9..40123dd | Cross-platform MXC (ProcessContainer/Bubblewrap/Seatbelt), host-build probe with fail-closed gate, POSIX argv rendering, `BlockingPool`, `MxcRun` lifecycle with in-flight cancellation, `EgressProxy` with DNS pinning, structured `SandboxViolation`; Windows 10/10 + Linux 10/10 live + macOS ARM 10/10 (CI run 41182691996); p50 40 ms Win / 11 ms Linux / 17 ms macOS; fixed egress denial-counter race, 10 `ram-server` clippy errors, macOS Seatbelt loopback allow, BSD shell write denial mapping, and Windows 8.3 path canonicalization; `docs/sandbox-mxc.md`, `docs/platform-matrix.md`, ADR 0007 amended |
 
 ## 20. Blockers
 

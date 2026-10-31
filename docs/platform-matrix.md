@@ -17,7 +17,7 @@ Anything else says so.
 | Windows 10 22H2 (build < 22000) | — | — | fails closed; AppContainer is C3.2 |
 | Linux x64 | `Bubblewrap` | `bubblewrap` | verified locally (WSL) |
 | Linux x64 (no bwrap) | `Lxc` if available | `lxc` | not exercised |
-| macOS ARM64 | `Seatbelt` | `sandbox_init` | pending CI (`macos-14`) |
+| macOS ARM64 | `Seatbelt` | `sandbox_init` | verified via CI (`macos-14`, run 41182691996) |
 | macOS x64 | `Seatbelt` | `sandbox_init` | not exercised |
 
 `MxcProbe::containment()` returns the mapped backend, or `None` with a reason.
@@ -28,17 +28,17 @@ Anything else says so.
 
 | Capability | Win 11 x64 | Linux x64 | macOS ARM |
 | --- | --- | --- | --- |
-| exec inside sandbox | ✅ | ✅ | ? |
-| read inside root | ✅ | ✅ | ? |
-| write inside root | ✅ | ✅ | ? |
-| write outside root denied | ✅ | ✅ | ? |
-| structured violation on denied read | ✅ | ✅ | ? |
-| structured violation on denied write | ✅ | ✅ | ? |
-| network denied by default | ✅ | ✅ | ? |
-| network allowed explicitly | ✅ | ⚠️ | ? |
-| run stop + reap | ✅ | ✅ | ? |
-| in-flight cancellation | ✅ | ✅ | ? |
-| startup p50/p95 recorded | ✅ | ✅ | ? |
+| exec inside sandbox | ✅ | ✅ | ✅ |
+| read inside root | ✅ | ✅ | ✅ |
+| write inside root | ✅ | ✅ | ✅ |
+| write outside root denied | ✅ | ✅ | ✅ |
+| structured violation on denied read | ✅ | ✅ | ✅ |
+| structured violation on denied write | ✅ | ✅ | ✅ |
+| network denied by default | ✅ | ✅ | ✅ |
+| network allowed explicitly | ✅ | ⚠️ | ✅ |
+| run stop + reap | ✅ | ✅ | ✅ |
+| in-flight cancellation | ✅ | ✅ | ✅ |
+| startup p50/p95 recorded | ✅ | ✅ | ✅ |
 
 **Linux network-allow** is `⚠️` on this host: `slirp4netns` is absent, so the
 backend refuses to allow egress and names the missing package. That is the
@@ -51,7 +51,7 @@ designed fail-closed path. The CI `sandbox-linux` job installs
 | --- | --- | --- | --- | --- | --- | --- |
 | Windows 11 x64 (26200) | 45 ms | 34 ms | 40 ms | 62 ms | 62 ms | 20 |
 | Linux x64 (WSL Ubuntu 26.04) | 13 ms | 11 ms | 11 ms | 23 ms | 23 ms | 20 |
-| macOS ARM64 | — | — | — | — | — | pending CI |
+| macOS ARM64 | 23 ms | 12 ms | 17 ms | 26 ms | 26 ms | 20 |
 
 Reproduce with:
 

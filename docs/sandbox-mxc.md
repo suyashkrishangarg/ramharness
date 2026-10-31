@@ -249,7 +249,7 @@ benchmark.
 
 ## 11. Limits and open items
 
-- **macOS ARM evidence pending CI.** No local hardware.
+- **macOS ARM evidence verified via CI.** `macos-14` runner produces 10/10 live test passes and p50 17ms / p95 26ms startup latency (run 41182691996).
 - **Linux network-allow needs `slirp4netns` + `iptables`/`nftables`.** Without
   them the backend fails closed, which is correct but means local Linux
   network-allow evidence requires those packages.
