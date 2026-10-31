@@ -987,15 +987,30 @@ fn network_policy(policy: &SandboxPolicy, probe: &MxcProbe) -> Result<NetworkPol
         }),
         // Inbound is never part of a coding sandbox. `NetworkMode::Allow`
         // governs egress only, and Bubblewrap rejects an allowing ingress
-        // posture outright, so keep both directions closed on every platform.
+        // posture outright, so keep both directions closed on Linux.
         // Windows ProcessContainer folds outbound loopback into
         // `host_loopback`, so a loopback egress request needs it allowed there.
+        // macOS Seatbelt requires `ingress.default` to be `allow` if
+        // `host_loopback` is `allow` because inbound loopback shares the rule.
         ingress: Some(NetworkIngressPolicy {
-            default: Some(NetworkAction::Deny),
+            default: Some(ingress_default_action(policy)),
             host_loopback: Some(host_loopback_action(policy)),
         }),
         runtime_config,
     })
+}
+
+#[cfg(target_os = "macos")]
+fn ingress_default_action(policy: &SandboxPolicy) -> NetworkAction {
+    match policy.network {
+        NetworkMode::Deny => NetworkAction::Deny,
+        NetworkMode::Allow => NetworkAction::Allow,
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn ingress_default_action(_policy: &SandboxPolicy) -> NetworkAction {
+    NetworkAction::Deny
 }
 
 #[cfg(any(windows, target_os = "macos"))]
