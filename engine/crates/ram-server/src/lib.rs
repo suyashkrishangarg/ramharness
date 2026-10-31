@@ -23,6 +23,7 @@
 
 pub mod doctor;
 pub mod error;
+pub mod hub;
 pub mod params;
 pub mod provider;
 pub mod registry;
@@ -31,6 +32,7 @@ pub mod transport;
 
 pub use error::ProviderError;
 pub use error::ServerError;
+pub use hub::BroadcastHub;
 pub use provider::EchoProvider;
 pub use provider::OpenAiCompatibleProvider;
 pub use provider::ProviderSpec;

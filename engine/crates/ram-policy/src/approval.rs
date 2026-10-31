@@ -34,6 +34,10 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 pub struct ApprovalId(u64);
 
 impl ApprovalId {
+    pub const fn from_u64(id: u64) -> Self {
+        Self(id)
+    }
+
     pub fn next() -> Self {
         Self(NEXT_ID.fetch_add(1, Ordering::Relaxed))
     }

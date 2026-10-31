@@ -979,6 +979,7 @@ dependencies = [
  "axum-core",
  "base64 0.22.1",
  "bytes",
+ "form_urlencoded",
  "futures-util",
  "http 1.4.0",
  "http-body 1.0.1",
@@ -994,6 +995,7 @@ dependencies = [
  "serde_core",
  "serde_json",
  "serde_path_to_error",
+ "serde_urlencoded",
  "sha1 0.10.6",
  "sync_wrapper",
  "tokio",
@@ -10296,11 +10298,13 @@ dependencies = [
 name = "ram-server"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "eventsource-stream",
  "futures",
  "pretty_assertions",
  "ram-core",
  "ram-events",
+ "ram-policy",
  "ram-protocol",
  "ram-sandbox",
  "ram-tools",
@@ -10311,6 +10315,8 @@ dependencies = [
  "thiserror 2.0.18",
  "tiny_http",
  "tokio",
+ "tokio-stream",
+ "tokio-tungstenite",
  "tokio-util",
  "uds_windows",
  "uuid",

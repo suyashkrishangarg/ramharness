@@ -101,6 +101,40 @@ impl Default for ListParams {
     }
 }
 
+/// `session/attach`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttachParams {
+    pub session_id: String,
+    pub client_id: Option<String>,
+}
+
+/// `approval/request`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalRequestParams {
+    pub session_id: String,
+    pub tool: String,
+    pub summary: String,
+    pub arguments: Value,
+    pub timeout_secs: Option<u64>,
+}
+
+/// `approval/resolve`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalResolveParams {
+    pub approval_id: u64,
+    pub decision: String,
+    pub arguments: Option<Value>,
+    pub reason: Option<String>,
+}
+
+/// `ping`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PingParams {}
+
 fn default_limit() -> u32 {
     50
 }

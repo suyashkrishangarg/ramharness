@@ -1,0 +1,70 @@
+# Ramya Server & SDK Architecture
+
+The Ramya Server (`ram-server`) provides the headless control plane for Ramya Engine, enabling both local and remote clients to manage sessions, stream events, execute turns, and resolve approval requests.
+
+## Transports
+
+Ramya Server supports four wire transports:
+
+| Transport | Endpoint | Wire Format | Use Case |
+|---|---|---|---|
+| **Stdio** | stdin / stdout | Line-delimited JSON-RPC 2.0 | CLI subcommands, local subprocesses |
+| **UDS / Named Pipe** | Path / `\\.\pipe\...` | Line-delimited JSON-RPC 2.0 | Local daemon services |
+| **TCP** | `--tcp <IP:PORT>` | Line-delimited JSON-RPC 2.0 | Direct raw network socket connections |
+| **HTTP + SSE** | `--http <IP:PORT>` | `POST /rpc`, `GET /events` | Web clients, curl scripts, dashboards |
+| **WebSocket** | `ws://<IP:PORT>/ws` | Frame-delimited JSON-RPC 2.0 | Interactive web apps, IDE plugins |
+
+## Authentication
+
+When configured with `--auth-token <SECRET>` (or `RAMYA_AUTH_TOKEN` environment variable):
+- **HTTP / SSE / WS:** Clients must supply `Authorization: Bearer <SECRET>` or query parameter `?token=<SECRET>`.
+- **TCP:** Clients must supply `auth_token` in parameter payload or authenticate via the `auth` method.
+- **Unauthorized:** Requests are rejected with HTTP `401 Unauthorized` or JSON-RPC code `-32006` (`UNAUTHORIZED`).
+- The `ping` health check endpoint remains accessible without credentials.
+
+## Multi-Client Session Attachment & Fan-Out
+
+Multiple clients can attach to a single active session:
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "session/attach",
+  "params": {
+    "session_id": "my-session",
+    "client_id": "agent-monitor"
+  }
+}
+```
+
+The server's internal `BroadcastHub` maintains subscriptions and fans out:
+- `event` notifications during turn execution.
+- `approval/request` notifications when a protected tool call requires human review.
+- `approval/resolved` notifications when an approval is settled.
+
+## Approvals & First-Writer-Wins
+
+Approvals are managed through `ram-policy::ApprovalRegistry`:
+- An approval request generates a unique `approval_id`.
+- Multiple connected clients receive the notification simultaneously.
+- Any client can submit `approval/resolve`:
+  ```json
+  {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "method": "approval/resolve",
+    "params": {
+      "approval_id": 42,
+      "decision": "approve"
+    }
+  }
+  ```
+- The first client to submit wins. Any subsequent submission returns error code `-32007` (`ALREADY_RESOLVED`).
+
+## SDKs
+
+SDK stubs and generated types are maintained in `sdk/`:
+- **TypeScript:** `sdk/typescript/` (`@ramya/sdk`)
+- **Python:** `sdk/python/` (`ramya-sdk`)
+- Types are synchronized with the protocol schema via `python scripts/generate-sdk-types.py`.
+

@@ -24,6 +24,10 @@ pub enum ServerError {
     InvalidParams(String),
     #[error("provider {provider:?} is unavailable: {reason}")]
     ProviderUnavailable { provider: String, reason: String },
+    #[error("unauthorized: {0}")]
+    Unauthorized(String),
+    #[error("approval already resolved: {0}")]
+    AlreadyResolved(String),
     #[error("transport error: {0}")]
     Transport(String),
     #[error("core error: {0}")]
@@ -45,6 +49,8 @@ impl ServerError {
             Self::SessionClosed(_) | Self::TurnBusy(_) => error_codes::ENGINE_UNAVAILABLE,
             Self::UnknownMethod(_) => error_codes::METHOD_NOT_FOUND,
             Self::ProviderUnavailable { .. } => error_codes::PROVIDER_UNAVAILABLE,
+            Self::Unauthorized(_) => error_codes::UNAUTHORIZED,
+            Self::AlreadyResolved(_) => error_codes::ALREADY_RESOLVED,
             Self::Core(ram_core::CoreError::Cancelled) => error_codes::CANCELLED,
             Self::Core(ram_core::CoreError::BudgetExhausted(_)) => error_codes::POLICY_DENIED,
             Self::Core(_) | Self::Events(_) | Self::Json(_) | Self::Io(_) | Self::Transport(_) => {
@@ -63,6 +69,8 @@ impl ServerError {
             Self::UnknownMethod(_) => "method_not_found",
             Self::InvalidParams(_) => "invalid_params",
             Self::ProviderUnavailable { .. } => "provider_unavailable",
+            Self::Unauthorized(_) => "unauthorized",
+            Self::AlreadyResolved(_) => "already_resolved",
             Self::Transport(_) => "transport",
             Self::Core(ram_core::CoreError::Cancelled) => "cancelled",
             Self::Core(ram_core::CoreError::BudgetExhausted(_)) => "budget_exhausted",

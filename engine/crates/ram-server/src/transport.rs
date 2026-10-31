@@ -11,10 +11,25 @@
 //! Unix socket yet), so the reader runs on a blocking thread and hands lines to
 //! the async side. Writes are serialized per connection.
 
+use std::convert::Infallible;
+use std::net::SocketAddr;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use axum::Router;
+use axum::extract::Query;
+use axum::extract::State;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::http::HeaderMap;
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use axum::response::Response;
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::routing::{get, post};
+use futures::SinkExt;
+use futures::Stream;
+use futures::StreamExt;
 use ram_protocol::error_codes;
 use ram_protocol::jsonrpc::JSONRPC_VERSION;
 use ram_protocol::jsonrpc::JsonRpcRequest;
@@ -113,6 +128,369 @@ pub async fn serve_uds(server: Arc<Server>, path: impl AsRef<Path>) -> Result<()
     }
     prepare_socket_path(&path).await?;
     platform::serve(server, path).await
+}
+
+/// Serves the control plane over a TCP socket address using line-delimited JSON-RPC 2.0.
+pub async fn serve_tcp_addr(server: Arc<Server>, addr: SocketAddr) -> Result<(), ServerError> {
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    serve_tcp(server, listener).await
+}
+
+/// Serves the control plane over a TCP listener using line-delimited JSON-RPC 2.0.
+pub async fn serve_tcp(
+    server: Arc<Server>,
+    listener: tokio::net::TcpListener,
+) -> Result<(), ServerError> {
+    loop {
+        let (stream, peer) = listener.accept().await?;
+        let server = server.clone();
+        tokio::spawn(async move {
+            if let Err(err) = serve_tcp_connection(server, stream, peer).await {
+                eprintln!("ramya: tcp connection from {peer} ended: {err}");
+            }
+        });
+    }
+}
+
+async fn serve_tcp_connection(
+    server: Arc<Server>,
+    stream: tokio::net::TcpStream,
+    peer: SocketAddr,
+) -> Result<(), ServerError> {
+    let (reader, writer) = stream.into_split();
+    let line_writer = Arc::new(LineWriter::new(writer));
+    let writer_notify = line_writer.clone();
+
+    let client_id = format!("tcp-{}", peer);
+    let (broadcast_tx, mut broadcast_rx) = mpsc::unbounded_channel::<Value>();
+
+    let fwd = tokio::spawn(async move {
+        while let Some(msg) = broadcast_rx.recv().await {
+            if writer_notify.send(msg).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let mut lines = BufReader::new(reader).lines();
+    let (lines_tx, mut lines_rx) = mpsc::unbounded_channel::<String>();
+    let reader_task = tokio::spawn(async move {
+        while let Ok(Some(line)) = lines.next_line().await {
+            if lines_tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+
+    let mut tasks = JoinSet::new();
+    let mut authenticated = server.config().auth_token.is_none();
+    let mut attached_sessions = Vec::new();
+
+    while let Some(line) = lines_rx.recv().await {
+        if line.trim().is_empty() {
+            continue;
+        }
+
+        let parsed: Result<JsonRpcRequest, _> = serde_json::from_str(&line);
+        let mut clean_line = line.clone();
+        if let Ok(mut req) = parsed {
+            // Check auth if required
+            if !authenticated {
+                let token = req
+                    .params
+                    .as_ref()
+                    .and_then(|p| p.get("auth_token").or_else(|| p.get("token")))
+                    .and_then(Value::as_str);
+                if server.validate_auth(token).is_ok() || req.method == "ping" {
+                    if req.method != "ping" {
+                        authenticated = true;
+                    }
+                } else {
+                    let err_resp = JsonRpcResponse::error(
+                        req.id.clone(),
+                        ServerError::Unauthorized(
+                            "missing or invalid authorization token".to_string(),
+                        )
+                        .to_error_object(),
+                    );
+                    let _ = line_writer.send(serde_json::to_value(err_resp)?).await;
+                    continue;
+                }
+            }
+
+            if let Some(params) = req.params.as_mut().and_then(Value::as_object_mut) {
+                if params.remove("auth_token").is_some() {
+                    clean_line = serde_json::to_string(&req).unwrap_or_else(|_| line.clone());
+                }
+            }
+
+            if req.method == "session/attach" {
+                if let Some(sid) = req
+                    .params
+                    .as_ref()
+                    .and_then(|p| p.get("session_id"))
+                    .and_then(Value::as_str)
+                {
+                    server
+                        .broadcaster()
+                        .register(sid, &client_id, broadcast_tx.clone());
+                    attached_sessions.push(sid.to_string());
+                }
+            }
+        }
+
+        let server = server.clone();
+        let notifier = line_writer.clone();
+        tasks.spawn(async move {
+            if let Some(response) = dispatch(&server, &clean_line, notifier.as_ref()).await
+                && let Err(err) = notifier.send(response).await
+            {
+                eprintln!("ramya: could not write tcp response: {err}");
+            }
+        });
+    }
+
+    for sid in attached_sessions {
+        server.broadcaster().detach(&sid, &client_id);
+    }
+    fwd.abort();
+    reader_task.abort();
+    while let Some(joined) = tasks.join_next().await {
+        let _ = joined;
+    }
+    Ok(())
+}
+
+/// Serves the control plane over a TCP socket address using HTTP, SSE, and WebSockets.
+pub async fn serve_http_ws_addr(server: Arc<Server>, addr: SocketAddr) -> Result<(), ServerError> {
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    serve_http_ws(server, listener).await
+}
+
+/// Serves the control plane over HTTP, SSE, and WebSockets.
+pub async fn serve_http_ws(
+    server: Arc<Server>,
+    listener: tokio::net::TcpListener,
+) -> Result<(), ServerError> {
+    let app = Router::new()
+        .route("/ping", get(http_ping))
+        .route("/rpc", post(http_rpc))
+        .route("/", post(http_rpc))
+        .route("/events", get(http_events))
+        .route("/ws", get(http_ws))
+        .with_state(server);
+
+    axum::serve(listener, app)
+        .await
+        .map_err(|err| ServerError::Transport(err.to_string()))
+}
+
+async fn http_ping() -> impl IntoResponse {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    (
+        StatusCode::OK,
+        axum::Json(json!({
+            "pong": true,
+            "protocol": ram_protocol::PROTOCOL_NAME,
+            "version": env!("CARGO_PKG_VERSION"),
+            "timestamp_ms": now_ms,
+        })),
+    )
+}
+
+fn extract_token(headers: &HeaderMap, query_token: Option<&str>) -> Option<String> {
+    if let Some(auth) = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+    {
+        if let Some(token) = auth.strip_prefix("Bearer ") {
+            return Some(token.trim().to_string());
+        }
+    }
+    query_token.map(str::to_string)
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct RpcQuery {
+    token: Option<String>,
+}
+
+async fn http_rpc(
+    State(server): State<Arc<Server>>,
+    Query(query): Query<RpcQuery>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
+    let token = extract_token(&headers, query.token.as_deref());
+    let parsed: Result<JsonRpcRequest, _> = serde_json::from_str(&body);
+
+    // Ping is always allowed unauthenticated
+    let is_ping = parsed.as_ref().map(|r| r.method == "ping").unwrap_or(false);
+    if !is_ping && server.validate_auth(token.as_deref()).is_err() {
+        let err = ServerError::Unauthorized("missing or invalid authorization token".to_string());
+        let req_id = parsed.map(|r| r.id).unwrap_or(RequestId::Number(0));
+        let error_val = JsonRpcResponse::error(req_id, err.to_error_object());
+        return (StatusCode::UNAUTHORIZED, axum::Json(error_val)).into_response();
+    }
+
+    if let Some(response) = dispatch(&server, &body, &crate::server::NullNotifier).await {
+        (StatusCode::OK, axum::Json(response)).into_response()
+    } else {
+        StatusCode::NO_CONTENT.into_response()
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct EventsQuery {
+    session_id: String,
+    token: Option<String>,
+}
+
+async fn http_events(
+    State(server): State<Arc<Server>>,
+    Query(query): Query<EventsQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let token = extract_token(&headers, query.token.as_deref());
+    if let Err(err) = server.validate_auth(token.as_deref()) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            axum::Json(json!({ "error": err.to_string() })),
+        )
+            .into_response();
+    }
+
+    let client_id = format!("sse-{}", uuid::Uuid::new_v4());
+    let rx = server.broadcaster().attach(&query.session_id, &client_id);
+    let sid = query.session_id.clone();
+    let cid = client_id.clone();
+    let broadcaster = server.broadcaster().clone();
+
+    let stream = tokio_stream::wrappers::UnboundedReceiverStream::new(rx).map(move |val| {
+        let text = serde_json::to_string(&val).unwrap_or_default();
+        Ok::<Event, Infallible>(Event::default().event("notification").data(text))
+    });
+
+    struct Guard<S: Stream> {
+        stream: S,
+        session_id: String,
+        client_id: String,
+        broadcaster: Arc<crate::hub::BroadcastHub>,
+    }
+    impl<S: Stream + Unpin> Stream for Guard<S> {
+        type Item = S::Item;
+        fn poll_next(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Self::Item>> {
+            std::pin::Pin::new(&mut self.stream).poll_next(cx)
+        }
+    }
+    impl<S: Stream> Drop for Guard<S> {
+        fn drop(&mut self) {
+            self.broadcaster.detach(&self.session_id, &self.client_id);
+        }
+    }
+
+    let guarded = Guard {
+        stream,
+        session_id: sid,
+        client_id: cid,
+        broadcaster,
+    };
+
+    Sse::new(guarded)
+        .keep_alive(KeepAlive::default())
+        .into_response()
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct WsQuery {
+    token: Option<String>,
+}
+
+async fn http_ws(
+    State(server): State<Arc<Server>>,
+    Query(query): Query<WsQuery>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    let token = extract_token(&headers, query.token.as_deref());
+    if let Err(err) = server.validate_auth(token.as_deref()) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            axum::Json(json!({ "error": err.to_string() })),
+        )
+            .into_response();
+    }
+
+    ws.on_upgrade(move |socket| handle_websocket(server, socket))
+}
+
+async fn handle_websocket(server: Arc<Server>, socket: WebSocket) {
+    let (mut ws_sink, mut ws_stream) = socket.split();
+    let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
+
+    let forwarder = tokio::spawn(async move {
+        while let Some(msg) = rx.recv().await {
+            if let Ok(text) = serde_json::to_string(&msg) {
+                if ws_sink.send(Message::Text(text.into())).await.is_err() {
+                    break;
+                }
+            }
+        }
+    });
+
+    let client_id = format!("ws-{}", uuid::Uuid::new_v4());
+    let mut attached_sessions = Vec::new();
+
+    struct WsNotifier {
+        tx: mpsc::UnboundedSender<Value>,
+    }
+    impl Notifier for WsNotifier {
+        fn send(&self, value: Value) -> NotifyFuture<'_> {
+            let res = self
+                .tx
+                .send(value)
+                .map_err(|_| ServerError::Transport("ws connection stopped".to_string()));
+            Box::pin(async move { res })
+        }
+    }
+
+    let notifier: Arc<dyn Notifier> = Arc::new(WsNotifier { tx: tx.clone() });
+
+    while let Some(Ok(msg)) = ws_stream.next().await {
+        if let Message::Text(text) = msg {
+            let parsed: Result<JsonRpcRequest, _> = serde_json::from_str(&text);
+            if let Ok(ref req) = parsed {
+                if req.method == "session/attach" {
+                    if let Some(sid) = req
+                        .params
+                        .as_ref()
+                        .and_then(|p| p.get("session_id"))
+                        .and_then(Value::as_str)
+                    {
+                        server.broadcaster().register(sid, &client_id, tx.clone());
+                        attached_sessions.push(sid.to_string());
+                    }
+                }
+            }
+
+            if let Some(response) = dispatch(&server, &text, notifier.as_ref()).await {
+                let _ = notifier.send(response).await;
+            }
+        } else if let Message::Close(_) = msg {
+            break;
+        }
+    }
+
+    for sid in attached_sessions {
+        server.broadcaster().detach(&sid, &client_id);
+    }
+    forwarder.abort();
 }
 
 /// Reads request lines from `reader` and handles them until EOF.

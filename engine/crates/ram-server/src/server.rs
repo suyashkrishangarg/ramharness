@@ -38,6 +38,10 @@ use uuid::Uuid;
 
 use crate::doctor;
 use crate::error::ServerError;
+use crate::hub::BroadcastHub;
+use crate::params::ApprovalRequestParams;
+use crate::params::ApprovalResolveParams;
+use crate::params::AttachParams;
 use crate::params::EventsParams;
 use crate::params::InitializeParams;
 use crate::params::ListParams;
@@ -95,6 +99,8 @@ pub struct ServerConfig {
     pub provider: ProviderSpec,
     /// Model override applied when a client names another provider.
     pub model: Option<String>,
+    /// Optional bearer token required to authenticate clients.
+    pub auth_token: Option<String>,
 }
 
 impl ServerConfig {
@@ -105,6 +111,7 @@ impl ServerConfig {
             agent_id: ram_events::DEFAULT_AGENT_ID.to_string(),
             provider: ProviderSpec::Echo,
             model: None,
+            auth_token: None,
         }
     }
 
@@ -122,12 +129,19 @@ impl ServerConfig {
         self.agent_id = agent_id.into();
         self
     }
+
+    pub fn with_auth_token(mut self, auth_token: impl Into<String>) -> Self {
+        self.auth_token = Some(auth_token.into());
+        self
+    }
 }
 
 /// The control plane: sessions, providers and the methods clients call.
 pub struct Server {
     config: ServerConfig,
     registry: Registry,
+    approvals: Arc<ram_policy::ApprovalRegistry>,
+    broadcaster: Arc<BroadcastHub>,
 }
 
 impl Server {
@@ -137,6 +151,8 @@ impl Server {
         Ok(Self {
             config,
             registry: Registry::new(),
+            approvals: Arc::new(ram_policy::ApprovalRegistry::new()),
+            broadcaster: Arc::new(BroadcastHub::new()),
         })
     }
 
@@ -146,6 +162,28 @@ impl Server {
 
     pub fn root(&self) -> &Path {
         &self.config.root
+    }
+
+    pub fn broadcaster(&self) -> &Arc<BroadcastHub> {
+        &self.broadcaster
+    }
+
+    pub fn approvals(&self) -> &Arc<ram_policy::ApprovalRegistry> {
+        &self.approvals
+    }
+
+    /// Validates an incoming client authorization token against [`ServerConfig::auth_token`].
+    pub fn validate_auth(&self, token: Option<&str>) -> Result<(), ServerError> {
+        if let Some(expected) = &self.config.auth_token {
+            match token {
+                Some(t) if t == expected => Ok(()),
+                _ => Err(ServerError::Unauthorized(
+                    "missing or invalid authorization token".to_string(),
+                )),
+            }
+        } else {
+            Ok(())
+        }
     }
 
     /// Ids of sessions that are live in this process.
@@ -161,16 +199,21 @@ impl Server {
         notifier: &dyn Notifier,
     ) -> Result<Value, ServerError> {
         match method {
+            "ping" => self.ping(params),
+            "auth" => self.auth(params),
             "initialize" => self.initialize(params),
             "version" => Ok(self.version()),
             "doctor" => Ok(doctor::report(&self.config, self.registry.len())),
             "session/list" => self.session_list(params).await,
             "session/start" => self.session_start(params).await,
             "session/resume" => self.session_resume(params).await,
+            "session/attach" => self.session_attach(params).await,
             "session/prompt" => self.session_prompt(params, notifier).await,
             "session/cancel" => self.session_cancel(params).await,
             "session/end" => self.session_end(params).await,
             "session/events" => self.session_events(params).await,
+            "approval/request" => self.approval_request(params).await,
+            "approval/resolve" => self.approval_resolve(params).await,
             other => Err(ServerError::UnknownMethod(other.to_string())),
         }
     }
@@ -340,15 +383,13 @@ impl Server {
             if event.payload.get("turn_id").and_then(Value::as_str) != Some(turn_id.as_str()) {
                 continue;
             }
-            notifier
-                .notify(
-                    "event",
-                    json!({
-                        "session_id": params.session_id,
-                        "event": event_json(&event),
-                    }),
-                )
-                .await?;
+            let event_payload = json!({
+                "session_id": params.session_id,
+                "event": event_json(&event),
+            });
+            notifier.notify("event", event_payload.clone()).await?;
+            self.broadcaster
+                .broadcast(&params.session_id, "event", event_payload);
             let status = match event.kind.as_str() {
                 kinds::TURN_COMPLETED => "completed",
                 kinds::TURN_FAILED => "failed",
@@ -416,6 +457,148 @@ impl Server {
             "events": events,
             "last_seq": last_seq,
         }))
+    }
+
+    fn ping(&self, _params: Option<Value>) -> Result<Value, ServerError> {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        Ok(json!({
+            "pong": true,
+            "protocol": PROTOCOL_NAME,
+            "version": env!("CARGO_PKG_VERSION"),
+            "timestamp_ms": now_ms,
+        }))
+    }
+
+    fn auth(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let token = params
+            .as_ref()
+            .and_then(|p| p.get("token").or_else(|| p.get("auth_token")))
+            .and_then(Value::as_str);
+        self.validate_auth(token)?;
+        Ok(json!({ "authenticated": true }))
+    }
+
+    async fn session_attach(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: AttachParams = decode(params)?;
+        validate_session_id(&params.session_id)
+            .map_err(|err| ServerError::InvalidParams(err.to_string()))?;
+        let session_dir = self.config.root.join(&params.session_id);
+        if !self.registry.contains(&params.session_id) && !session_dir.is_dir() {
+            return Err(ServerError::SessionNotFound(params.session_id));
+        }
+        let client_id = params
+            .client_id
+            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        Ok(json!({
+            "session_id": params.session_id,
+            "client_id": client_id,
+            "attached": true,
+        }))
+    }
+
+    async fn approval_request(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: ApprovalRequestParams = decode(params)?;
+        let timeout = params
+            .timeout_secs
+            .map(std::time::Duration::from_secs)
+            .unwrap_or(ram_policy::DEFAULT_APPROVAL_TIMEOUT);
+        let request = ram_policy::ApprovalRequest::new(
+            Uuid::new_v4().to_string(),
+            params.tool,
+            params.summary,
+            params.arguments,
+            timeout,
+        );
+        let approval_id = request.id;
+        self.approvals
+            .register(request.clone())
+            .map_err(|err| ServerError::InvalidParams(err.to_string()))?;
+
+        self.broadcaster.broadcast(
+            &params.session_id,
+            "approval/request",
+            json!({
+                "session_id": params.session_id,
+                "approval_id": approval_id.get(),
+                "tool": request.tool,
+                "summary": request.summary,
+                "arguments": request.arguments,
+                "timeout_secs": timeout.as_secs(),
+            }),
+        );
+
+        Ok(json!({
+            "session_id": params.session_id,
+            "approval_id": approval_id.get(),
+            "status": "pending",
+        }))
+    }
+
+    async fn approval_resolve(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: ApprovalResolveParams = decode(params)?;
+        let id = ram_policy::ApprovalId::from_u64(params.approval_id);
+        let decision = match params.decision.as_str() {
+            "approve" => ram_policy::ApprovalDecision::Approve {
+                arguments: params.arguments,
+            },
+            "deny" => ram_policy::ApprovalDecision::Deny {
+                reason: params.reason,
+            },
+            other => {
+                return Err(ServerError::InvalidParams(format!(
+                    "decision must be 'approve' or 'deny', found {other:?}"
+                )));
+            }
+        };
+
+        match self.approvals.resolve(id, "client", decision) {
+            Ok(outcome) => {
+                let outcome_json = match &outcome {
+                    ram_policy::ApprovalOutcome::Approved {
+                        arguments,
+                        edited,
+                        client,
+                    } => json!({
+                        "status": "approved",
+                        "arguments": arguments,
+                        "edited": edited,
+                        "client": client,
+                    }),
+                    ram_policy::ApprovalOutcome::Denied { reason, client } => json!({
+                        "status": "denied",
+                        "reason": reason,
+                        "client": client,
+                    }),
+                    ram_policy::ApprovalOutcome::TimedOut => json!({ "status": "timed_out" }),
+                    ram_policy::ApprovalOutcome::Cancelled => json!({ "status": "cancelled" }),
+                };
+
+                self.broadcaster.broadcast(
+                    "", // Global or all sessions
+                    "approval/resolved",
+                    json!({
+                        "approval_id": params.approval_id,
+                        "outcome": outcome_json,
+                    }),
+                );
+
+                Ok(json!({
+                    "approval_id": params.approval_id,
+                    "resolved": true,
+                    "outcome": outcome_json,
+                }))
+            }
+            Err(ram_policy::ApprovalError::AlreadyResolved { id: _, outcome }) => {
+                Err(ServerError::AlreadyResolved(format!(
+                    "approval {} is already resolved ({:?})",
+                    params.approval_id, outcome
+                )))
+            }
+            Err(err) => Err(ServerError::InvalidParams(err.to_string())),
+        }
     }
 
     fn provider_for(&self, name: Option<&str>) -> Result<Arc<dyn TurnProvider>, ServerError> {

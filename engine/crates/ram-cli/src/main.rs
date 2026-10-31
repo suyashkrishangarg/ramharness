@@ -165,6 +165,18 @@ struct ServeArgs {
     /// Workspace recorded in diagnostics.
     #[arg(long)]
     workspace: Option<PathBuf>,
+
+    /// Serve on a TCP socket address (e.g. 127.0.0.1:8765).
+    #[arg(long)]
+    tcp: Option<std::net::SocketAddr>,
+
+    /// Serve on HTTP, SSE and WebSockets (e.g. 127.0.0.1:8766).
+    #[arg(long)]
+    http: Option<std::net::SocketAddr>,
+
+    /// Bearer authentication token required for client connections.
+    #[arg(long)]
+    auth_token: Option<String>,
 }
 
 #[derive(Debug, clap::Args)]
@@ -471,12 +483,22 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     };
     let provider =
         ProviderSpec::parse(&args.provider, args.model.as_deref()).map_err(ServerError::from)?;
-    let server = std::sync::Arc::new(Server::new(
-        ServerConfig::new(root, workspace).with_provider(provider),
-    )?);
-    match args.uds {
-        Some(path) => ram_server::transport::serve_uds(server, path).await?,
-        None => ram_server::transport::serve_stdio(server).await?,
+    let mut config = ServerConfig::new(root, workspace).with_provider(provider);
+    let auth_token = args
+        .auth_token
+        .or_else(|| std::env::var("RAMYA_AUTH_TOKEN").ok());
+    if let Some(token) = auth_token {
+        config = config.with_auth_token(token);
+    }
+    let server = std::sync::Arc::new(Server::new(config)?);
+    if let Some(addr) = args.tcp {
+        ram_server::transport::serve_tcp_addr(server, addr).await?;
+    } else if let Some(addr) = args.http {
+        ram_server::transport::serve_http_ws_addr(server, addr).await?;
+    } else if let Some(path) = args.uds {
+        ram_server::transport::serve_uds(server, path).await?;
+    } else {
+        ram_server::transport::serve_stdio(server).await?;
     }
     Ok(())
 }

@@ -370,6 +370,16 @@
       "code": -32005,
       "description": "the configured model provider cannot run",
       "name": "provider_unavailable"
+    },
+    {
+      "code": -32006,
+      "description": "missing or invalid authorization credentials",
+      "name": "unauthorized"
+    },
+    {
+      "code": -32007,
+      "description": "the approval has already been resolved or timed out",
+      "name": "already_resolved"
     }
   ],
   "protocol": "ramya-engine",

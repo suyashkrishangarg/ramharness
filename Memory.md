@@ -5,7 +5,7 @@ say by themselves. `PROGRESS.md` stays the live status file; this file holds
 working knowledge, gotchas and in-flight state. Append at the end of a session;
 do not duplicate checkpoint status here beyond a pointer.
 
-**Last updated:** 29 October 2026 (C2.6 done, C2.7 next).
+**Last updated:** 31 October 2026 (C2.7 done, C2.8 next).
 
 ## Where things stand
 
@@ -132,12 +132,25 @@ do not duplicate checkpoint status here beyond a pointer.
   on the recorded corpus; 100k-chunk release benchmark p50 50.3 ms / p95
   55.5 ms / max 77.9 ms / 208 MiB. `docs/rag.md` and ADR 0013; 50 `ram-rag`
   tests plus a doctest and 24 `ramya-cli` tests.
-- Next: Phase 2 C2.7 — server and SDK skeleton. TCP, WS and HTTP+SSE
-  transports, token auth, multi-client sessions and generated TypeScript/Python
-  types. The scheduler, policy engine, checkpoint store, context engine and
-  RAG are not yet driven by the actor; that wiring is C2.7. Owner directed
-  autonomous continuation; do not stop between checkpoints and do not start UI
-  work.
+- C2.7 done: `ram-server` provides complete remote transport capabilities.
+  Added TCP line-delimited streaming (`serve_tcp`), HTTP JSON-RPC endpoint
+  (`POST /rpc` and `POST /`), Server-Sent Events (`GET /events`), WebSockets
+  (`/ws`), and unauthenticated health check (`/ping` and `ping` method). Added
+  optional token authentication (`auth_token`) enforcing Bearer tokens, query
+  parameters, and connection auth, rejecting unauthorized access with HTTP 401
+  or error code `-32006` (`UNAUTHORIZED`). Built `BroadcastHub` for multi-client
+  session attachment (`session/attach`) with concurrent event and notification
+  fan-out. Integrated `ram-policy::ApprovalRegistry` with `approval/request` and
+  `approval/resolve` enforcing single-resolution first-writer-wins; second
+  resolutions fail closed with error code `-32007` (`ALREADY_RESOLVED`). Generated
+  deterministic TypeScript and Python types from `schema/ram-protocol.schema.json`
+  via `scripts/generate-sdk-types.py`, providing `@ramya/sdk` and `ramya-sdk` client
+  skeletons. Evidence: `docs/server.md`, ADR 0014, 47 `ram-server` tests (34 unit, 5
+  auth, 4 chat_completions, 1 multi-client, 3 transports), and 24 `ramya-cli` tests.
+- Next: Phase 2 C2.8 — Phase 2 benchmark. 50-task benchmark run, cost and
+  latency recording, failure taxonomy classification, Phase 2 gate closure.
+  Owner directed autonomous continuation through Phase 2; do not start Phase 3
+  UI/platform work before owner alignment.
 
 ## How to resume a session
 

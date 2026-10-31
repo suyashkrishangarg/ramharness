@@ -100,6 +100,10 @@ pub mod error_codes {
     pub const SESSION_NOT_FOUND: i32 = -32004;
     /// The configured model provider cannot run (missing key, unreachable host).
     pub const PROVIDER_UNAVAILABLE: i32 = -32005;
+    /// The client request lacks valid authorization credentials.
+    pub const UNAUTHORIZED: i32 = -32006;
+    /// The approval has already been resolved or timed out.
+    pub const ALREADY_RESOLVED: i32 = -32007;
 }
 
 pub const ERROR_REGISTRY: &[ErrorSpec] = &[
@@ -152,6 +156,16 @@ pub const ERROR_REGISTRY: &[ErrorSpec] = &[
         code: error_codes::PROVIDER_UNAVAILABLE,
         name: "provider_unavailable",
         description: "the configured model provider cannot run",
+    },
+    ErrorSpec {
+        code: error_codes::UNAUTHORIZED,
+        name: "unauthorized",
+        description: "missing or invalid authorization credentials",
+    },
+    ErrorSpec {
+        code: error_codes::ALREADY_RESOLVED,
+        name: "already_resolved",
+        description: "the approval has already been resolved or timed out",
     },
 ];
 

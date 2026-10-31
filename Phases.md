@@ -637,7 +637,7 @@ release-only 100k-chunk benchmark at p50 50.3 ms / p95 55.5 ms / max 77.9 ms /
 
 ### C2.7 — Server and SDK skeleton
 
-**Status:** pending
+**Status:** done on 31 October 2026.
 **Goal:** remote clients can attach to a live session.
 **Tasks:**
 - Add TCP, WS and HTTP+SSE transports.
@@ -651,6 +651,22 @@ release-only 100k-chunk benchmark at p50 50.3 ms / p95 55.5 ms / max 77.9 ms /
 - An unauthorized client is rejected.
 
 **Artifacts:** server transports, SDK stubs, auth tests.
+
+**Completion note (31 October 2026):** `ram-server` expanded with full remote
+transport capabilities. Added TCP line-delimited transport (`serve_tcp`), HTTP
+RPC (`POST /rpc` and `POST /`), Server-Sent Events (`GET /events`), WebSockets
+(`/ws`), and unauthenticated health check (`/ping` and `ping` method). Added
+optional token authentication (`auth_token`) enforcing Bearer tokens, query
+parameters, and connection auth, rejecting unauthorized access with HTTP 401 or
+error code `-32006` (`UNAUTHORIZED`). Built `BroadcastHub` for multi-client
+session attachment (`session/attach`) with concurrent event and notification
+fan-out. Integrated `ram-policy::ApprovalRegistry` with `approval/request` and
+`approval/resolve` enforcing single-resolution first-writer-wins; second
+resolutions fail closed with error code `-32007` (`ALREADY_RESOLVED`). Generated
+deterministic TypeScript and Python types from `schema/ram-protocol.schema.json`
+via `scripts/generate-sdk-types.py`, providing `@ramya/sdk` and `ramya-sdk` client
+skeletons. Evidence: `docs/server.md`, ADR 0014, 47 `ram-server` tests (34 unit, 5
+auth, 4 chat_completions, 1 multi-client, 3 transports), and 24 `ramya-cli` tests.
 
 ### C2.8 — Phase 2 benchmark
 
