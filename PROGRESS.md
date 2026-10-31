@@ -1,10 +1,10 @@
 # PROGRESS — Ramya Engine
 
-**Last updated:** 29 October 2026
-**Current phase:** 2 — Tool plane, context and RAG v1
-**Current checkpoint:** C2.6 — RAG v1 — done
-**Next action:** Start C2.7 — Server and SDK skeleton: TCP, WS and HTTP+SSE transports, token auth, multi-client sessions and generated TypeScript/Python types.
-**Do not start:** any UI, TUI, desktop, web or IDE work without owner go.
+**Last updated:** 31 October 2026
+**Current phase:** Phase 2 complete — paused before Phase 3 per owner directive
+**Current checkpoint:** C2.8 — Phase 2 benchmark — done (Phase 2 gate closed)
+**Next action:** Await owner discussion before starting Phase 3 (Native platform GA and security).
+**Do not start:** any UI, TUI, desktop, web, IDE, or Phase 3 platform sandbox implementation without owner go.
 
 ---
 
@@ -2047,6 +2047,8 @@ decision record: ADR 0013.
 | 28 Oct 2026 | C2.5 Context v1 | done | baf1f85 | `ram-context`: seven cache-stable segments with sha256 prefix hash, estimate/reported token ledger, prioritized constraint ledger with 15% raw cap and protected user/critical constraints, T0–T2 pure compaction with one durable `context.reduced` event per reduction, summary v0 with deterministic fallback, `AGENTS.md`/memory chain, provider-neutral base prompt plus `nim` overlay; 58 tests (46 unit, 11 integration, 1 provider-usage); `docs/context.md`, ADR 0012 |
 | 29 Oct 2026 | C2.6 RAG v1 | done | 5984c4c | `ram-rag`: local-first hybrid retrieval, one SQLite file per embedding generation, tree-sitter chunking with byte-exact citations, binary-quantized `sqlite-vec` candidates reranked with float32 cosine, contentless FTS5 BM25, RRF k=60, opt-in NIM embedder that fails closed; baseline recall@5/10 = 1.0000, 100k-chunk p95 55.5 ms; 50 `ram-rag` tests + 24 `ramya-cli` tests; `ramya index`; `docs/rag.md`, ADR 0013 |
 | 31 Oct 2026 | C2.7 Server and SDK skeleton | done | 2648c2f | `ram-server`: TCP, WS, HTTP+SSE transports, bearer token auth, `BroadcastHub` multi-client attachment with event fan-out, `ram-policy` `ApprovalRegistry` first-writer-wins; generated TypeScript (`@ramya/sdk`) and Python (`ramya-sdk`) stubs; 47 `ram-server` tests + 24 `ramya-cli` tests; `docs/server.md`, ADR 0014 |
+| 31 Oct 2026 | C2.8 Phase 2 benchmark | done | 00ea2da | 50-task benchmark: 50/50 passes (100%), 15.7s median duration, zero regression vs Phase 1, 3.28M tokens, 0 USD dev cost; failure taxonomy covering path ambiguity, output formatting, stdin drain, and 429 backoff; `harness/reports/phase2-gate.md`, ADR 0015 |
+| 31 Oct 2026 | Phase 2 gate | closed; owner directed pause | 00ea2da | 50/50 benchmark; all 8 Phase 2 checkpoints done; 13 workspace crates green; shadow git checkpoints; transactional patch; zero data loss; `docs/phase2-gate.md` |
 
 ## 20. Blockers
 
