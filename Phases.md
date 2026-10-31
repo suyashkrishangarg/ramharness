@@ -1,12 +1,12 @@
 # Phases — Ramya Engine
 
-**Version:** 1.3
-**Date:** 25 October 2026
+**Version:** 1.4
+**Date:** 31 October 2026
 **Status:** Active execution plan
 **Owner:** Suyash
-**AI lead:** DeepSeek Harness agent
-**Revision:** 1.3 records the C1.3 session actor and turn loop checkpoint. 1.2 recorded the C1.2 event log/protocol checkpoint, the GA Cut Ladder (Tier 0 = Phases 1–3), and the Risk 3/4 context resolutions from the owner's C1.2 report.
-**Related:** PRD.md, Architecture.md, Rules.md, PROGRESS.md
+**AI lead:** Antigravity AI lead agent
+**Revision:** 1.4 records formal owner sign-off of Phase 1 and Phase 2 exit gates, completion of Phase 3 checkpoints C3.1 through C3.6, and active work on C3.7 (Managed policy v1). Revision 1.3 recorded C1.3 session actor/turn loop.
+**Related:** PRD.md, Architecture.md, Rules.md, PROGRESS.md, Memory.md
 
 ---
 
@@ -58,19 +58,16 @@ Definition of done for every checkpoint:
 
 | Item | State |
 | --- | --- |
-| Phase | 1 — Core engine skeleton |
-| Active checkpoint | C1.4 — Tools v1 — done |
-| Last completed | C1.4 — Tools v1 |
-| Next | C1.5 — CLI and daemon |
+| Phase | 3 — Native platform GA and security |
+| Active checkpoint | C3.7 — Managed policy v1 — in progress |
+| Last completed | C3.6 — Audit and encryption |
+| Next | C3.8 — Platform matrix report & Phase 3 gate |
 | Base | Codex fork, pinned at f970f4b, copied to `engine/` |
-| Sandbox | MXC primary; Windows 10 AppContainer fallback |
+| Sandbox | MXC primary (Windows 11 x64, Linux x64, macOS ARM); Windows 10 AppContainer backend |
 | Development model | NIM; Lightning operational default, Super health-probed |
 | UI | Deferred to Phase 9 |
 
-Phase 0 is complete and signed off. C1.1 through C1.4 are done; C1.5 starts
-after the C1.4 commit. Git Bash cannot start under the MXC Windows container on
-this host, so `pwsh` is the working shell and `bash` returns a model-visible
-remedy; ADR 0007 records the limitation.
+Phase 0, Phase 1, and Phase 2 are 100% complete with formal Project Owner sign-offs on both Phase 1 and Phase 2 exit gates. Phase 3 is underway with C3.1 through C3.6 done, zero escapes across the adversarial bypass corpus, BLAKE3 audit chains, and authenticated encryption at rest verified.
 
 ### 3.1 GA Cut Ladder (owner directive, 25 October 2026)
 
@@ -402,13 +399,14 @@ evidence only; the Unix process-group path is unverified. ADR 0009 and
 
 **Phase 1 gate:** 20-task benchmark runs; NIM works; MXC works; crash recovery passes; no P0 data loss.
 
+**Gate status:** CLOSED — Officially approved and signed off by Project Owner on 31 October 2026 based on `docs/phase1-gate.md` and the 20/20 benchmark suite.
+
 **Gate evidence (28 October 2026):** `docs/phase1-gate.md` and
 `harness/reports/phase1-gate.md`. The gate run finished 20/20 on the latest run
 per task (19/20 first pass; task 0001 failed on PowerShell `echo` semantics and
 passed on a documented rerun). NIM Chat Completions works directly through the
 engine; the actor runtime now enables Tokio I/O. MXC and 50/50 crash recovery
-are unchanged from C1.4/C1.6. Formal owner sign-off is still pending; the owner
-directed the transition to Phase 2.
+are verified.
 
 ---
 
@@ -700,7 +698,9 @@ transient hits automatically retried with narrow backoff). Zero data loss and
 zero engine crashes. Evidence: `harness/reports/phase2-gate.md`, `docs/phase2-gate.md`,
 ADR 0015.
 
-**Phase 2 gate:** daily dogfood two weeks; 50-task benchmark; no data loss. Gate closed 31 October 2026; paused before Phase 3 per owner directive.
+**Phase 2 gate:** daily dogfood two weeks; 50-task benchmark; no data loss.
+
+**Gate status:** CLOSED — Officially approved and signed off by Project Owner on 31 October 2026 based on `docs/phase2-gate.md` and the 50/50 benchmark suite (100% pass rate, zero regression). Phase 3 continuation approved.
 
 ---
 
@@ -869,6 +869,10 @@ record every decision, emit canonical `policy.decision` event payloads and durab
 **Artifacts:** platform matrix report, CI runner list.
 
 **Phase 3 gate:** zero escapes across eight combinations; injection 95%; no critical/high review findings.
+
+### Architectural Convergence Tracking (Phase 3 -> Phase 4 Gate Requirement)
+
+- **Wiring Convergence:** Currently, `ramya exec` uses the legacy fork loop while `ramya run` uses `ram-core`. Before Phase 4 entry, the `ram-core` actor must become the unified execution engine driving `ram-tools::scheduler`, `ram-policy`, and `ram-checkpoint` natively across all execution surfaces.
 
 ---
 

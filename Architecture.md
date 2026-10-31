@@ -137,6 +137,10 @@ Current Codex only supports the OpenAI Responses wire API. Chat Completions was 
 
 Decision: restore a Chat Completions wire path in the fork. This is a first-class fork task, not a gateway workaround. A compatibility gateway is still used in the Harness Lab to run Claude Code against NIM.
 
+### 5.5 Wiring convergence
+
+During Phase 1–3, `ramya exec` retains the fork loop with the `EventTap` and restored Chat Completions wire path, while `ramya run` and `ramya serve` execute through `ram-core`. Before Phase 4 entry, `ram-core` converges as the single unified execution engine driving `ram-tools::scheduler`, `ram-policy`, and `ram-checkpoint` natively across all execution paths.
+
 ## 6. Platform sandbox
 
 ### 6.1 MXC

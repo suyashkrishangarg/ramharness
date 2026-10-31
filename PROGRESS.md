@@ -2225,7 +2225,7 @@ Tamper-evident audit provenance, authenticated encryption at rest, and complete 
 | 25 Oct 2026 | C1.4 Tools v1 | done | 9e585be | ram-sandbox + ram-tools: policy seam, exact argv, prepare/execute barrier, protected paths, model-visible denials, MXC evidence; 96 tests; Git Bash limitation documented; ADR 0007 |
 | 25 Oct 2026 | C1.5 CLI and daemon | done | 15470a5 | ram-server JSON-RPC over stdio/UDS; ramya run/serve/sessions/log/version/doctor; NDJSON; resume from log; exit codes 0-6; 54 tests in the new surface; ADR 0008 |
 | 28 Oct 2026 | C1.6 Crash recovery | done | 70e2a59 | Marker-based repair, idle resume, system notice, durable process identity + reaping; 50/50 chaos incl. torn frames; no provider/tool re-execution; ADR 0009 |
-| 28 Oct 2026 | Phase 1 gate | evidence complete; owner-directed | pending | 20/20 latest (19/20 first pass + 0001 rerun); NIM direct; MXC; 50/50 recovery; 328 s at `--jobs 2`; `docs/phase1-gate.md` |
+| 28 Oct 2026 | Phase 1 gate | closed & signed off by owner | 70e2a59 | Formally approved and signed off by Project Owner on 31 Oct 2026 based on `docs/phase1-gate.md` and 20/20 benchmark |
 | 28 Oct 2026 | C2.1 Edit and patch | done | 1b0a175 | Matching ladder, unique-match enforcement, atomic writes, transactional patch; 134 `ram-tools` tests; baseline 37 cases / 31 applied / 6 refusals / 0 unexpected |
 | 28 Oct 2026 | C2.2 Parallel scheduler | done | 982cf63 | Typed resources, conflict matrix, eager reads, ordered results, 8-way parallelism, cooperative cancellation; 160 `ram-tools` + 42 `ram-sandbox` tests; `docs/scheduler.md` |
 | 28 Oct 2026 | C2.3 Policy and approvals | done | cc4e7ca | `ram-policy`: modes, JSON rules (deny > ask > allow), protected paths, project trust, suggestions, approval registry with edited args, timeout and first-writer-wins; 69 tests; `docs/policy.md`, ADR 0010 |
@@ -2234,7 +2234,7 @@ Tamper-evident audit provenance, authenticated encryption at rest, and complete 
 | 29 Oct 2026 | C2.6 RAG v1 | done | 5984c4c | `ram-rag`: local-first hybrid retrieval, one SQLite file per embedding generation, tree-sitter chunking with byte-exact citations, binary-quantized `sqlite-vec` candidates reranked with float32 cosine, contentless FTS5 BM25, RRF k=60, opt-in NIM embedder that fails closed; baseline recall@5/10 = 1.0000, 100k-chunk p95 55.5 ms; 50 `ram-rag` tests + 24 `ramya-cli` tests; `ramya index`; `docs/rag.md`, ADR 0013 |
 | 31 Oct 2026 | C2.7 Server and SDK skeleton | done | 2648c2f | `ram-server`: TCP, WS, HTTP+SSE transports, bearer token auth, `BroadcastHub` multi-client attachment with event fan-out, `ram-policy` `ApprovalRegistry` first-writer-wins; generated TypeScript (`@ramya/sdk`) and Python (`ramya-sdk`) stubs; 47 `ram-server` tests + 24 `ramya-cli` tests; `docs/server.md`, ADR 0014 |
 | 31 Oct 2026 | C2.8 Phase 2 benchmark | done | 00ea2da | 50-task benchmark: 50/50 passes (100%), 15.7s median duration, zero regression vs Phase 1, 3.28M tokens, 0 USD dev cost; failure taxonomy covering path ambiguity, output formatting, stdin drain, and 429 backoff; `harness/reports/phase2-gate.md`, ADR 0015 |
-| 31 Oct 2026 | Phase 2 gate | closed; owner directed pause | 00ea2da | 50/50 benchmark; all 8 Phase 2 checkpoints done; 13 workspace crates green; shadow git checkpoints; transactional patch; zero data loss; `docs/phase2-gate.md` |
+| 31 Oct 2026 | Phase 2 gate | closed & signed off by owner | 00ea2da | Formally approved and signed off by Project Owner on 31 Oct 2026 based on `docs/phase2-gate.md` and 50/50 benchmark (100% pass rate, zero regression); Phase 3 continuation approved |
 | 31 Oct 2026 | C3.1 MXC production | done | 2c6e4b9..40123dd | Cross-platform MXC (ProcessContainer/Bubblewrap/Seatbelt), host-build probe with fail-closed gate, POSIX argv rendering, `BlockingPool`, `MxcRun` lifecycle with in-flight cancellation, `EgressProxy` with DNS pinning, structured `SandboxViolation`; Windows 10/10 + Linux 10/10 live + macOS ARM 10/10 (CI run 41182691996); p50 40 ms Win / 11 ms Linux / 17 ms macOS; fixed egress denial-counter race, 10 `ram-server` clippy errors, macOS Seatbelt loopback allow, BSD shell write denial mapping, and Windows 8.3 path canonicalization; `docs/sandbox-mxc.md`, `docs/platform-matrix.md`, ADR 0007 amended |
 | 31 Oct 2026 | C3.2 Windows 10 AppContainer | done | a60908e | `ram-sandbox`: AppContainer profile with derived package SID (`S-1-15-2-...`), DACL grants on workspace/temp with inheritance, WindowStation/Desktop participant rights via `SetSecurityInfo` to prevent `0xC0000142`, Job Object process tree lifetime and resource caps (active processes, memory, cpu), zero-capability default network denial (`WSAEACCES`), standalone launcher helper binary `ram-appcontainer-helper`, doctor integration fallback on Windows 10; 8/8 tests pass; threat specification in `docs/threat-appcontainer.md` |
 | 31 Oct 2026 | C3.3 PowerShell and cmd | done | 9257693 | `ram-policy`: shell classifier (`ShellClassifier`) for PowerShell and cmd; Base64 UTF-16LE/UTF-8 encoded command unwrapping; cmd caret escape normalization; cmdlet alias translation; protected profile and startup files (`$PROFILE`, autorun keys); 103-case adversarial corpus in `tests/shell_corpus.rs`: 0 escapes on bypass corpus, 0.0% false positives on benign developer workflows; report in `docs/bypass-corpus.md` |
@@ -2316,6 +2316,10 @@ Tamper-evident audit provenance, authenticated encryption at rest, and complete 
 - Phases 4–7 are deferred post-GA; no Tier 1 work may block a Tier 0
   checkpoint without owner approval.
 
+### 20.1 Architectural Convergence Tracking (Phase 3 -> Phase 4 Gate Requirement)
+
+- **Wiring Convergence:** Currently `ramya exec` uses the legacy fork loop while `ramya run` uses `ram-core`. Before Phase 4 entry, the `ram-core` actor must become the unified execution engine driving `ram-tools::scheduler`, `ram-policy`, and `ram-checkpoint` natively across all execution surfaces.
+
 ## 21. Open owner decisions
 
 1. Make GitHub repo public now or after engine alpha?
@@ -2326,9 +2330,7 @@ Tamper-evident audit provenance, authenticated encryption at rest, and complete 
 6. Confirm the C1.4 Windows shell deviation is acceptable: `pwsh` is the
    working shell under MXC, and `bash` reports the MSYS2/`BaseNamedObjects`
    limitation instead of running (ADR 0007).
-7. Formally sign off the Phase 1 gate. The evidence is in
-   `docs/phase1-gate.md`; the owner directed the move to Phase 2, but the AI
-   does not sign the gate on the owner's behalf.
+7. Formally sign off the Phase 1 and Phase 2 gates -> RESOLVED: Formally approved and signed off by Project Owner on 31 October 2026 based on `docs/phase1-gate.md` (20/20 benchmark) and `docs/phase2-gate.md` (50/50 benchmark). Phase 3 continuation approved.
 
 ## 22. How to update this file
 

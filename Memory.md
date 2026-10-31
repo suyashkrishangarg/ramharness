@@ -5,7 +5,7 @@ say by themselves. `PROGRESS.md` stays the live status file; this file holds
 working knowledge, gotchas and in-flight state. Append at the end of a session;
 do not duplicate checkpoint status here beyond a pointer.
 
-**Last updated:** 31 October 2026 (Phase 2 complete, Phase 2 gate closed, paused for discussion before Phase 3).
+**Last updated:** 31 October 2026 (Phase 1 and Phase 2 Exit Gates formally approved & signed off by Project Owner; Phase 3 underway: C3.1 through C3.6 complete and verified; current active checkpoint is C3.7 Managed Policy v1).
 
 ## Where things stand
 
@@ -54,10 +54,9 @@ do not duplicate checkpoint status here beyond a pointer.
 - Fork edits now happen in `engine/`; `vendor/codex` stays the pinned,
   gitignored evaluation clone. `patches/0001` and `patches/0002` are already
   applied inside the `engine/` copy.
-- Phase 1 gate evidence is complete (`docs/phase1-gate.md`): 20/20 latest
-  (19/20 first pass; 0001 failed on PowerShell `echo` and passed on a rerun),
-  NIM direct, MXC, 50/50 crash recovery, no P0 data loss. The owner directed the
-  move to Phase 2; formal sign-off is open decision 7.
+- Phase 1 gate closed & signed off: formally approved by the Project Owner on
+  31 October 2026 based on `docs/phase1-gate.md` and the 20/20 benchmark suite.
+  NIM direct, MXC, 50/50 crash recovery, zero P0 data loss.
 - C2.1 done: `ram-tools` has a fork-free write path. `text.rs` decodes
   UTF-8/UTF-16LE/BE with BOM and dominant-EOL preservation and writes
   atomically; `edit.rs` implements exact → trailing-whitespace → indentation →
@@ -159,11 +158,53 @@ do not duplicate checkpoint status here beyond a pointer.
   prompt), and account-wide provider 429 rate limiting (22 transient hits
   automatically retried with narrow backoff). Zero data loss, zero crashes.
   Evidence: `harness/reports/phase2-gate.md`, `docs/phase2-gate.md`, ADR 0015.
-- Phase 2 gate closed: all 8 Phase 2 checkpoints done, all 13 workspace crates
-  green, no data loss. Autonomous progression paused per owner directive ("compelete
-  the phase 2 and then stop because phase 3 will need discussion"). Do not begin
-  Phase 3 platform sandbox implementation (MXC production, AppContainer, Seatbelt,
-  Landlock) or UI work without owner go.
+- Phase 2 gate closed & signed off: formally approved by the Project Owner on
+  31 October 2026 based on `docs/phase2-gate.md` and the 50/50 benchmark suite
+  (100% pass rate, zero regression, 15.7s median latency). Phase 3 continuation approved.
+- C3.1 done: `ram-sandbox` cross-platform MXC backend (`ProcessContainer` on Win11 x64,
+  `Bubblewrap` on Linux x64, `Seatbelt` on macOS ARM). Host-build probe with fail-closed
+  gate; POSIX argv rendering; `BlockingPool`; `MxcRun` lifecycle with in-flight cancellation;
+  `EgressProxy` with DNS pinning; structured `SandboxViolation`. Win11 10/10 + Linux 10/10
+  live + macOS ARM 10/10 (CI run 41182691996); p50 40 ms Win / 11 ms Linux / 17 ms macOS.
+  `docs/sandbox-mxc.md`, `docs/platform-matrix.md`, ADR 0007 amended.
+- C3.2 done: `ram-sandbox` Windows 10 AppContainer backend (`AppContainerBackend`).
+  Per-session derived package SID (`S-1-15-2-...`); DACL grants on workspace/temp with inheritance;
+  WindowStation/Desktop participant rights via `SetSecurityInfo` preventing `0xC0000142`;
+  Job Object process tree limits (active processes, memory, cpu) and kill-on-close;
+  zero-capability default network denial (`WSAEACCES`); standalone launcher helper binary
+  `ram-appcontainer-helper`; doctor integration; 8/8 tests pass. Threat specification in
+  `docs/threat-appcontainer.md`.
+- C3.3 done: `ram-policy` shell classifier (`ShellClassifier`) for native Windows shells
+  (`pwsh`, `cmd`, `bash`). Base64 UTF-16LE/UTF-8 encoded command unwrapping; cmd caret escape
+  normalization; cmdlet alias translation; protected profile and startup files (`$PROFILE`, autorun keys).
+  103-case adversarial corpus in `tests/shell_corpus.rs`: 0 escapes on bypass corpus, 0.0% false positives
+  on benign developer workflows. Report in `docs/bypass-corpus.md`.
+- C3.4 done: `ram-policy` + `ram-tools` + `ram-events` full-tool sandbox. All 8 tool classes
+  (`ReadOnly`, `Write`, `Exec`, `Mcp`, `Hook`, `Plugin`, `Forge`, `Browser`) routed through policy and
+  sandbox confinement. Cryptographic `CapabilityToken` with BLAKE3 keyed hashing and expiry attached to
+  every allow decision and verified before execution. `DecisionLog` and `PolicyDecisionRecord` with JSON
+  fixture import/export; canonical `policy.decision` events. 11/11 tests pass. `docs/policy-map.md`,
+  `testdata/decision_log_fixture.json`.
+- C3.5 done: Red team adversarial validation across backends, network, proxy, and shells. Zero escapes
+  across symlinks, NTFS junctions, TOCTOU atomic write bounds, `/proc/*/mem` and `/proc/kcore` denial,
+  `LD_PRELOAD`/`DYLD_INSERT_LIBRARIES`/`ptrace` linker injection detection, Docker socket (`docker.sock`,
+  named pipe `docker_engine`, `containerd.sock`) and Kubernetes service account token denial, cloud IMDS
+  metadata IP (`169.254.169.254`, IPv6 `[fd00:ec2::254]`, `0xa9fea9fe`, `2852039166`) denial, resolve-once
+  DNS pinning against rebinding, unallowlisted DNS exfiltration blocking, parent environment secret isolation
+  across all backends, and 103-case Windows shell bypass corpus. 7/7 `ram-sandbox` + 9/9 `ram-policy` red team
+  tests pass. Report in `docs/red-team-report.md`, CI workflow automated.
+- C3.6 done: `ram-events` audit and authenticated encryption. Cryptographic `AuditChain` linking every event
+  envelope via BLAKE3 hash chain from genesis (`GENESIS_HASH`); detects event tampering, reordering, deletion,
+  and sequence anomalies. `SignedAuditHead` and `AuditExportBundle` with complete end-to-end verification.
+  Authenticated encryption at rest (`encrypt_at_rest`, `decrypt_at_rest`) via BLAKE3 Keyed XOF and Keyed MAC
+  (Encrypt-then-MAC). `EncryptionKey` memory zeroized on Drop and redacted from `Debug`/`Display`/serialization
+  with zero key leakage in logs or traces. `EncryptedBlobStore` transparent at-rest encryption. Complete
+  `purge_session` across logs, blobs, and SQLite WAL index rows. 8/8 tests pass; runbook in `docs/retention-runbook.md`.
+- Architectural Tracking Item — Wiring Convergence: Currently, `ramya exec` uses the legacy fork loop while
+  `ramya run` uses `ram-core`. Before Phase 4 entry, the `ram-core` actor must become the unified execution engine
+  driving `ram-tools::scheduler`, `ram-policy`, and `ram-checkpoint` natively across all execution surfaces.
+- Current active checkpoint: C3.7 Managed policy v1. Schema and cryptographic verification designed and implemented;
+  15/15 tests pass. Ready for owner design review before proceeding to C3.8.
 
 ## How to resume a session
 
