@@ -81,7 +81,7 @@ Defaulting to fallback metadata; this can degrade performance and cause issues.
 
 The turn still works. Context-window and compaction decisions use conservative
 fallback metadata. Adding NIM model metadata belongs with the Phase 1 provider
-seam, where model catalogs become a Ramya-owned surface, not a provider-specific
+seam, where model catalogs become a ramharness-owned surface, not a provider-specific
 patch on top of the fork. This is an accepted C0.4 limitation, recorded here so
 it is not mistaken for a silent success.
 

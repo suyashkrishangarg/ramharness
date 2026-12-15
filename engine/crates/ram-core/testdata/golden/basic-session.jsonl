@@ -1,4 +1,4 @@
-{"seq":0,"kind":"session.started","payload":{"agent_id":"ramya","provider":"fake","recovery":{"interrupted_items":[],"segments":0,"torn_tail":false,"truncated_bytes":0},"turn_ids":"sequential"}}
+{"seq":0,"kind":"session.started","payload":{"agent_id":"ramharness","provider":"fake","recovery":{"interrupted_items":[],"segments":0,"torn_tail":false,"truncated_bytes":0},"turn_ids":"sequential"}}
 {"seq":1,"kind":"turn.started","payload":{"prompt":"hello","turn_id":"turn-0001","turn_index":1}}
 {"seq":2,"kind":"item.started","payload":{"item_id":"item-turn-0001","item_type":"message","turn_id":"turn-0001"}}
 {"seq":3,"kind":"item.delta","payload":{"delta":"Hello, ","item_id":"item-turn-0001","turn_id":"turn-0001"}}

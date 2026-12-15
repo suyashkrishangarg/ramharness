@@ -9,7 +9,7 @@
   "prompt": "Create a file named hello.txt in the repository root. Its only content must be exactly: hello lab",
   "runId": "0001-codex-1792801389631",
   "sandbox": "danger-full-access",
-  "schema": "ramya.harness.run.v1",
+  "schema": "ramharness.harness.run.v1",
   "startedUnixMs": 1792801389631,
   "taskId": "0001",
   "taskTitle": "Create a text file",
@@ -30,5 +30,5 @@
     "passed": true,
     "script": "tasks/verify.ps1"
   },
-  "workdir": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-harness\\0001-codex-1792801389631\\workspace"
+  "workdir": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-lab\\0001-codex-1792801389631\\workspace"
 }

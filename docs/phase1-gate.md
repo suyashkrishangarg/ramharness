@@ -12,7 +12,7 @@
 | Criterion | Result | Evidence |
 | --- | --- | --- |
 | 20-task benchmark runs | **Met.** 20/20 on the latest run per task; first pass was 19/20, with task 0001 rerun alone | `harness/reports/phase1-gate.md`; section 2 below |
-| NIM works | **Met.** Direct Chat Completions through the engine, no gateway | `ramya run --provider nim` replied `ready` in 6 s; all 20 benchmark tasks used `model_provider = "nim"` |
+| NIM works | **Met.** Direct Chat Completions through the engine, no gateway | `ramharness run --provider nim` replied `ready` in 6 s; all 20 benchmark tasks used `model_provider = "nim"` |
 | MXC works | **Met on this Windows 11 host.** ProcessContainer runs `pwsh`, `read` and `grep`; Git Bash is a documented host limitation | C0.5 probe (`PROGRESS.md` §10); `ram-sandbox` MXC tests in the full suite; ADR 0007 |
 | Crash recovery passes | **Met.** 50/50 hard-kill trials, including torn frames | `engine/crates/ram-core/tests/recovery.rs`; `PROGRESS.md` §18; ADR 0009 |
 | No P0 data loss | **Met.** Recovery never re-executes a provider or tool, records one notice and one side-effect line, and reaps the orphan | 50/50 chaos test; `docs/recovery.md` |
@@ -25,8 +25,8 @@ provider and the default Lightning model
 and a fresh output directory:
 
 ```text
-ram-harness run-all --harness ramya --jobs 2 --retries 3 --retry-delay-secs 30 \
-  --codex engine/target/debug/ramya.exe \
+ram-harness run-all --harness ramharness --jobs 2 --retries 3 --retry-delay-secs 30 \
+  --codex engine/target/debug/ramharness.exe \
   --out harness/.runs/phase1-gate-final
 ```
 
@@ -55,8 +55,8 @@ reports 20/20; both attempts remain under `harness/.runs/phase1-gate-final/`.
 | NIM dev cost | 0 USD |
 
 The benchmark proves the engine can drive a real provider through the fork
-exec path, but it does not replace the C2 tool-loop work: `ramya exec` still
-uses the fork loop, while `ramya run`/`serve` use the `ram-core` actor (ADR
+exec path, but it does not replace the C2 tool-loop work: `ramharness exec` still
+uses the fork loop, while `ramharness run`/`serve` use the `ram-core` actor (ADR
 0008).
 
 ## 3. NIM
@@ -68,7 +68,7 @@ uses the fork loop, while `ramya run`/`serve` use the `ram-core` actor (ADR
   `enable_all()`, and `ram-core` enables Tokio's `net` feature.
 - `engine/crates/ram-core/tests/network.rs` binds a real `TcpListener` inside a
   provider turn, so the regression is covered without a network or a key.
-- Live check: `ramya run "Reply with exactly: ready" --provider nim` returned
+- Live check: `ramharness run "Reply with exactly: ready" --provider nim` returned
   `ready` in 6 s with exit 0.
 - The engine calls the OpenAI-compatible Chat Completions endpoint directly;
   the Harness Lab gateway is not in the engine path.
@@ -77,7 +77,7 @@ uses the fork loop, while `ramya run`/`serve` use the `ram-core` actor (ADR
 
 MXC evidence is unchanged from C0.5/C1.4: `ProcessContainer` at
 `base-container` without elevation, writable roots, structured denials, and
-`pwsh`/`read`/`grep` running through the sandbox. The full Ramya suite includes
+`pwsh`/`read`/`grep` running through the sandbox. The full ramharness suite includes
 the three MXC `ram-sandbox` tests. Git Bash cannot start inside the container
 on this host (`\BaseNamedObjects` denied, `0xC0000022`); ADR 0007 records the
 deviation and the model-visible remedy. Open owner decision 6 asks for
@@ -95,8 +95,8 @@ the Unix process-group path compiles but has not run on a Unix host.
 
 | Command | Result |
 | --- | --- |
-| `cargo test -p ram-events -p ram-protocol -p ram-runtime -p ram-seams -p ram-sandbox -p ram-tools -p ram-core -p ram-server -p ramya-cli` | all green; 0 failed across unit, integration and doc tests |
-| `cargo clippy ... --all-targets -- -D warnings` | clean on all 9 Ramya crates |
+| `cargo test -p ram-events -p ram-protocol -p ram-runtime -p ram-seams -p ram-sandbox -p ram-tools -p ram-core -p ram-server -p ramharness-cli` | all green; 0 failed across unit, integration and doc tests |
+| `cargo clippy ... --all-targets -- -D warnings` | clean on all 9 ramharness crates |
 | `cargo fmt --all -- --check` | clean |
 | Branding audit (`engine/scripts/branding-audit.ps1`) | PASS |
 | `ram-core` network regression | 1 passed |

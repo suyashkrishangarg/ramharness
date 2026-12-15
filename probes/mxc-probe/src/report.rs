@@ -189,7 +189,7 @@ impl Report {
         let outcome = if acceptance.all { "pass" } else { "fail" }.to_string();
         let failure_reasons = acceptance.failure_reasons.clone();
         Self {
-            schema: "ramya.mxc-probe.c05.v1".to_string(),
+            schema: "ramharness.mxc-probe.c05.v1".to_string(),
             probe_version: env!("CARGO_PKG_VERSION").to_string(),
             mxc_sdk_version: crate::probe::MXC_SDK_VERSION.to_string(),
             started_unix_ms,

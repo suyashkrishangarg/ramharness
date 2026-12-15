@@ -309,7 +309,7 @@ impl ProtectedPaths {
             for name in [".ssh", ".aws", ".gnupg", ".ram"] {
                 paths.push(home.join(name));
             }
-            paths.push(home.join(".ramya").join("secrets"));
+            paths.push(home.join(".ramharness").join("secrets"));
             for name in STARTUP_FILES {
                 paths.push(home.join(name));
             }
@@ -390,7 +390,7 @@ fn home_protected(relative: &[String]) -> bool {
     if matches!(first.as_str(), ".ssh" | ".aws" | ".gnupg" | ".ram") {
         return true;
     }
-    if first == ".ramya" && relative.get(1).is_some_and(|part| part == "secrets") {
+    if first == ".ramharness" && relative.get(1).is_some_and(|part| part == "secrets") {
         return true;
     }
     relative.last().is_some_and(|name| {
@@ -555,7 +555,7 @@ mod tests {
             ProtectedPaths::with_home(workspace.path(), Some(home.path().to_path_buf()));
         assert!(protected.is_protected(&home.path().join(".ssh").join("id_rsa")));
         assert!(protected.is_protected(&home.path().join(".aws").join("credentials")));
-        assert!(protected.is_protected(&home.path().join(".ramya").join("secrets").join("token")));
+        assert!(protected.is_protected(&home.path().join(".ramharness").join("secrets").join("token")));
         assert!(!protected.is_protected(&home.path().join("projects").join("main.rs")));
     }
 

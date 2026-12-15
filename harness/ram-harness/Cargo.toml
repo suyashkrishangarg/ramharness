@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
 publish = false
-description = "C0.6 Harness Lab: run the same task through Ramya, Codex and Claude Code"
+description = "C0.6 Harness Lab: run the same task through ramharness, Codex and Claude Code"
 
 [dependencies]
 axum = "=0.8.8"

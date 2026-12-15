@@ -1,14 +1,14 @@
 {
-  "name": "@ramya/sdk",
+  "name": "@ramharness/sdk",
   "version": "0.1.0",
-  "description": "TypeScript SDK client for Ramya Engine control plane",
+  "description": "TypeScript SDK client for ramharness control plane",
   "main": "dist/client.js",
   "types": "dist/client.d.ts",
   "scripts": {
     "build": "tsc"
   },
-  "keywords": ["ramya", "engine", "coding-agent", "jsonrpc", "sdk"],
-  "author": "Ramya Team",
+  "keywords": ["ramharness", "engine", "coding-agent", "jsonrpc", "sdk"],
+  "author": "ramharness Team",
   "license": "Apache-2.0"
 }
 

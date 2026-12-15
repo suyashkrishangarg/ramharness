@@ -13,12 +13,12 @@ do not duplicate checkpoint status here beyond a pointer.
   `PROGRESS.md` §12, `docs/fork-gate/report.md` and ADR 0003.
 - C1.1 done: the fork (with C0.3/C0.4 patches) is copied to `engine/`, pruned
   to 140 packages (contract: `engine/ENGINE_ALLOWLIST.md`), rebranded
-  (`ramya` 0.1.0, `RAMYA_HOME` default `~/.ramya` with deprecated
+  (`ramharness` 0.1.0, `RAMHARNESS_HOME` default `~/.ramharness` with deprecated
   `CODEX_HOME` fallback). ADR 0004 records the prune, rebrand scope and
   Cargo-only build.
 - C1.2 done: `ram-events` (segments + BLAKE3 blobs + SQLite WAL index),
   `ram-protocol` (JSON-RPC, error registry, handshake, schema drift), the
-  `EventTap` in `codex-exec`, and `ramya sessions`/`ramya log`. ADR 0005
+  `EventTap` in `codex-exec`, and `ramharness sessions`/`ramharness log`. ADR 0005
   records storage, durability, the tap and the GA Cut Ladder.
 - C1.3 done: `ram-core` is the session actor. One OS thread and one
   `SessionLog` writer per session, a bounded command queue, an in-process
@@ -34,11 +34,11 @@ do not duplicate checkpoint status here beyond a pointer.
   returns a model-visible remedy.
 - C1.5 done: `ram-server` is the fork-free control plane (line-delimited
   JSON-RPC 2.0 over stdio and UDS, session registry, resume, list, doctor,
-  `echo` and NIM Chat Completions providers). `ramya run` streams text or
-  NDJSON, `ramya serve` hosts the control plane, `ramya sessions`/`log`/
+  `echo` and NIM Chat Completions providers). `ramharness run` streams text or
+  NDJSON, `ramharness serve` hosts the control plane, `ramharness sessions`/`log`/
   `version`/`doctor` complete the surface, and exit codes 0-6 are documented
   in `docs/cli.md`. Resume rebuilds the conversation from the log and records
-  `session.resumed`. `ramya exec` still uses the fork path. ADR 0008 records
+  `session.resumed`. `ramharness exec` still uses the fork path. ADR 0008 records
   the design and the text-only limit: the C1.4 tool dispatcher is not yet
   driven by the actor; the multi-step tool loop moves to C2.7.
 - C1.6 done: crash recovery is marker-based. `SessionLog::open` truncates a torn
@@ -48,7 +48,7 @@ do not duplicate checkpoint status here beyond a pointer.
   `system.notice` that is also seeded into history. `ram-sandbox` has durable
   `ProcessIdentity` (pid + creation time + group), a Windows job object / Unix
   process group, and pid-reuse-safe `reap`; `LocalBackend` kills the tree before
-  joining readers. `session/resume`, `ramya run --json` and `ramya log --json`
+  joining readers. `session/resume`, `ramharness run --json` and `ramharness log --json`
   expose the repair. ADR 0009 and `docs/recovery.md` record the design and the
   Windows-only evidence.
 - Fork edits now happen in `engine/`; `vendor/codex` stays the pinned,
@@ -113,24 +113,24 @@ do not duplicate checkpoint status here beyond a pointer.
   `SessionLog::append_committed`. Summary v0 is mechanical and has a
   deterministic fallback. The base prompt is provider-neutral; the Nemotron
   wording lives only in `nim_overlay()`. `MemoryChain` reads `AGENTS.md` root
-  to cwd, then `.ramya/memory.md`, bounded at 32 KiB. `docs/context.md` and
+  to cwd, then `.ramharness/memory.md`, bounded at 32 KiB. `docs/context.md` and
   ADR 0012; 58 tests.
 - C2.6 done: `ram-rag` is local-first hybrid retrieval. The loader uses the
   same `ignore` semantics as the checkpoint store (sorted, no parent/global
   rules, no symlinks, reserved dirs); tree-sitter chunks known languages and
   line windows cover the rest, and every chunk satisfies
   `source[start_byte..end_byte] == text` with a blake3 hash. One SQLite file per
-  embedding generation at `.ramya/index/rag/<generation>.sqlite`: `chunks`
+  embedding generation at `.ramharness/index/rag/<generation>.sqlite`: `chunks`
   holds the float32 embedding, `chunks_fts` is contentless FTS5 and
   `chunks_vec` is `bit[dim]`. `HashEmbedding` is the local default (384-dim
   signed feature hashing, L2-normalized); `NimEmbedding` is opt-in (1024-dim,
   passage/query, three attempts, no fallback). Search fuses BM25 and
   binary-KNN candidates with RRF k=60 after an exact float32 cosine rerank;
   every result carries path, line/byte range, blake3 and generation.
-  `ramya index build|status|search` is the CLI. Baseline recall@5/10 = 1.0000
+  `ramharness index build|status|search` is the CLI. Baseline recall@5/10 = 1.0000
   on the recorded corpus; 100k-chunk release benchmark p50 50.3 ms / p95
   55.5 ms / max 77.9 ms / 208 MiB. `docs/rag.md` and ADR 0013; 50 `ram-rag`
-  tests plus a doctest and 24 `ramya-cli` tests.
+  tests plus a doctest and 24 `ramharness-cli` tests.
 - C2.7 done: `ram-server` provides complete remote transport capabilities.
   Added TCP line-delimited streaming (`serve_tcp`), HTTP JSON-RPC endpoint
   (`POST /rpc` and `POST /`), Server-Sent Events (`GET /events`), WebSockets
@@ -143,10 +143,10 @@ do not duplicate checkpoint status here beyond a pointer.
   `approval/resolve` enforcing single-resolution first-writer-wins; second
   resolutions fail closed with error code `-32007` (`ALREADY_RESOLVED`). Generated
   deterministic TypeScript and Python types from `schema/ram-protocol.schema.json`
-  via `scripts/generate-sdk-types.py`, providing `@ramya/sdk` and `ramya-sdk` client
+  via `scripts/generate-sdk-types.py`, providing `@ramharness/sdk` and `ramharness-sdk` client
   skeletons. Evidence: `docs/server.md`, ADR 0014, 47 `ram-server` tests (34 unit, 5
-  auth, 4 chat_completions, 1 multi-client, 3 transports), and 24 `ramya-cli` tests.
-- C2.8 done: 50-task benchmark executed against `ramya` with the default NIM
+  auth, 4 chat_completions, 1 multi-client, 3 transports), and 24 `ramharness-cli` tests.
+- C2.8 done: 50-task benchmark executed against `ramharness` with the default NIM
   Lightning model (`nvidia/nemotron-3.5-lightning-30b-a3b`). 100% pass rate
   achieved (50/50 runs pass). Zero regression against Phase 1 (tasks 0001–0020
   all green). Median duration 15.7 s (faster than Phase 1's 16.1 s). Total token
@@ -200,8 +200,8 @@ do not duplicate checkpoint status here beyond a pointer.
   (Encrypt-then-MAC). `EncryptionKey` memory zeroized on Drop and redacted from `Debug`/`Display`/serialization
   with zero key leakage in logs or traces. `EncryptedBlobStore` transparent at-rest encryption. Complete
   `purge_session` across logs, blobs, and SQLite WAL index rows. 8/8 tests pass; runbook in `docs/retention-runbook.md`.
-- Architectural Tracking Item — Wiring Convergence: Currently, `ramya exec` uses the legacy fork loop while
-  `ramya run` uses `ram-core`. Before Phase 4 entry, the `ram-core` actor must become the unified execution engine
+- Architectural Tracking Item — Wiring Convergence: Currently, `ramharness exec` uses the legacy fork loop while
+  `ramharness run` uses `ram-core`. Before Phase 4 entry, the `ram-core` actor must become the unified execution engine
   driving `ram-tools::scheduler`, `ram-policy`, and `ram-checkpoint` natively across all execution surfaces.
 - Current active checkpoint: C3.7 Managed policy v1. Schema and cryptographic verification designed and implemented;
   15/15 tests pass. Ready for owner design review before proceeding to C3.8.
@@ -223,7 +223,7 @@ do not duplicate checkpoint status here beyond a pointer.
 
 - All engine builds run from `engine/`, calling `%USERPROFILE%\.cargo\bin\cargo.exe`
   directly (see the cargo.ps1 notes below). A bare `cargo build` builds only
-  `crates/ram-cli` (`default-members`); use `-p ramya-cli` explicitly in CI.
+  `crates/ram-cli` (`default-members`); use `-p ramharness-cli` explicitly in CI.
 - `cargo fmt --all -- --check` prints "can't set `imports_granularity = Item`,
   unstable features are only available in nightly channel" warnings for every
   crate. Harmless stderr noise; the exit code is what matters.
@@ -334,7 +334,7 @@ do not duplicate checkpoint status here beyond a pointer.
 - Never put an agent workspace inside this repository. Claude Code walks parent
   directories for project context and will read the repo's `AGENTS.md` and git
   root, then write files outside the fixture. The runner now copies fixtures to
-  `%TEMP%\ramya-harness\<run-id>\workspace` and runs `git init` there.
+  `%TEMP%\ramharness-lab\<run-id>\workspace` and runs `git init` there.
 - `codex exec` has no approval channel: with `workspace-write`, ordinary
   commands are classified as needing approval and rejected by policy
   (`approval policy is Never ... blocked by policy`). The Lab defaults Codex
@@ -384,9 +384,9 @@ do not duplicate checkpoint status here beyond a pointer.
 - The tap's index updates run on a background thread (`IndexWriter`); segments
   are authoritative and the index is rebuildable. Do not move SQLite onto the
   append path.
-- `ramya log` validates the session id before joining paths; `..\evil` and
+- `ramharness log` validates the session id before joining paths; `..\evil` and
   absolute ids must stay rejected.
-- The originator/client name is `ramya_cli`, not `codex_exec`; the Windows-
+- The originator/client name is `ramharness_cli`, not `codex_exec`; the Windows-
   skipped originator test asserts the new header. `DEFAULT_ORIGINATOR` lives in
   `codex-login` and still has legacy `codex_cli_rs` fallbacks elsewhere.
 - `trail build --only-dir <repo-relative path>` scopes the graph refresh; run
@@ -480,7 +480,7 @@ do not duplicate checkpoint status here beyond a pointer.
 - `ram-server` buffers request lines per connection without a bound. That is
   deliberate for C1.5 (a client may send a large prompt) but is a hardening
   item, not a guarantee.
-- `ramya run --json` emits `session` first, `event` lines next and `result`
+- `ramharness run --json` emits `session` first, `event` lines next and `result`
   last. `serve` handles requests per connection concurrently, so a client must
   wait for `session/start`'s response before sending `session/prompt`.
 - Crash recovery never replays work. `SessionLog::open` truncates a torn final
@@ -508,7 +508,7 @@ do not duplicate checkpoint status here beyond a pointer.
 - `has_segments` must match the real segment names `seg-NNNNNN.raml` (and
   `.raml.zst`). The old `segment-*.jsonl` matcher never matched, so
   `session/start` could silently reopen a durable session.
-- The CLI package is `ramya-cli` (`cargo test -p ramya-cli`); `ram-cli` is the
+- The CLI package is `ramharness-cli` (`cargo test -p ramharness-cli`); `ram-cli` is the
   directory name only.
 - The session actor's current-thread runtime must use `enable_all()`, not
   `enable_time()`: the NIM provider is polled on that runtime, and `reqwest`
@@ -607,7 +607,7 @@ do not duplicate checkpoint status here beyond a pointer.
   `cache_size = -65536` and `mmap_size = 268435456` pragmas are load-bearing:
   without them the same corpus measured p95 152 ms.
 - RAG: `Index::create` must not write a `.gitignore`. Only `open_or_create`
-  writes one, and only in the standard `.ramya/index/rag` directory; writing it
+  writes one, and only in the standard `.ramharness/index/rag` directory; writing it
   next to an arbitrary index path hides unrelated files from git.
 - RAG: a doctest that calls `provider.spec()` needs `EmbeddingProvider` in
   scope. `cargo test --doc` catches what `cargo test --lib` does not.
@@ -684,7 +684,7 @@ do not duplicate checkpoint status here beyond a pointer.
 - Fork gate ADR: `docs/adr/0003-fork-gate.md`
 - Event log: `engine/crates/ram-events/src/{segment,blob,index}.rs`
 - Protocol: `engine/crates/ram-protocol/src/{jsonrpc,schema}.rs`
-- Engine tap: `engine/exec/src/ramya_events.rs`
+- Engine tap: `engine/exec/src/ramharness_events.rs`
 - CLI replay: `engine/crates/ram-cli/src/main.rs` (`sessions`, `log`)
 - Event log ADR: `docs/adr/0005-event-log-and-protocol.md`
 - Session actor: `engine/crates/ram-core/src/{actor,bus,provider,turn_id}.rs`
@@ -712,7 +712,7 @@ do not duplicate checkpoint status here beyond a pointer.
 - RAG: `engine/crates/ram-rag/src/{chunk,embed,loader,index,retrieve,error}.rs`;
   integration `engine/crates/ram-rag/tests/retrieval.rs`; baseline
   `engine/crates/ram-rag/tests/eval.rs`; 100k benchmark
-  `engine/crates/ram-rag/tests/perf_100k.rs`; CLI `ramya index` in
+  `engine/crates/ram-rag/tests/perf_100k.rs`; CLI `ramharness index` in
   `engine/crates/ram-cli/src/main.rs`; `docs/rag.md`; ADR 0013
 - Test scaffolding (temp, not committed):
   `%TEMP%\opencode\c03_mock_chat.py`, `c03_run_chat_headless.ps1`,

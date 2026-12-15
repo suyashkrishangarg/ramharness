@@ -521,7 +521,7 @@ impl std::fmt::Debug for AppContainerBackend {
 impl AppContainerBackend {
     pub fn new(profile_name: impl Into<String>) -> io::Result<Self> {
         let name = profile_name.into();
-        let display_name = format!("Ramya AppContainer ({name})");
+        let display_name = format!("ramharness AppContainer ({name})");
         let profile = AppContainerProfile::create_or_open(&name, &display_name)?;
         Ok(Self {
             profile: Arc::new(profile),

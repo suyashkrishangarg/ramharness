@@ -1,4 +1,4 @@
-# Architecture — Ramya Engine
+# Architecture — ramharness
 
 **Version:** 1.0
 **Date:** 24 October 2026
@@ -11,7 +11,7 @@
 
 A headless Rust agent engine that runs natively on Windows 10/11 x64/ARM64, macOS Intel/Apple Silicon, and Linux x64/ARM64. It exposes a seam for every replaceable capability, sandboxes every tool, and records everything the model sees in an append-only event log.
 
-The codebase starts as a pinned OpenAI Codex CLI fork. We keep its platform, protocol and tool leverage, then refactor its model, context, policy and plugin layers into the Ramya seam kernel.
+The codebase starts as a pinned OpenAI Codex CLI fork. We keep its platform, protocol and tool leverage, then refactor its model, context, policy and plugin layers into the ramharness seam kernel.
 
 ## 2. System context
 
@@ -22,7 +22,7 @@ The codebase starts as a pinned OpenAI Codex CLI fork. We keep its platform, pro
                | JSON-RPC over stdio / UDS / TCP / WS / HTTP+SSE
                v
 +-----------------------------+
-| Ramya engine daemon         |
+| ramharness daemon         |
 |  protocol server            |
 |  session actors             |
 |  turn loop                  |
@@ -139,7 +139,7 @@ Decision: restore a Chat Completions wire path in the fork. This is a first-clas
 
 ### 5.5 Wiring convergence
 
-During Phase 1–3, `ramya exec` retains the fork loop with the `EventTap` and restored Chat Completions wire path, while `ramya run` and `ramya serve` execute through `ram-core`. Before Phase 4 entry, `ram-core` converges as the single unified execution engine driving `ram-tools::scheduler`, `ram-policy`, and `ram-checkpoint` natively across all execution paths.
+During Phase 1–3, `ramharness exec` retains the fork loop with the `EventTap` and restored Chat Completions wire path, while `ramharness run` and `ramharness serve` execute through `ram-core`. Before Phase 4 entry, `ram-core` converges as the single unified execution engine driving `ram-tools::scheduler`, `ram-policy`, and `ram-checkpoint` natively across all execution paths.
 
 ## 6. Platform sandbox
 
@@ -375,7 +375,7 @@ Exact fork layout is decided by the Phase 0 fork gate.
 - Cargo wrapper: scripts/cargo.ps1 (loads vcvars64).
 - Env loader: scripts/load-env.ps1 (.env.local).
 - Readiness: scripts/check-ready.ps1.
-- Git remote: https://github.com/suyashkrishangarg/ramya-engine (private).
+- Git remote: https://github.com/suyashkrishangarg/ramharness (private).
 
 ## 16. Architecture decisions to record
 

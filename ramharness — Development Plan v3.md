@@ -1,11 +1,11 @@
-# Ramya Engine — Development Plan v3
+# ramharness — Development Plan v3
 
 **Version:** 3.0
 **Date:** 23 October 2026
 **Supersedes:** Development Plan v2
 **Based on:** Specification v0.2; Functional Baseline v0.1; Research & Decisions
 **Execution:** Phases.md and PROGRESS.md govern checkpoint execution; this document is the detailed phase/risk reference.
-**Base:** OpenAI Codex CLI fork, pinned and refactored into the Ramya seam kernel
+**Base:** OpenAI Codex CLI fork, pinned and refactored into the ramharness seam kernel
 **Team:** 10–15 engineers funded; AI-assisted solo mode in 3.2
 **Timeline:** 15–18 months with a team; 24–30 months solo + AI
 **Scope:** the complete engine, all advanced features, native Windows 10/11 x64/ARM64, macOS Intel/Apple Silicon, Linux x64/ARM64. No TUI, desktop, web or IDE.
@@ -267,7 +267,7 @@ This is not a downgrade of ambition; it is an honest execution model. The seam k
 - MXC minimal backend; Windows 10 helper.
 - Headless CLI; stdio and UDS server.
 - Golden session, cassettes, crash recovery.
-- Harness Lab adapter for Ramya.
+- Harness Lab adapter for ramharness.
 
 **Exit gate**
 
@@ -659,7 +659,7 @@ Cut browser, computer use, teams, enterprise. Keep native platforms, NIM, subage
 - Complete platform spikes and the Codex fork gate report.
 - Approve seam kernel, runtime generation, event schema, protocol, and fork keep/fallback.
 - Fake NIM provider and golden session.
-- Baseline Ramya/Claude Code/Codex on a 20-task subset.
+- Baseline ramharness/Claude Code/Codex on a 20-task subset.
 - Phase 0 gate.
 
 ### Weeks 5–6
@@ -699,7 +699,7 @@ Cut browser, computer use, teams, enterprise. Keep native platforms, NIM, subage
 
 - NIM first; Nemotron 3.5 Super is preferred when healthy; Nemotron 3.5 Lightning is the operational default; Nemotron 3 Ultra is the planner fallback; MiniMax 3.1 Flash is the fast fallback; DeepSeek V4.1 Flash is pending because it times out.
 - MXC primary; Windows 10 AppContainer fallback; OpenShell remote.
-- Base is a pinned Codex CLI fork, refactored into the Ramya seam kernel. Fall back to a new kernel plus vendored sandbox crates if the Phase 0 gate fails.
+- Base is a pinned Codex CLI fork, refactored into the ramharness seam kernel. Fall back to a new kernel plus vendored sandbox crates if the Phase 0 gate fails.
 - Claude Code, Codex and DSH as subagent providers.
 - RAG pipeline fully seam-based; nemotron-3-embed-1b is the verified default; rerank is local or none until NIM ranking is verified.
 - Engine only; no UI until GA.

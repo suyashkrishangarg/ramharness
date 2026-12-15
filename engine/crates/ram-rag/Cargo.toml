@@ -3,7 +3,7 @@ name = "ram-rag"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Local-first hybrid retrieval with citations for the Ramya engine"
+description = "Local-first hybrid retrieval with citations for the ramharness"
 publish = false
 
 [dependencies]

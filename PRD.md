@@ -1,4 +1,4 @@
-# PRD — Ramya Engine
+# PRD — ramharness
 
 **Version:** 1.0
 **Date:** 24 October 2026
@@ -19,7 +19,7 @@ Coding agents are useful, but the best harnesses are constrained in ways that ma
 - Most harnesses do not provide a deterministic, replayable event log that can drive evals, audits and forks.
 - Windows is usually a WSL afterthought, even though it is a primary developer platform.
 
-Ramya exists to remove those constraints without giving up safety, quality or speed.
+ramharness exists to remove those constraints without giving up safety, quality or speed.
 
 ## 2. Vision
 
@@ -29,7 +29,7 @@ Build a model-agnostic agent engine that runs natively on Windows 10/11 x64 and 
 
 ## 3. Target users
 
-| Persona | Need | Why Ramya |
+| Persona | Need | Why ramharness |
 | --- | --- | --- |
 | Solo developer on Windows | A safe agent that works in PowerShell and MSVC without WSL | Native Windows sandbox and shell support |
 | Polyglot developer | One harness for Claude, GPT, Gemini, DeepSeek and local models | Model-agnostic seam and profiles |
@@ -180,13 +180,13 @@ Priority: P0 engine GA, P1 first advanced release, P2 later.
 
 ## 10. Constraints and assumptions
 
-- Base is a pinned Codex CLI fork, refactored into the Ramya seam kernel.
+- Base is a pinned Codex CLI fork, refactored into the ramharness seam kernel.
 - MXC is the primary sandbox; Windows 10 uses AppContainer.
 - NIM is for testing and development only. Production providers are OpenAI, Anthropic, Google, compatible and local.
 - The NIM key is stored locally in a gitignored file with a user-only ACL.
 - Solo human + AI lead agent. The full engine is 24–30 months; the first Codex-fork MVP is 8–12 weeks.
 - No UI until engine GA.
-- Git repository is private at https://github.com/suyashkrishangarg/ramya-engine.
+- Git repository is private at https://github.com/suyashkrishangarg/ramharness.
 - The current machine is Windows 11 25H2 x64; other platforms need runners or hardware.
 
 ## 11. Release criteria
@@ -230,7 +230,7 @@ All P0 and P1 features; benchmark targets; security review; signed artifacts; do
 - Rules.md
 - Phases.md
 - PROGRESS.md
-- Ramya Engine — Specification v0.2
-- Ramya Engine — Functional Baseline v0.1
-- Ramya Engine — Research & Decisions
-- Ramya Engine — Development Plan v3
+- ramharness — Specification v0.2
+- ramharness — Functional Baseline v0.1
+- ramharness — Research & Decisions
+- ramharness — Development Plan v3

@@ -263,10 +263,10 @@ fn the_memory_chain_runs_root_to_cwd_then_memory() {
     let workspace = tempfile::tempdir().expect("workspace");
     let nested = workspace.path().join("crates").join("engine");
     std::fs::create_dir_all(&nested).expect("nested");
-    std::fs::create_dir_all(workspace.path().join(".ramya")).expect("memory dir");
+    std::fs::create_dir_all(workspace.path().join(".ramharness")).expect("memory dir");
     std::fs::write(workspace.path().join("AGENTS.md"), "root").expect("root agents");
     std::fs::write(nested.join("AGENTS.md"), "nested").expect("nested agents");
-    std::fs::write(workspace.path().join(".ramya/memory.md"), "memory").expect("memory");
+    std::fs::write(workspace.path().join(".ramharness/memory.md"), "memory").expect("memory");
 
     let chain = MemoryChain::discover(workspace.path(), &nested).expect("chain");
     let paths: Vec<&str> = chain
@@ -276,7 +276,7 @@ fn the_memory_chain_runs_root_to_cwd_then_memory() {
         .collect();
     assert_eq!(
         paths,
-        vec!["AGENTS.md", "crates/engine/AGENTS.md", ".ramya/memory.md"]
+        vec!["AGENTS.md", "crates/engine/AGENTS.md", ".ramharness/memory.md"]
     );
     let rendered = chain.render();
     assert!(rendered.find("root") < rendered.find("nested"));

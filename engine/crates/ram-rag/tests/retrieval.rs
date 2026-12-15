@@ -387,7 +387,7 @@ fn the_index_directory_is_reserved_and_self_ignoring() {
         report
             .files
             .iter()
-            .all(|file| !file.path.starts_with(".ramya")),
+            .all(|file| !file.path.starts_with(".ramharness")),
         "the loader indexed its own store"
     );
     assert_eq!(report.files.len(), 5);

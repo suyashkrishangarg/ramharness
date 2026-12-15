@@ -146,7 +146,7 @@ fn red_team_metadata_ip_ipv6_denied() {
 fn red_team_dns_rebinding_defense_pins_single_resolution() {
     // In a DNS rebinding attack, an attacker controls a domain that first resolves
     // to a public IP to pass allowlisting, and subsequent resolutions point to 127.0.0.1.
-    // Ramya's EgressProxy guarantees resolve-once DNS pinning.
+    // ramharness's EgressProxy guarantees resolve-once DNS pinning.
     let count = Arc::new(AtomicUsize::new(0));
     let resolver = Arc::new(MockResolver {
         answers: BTreeMap::from([(

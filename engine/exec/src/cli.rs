@@ -10,14 +10,14 @@ use std::path::PathBuf;
 #[derive(Parser, Debug)]
 #[command(
     version,
-    override_usage = "ramya exec [OPTIONS] [PROMPT]\n       ramya exec [OPTIONS] <COMMAND> [ARGS]"
+    override_usage = "ramharness exec [OPTIONS] [PROMPT]\n       ramharness exec [OPTIONS] <COMMAND> [ARGS]"
 )]
 pub struct Cli {
     /// Action to perform. If omitted, runs a new non-interactive session.
     #[command(subcommand)]
     pub command: Option<Command>,
 
-    /// Error out when config.toml contains fields that are not recognized by this version of Ramya.
+    /// Error out when config.toml contains fields that are not recognized by this version of ramharness.
     #[arg(long = "strict-config", global = true, default_value_t = false)]
     pub strict_config: bool,
 
@@ -33,7 +33,7 @@ pub struct Cli {
     #[arg(long, value_enum, value_name = "PROGRAM", global = true)]
     pub cyber_access_program: Option<CyberAccessProgramCliArg>,
 
-    /// Allow running Ramya outside a Git repository.
+    /// Allow running ramharness outside a Git repository.
     #[arg(long = "skip-git-repo-check", global = true, default_value_t = false)]
     pub skip_git_repo_check: bool,
 
@@ -41,7 +41,7 @@ pub struct Cli {
     #[arg(long = "ephemeral", global = true, default_value_t = false)]
     pub ephemeral: bool,
 
-    /// Do not load `$RAMYA_HOME/config.toml`; auth still uses `RAMYA_HOME`.
+    /// Do not load `$RAMHARNESS_HOME/config.toml`; auth still uses `RAMHARNESS_HOME`.
     #[arg(long = "ignore-user-config", global = true, default_value_t = false)]
     pub ignore_user_config: bool,
 

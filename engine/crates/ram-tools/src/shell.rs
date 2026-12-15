@@ -125,7 +125,7 @@ impl ShellInventory {
 }
 
 fn discover_bash() -> Option<Shell> {
-    if let Some(program) = env_program("RAMYA_BASH") {
+    if let Some(program) = env_program("RAMHARNESS_BASH") {
         return Some(Shell {
             kind: ShellKind::Bash,
             program,
@@ -147,7 +147,7 @@ fn discover_bash() -> Option<Shell> {
 }
 
 fn discover_powershell() -> Option<Shell> {
-    if let Some(program) = env_program("RAMYA_PWSH") {
+    if let Some(program) = env_program("RAMHARNESS_PWSH") {
         return Some(Shell {
             kind: ShellKind::PowerShell,
             program,

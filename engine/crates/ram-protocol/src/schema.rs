@@ -30,7 +30,7 @@ pub fn protocol_schema() -> Value {
 
     serde_json::json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "Ramya engine protocol",
+        "title": "ramharness protocol",
         "description": format!(
             "Versioned JSON-RPC 2.0 vocabulary for {} schema {}.",
             crate::PROTOCOL_NAME,

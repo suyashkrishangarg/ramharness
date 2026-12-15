@@ -17,7 +17,7 @@ use crate::segment::HistoryItem;
 use crate::segment::Role;
 
 /// The schema tag carried by every v0 summary.
-pub const SUMMARY_SCHEMA: &str = "ramya.summary.v0";
+pub const SUMMARY_SCHEMA: &str = "ramharness.summary.v0";
 
 const MAX_SUMMARY_CHARS: usize = 16_384;
 const MAX_SECTION_ITEMS: usize = 8;
@@ -337,7 +337,7 @@ mod tests {
     fn rendering_is_deterministic() {
         let summary = SummaryV0::from_history(&history(), &[]);
         assert_eq!(summary.render(), summary.render());
-        assert!(summary.render().contains("[summary ramya.summary.v0]"));
+        assert!(summary.render().contains("[summary ramharness.summary.v0]"));
         assert!(summary.render().contains("turns: 1, 2"));
     }
 
@@ -354,7 +354,7 @@ mod tests {
     #[test]
     fn an_unknown_schema_is_rejected() {
         let mut summary = SummaryV0::fallback(&history(), &[]);
-        summary.schema = "ramya.summary.v9".to_string();
+        summary.schema = "ramharness.summary.v9".to_string();
         assert!(matches!(
             summary.validate(),
             Err(ContextError::InvalidSummary(_))

@@ -1,13 +1,13 @@
 [package]
-name = "ramya-cli"
+name = "ramharness-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Ramya Engine headless command-line interface"
+description = "ramharness headless command-line interface"
 publish = false
 
 [[bin]]
-name = "ramya"
+name = "ramharness"
 path = "src/main.rs"
 
 [dependencies]

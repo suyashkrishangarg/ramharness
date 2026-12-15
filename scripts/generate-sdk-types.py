@@ -13,14 +13,14 @@ SCHEMA_PATH = os.path.join(
 )
 
 TS_OUTPUT_PATH = os.path.join(os.path.dirname(__file__), "..", "sdk", "typescript", "src", "types.ts")
-PY_OUTPUT_PATH = os.path.join(os.path.dirname(__file__), "..", "sdk", "python", "ramya_sdk", "types.py")
+PY_OUTPUT_PATH = os.path.join(os.path.dirname(__file__), "..", "sdk", "python", "ramharness_sdk", "types.py")
 
 
 def generate_ts(schema: dict) -> str:
     lines = [
         "// Auto-generated from schema/ram-protocol.schema.json. DO NOT EDIT DIRECTLY.",
         "",
-        f"export const PROTOCOL_NAME = {json.dumps(schema.get('protocol', 'ramya-engine'))};",
+        f"export const PROTOCOL_NAME = {json.dumps(schema.get('protocol', 'ramharness'))};",
         f"export const SCHEMA_VERSION = {json.dumps(schema.get('schema_version', {'major': 1, 'minor': 1}))};",
         "",
         "export type RequestId = number | string;",
@@ -107,7 +107,7 @@ def generate_py(schema: dict) -> str:
         "from typing import Any, Dict, Literal, Optional, Union",
         "from dataclasses import dataclass",
         "",
-        f"PROTOCOL_NAME = {json.dumps(schema.get('protocol', 'ramya-engine'))}",
+        f"PROTOCOL_NAME = {json.dumps(schema.get('protocol', 'ramharness'))}",
         f"SCHEMA_VERSION = {json.dumps(schema.get('schema_version', {'major': 1, 'minor': 1}))}",
         "",
         "RequestId = Union[int, str]",

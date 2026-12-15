@@ -31,13 +31,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if args.iter().any(|a| a == "--check") {
-        let backend = AppContainerBackend::new("ramya_check_probe")?;
+        let backend = AppContainerBackend::new("ramharness_check_probe")?;
         let sid = backend.profile().sid_string().to_string();
         println!("{{\"available\": true, \"backend\": \"appcontainer\", \"sid\": \"{sid}\"}}");
         return Ok(());
     }
 
-    let mut profile_name = format!("ramya_helper_{}", std::process::id());
+    let mut profile_name = format!("ramharness_helper_{}", std::process::id());
     let mut workspace: Option<PathBuf> = None;
     let mut readonly_roots: Vec<PathBuf> = Vec::new();
     let mut cwd: Option<PathBuf> = None;

@@ -1,4 +1,4 @@
-# CI Skipped and Ignored Tests — Ramya Engine (R1)
+# CI Skipped and Ignored Tests — ramharness (R1)
 
 **Date:** 31 October 2026  
 **Auditor:** AI Lead Agent  
@@ -10,7 +10,7 @@
 
 | Test Identifier | File Location | Ignore Attribute Reason | Rationale & Execution Instructions |
 | --- | --- | --- | --- |
-| `ram_protocol::schema::write_committed_schema_file` | `engine/crates/ram-protocol/src/schema.rs:101` | `#[ignore = "writes the committed schema file"]` | This utility test regenerates the committed JSON schema fixture (`engine/crates/ram-protocol/schema/ramya.schema.v1.json`). It is ignored by default to prevent unintentional workspace mutations during standard test passes. Schema consistency is validated in standard CI via the non-ignored companion test `schema_matches_committed_fixture`. |
+| `ram_protocol::schema::write_committed_schema_file` | `engine/crates/ram-protocol/src/schema.rs:101` | `#[ignore = "writes the committed schema file"]` | This utility test regenerates the committed JSON schema fixture (`engine/crates/ram-protocol/schema/ramharness.schema.v1.json`). It is ignored by default to prevent unintentional workspace mutations during standard test passes. Schema consistency is validated in standard CI via the non-ignored companion test `schema_matches_committed_fixture`. |
 | `ram_rag::tests::perf_100k::a_100k_corpus_searches_under_budget` | `engine/crates/ram-rag/tests/perf_100k.rs:99` | `#[ignore]` | 100,000-chunk SQLite vector database performance benchmark. Creates 2,000 synthetic files, chunks them, computes embeddings, builds vector and FTS5 indexes, and validates p95 latency under 150 ms (verified at 55.5 ms). Excluded from regular debug test runs due to high duration; executed explicitly via `cargo test -p ram-rag --test perf_100k --release -- --ignored --nocapture`. |
 | `ram_sandbox::tests::startup::sandbox_start_latency_is_recorded` | `engine/crates/ram-sandbox/tests/startup.rs:62` | `#[ignore = "records sandbox start latency; run explicitly with --ignored"]` | Measures container startup latency over 20 iterations (p50: 40 ms on Windows 11, 9 ms on Linux, 17 ms on macOS). Excluded from standard test suites; executed in dedicated CI benchmarking steps via `cargo test -p ram-sandbox --locked --test startup -- --ignored --nocapture`. |
 

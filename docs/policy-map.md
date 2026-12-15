@@ -6,7 +6,7 @@
 - **Crates:** `engine/crates/ram-policy`, `engine/crates/ram-tools`
 
 This document defines the complete policy map, tool class taxonomy, capability token
-architecture, and decision event logging for the Ramya engine.
+architecture, and decision event logging for the ramharness.
 
 ---
 
@@ -78,7 +78,7 @@ sequenceDiagram
 The following paths are permanently protected by `ProtectedPaths` and denied across all 8 tool classes:
 - Git metadata & hooks: `.git/config`, `.git/hooks/*`
 - Shell startup scripts: `.bashrc`, `.bash_profile`, `.profile`, `.zshrc`, `Microsoft.PowerShell_profile.ps1`, `profile.ps1`, `Microsoft.VSCode_profile.ps1`, `autoexec.bat`, `autorun.cmd`, `autorun.bat`
-- Secrets & credentials: `.env*` (except `.env.example`), `.ssh/*`, `.aws/*`, `.gnupg/*`, `~/.ramya/secrets/*`
+- Secrets & credentials: `.env*` (except `.env.example`), `.ssh/*`, `.aws/*`, `.gnupg/*`, `~/.ramharness/secrets/*`
 - System persistence: Registry `HKCU\...\CurrentVersion\Run`, Startup folders
 
 ---

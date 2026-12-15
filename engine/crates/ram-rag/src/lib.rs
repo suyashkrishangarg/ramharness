@@ -15,7 +15,7 @@
 //!   from two different models into one index.
 //! - **A generation is immutable.** [`EmbeddingSpec::generation`] covers the
 //!   provider, model, dimension, chunker rules and schema. Changing any of them
-//!   writes a new file under `.ramya/index/rag/` and leaves the old generation
+//!   writes a new file under `.ramharness/index/rag/` and leaves the old generation
 //!   intact.
 //! - **Every result is citable.** A [`Citation`] carries the path, the byte and
 //!   line range, the blake3 of the cited text and the generation id.

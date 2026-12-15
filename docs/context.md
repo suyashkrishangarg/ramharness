@@ -118,7 +118,7 @@ the tier, the kind and the token counts before and after.
 
 ## 6. Summary v0
 
-`SUMMARY_SCHEMA = "ramya.summary.v0"`. A summary carries goals, decisions,
+`SUMMARY_SCHEMA = "ramharness.summary.v0"`. A summary carries goals, decisions,
 files, open items, constraints and turns. `from_history` derives it
 mechanically:
 
@@ -147,7 +147,7 @@ same base bytes.
 
 `MemoryChain::discover(workspace, cwd)` walks from `cwd` up to the workspace
 root, then reverses, so `AGENTS.md` files render root-to-cwd: a nested file is
-more specific and comes later. The workspace memory file, `.ramya/memory.md`,
+more specific and comes later. The workspace memory file, `.ramharness/memory.md`,
 is appended last. A `cwd` outside the workspace is refused.
 
 Each file is read up to `MAX_MEMORY_BYTES` (32 KiB), truncated at a character
@@ -182,7 +182,7 @@ workspace memory file and refuses an oversized write.
   non-ASCII text, and `TokenLedger::report` exposes a large delta instead of
   silently correcting it.
 - A memory file over 32 KiB is truncated, not rejected. The chain reads
-  `AGENTS.md` and `.ramya/memory.md` only; it does not follow a chain outside
+  `AGENTS.md` and `.ramharness/memory.md` only; it does not follow a chain outside
   the workspace, but it also does not resolve a symlinked `AGENTS.md` to prove
   its target stays inside.
 - The ledger is rebuilt from the history passed to `compact`. Constraints that

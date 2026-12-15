@@ -55,7 +55,7 @@ impl BlockingPool {
         for index in 0..workers {
             let receiver = std::sync::Arc::clone(&receiver);
             let _ = thread::Builder::new()
-                .name(format!("ramya-blocking-{index}"))
+                .name(format!("ramharness-blocking-{index}"))
                 .stack_size(8 * 1024 * 1024)
                 .spawn(move || {
                     loop {

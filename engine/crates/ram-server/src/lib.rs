@@ -1,4 +1,4 @@
-//! Ramya Engine headless control plane.
+//! ramharness headless control plane.
 //!
 //! The server owns sessions, providers and the JSON-RPC method table. It is
 //! deliberately fork-free: it depends only on `ram-*` crates, so the engine's

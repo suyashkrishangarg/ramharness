@@ -18,17 +18,17 @@
 | C2.3 Policy and approvals | **Met.** Deny-by-default rules, protected paths, project trust, `ApprovalRegistry` with first-writer-wins and timeout | 69 `ram-policy` tests; `docs/policy.md`; ADR 0010 |
 | C2.4 Checkpoints and git | **Met.** Shadow bare git repo, byte-identical restore, manifest blob per commit, user index untouched | 46 `ram-checkpoint` tests; 100-case byte-identical restore matrix; `docs/checkpoints.md`; ADR 0011 |
 | C2.5 Context v1 | **Met.** 7 cache-stable segments, SHA-256 prefix hash, Prioritized Constraint Ledger with 15% raw cap, T0–T2 pure compaction | 58 `ram-context` tests; `docs/context.md`; ADR 0012 |
-| C2.6 RAG v1 | **Met.** Tree-sitter chunking, byte-exact citations, FTS5 BM25 + binary-quantized `sqlite-vec` KNN + RRF fusion; 100k-chunk p95 55.5 ms | 51 `ram-rag` tests + 24 `ramya-cli` tests; `docs/rag.md`; ADR 0013 |
+| C2.6 RAG v1 | **Met.** Tree-sitter chunking, byte-exact citations, FTS5 BM25 + binary-quantized `sqlite-vec` KNN + RRF fusion; 100k-chunk p95 55.5 ms | 51 `ram-rag` tests + 24 `ramharness-cli` tests; `docs/rag.md`; ADR 0013 |
 | C2.7 Server and SDK skeleton | **Met.** TCP, WS, and HTTP+SSE transports, bearer token auth, multi-client session attachment with event fan-out, approval first-writer-wins, TypeScript and Python SDK stubs | 47 `ram-server` tests; `docs/server.md`; ADR 0014 |
 | Crash recovery and no data loss | **Met.** 50/50 hard-kill trials with torn frames; shadow git restores; zero orphan leaks | `engine/crates/ram-core/tests/recovery.rs`; ADR 0009 |
 
 ## 2. Benchmark method and result
 
-The 50-task benchmark was executed against the Phase 2 engine (`ramya`) using the default NIM Lightning model (`nvidia/nemotron-3.5-lightning-30b-a3b`) with `danger-full-access` and two parallel workers:
+The 50-task benchmark was executed against the Phase 2 engine (`ramharness`) using the default NIM Lightning model (`nvidia/nemotron-3.5-lightning-30b-a3b`) with `danger-full-access` and two parallel workers:
 
 ```powershell
-ram-harness run-all --harness ramya --jobs 2 --retries 3 --retry-delay-secs 30 \
-  --codex engine/target/debug/ramya.exe \
+ram-harness run-all --harness ramharness --jobs 2 --retries 3 --retry-delay-secs 30 \
+  --codex engine/target/debug/ramharness.exe \
   --out harness/.runs/phase2-gate-final
 ```
 
@@ -54,7 +54,7 @@ Zero engine crashes, panics, memory corruptions, or data loss occurred across al
 
 ## 4. Tests run for this gate
 
-All 13 crates in the Ramya engine workspace pass all unit, integration, property, and doc tests:
+All 13 crates in the ramharness workspace pass all unit, integration, property, and doc tests:
 
 - `ram-protocol`: schema generation, drift verification, serialization/deserialization.
 - `ram-events`: BLAKE3 blob storage, segment rotation, SQLite index WAL, event stream decoding.
@@ -68,7 +68,7 @@ All 13 crates in the Ramya engine workspace pass all unit, integration, property
 - `ram-context`: 7-segment layout, SHA-256 prefix stability, constraint ledger, T0–T2 pure compaction.
 - `ram-rag`: tree-sitter chunking, binary-quantized sqlite-vec KNN, FTS5 BM25, RRF fusion, 100k perf.
 - `ram-server`: TCP, WebSocket, HTTP+SSE, token auth, multi-client session attachment, event fan-out.
-- `ramya-cli`: CLI commands (`run`, `serve`, `index`, `sessions`, `log`, `doctor`, `version`).
+- `ramharness-cli`: CLI commands (`run`, `serve`, `index`, `sessions`, `log`, `doctor`, `version`).
 - `ram-harness`: 24 harness test suite cases covering gateway, translations, redactions, and manifest validation.
 - Branding audit: `engine/scripts/branding-audit.ps1` returns PASS (0 leaked brand tokens in public engine surfaces).
 

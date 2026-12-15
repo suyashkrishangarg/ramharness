@@ -68,7 +68,7 @@ pub const BUBBLEWRAP_BACKEND: &str = "bubblewrap";
 /// Backend name MXC reports for macOS Seatbelt.
 pub const SEATBELT_BACKEND: &str = "seatbelt";
 
-/// Oldest Windows build with the ProcessContainer backend Ramya targets.
+/// Oldest Windows build with the ProcessContainer backend ramharness targets.
 ///
 /// Windows 11 starts at build 22000. Windows 10 support is a separate backend
 /// (C3.2), so an older servicing build fails closed here instead of falling
@@ -158,7 +158,7 @@ impl MxcProbe {
             .map(|support| support.proxy_enforcement == ProxyEnforcement::Supported)
     }
 
-    /// A JSON-safe diagnostics record for `ramya doctor`.
+    /// A JSON-safe diagnostics record for `ramharness doctor`.
     pub fn diagnostics(&self) -> serde_json::Value {
         serde_json::json!({
             "supported": self.support.is_supported,
@@ -722,7 +722,7 @@ fn capture(
         return Ok(None);
     };
     let handle = std::thread::Builder::new()
-        .name("ramya-mxc-output".to_string())
+        .name("ramharness-mxc-output".to_string())
         .spawn(move || {
             let mut buffer = Vec::new();
             stream.read_to_end(&mut buffer)?;
@@ -1058,7 +1058,7 @@ fn denial_document_path() -> PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or(0);
-    std::env::temp_dir().join(format!("ramya-denials-{}-{stamp}.json", std::process::id()))
+    std::env::temp_dir().join(format!("ramharness-denials-{}-{stamp}.json", std::process::id()))
 }
 
 #[cfg(windows)]
@@ -1271,7 +1271,7 @@ mod tests {
     fn workspace() -> PathBuf {
         std::path::absolute(std::env::temp_dir())
             .unwrap_or_else(|_| std::env::temp_dir())
-            .join("ramya-mxc-backend-test")
+            .join("ramharness-mxc-backend-test")
     }
 
     #[cfg(windows)]

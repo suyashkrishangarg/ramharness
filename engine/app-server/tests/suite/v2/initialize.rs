@@ -97,7 +97,7 @@ async fn initialize_probe_does_not_override_originator() -> Result<()> {
     };
     let InitializeResponse { user_agent, .. } = to_response::<InitializeResponse>(response)?;
 
-    assert!(user_agent.starts_with("ramya_cli/"));
+    assert!(user_agent.starts_with("ramharness_cli/"));
     Ok(())
 }
 
@@ -130,7 +130,7 @@ async fn initialize_codex_backend_does_not_override_originator() -> Result<()> {
     };
     let InitializeResponse { user_agent, .. } = to_response::<InitializeResponse>(response)?;
 
-    assert!(user_agent.starts_with("ramya_cli/"));
+    assert!(user_agent.starts_with("ramharness_cli/"));
     Ok(())
 }
 

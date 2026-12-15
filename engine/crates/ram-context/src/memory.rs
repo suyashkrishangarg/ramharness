@@ -22,7 +22,7 @@ use crate::error::ContextError;
 pub const AGENTS_FILE: &str = "AGENTS.md";
 
 /// The workspace memory file, relative to the workspace root.
-pub const MEMORY_FILE: &str = ".ramya/memory.md";
+pub const MEMORY_FILE: &str = ".ramharness/memory.md";
 
 /// The largest memory file the context will read.
 pub const MAX_MEMORY_BYTES: usize = 32 * 1024;
@@ -131,10 +131,10 @@ pub struct MemoryStore {
 }
 
 impl MemoryStore {
-    /// Opens the store under a workspace root, creating `.ramya/`.
+    /// Opens the store under a workspace root, creating `.ramharness/`.
     pub fn open(root: impl AsRef<Path>) -> Result<Self, ContextError> {
         let root = absolute(root.as_ref())?;
-        let directory = root.join(".ramya");
+        let directory = root.join(".ramharness");
         std::fs::create_dir_all(&directory).map_err(|error| ContextError::io(&directory, error))?;
         Ok(Self { root })
     }
@@ -251,7 +251,7 @@ mod tests {
         std::fs::create_dir_all(&nested).expect("nested");
         write(workspace.path(), "AGENTS.md", "root rules");
         write(workspace.path(), "sub/AGENTS.md", "nested rules");
-        write(workspace.path(), ".ramya/memory.md", "memory");
+        write(workspace.path(), ".ramharness/memory.md", "memory");
 
         let chain = MemoryChain::discover(workspace.path(), &nested).expect("chain");
         let paths: Vec<&str> = chain
@@ -261,7 +261,7 @@ mod tests {
             .collect();
         assert_eq!(
             paths,
-            vec!["AGENTS.md", "sub/AGENTS.md", ".ramya/memory.md"]
+            vec!["AGENTS.md", "sub/AGENTS.md", ".ramharness/memory.md"]
         );
         assert_eq!(
             chain.files().iter().map(|f| f.source).collect::<Vec<_>>(),

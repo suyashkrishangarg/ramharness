@@ -280,7 +280,7 @@ fn a_shell_without_a_shell_binary_reports_a_remedy() {
     assert!(!result.ok);
     let failure = result.failure.expect("failure");
     assert_eq!(failure.code, ToolErrorCode::Backend);
-    assert!(failure.remedy.contains("RAMYA_BASH"));
+    assert!(failure.remedy.contains("RAMHARNESS_BASH"));
 }
 
 #[test]

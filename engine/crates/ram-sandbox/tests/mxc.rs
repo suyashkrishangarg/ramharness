@@ -312,12 +312,12 @@ fn an_out_of_root_write_is_denied() {
     let escape = root
         .parent()
         .unwrap_or_else(|| Path::new("."))
-        .join(format!("ramya-mxc-escape-{}.txt", std::process::id()));
+        .join(format!("ramharness-mxc-escape-{}.txt", std::process::id()));
     #[cfg(unix)]
     let escape = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/home"))
-        .join(format!("ramya-mxc-escape-{}.txt", std::process::id()));
+        .join(format!("ramharness-mxc-escape-{}.txt", std::process::id()));
     let _ = std::fs::remove_file(&escape);
 
     #[cfg(windows)]

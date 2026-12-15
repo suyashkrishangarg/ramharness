@@ -187,11 +187,11 @@ mod tests {
         let path = temp_path("summary.json");
         let redactor = Redactor::default();
         let summary = RunSummary {
-            schema: "ramya.harness.run.v1".to_string(),
-            run_id: "0001-ramya-1".to_string(),
+            schema: "ramharness.harness.run.v1".to_string(),
+            run_id: "0001-ramharness-1".to_string(),
             task_id: "0001".to_string(),
             task_title: "title".to_string(),
-            harness: "ramya".to_string(),
+            harness: "ramharness".to_string(),
             model: "model".to_string(),
             sandbox: "workspace-write".to_string(),
             started_unix_ms: 1,
@@ -222,7 +222,7 @@ mod tests {
         };
         write_summary(&path, &summary, &redactor).expect("write");
         let loaded = read_summary(&path).expect("read");
-        assert_eq!(loaded.run_id, "0001-ramya-1");
+        assert_eq!(loaded.run_id, "0001-ramharness-1");
         assert!(loaded.passed);
         let _ = std::fs::remove_file(path);
     }
@@ -233,11 +233,11 @@ mod tests {
         let mut redactor = Redactor::default();
         redactor.add_secret("nvapi-abcdefghijklmnop");
         let mut summary = RunSummary {
-            schema: "ramya.harness.run.v1".to_string(),
+            schema: "ramharness.harness.run.v1".to_string(),
             run_id: "r".to_string(),
             task_id: "0001".to_string(),
             task_title: "title".to_string(),
-            harness: "ramya".to_string(),
+            harness: "ramharness".to_string(),
             model: "model".to_string(),
             sandbox: "workspace-write".to_string(),
             started_unix_ms: 1,

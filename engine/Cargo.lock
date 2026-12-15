@@ -10658,7 +10658,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "ramya-cli"
+name = "ramharness-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",

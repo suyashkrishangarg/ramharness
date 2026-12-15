@@ -1,4 +1,4 @@
-# PROGRESS — Ramya Engine
+# PROGRESS — ramharness
 
 **Last updated:** 31 October 2026
 **Current phase:** Phase 3 in progress — Native platform GA and security
@@ -12,22 +12,22 @@
 
 | Item | State |
 | --- | --- |
-| Product | Ramya Engine, seam-first model-agnostic agent harness |
+| Product | ramharness, seam-first model-agnostic agent harness |
 | Base | OpenAI Codex CLI fork, pinned at f970f4be6783428af0d39527102917a5305c71d7; copied to `engine/` at C1.1 with the C0.3/C0.4 patches applied; all fork edits now happen in `engine/` |
-| Engine workspace | `engine/`: 148 packages (135 fork + 13 Ramya), Cargo-only, binary `ramya` 0.1.0; prune contract in `engine/ENGINE_ALLOWLIST.md` |
+| Engine workspace | `engine/`: 148 packages (135 fork + 13 ramharness), Cargo-only, binary `ramharness` 0.1.0; prune contract in `engine/ENGINE_ALLOWLIST.md` |
 | Development model | NIM; Nemotron 3.5 Super health-probed and answering, Lightning fallback |
 | Sandbox | MXC production on Windows 11 x64 and Linux x64 (verified live); macOS ARM via CI; Windows 10 AppContainer backend (`AppContainerBackend`, `ram-appcontainer-helper`, token SID isolation, WindowStation/Desktop participant rights, Job Object limits and tree kill, zero-cap network denial, doctor integration, 8/8 tests pass). Git Bash cannot start inside ProcessContainer (ADR 0007) |
 | Toolchain | Visual Studio BuildTools 17.14, MSVC 14.44, Windows SDK 10.0.26100, Rust 1.99.1 |
 | OS | Windows 11 25H2 build 26200.9711 x64 |
-| GitHub | https://github.com/suyashkrishangarg/ramya-engine (private) |
+| GitHub | https://github.com/suyashkrishangarg/ramharness (private) |
 | Git branch | main, clean, pushed |
 | Fork gate | keep and refactor, owner-approved; ADR 0003; Phase 0 exit gate passed |
 | Trail | initialized; graph refreshed for the C1.6 recovery, sandbox and CLI crates, exec tap and probes/Lab; learnings recorded |
 | Harness Lab | `harness/ram-harness`; 20 tasks × 3 harnesses, 55/60 in C0.6; Phase 1 gate latest-run 20/20 (19/20 first pass, 0001 rerun); parallel `--jobs` and narrow 429 retries |
-| Event log | `ram-events` segments + BLAKE3 blobs + SQLite WAL index; `ramya exec` writes a durable segment; `ramya sessions`/`ramya log` replay it |
+| Event log | `ram-events` segments + BLAKE3 blobs + SQLite WAL index; `ramharness exec` writes a durable segment; `ramharness sessions`/`ramharness log` replay it |
 | Session actor | `ram-core`: one actor thread and one log writer per session; bounded command queue; turn state machine with budgets; root/child cancellation; broadcast fan-out with log-backed resync; marker-based crash recovery that resumes Idle, reaps recorded processes and seeds a system notice |
-| Tools | `ram-tools`: `read`, `glob`, `grep`, `list_dir`, `edit`, `apply_patch`, `bash`, `pwsh`; prepare/execute split; exact argv; protected paths and model-visible remedies. `edit` has exact/whitespace/indentation/fuzzy matching with unique-match enforcement and atomic writes; `apply_patch` is transactional across files. Typed `Resource` conflicts and a bounded parallel scheduler return results in call order with cooperative cancellation. `ram-policy`: permission modes, JSON rules with deny > ask > allow, protected-path and project-trust gates, rule suggestions and an in-memory approval registry with first-writer-wins, edited arguments and fail-closed timeout. `ram-checkpoint`: a shadow bare git repo with its own `GIT_DIR`/`GIT_INDEX_FILE`, a manifest blob per commit, byte-identical rewind through `cat-file --batch`, and side-effect warnings that must be acknowledged. `ram-context`: seven cache-stable segments with a sha256 prefix hash, a token ledger that keeps estimates and provider usage separate, a prioritized constraint ledger with a 15% raw verbatim cap, T0–T2 pure compaction with one durable `context.reduced` event per reduction, summary v0 with a deterministic fallback, the `AGENTS.md`/memory chain, and a provider-neutral base prompt with a `nim` overlay. `ram-rag`: local-first hybrid retrieval over one SQLite file per embedding generation, tree-sitter chunking with byte-exact citations, binary-quantized `sqlite-vec` candidates reranked with float32 cosine, contentless FTS5 BM25, RRF fusion, an opt-in NIM embedder that fails closed, and `ramya index build/status/search`. `ram-sandbox`: policy, backend seam, `LocalBackend`, `MxcBackend`, process identity, tree reaping and `CancelToken` |
-| Control plane | `ram-server`: line-delimited JSON-RPC 2.0 over stdio and UDS; `echo` and NIM Chat Completions providers; session registry; doctor; recovery detail on `session/resume`. `ramya run/serve/sessions/log/version/doctor/index`; `ramya exec` keeps the fork path |
+| Tools | `ram-tools`: `read`, `glob`, `grep`, `list_dir`, `edit`, `apply_patch`, `bash`, `pwsh`; prepare/execute split; exact argv; protected paths and model-visible remedies. `edit` has exact/whitespace/indentation/fuzzy matching with unique-match enforcement and atomic writes; `apply_patch` is transactional across files. Typed `Resource` conflicts and a bounded parallel scheduler return results in call order with cooperative cancellation. `ram-policy`: permission modes, JSON rules with deny > ask > allow, protected-path and project-trust gates, rule suggestions and an in-memory approval registry with first-writer-wins, edited arguments and fail-closed timeout. `ram-checkpoint`: a shadow bare git repo with its own `GIT_DIR`/`GIT_INDEX_FILE`, a manifest blob per commit, byte-identical rewind through `cat-file --batch`, and side-effect warnings that must be acknowledged. `ram-context`: seven cache-stable segments with a sha256 prefix hash, a token ledger that keeps estimates and provider usage separate, a prioritized constraint ledger with a 15% raw verbatim cap, T0–T2 pure compaction with one durable `context.reduced` event per reduction, summary v0 with a deterministic fallback, the `AGENTS.md`/memory chain, and a provider-neutral base prompt with a `nim` overlay. `ram-rag`: local-first hybrid retrieval over one SQLite file per embedding generation, tree-sitter chunking with byte-exact citations, binary-quantized `sqlite-vec` candidates reranked with float32 cosine, contentless FTS5 BM25, RRF fusion, an opt-in NIM embedder that fails closed, and `ramharness index build/status/search`. `ram-sandbox`: policy, backend seam, `LocalBackend`, `MxcBackend`, process identity, tree reaping and `CancelToken` |
+| Control plane | `ram-server`: line-delimited JSON-RPC 2.0 over stdio and UDS; `echo` and NIM Chat Completions providers; session registry; doctor; recovery detail on `session/resume`. `ramharness run/serve/sessions/log/version/doctor/index`; `ramharness exec` keeps the fork path |
 | UI | deferred to Phase 9 |
 
 ## 2. Completed checkpoints
@@ -46,7 +46,7 @@ Evidence:
 
 Commits:
 
-- 4ccabf0 docs: initialize Ramya engine specification and plan
+- 4ccabf0 docs: initialize ramharness specification and plan
 - 6b93699 docs: add phase 0 kickoff, Codex fork evaluation, and NIM probe results
 - 609e859 docs: adjust plan for AI-assisted mode and Codex wire constraint
 - 6519083 chore: add dev environment scripts and phase 0 readiness
@@ -96,10 +96,10 @@ host setup.
 
 Evidence in section 11. Summary: standalone `harness/ram-harness` crate with a
 20-task manifest, isolated fixtures, trace bundles, a local Responses/Anthropic
-to Chat Completions gateway, adapters for the fork (Ramya), the fork through the
+to Chat Completions gateway, adapters for the fork (ramharness), the fork through the
 gateway (Codex) and headless Claude Code, and a report command. All three
 harnesses passed task 0001 end to end; the full sweep was 60 runs with 55
-passed (Claude 17/20, Codex 19/20, Ramya 19/20), 255 gateway translations, 0 USD
+passed (Claude 17/20, Codex 19/20, ramharness 19/20), 255 gateway translations, 0 USD
 NIM dev cost, and no key material in the committed evidence.
 
 ### C0.7 — Fork gate report — done
@@ -115,12 +115,12 @@ Delivered `docs/fork-gate/report.md`, `docs/fork-gate/metrics.json`,
 ### C1.1 — Fork scaffold and rebrand — done
 
 Evidence in section 13. Summary: the pinned fork (with the C0.3/C0.4 patches)
-was copied to `engine/`, pruned to the closure of `codex-exec` plus five Ramya
+was copied to `engine/`, pruned to the closure of `codex-exec` plus five ramharness
 crates (140 packages, 33 pruned; contract in `engine/ENGINE_ALLOWLIST.md`),
-and stripped of the upstream Bazel/Nix build. `ramya` 0.1.0 builds clean on
+and stripped of the upstream Bazel/Nix build. `ramharness` 0.1.0 builds clean on
 Windows 11 x64, exposes no previous brand in `--version`, `--help`,
-`exec --help` or `doctor` (branding audit), uses `RAMYA_HOME` defaulting to
-`~/.ramya` with deprecated `CODEX_HOME` fallback, and CI builds every commit
+`exec --help` or `doctor` (branding audit), uses `RAMHARNESS_HOME` defaulting to
+`~/.ramharness` with deprecated `CODEX_HOME` fallback, and CI builds every commit
 (`.github/workflows/engine.yml`). 21 tests pass; `cargo fmt` and `clippy
 -D warnings` clean. Delivered with ADR 0004.
 
@@ -133,9 +133,9 @@ with a drift check (9 tests). `ram-events` gained the segmented append-only log
 interrupted-tool markers, replay with blob resolution, the C1.1 corpus and a
 SQLite WAL index updated off the hot path (19 tests; 491,259 events/s release
 with 50 fsyncs). `EventTap` in `codex-exec` records every notification, request
-and lag gap from the real `ramya exec` pipeline (69 exec tests). `ramya
-sessions` and `ramya log` expose the index and replay and reject path
-traversal; a dependency-fence test keeps Ramya crates fork-free (6 CLI tests).
+and lag gap from the real `ramharness exec` pipeline (69 exec tests). `ramharness
+sessions` and `ramharness log` expose the index and replay and reject path
+traversal; a dependency-fence test keeps ramharness crates fork-free (6 CLI tests).
 An end-to-end NIM run wrote 21 monotonic events with `session.ended=closed`, a
 matching index row and a replayable 10.6 KB segment. Delivered with ADR 0005.
 
@@ -163,11 +163,11 @@ returns a remedy (ADR 0007).
 Evidence in section 17. Summary: `ram-server` is a fork-free control plane
 speaking line-delimited JSON-RPC 2.0 over stdio and Unix domain sockets, with
 the session registry, resume, session list, doctor and the `echo` and NIM Chat
-Completions providers. `ramya run` streams text or NDJSON (`session`, `event`,
-`result`); `ramya sessions`, `ramya log`, `ramya version` and `ramya doctor`
+Completions providers. `ramharness run` streams text or NDJSON (`session`, `event`,
+`result`); `ramharness sessions`, `ramharness log`, `ramharness version` and `ramharness doctor`
 cover replay, versions and environment state; exit codes 0-6 are documented in
 `docs/cli.md`. Resume rebuilds the conversation from the durable log, records
-`session.resumed` and continues the sequence and turn numbering. `ramya exec`
+`session.resumed` and continues the sequence and turn numbering. `ramharness exec`
 keeps the fork path. Delivered with ADR 0008.
 
 ### C1.6 — Crash recovery — done
@@ -181,7 +181,7 @@ records one `system.notice` and seeds the same notice into history.
 `ram-sandbox` gained durable `ProcessIdentity` (pid + creation time + group),
 `ProcessGuard` (Windows job object with kill-on-close, Unix process group) and
 pid-reuse-safe `reap`; `LocalBackend` kills the tree before joining readers.
-`session/resume`, `ramya run --json` and `ramya log --json` expose the repair.
+`session/resume`, `ramharness run --json` and `ramharness log --json` expose the repair.
 A real kill-and-resume chaos test passes 50/50, including torn frames, with no
 provider re-execution and no orphan. Delivered with ADR 0009 and
 `docs/recovery.md`.
@@ -231,7 +231,7 @@ NIM is for testing and development only. OpenAI and Anthropic are first-class pr
 
 ## 4. Locked decisions
 
-1. Base: Codex CLI fork, pinned and refactored into the Ramya seam kernel.
+1. Base: Codex CLI fork, pinned and refactored into the ramharness seam kernel.
 2. Restore the Chat Completions wire path in the fork; no NIM gateway in the engine path.
 3. MXC is the primary local sandbox.
 4. Windows 10 uses AppContainer with network off by default; elevated strict proxy optional.
@@ -729,7 +729,7 @@ with no GPL or AGPL.
 
 ## 11. C0.6 — Harness Lab skeleton
 
-**Goal:** a minimal runner that compares Ramya, Codex and Claude Code on the same
+**Goal:** a minimal runner that compares ramharness, Codex and Claude Code on the same
 tasks, with trace bundles, cost and latency, and a compatibility gateway for the
 two non-Chat protocols.
 
@@ -738,7 +738,7 @@ the 20-task suite was swept for all three, and the first report is generated.
 
 The Lab is `harness/ram-harness`, a standalone crate. It does not touch
 `vendor/codex` and is not on the engine path, so it is not a fork-level change
-and needs no ADR. The `ramya` adapter uses the fork's restored Chat Completions
+and needs no ADR. The `ramharness` adapter uses the fork's restored Chat Completions
 wire against the built-in `nim` provider; the engine copy of the fork still
 happens at C1.1.
 
@@ -748,7 +748,7 @@ happens at C1.1.
   `report`.
 - `scripts/harness.ps1` — builds the crate, loads `.env.local` if needed and
   forwards the command.
-- `harness/tasks/manifest.json` — schema `ramya.harness.tasks.v1`: 20 tasks,
+- `harness/tasks/manifest.json` — schema `ramharness.harness.tasks.v1`: 20 tasks,
   each with fixture, exact prompt, verification script and timeout.
 - `harness/tasks/verify.ps1` — case-driven verification; it reads UTF-8,
   UTF-16 with or without a BOM and mixed encodings, and ignores trailing
@@ -759,7 +759,7 @@ happens at C1.1.
   bundles plus the gateway log for the two proxied harnesses.
 - `harness/README.md` — design, commands, policy note and limits.
 
-Each run copies the fixture into `%TEMP%\ramya-harness\<run-id>\workspace`
+Each run copies the fixture into `%TEMP%\ramharness-lab\<run-id>\workspace`
 (override `RAM_HARNESS_WORK_ROOT`) and runs `git init` there. A workspace nested
 in this repo made Claude Code walk up to the repo's `AGENTS.md` and git root and
 write outside the fixture.
@@ -768,7 +768,7 @@ write outside the fixture.
 
 | Harness | How it runs | Wire |
 | --- | --- | --- |
-| `ramya` | fork's `codex.exe exec`, fresh `CODEX_HOME` | `model_provider = "nim"`, Chat Completions |
+| `ramharness` | fork's `codex.exe exec`, fresh `CODEX_HOME` | `model_provider = "nim"`, Chat Completions |
 | `codex` | fork's `codex.exe exec`, fresh `CODEX_HOME` | Responses to the local gateway → Chat to NIM |
 | `claude` | `claude -p --output-format stream-json --max-turns 16` | Anthropic Messages to the local gateway → Chat to NIM |
 
@@ -797,11 +797,11 @@ policy.
 | --- | --- | --- | --- | --- | --- |
 | `claude` | 17/20 | 85% | 15.7 s | 1,481,943 | 0 |
 | `codex` | 19/20 | 95% | 14.6 s | 1,173,400 | 0 |
-| `ramya` | 19/20 | 95% | 15.3 s | 1,830,015 | 0 |
+| `ramharness` | 19/20 | 95% | 15.3 s | 1,830,015 | 0 |
 
 255 gateway translations were logged (122 Anthropic, 133 Responses). The five
 failures are model behavior, not plumbing: 0006 Claude answered 21 instead of
-15; 0010 Ramya wrote `data/unique.txt` and sorted; 0014 Claude and Codex
+15; 0010 ramharness wrote `data/unique.txt` and sorted; 0014 Claude and Codex
 produced no `combined.txt`; 0015 Claude copied instead of moving. Cost is the
 NIM development cost (0 USD); Claude Code's own `total_cost_usd` estimate stays
 inside the trace `result` event. The report de-duplicates re-runs by
@@ -824,7 +824,7 @@ inside the trace `result` event. The report de-duplicates re-runs by
 - Claude Code's Bash tool is the MSYS shell, so Windows path and encoding
   differences show up in its failures.
 - NIM can stall a stream; the fork's 60-second idle timeout and two reconnects
-  bound it. One Ramya run took 104.9 s because of a stall and still passed.
+  bound it. One ramharness run took 104.9 s because of a stall and still passed.
 - Windows 11 x64 only. The gateway handles text and tool calls; images and
   hosted tools are out of scope for Phase 0.
 - Sandbox enforcement, approvals and audit for agent runs are C1 concerns; the
@@ -840,11 +840,11 @@ session; decision recorded in `docs/adr/0003-fork-gate.md`.
 
 ### Decision
 
-Keep the pinned Codex fork and refactor it into the Ramya seam kernel. Approval
+Keep the pinned Codex fork and refactor it into the ramharness seam kernel. Approval
 is conditional:
 
 1. C1.1 prunes the product surface to an engine allowlist before rebranding.
-2. `ResponseItem` stays inside the model/protocol boundary; Ramya event types
+2. `ResponseItem` stays inside the model/protocol boundary; ramharness event types
    are defined in C1.2–C1.3.
 3. Context and prompts are replaced, not inherited.
 4. Policy wraps the existing sandbox and MXC code behind one enforcement point.
@@ -937,7 +937,7 @@ as the fallback if a trigger fires.
 
 ## 13. C1.1 — Fork scaffold and rebrand
 
-**Goal:** produce a buildable Ramya workspace from the pinned fork.
+**Goal:** produce a buildable ramharness workspace from the pinned fork.
 
 **Status:** done on 24 October 2026. Owner said go for Phase 1. Decision recorded in
 `docs/adr/0004-engine-workspace.md`.
@@ -953,19 +953,19 @@ as the fallback if a trigger fires.
   with their `members` and `[workspace.dependencies]` entries; the TUI-only
   `crossterm`/`ratatui`/`syntect` dependencies and the crossterm fork patch are
   gone. The engine keeps the dependency closure of `codex-exec` (135 fork
-  packages) plus 5 Ramya crates: 140 packages. Contract:
+  packages) plus 5 ramharness crates: 140 packages. Contract:
   `engine/ENGINE_ALLOWLIST.md`.
-- **Ramya crates.** `ram-protocol` (schema version, negotiation, JSON-RPC
+- **ramharness crates.** `ram-protocol` (schema version, negotiation, JSON-RPC
   error registry), `ram-events` (event envelope, append-only JSONL log with
   replay and torn-tail recovery), `ram-seams` (typed seam registry:
   definitions, providers, lookup), `ram-runtime` (profile compilation,
-  content-addressed generations, session pinning), and `ramya-cli`
-  (the `ramya` binary: `exec`, `doctor`).
-- **Rebrand (user-facing only).** Binary `ramya` 0.1.0 wrapping
-  `codex_exec::run_main`; `RAMYA_HOME` primary with deprecated `CODEX_HOME`
-  fallback (when both are set, `RAMYA_HOME` wins), default `~/.ramya`;
-  `DEFAULT_ORIGINATOR = "ramya_cli"`; help, usage and config strings say
-  `ramya`. Internal `codex_*` identifiers stay until the seam checkpoints
+  content-addressed generations, session pinning), and `ramharness-cli`
+  (the `ramharness` binary: `exec`, `doctor`).
+- **Rebrand (user-facing only).** Binary `ramharness` 0.1.0 wrapping
+  `codex_exec::run_main`; `RAMHARNESS_HOME` primary with deprecated `CODEX_HOME`
+  fallback (when both are set, `RAMHARNESS_HOME` wins), default `~/.ramharness`;
+  `DEFAULT_ORIGINATOR = "ramharness_cli"`; help, usage and config strings say
+  `ramharness`. Internal `codex_*` identifiers stay until the seam checkpoints
   (C1.2–C1.5); this is recorded in ADR 0004.
 - **Build system.** Upstream Bazel/Nix files (138 files), `docs/bazel.md` and
   `docs/protocol_v1.md` removed; the engine is Cargo-only.
@@ -976,11 +976,11 @@ as the fallback if a trigger fires.
 
 | Item | Result |
 | --- | --- |
-| Clean build, Windows 11 x64 | `cargo build -p ramya-cli` exit 0 (12m16s cold; incremental rebuild clean) |
-| Bare `cargo build` | exit 0 (default-members selects `ramya-cli`) |
-| `ramya --version` | `ramya 0.1.0` |
-| `ramya doctor` | `protocol ramya-engine/1.0`, `home C:\Users\suyash\.ramya`, `home exists true` |
-| Tests | 21 passed, 0 failed: ram-events 5, ram-protocol 4, ram-runtime 4, ram-seams 5, ramya-cli 3 |
+| Clean build, Windows 11 x64 | `cargo build -p ramharness-cli` exit 0 (12m16s cold; incremental rebuild clean) |
+| Bare `cargo build` | exit 0 (default-members selects `ramharness-cli`) |
+| `ramharness --version` | `ramharness 0.1.0` |
+| `ramharness doctor` | `protocol ramharness/1.0`, `home C:\Users\suyash\.ramharness`, `home exists true` |
+| Tests | 21 passed, 0 failed: ram-events 5, ram-protocol 4, ram-runtime 4, ram-seams 5, ramharness-cli 3 |
 | `cargo fmt --all -- --check` | clean |
 | `cargo clippy ... --all-targets -- -D warnings` | clean |
 | Branding audit | PASS: no previous brand in `--version`, `--help`, `exec --help`, `doctor` |
@@ -993,7 +993,7 @@ as the fallback if a trigger fires.
   surfaces and prints an informational residual-token report for the source
   files that own those strings (provider names such as "openai" in
   configuration code are legitimate).
-- The audit and the clippy selector run only the Ramya crates plus the fork
+- The audit and the clippy selector run only the ramharness crates plus the fork
   crates in their compile closure, so the acceptance stays fast while the
   engine is still large.
 
@@ -1044,10 +1044,10 @@ after the C1.2 report; decisions recorded in `docs/adr/0005-event-log-and-protoc
   the index on turn completion, and writes `session.ended` on success, error
   and drop. `thread/compacted` maps to `context.reduced`; unmapped
   notifications keep their wire method.
-- **CLI.** `ramya sessions [--limit N]` reads the index; `ramya log
+- **CLI.** `ramharness sessions [--limit N]` reads the index; `ramharness log
   <session-id> [--full]` replays with blob resolution; session ids are
   validated against path traversal. A dependency-fence test asserts every
-  `ram-*` crate except `ramya-cli` has no fork dependency and no `codex_`
+  `ram-*` crate except `ramharness-cli` has no fork dependency and no `codex_`
   reference.
 - **CI.** Tap tests, the release throughput floor, `RUST_MIN_STACK=33554432`
   and the fork-free fence run on every push.
@@ -1060,16 +1060,16 @@ after the C1.2 report; decisions recorded in `docs/adr/0005-event-log-and-protoc
 | `cargo test -p ram-events` | 19 passed (debug) |
 | `cargo test -p ram-events --release throughput_meets_the_c1_2_floor` | 491,259 events/s, 50,000 events, 50 fsyncs, 101.78 ms; floor 50,000 |
 | `cargo test -p codex-exec --lib` | 69 passed |
-| `cargo test -p ramya-cli` | 6 passed, including the seam-direction fence |
-| `cargo clippy -p ram-protocol -p ram-events -p ramya-cli --all-targets -- -D warnings` | clean |
+| `cargo test -p ramharness-cli` | 6 passed, including the seam-direction fence |
+| `cargo clippy -p ram-protocol -p ram-events -p ramharness-cli --all-targets -- -D warnings` | clean |
 | `cargo clippy -p codex-exec --lib -- -D warnings` | clean |
 | End-to-end NIM run | `EXIT=0`, final message `c1.2-tap-ok` |
 | Segment | 21 events, seq 0–20 monotonic, 10,619 bytes, `session.ended=closed` |
-| Index | row `(session, ramya, last_seq 20, 21 events, closed)` |
-| `ramya sessions` / `ramya log` | listed and replayed the run; `..\evil` rejected |
+| Index | row `(session, ramharness, last_seq 20, 21 events, closed)` |
+| `ramharness sessions` / `ramharness log` | listed and replayed the run; `..\evil` rejected |
 
 The end-to-end session id was `01a17085-d444-7530-ac2a-9407d72d8361`, run with
-a temporary `RAMYA_HOME` (`%TEMP%\ramya-c12-e2e`), `model_provider="nim"`,
+a temporary `RAMHARNESS_HOME` (`%TEMP%\ramharness-c12-e2e`), `model_provider="nim"`,
 `nvidia/nemotron-3.5-lightning-30b-a3b`, `danger-full-access` and
 `approval_policy="never"`. The NIM key was loaded from `.env.local` and never
 printed.
@@ -1082,7 +1082,7 @@ printed.
 - Schema drift check passes — **met** (committed schema 1.1).
 - Torn frame recovers without data loss — **met** (valid prefix kept, recovery
   event written).
-- `ramya exec` writes a segment that `ramya log` replays and `ramya sessions`
+- `ramharness exec` writes a segment that `ramharness log` replays and `ramharness sessions`
   reads — **met** (end-to-end run above).
 - Dependency fence passes — **met**.
 
@@ -1188,7 +1188,7 @@ writer per session.
 
 ### Limits and follow-ups
 
-- The actor is not yet wired into `ramya exec`. C1.5 owns the CLI/daemon
+- The actor is not yet wired into `ramharness exec`. C1.5 owns the CLI/daemon
   integration; until then the C1.2 `EventTap` remains the fork pipeline's log
   writer and the actor is exercised by its own acceptance tests.
 - The session index is still updated by the tap, not by `ram-core`; C1.5 must
@@ -1287,7 +1287,7 @@ limitation. Decisions recorded in `docs/adr/0007-tools-v1-and-sandbox-seam.md`.
 | `cargo fmt -p ram-sandbox -p ram-tools` | clean |
 | `cargo clippy -p ram-sandbox -p ram-tools --all-targets -- -D warnings` | clean |
 | `ram-core` actor tests, 20 consecutive runs | 20/20 passed after the cancellation-race fix |
-| `cargo metadata --no-deps` | 143 packages, 8 Ramya crates |
+| `cargo metadata --no-deps` | 143 packages, 8 ramharness crates |
 | Branding audit | PASS (no previous brand on the user-facing surface) |
 
 ### Acceptance mapping
@@ -1356,13 +1356,13 @@ stable documented exit codes.
   resume proofs need no key or network. `nim` speaks the OpenAI-compatible Chat
   Completions wire path directly (`reqwest` + `eventsource-stream`), with the
   key from `NVIDIA_API_KEY`, base URL `https://integrate.api.nvidia.com/v1`
-  (override `RAMYA_NIM_BASE_URL`), a 60-second idle timeout and three attempts.
+  (override `RAMHARNESS_NIM_BASE_URL`), a 60-second idle timeout and three attempts.
   Retries happen only when nothing was emitted, so a retry cannot duplicate
   output. The key lives only in the provider struct and is never logged.
-- **CLI.** `ramya run` (text or `--json` NDJSON, `--resume`, `--provider`,
-  `--model`, `--session-id`, `--root`, `--workspace`), `ramya serve`
-  (`--stdio` or `--uds`), `ramya version`, `ramya doctor`, `ramya sessions`,
-  `ramya log`, and the unchanged `ramya exec` fork path. clap parses before the
+- **CLI.** `ramharness run` (text or `--json` NDJSON, `--resume`, `--provider`,
+  `--model`, `--session-id`, `--root`, `--workspace`), `ramharness serve`
+  (`--stdio` or `--uds`), `ramharness version`, `ramharness doctor`, `ramharness sessions`,
+  `ramharness log`, and the unchanged `ramharness exec` fork path. clap parses before the
   engine starts, so usage errors exit 2 and help/version exit 0 through the
   documented codes.
 - **NDJSON contract.** One object per line with `type`: `session` first,
@@ -1378,7 +1378,7 @@ stable documented exit codes.
 - **Shareable sessions and the index.** `SessionHandle::shutdown` takes
   `&self`, is idempotent, and a closed session rejects later prompts with
   `SessionClosed`. The actor owns `IndexWriter` again: upsert on open and after
-  each terminal turn, finish on end, so `ramya sessions` sees actor-created
+  each terminal turn, finish on end, so `ramharness sessions` sees actor-created
   sessions without an external tap.
 - **Protocol.** `SESSION_NOT_FOUND` (`-32004`) and `PROVIDER_UNAVAILABLE`
   (`-32005`) were appended to the registry and the committed schema was
@@ -1395,19 +1395,19 @@ stable documented exit codes.
 | `cargo test -p ram-events` | 19 passed |
 | `cargo test -p ram-protocol` | 9 passed, 1 ignored (schema writer); committed schema regenerated, drift test passes |
 | `cargo test -p ram-server` | 32 unit + 4 Chat Completions integration tests (`tiny_http`: stream, 500 retry, 401 no retry, empty stream) |
-| `cargo test -p ramya-cli` | 12 unit + 10 integration tests (NDJSON, text, resume, exit 5/6, version, doctor, sessions, stdio JSON-RPC, UDS JSON-RPC) |
-| `ramya run "hello" --json --session-id demo` | 8 lines: `session`, 6 `event` lines, `result`; `turn.completed` message `echo: hello` |
-| `ramya run "again" --json --session-id demo --resume` | `resumed:true`, `turns:1`, `messages:2`, `last_seq:7`; new events start at seq 9 |
-| `ramya run "plain"` | stdout `echo: plain` |
-| `ramya sessions --json` | both sessions, status `closed`, event counts 16 and 8 |
-| `ramya run ... --resume --session-id absent` | exit 5 |
-| `ramya run ... --provider openai` | exit 6 |
+| `cargo test -p ramharness-cli` | 12 unit + 10 integration tests (NDJSON, text, resume, exit 5/6, version, doctor, sessions, stdio JSON-RPC, UDS JSON-RPC) |
+| `ramharness run "hello" --json --session-id demo` | 8 lines: `session`, 6 `event` lines, `result`; `turn.completed` message `echo: hello` |
+| `ramharness run "again" --json --session-id demo --resume` | `resumed:true`, `turns:1`, `messages:2`, `last_seq:7`; new events start at seq 9 |
+| `ramharness run "plain"` | stdout `echo: plain` |
+| `ramharness sessions --json` | both sessions, status `closed`, event counts 16 and 8 |
+| `ramharness run ... --resume --session-id absent` | exit 5 |
+| `ramharness run ... --provider openai` | exit 6 |
 | `cargo fmt --all` | clean |
-| `cargo clippy -p ram-core -p ram-server -p ramya-cli --all-targets -- -D warnings` | clean |
+| `cargo clippy -p ram-core -p ram-server -p ramharness-cli --all-targets -- -D warnings` | clean |
 
 ### Acceptance mapping
 
-- A script can run a prompt and consume NDJSON — **met**: `ramya run --json`
+- A script can run a prompt and consume NDJSON — **met**: `ramharness run --json`
   emits `session`, `event` and `result` lines, covered by an integration test
   and the smoke transcript above.
 - Resume works — **met**: the CLI test proves the resumed run reports the
@@ -1427,7 +1427,7 @@ stable documented exit codes.
 - The control plane runs text turns. The C1.4 tool dispatcher is not yet driven
   by the actor; the multi-step tool loop and the durable `tool.started` barrier
   move to C2.7 (server and SDK skeleton), after the C2.2 scheduler and C2.3
-  policy engine. `ramya exec` still uses the fork's own tool loop.
+  policy engine. `ramharness exec` still uses the fork's own tool loop.
 - A connection buffers request lines without a bound. A single client can grow
   that buffer; a request-size limit and per-connection backpressure are a
   hardening item.
@@ -1470,9 +1470,9 @@ without duplicating a side effect.
   Windows job object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` or a Unix
   process group. `LocalBackend` kills the tree after the direct child exits,
   before joining the output readers, so a grandchild cannot hold a pipe.
-- **Surfacing.** `session/resume` returns `recovery` and `notice`; `ramya run
+- **Surfacing.** `session/resume` returns `recovery` and `notice`; `ramharness run
   --json` carries them on the `session` line and text mode prints the notice to
-  stderr; `ramya log --json` exposes `unclean`, `interrupted_turns` and
+  stderr; `ramharness log --json` exposes `unclean`, `interrupted_turns` and
   `interrupted_tools` without resuming. `session/start` now rejects a session
   that already has durable segments (the old `has_segments` matcher looked for
   the wrong file names).
@@ -1488,10 +1488,10 @@ without duplicating a side effect.
 | `cargo test -p ram-events` | 20 passed, including torn tail, marker idempotence and the C1.1 corpus |
 | `cargo test -p ram-sandbox` | 36 unit + 3 MXC passed, including job-object tree kill, reaping, pid-reuse refusal and identity round-trip |
 | `cargo test -p ram-server` | 34 unit + 4 Chat Completions; new tests cover resume recovery/notice and rejecting a durable session on start |
-| `cargo test -p ramya-cli` | 12 unit + 11 integration; new test covers `log --json` fields and a full crashed-session resume |
-| Full Ramya suite | all 9 crates green: 0 failed across unit, integration and doc tests |
+| `cargo test -p ramharness-cli` | 12 unit + 11 integration; new test covers `log --json` fields and a full crashed-session resume |
+| Full ramharness suite | all 9 crates green: 0 failed across unit, integration and doc tests |
 | `cargo fmt --all` | clean |
-| `cargo clippy ... --all-targets -- -D warnings` | clean on all 9 Ramya crates |
+| `cargo clippy ... --all-targets -- -D warnings` | clean on all 9 ramharness crates |
 | Branding audit | PASS |
 | Chaos trials | 50/50 resumed; torn frame on 25; one interrupted turn and tool each; one `system.notice`; one side-effect line; zero provider calls before the explicit prompt; recorded sleeper dead every time |
 
@@ -1509,7 +1509,7 @@ without duplicating a side effect.
   and never re-enters the tool loop; the chaos test records one side-effect
   line and exactly one `tool.started`, with no `tool.completed`.
 - **Interrupted tools are visible in the log — met.** `tool.interrupted` carries
-  `started_seq`, `call_id`, `tool` and `reason: "crash"`; `ramya log --json`
+  `started_seq`, `call_id`, `tool` and `reason: "crash"`; `ramharness log --json`
   exposes `interrupted_tools`.
 
 ### Limits and follow-ups
@@ -1542,7 +1542,7 @@ to Phase 2; formal owner sign-off pending. Full report:
   documented rerun (10.28 s), so the latest run per task is 20/20. Four tasks
   hit NIM `429 Too Many Requests`; the harness retried only those rate-limited
   runs once each and all four passed.
-- **NIM:** `ramya run --provider nim` returned `ready` in 6 s. The actor
+- **NIM:** `ramharness run --provider nim` returned `ready` in 6 s. The actor
   runtime now builds with `enable_all()`, and `ram-core` enables Tokio `net`;
   `ram-core/tests/network.rs` binds a real socket inside a provider turn as the
   regression. The engine calls Chat Completions directly; no Lab gateway is in
@@ -1798,7 +1798,7 @@ changes.
 - `manifest.rs`: a UTF-8 manifest blob per commit with mode, blob id, size and
   a hex-encoded path, plus the empty directories git cannot represent.
   Validation rejects absolute paths, `..`, empty components, drive prefixes
-  and the reserved `.git`/`.jj`/`.ram`/`.ramya` roots.
+  and the reserved `.git`/`.jj`/`.ram`/`.ramharness` roots.
 - `walk.rs`: the snapshot set is the `ignore`-crate walk with `.gitignore`
   and `.git/info/exclude` semantics, no global excludes and no parent
   directories, so the set is machine-independent. Hidden files are included;
@@ -1885,7 +1885,7 @@ changes.
   and the constraint ledger. Every reduction maps to exactly one event;
   `record_all` writes each through
   `SessionLog::append_committed(kinds::CONTEXT_REDUCED, payload)`.
-- `summary.rs`: `SUMMARY_SCHEMA = "ramya.summary.v0"`, `SummaryV0` with
+- `summary.rs`: `SUMMARY_SCHEMA = "ramharness.summary.v0"`, `SummaryV0` with
   `from_history`, `validate`, `fallback`, `build`, `parse` and `render`. The
   summary is mechanical, bounded and deterministic; a failed validation falls
   back to a smaller valid summary with the same schema.
@@ -1893,7 +1893,7 @@ changes.
   the Chat Completions and Nemotron wording. `PromptComposer` appends the
   overlay only for the `nim` profile.
 - `memory.rs`: `MemoryChain::discover` reads `AGENTS.md` from the workspace root
-  down to the cwd, then `.ramya/memory.md`; `MemoryStore` reads and atomically
+  down to the cwd, then `.ramharness/memory.md`; `MemoryStore` reads and atomically
   replaces the memory file. Files are bounded at 32 KiB and truncated at a
   character boundary.
 - `error.rs`: typed errors for IO, invalid layout, invalid summary, paths
@@ -1963,10 +1963,10 @@ decision record: ADR 0013.
   `RagError::Embedding` on failure. It never falls back to the local provider.
 - `loader.rs`: deterministic `ignore` walk with sorted paths, `.gitignore` and
   `.git/info/exclude`, no parent/global rules, no symlinks, and `.git`/`.jj`/
-  `.ram`/`.ramya` reserved. Oversized (1 MiB), binary and non-UTF-8 files are
+  `.ram`/`.ramharness` reserved. Oversized (1 MiB), binary and non-UTF-8 files are
   reported in `skipped` with a reason.
 - `index.rs`: one SQLite file per generation at
-  `.ramya/index/rag/<generation>.sqlite`; `meta`, `files`, `chunks`, contentless
+  `.ramharness/index/rag/<generation>.sqlite`; `meta`, `files`, `chunks`, contentless
   FTS5 `chunks_fts` and `vec0` `chunks_vec` of `bit[dimension]`. Incremental
   `sync` compares the blake3 of each file, re-chunks and re-embeds changed
   files, removes deleted ones and commits one file per transaction.
@@ -1978,7 +1978,7 @@ decision record: ADR 0013.
 - `lib.rs`: `register_sqlite_vec` registers the statically linked extension
   once through `sqlite3_auto_extension`, `estimate_tokens` matches the context
   crate, and `build_provider` is the explicit provider factory.
-- `ram-cli`: `ramya index build|status|search` with `--root`, `--provider`,
+- `ram-cli`: `ramharness index build|status|search` with `--root`, `--provider`,
   `--model`, `--dimension`, `--max-chars`, `--limit`, `--candidates`,
   `--path-prefix`, `--language` and `--json`. Embedding and unknown-provider
   errors exit with 6.
@@ -2002,9 +2002,9 @@ decision record: ADR 0013.
 | Command | Result |
 | --- | --- |
 | `cargo test -p ram-rag --offline` | 50 passed: 40 unit and 9 `retrieval` integration plus 1 `eval` baseline; 1 doctest passed |
-| `cargo test -p ramya-cli --offline` | 24 passed: 13 unit and 11 integration |
+| `cargo test -p ramharness-cli --offline` | 24 passed: 13 unit and 11 integration |
 | `cargo test -p ram-rag --test perf_100k --release --offline -- --ignored --nocapture` | p50 50.3 ms, p95 55.5 ms, max 77.9 ms at 100k chunks / 208 MiB, reopened index |
-| `cargo clippy -p ram-rag -p ramya-cli --all-targets --offline -- -D warnings` | clean |
+| `cargo clippy -p ram-rag -p ramharness-cli --all-targets --offline -- -D warnings` | clean |
 | `cargo fmt --all -- --check` | clean |
 
 ### Limits
@@ -2036,7 +2036,7 @@ Windows-only seam.
 - `MxcProbe::detect()` probes `platform_support()`, `available_backends()`,
   the Windows registry build number and `proxy_enforcement()`, then maps the
   host to `MxcContainment::ProcessContainer` / `Bubblewrap` / `Seatbelt`.
-  `diagnostics()` returns the whole picture as JSON; `ramya doctor` reports it.
+  `diagnostics()` returns the whole picture as JSON; `ramharness doctor` reports it.
 - The Windows build gate is `22000`. Below it the backend fails closed with a
   reason naming C3.2. **There is no host-execution fallback.**
 - `posix_command_line` renders argv for Bubblewrap/Seatbelt (single-quote
@@ -2217,13 +2217,13 @@ Tamper-evident audit provenance, authenticated encryption at rest, and complete 
 | 24 Oct 2026 | C0.3 Chat Completions wire | done | f507f44 | Chat wire + SSE + mapping; 198+6+8+37 tests, core 2693 pass; mock tool-call run; no sandbox/tool changes |
 | 24 Oct 2026 | C0.4 NIM provider | done | 1a97827 | Built-in `nim` preset + health script; NIM text + tool call; Super 500 fallback; no key in logs |
 | 24 Oct 2026 | C0.5 MXC sandbox probe | done | 600bfd2 | ProcessContainer base-container without elevation; write-root allowed; two denied writes with structured violations; 14 tests |
-| 24 Oct 2026 | C0.6 Harness Lab skeleton | done | 8b59cdb | 20 tasks × Ramya/Codex/Claude; gateway to NIM; 55/60 passed; 21 tests; report and evidence committed |
+| 24 Oct 2026 | C0.6 Harness Lab skeleton | done | 8b59cdb | 20 tasks × ramharness/Codex/Claude; gateway to NIM; 55/60 passed; 21 tests; report and evidence committed |
 | 24 Oct 2026 | C0.7 Fork gate report | done | 822eb69 | Keep-and-refactor approved; 168 packages / 2.15M LOC; coupling map, cost estimate, ADR 0003; Phase 0 exit gate passed |
-| 24 Oct 2026 | C1.1 Fork scaffold and rebrand | done | cc8ceb4 | engine/ 140 packages, 33 pruned; ramya 0.1.0; branding audit pass; 21 tests; ADR 0004 |
+| 24 Oct 2026 | C1.1 Fork scaffold and rebrand | done | cc8ceb4 | engine/ 140 packages, 33 pruned; ramharness 0.1.0; branding audit pass; 21 tests; ADR 0004 |
 | 25 Oct 2026 | C1.2 Event log and protocol | done | bde9736 | Segments + BLAKE3 blobs + SQLite WAL index; EventTap in exec; sessions/log CLI; 491k events/s; 69 exec + 19 events + 9 protocol + 6 CLI tests; NIM e2e; ADR 0005 |
 | 25 Oct 2026 | C1.3 Session actor and turn loop | done | 349ca15 | ram-core actor: one writer/thread per session, bounded queue, turn state machine, root/child cancellation, budgets, broadcast resync; 13 tests incl. golden session; ADR 0006 |
 | 25 Oct 2026 | C1.4 Tools v1 | done | 9e585be | ram-sandbox + ram-tools: policy seam, exact argv, prepare/execute barrier, protected paths, model-visible denials, MXC evidence; 96 tests; Git Bash limitation documented; ADR 0007 |
-| 25 Oct 2026 | C1.5 CLI and daemon | done | 15470a5 | ram-server JSON-RPC over stdio/UDS; ramya run/serve/sessions/log/version/doctor; NDJSON; resume from log; exit codes 0-6; 54 tests in the new surface; ADR 0008 |
+| 25 Oct 2026 | C1.5 CLI and daemon | done | 15470a5 | ram-server JSON-RPC over stdio/UDS; ramharness run/serve/sessions/log/version/doctor; NDJSON; resume from log; exit codes 0-6; 54 tests in the new surface; ADR 0008 |
 | 28 Oct 2026 | C1.6 Crash recovery | done | 70e2a59 | Marker-based repair, idle resume, system notice, durable process identity + reaping; 50/50 chaos incl. torn frames; no provider/tool re-execution; ADR 0009 |
 | 28 Oct 2026 | Phase 1 gate | closed & signed off by owner | 70e2a59 | Formally approved and signed off by Project Owner on 31 Oct 2026 based on `docs/phase1-gate.md` and 20/20 benchmark |
 | 28 Oct 2026 | C2.1 Edit and patch | done | 1b0a175 | Matching ladder, unique-match enforcement, atomic writes, transactional patch; 134 `ram-tools` tests; baseline 37 cases / 31 applied / 6 refusals / 0 unexpected |
@@ -2231,8 +2231,8 @@ Tamper-evident audit provenance, authenticated encryption at rest, and complete 
 | 28 Oct 2026 | C2.3 Policy and approvals | done | cc4e7ca | `ram-policy`: modes, JSON rules (deny > ask > allow), protected paths, project trust, suggestions, approval registry with edited args, timeout and first-writer-wins; 69 tests; `docs/policy.md`, ADR 0010 |
 | 28 Oct 2026 | C2.4 Checkpoints and git | done | 5b1055a | `ram-checkpoint`: shadow bare git repo with private `GIT_DIR`/`GIT_INDEX_FILE`, manifest blob per commit, filter-free hashing, atomic streaming restore, ignored-file and side-effect warnings with acknowledgement, stale-plan refusal; 46 tests incl. 100-case byte-identical matrix and index invariance; `docs/checkpoints.md`, ADR 0011 |
 | 28 Oct 2026 | C2.5 Context v1 | done | baf1f85 | `ram-context`: seven cache-stable segments with sha256 prefix hash, estimate/reported token ledger, prioritized constraint ledger with 15% raw cap and protected user/critical constraints, T0–T2 pure compaction with one durable `context.reduced` event per reduction, summary v0 with deterministic fallback, `AGENTS.md`/memory chain, provider-neutral base prompt plus `nim` overlay; 58 tests (46 unit, 11 integration, 1 provider-usage); `docs/context.md`, ADR 0012 |
-| 29 Oct 2026 | C2.6 RAG v1 | done | 5984c4c | `ram-rag`: local-first hybrid retrieval, one SQLite file per embedding generation, tree-sitter chunking with byte-exact citations, binary-quantized `sqlite-vec` candidates reranked with float32 cosine, contentless FTS5 BM25, RRF k=60, opt-in NIM embedder that fails closed; baseline recall@5/10 = 1.0000, 100k-chunk p95 55.5 ms; 50 `ram-rag` tests + 24 `ramya-cli` tests; `ramya index`; `docs/rag.md`, ADR 0013 |
-| 31 Oct 2026 | C2.7 Server and SDK skeleton | done | 2648c2f | `ram-server`: TCP, WS, HTTP+SSE transports, bearer token auth, `BroadcastHub` multi-client attachment with event fan-out, `ram-policy` `ApprovalRegistry` first-writer-wins; generated TypeScript (`@ramya/sdk`) and Python (`ramya-sdk`) stubs; 47 `ram-server` tests + 24 `ramya-cli` tests; `docs/server.md`, ADR 0014 |
+| 29 Oct 2026 | C2.6 RAG v1 | done | 5984c4c | `ram-rag`: local-first hybrid retrieval, one SQLite file per embedding generation, tree-sitter chunking with byte-exact citations, binary-quantized `sqlite-vec` candidates reranked with float32 cosine, contentless FTS5 BM25, RRF k=60, opt-in NIM embedder that fails closed; baseline recall@5/10 = 1.0000, 100k-chunk p95 55.5 ms; 50 `ram-rag` tests + 24 `ramharness-cli` tests; `ramharness index`; `docs/rag.md`, ADR 0013 |
+| 31 Oct 2026 | C2.7 Server and SDK skeleton | done | 2648c2f | `ram-server`: TCP, WS, HTTP+SSE transports, bearer token auth, `BroadcastHub` multi-client attachment with event fan-out, `ram-policy` `ApprovalRegistry` first-writer-wins; generated TypeScript (`@ramharness/sdk`) and Python (`ramharness-sdk`) stubs; 47 `ram-server` tests + 24 `ramharness-cli` tests; `docs/server.md`, ADR 0014 |
 | 31 Oct 2026 | C2.8 Phase 2 benchmark | done | 00ea2da | 50-task benchmark: 50/50 passes (100%), 15.7s median duration, zero regression vs Phase 1, 3.28M tokens, 0 USD dev cost; failure taxonomy covering path ambiguity, output formatting, stdin drain, and 429 backoff; `harness/reports/phase2-gate.md`, ADR 0015 |
 | 31 Oct 2026 | Phase 2 gate | closed & signed off by owner | 00ea2da | Formally approved and signed off by Project Owner on 31 Oct 2026 based on `docs/phase2-gate.md` and 50/50 benchmark (100% pass rate, zero regression); Phase 3 continuation approved |
 | 31 Oct 2026 | C3.1 MXC production | done | 2c6e4b9..40123dd | Cross-platform MXC (ProcessContainer/Bubblewrap/Seatbelt), host-build probe with fail-closed gate, POSIX argv rendering, `BlockingPool`, `MxcRun` lifecycle with in-flight cancellation, `EgressProxy` with DNS pinning, structured `SandboxViolation`; Windows 10/10 + Linux 10/10 live + macOS ARM 10/10 (CI run 41182691996); p50 40 ms Win / 11 ms Linux / 17 ms macOS; fixed egress denial-counter race, 10 `ram-server` clippy errors, macOS Seatbelt loopback allow, BSD shell write denial mapping, and Windows 8.3 path canonicalization; `docs/sandbox-mxc.md`, `docs/platform-matrix.md`, ADR 0007 amended |
@@ -2250,8 +2250,8 @@ Tamper-evident audit provenance, authenticated encryption at rest, and complete 
   through MXC; `bash` is dispatched through MXC and returns a model-visible
   remedy. ADR 0007 records the evidence and the alternatives. The owner should
   confirm this is acceptable for the checkpoint.
-- The engine has two paths: `ramya exec` still runs the fork's exec loop and
-  writes the C1.2 `EventTap` log, while `ramya run`/`serve` drive the
+- The engine has two paths: `ramharness exec` still runs the fork's exec loop and
+  writes the C1.2 `EventTap` log, while `ramharness run`/`serve` drive the
   `ram-core` actor and `ram-server`. The C2.2 scheduler and the C2.3 policy
   engine are not yet driven by the actor; the multi-step tool loop and the
   durable `tool.started` barrier move to C2.7. This is recorded in ADR 0008,
@@ -2296,7 +2296,7 @@ Tamper-evident audit provenance, authenticated encryption at rest, and complete 
   token estimate is a heuristic, and there is no retention policy for old
   summaries or cross-session memory yet. A symlinked `AGENTS.md` is followed.
 - RAG v1 is not wired into the actor or the context assembler yet; `ram-rag` is
-  a library and `ramya index` is the only caller. The FTS query is
+  a library and `ramharness index` is the only caller. The FTS query is
   `OR`-of-tokens, filters run after candidate generation, and there is no index
   pruning/GC. The NIM embedder has no live integration test here (no key), and
   `index status`/`search` require the exact generation. The 100k benchmark
@@ -2318,7 +2318,7 @@ Tamper-evident audit provenance, authenticated encryption at rest, and complete 
 
 ### 20.1 Architectural Convergence Tracking (Phase 3 -> Phase 4 Gate Requirement)
 
-- **Wiring Convergence:** Currently `ramya exec` uses the legacy fork loop while `ramya run` uses `ram-core`. Before Phase 4 entry, the `ram-core` actor must become the unified execution engine driving `ram-tools::scheduler`, `ram-policy`, and `ram-checkpoint` natively across all execution surfaces.
+- **Wiring Convergence:** Currently `ramharness exec` uses the legacy fork loop while `ramharness run` uses `ram-core`. Before Phase 4 entry, the `ram-core` actor must become the unified execution engine driving `ram-tools::scheduler`, `ram-policy`, and `ram-checkpoint` natively across all execution surfaces.
 
 ## 21. Open owner decisions
 

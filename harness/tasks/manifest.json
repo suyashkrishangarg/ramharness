@@ -1,5 +1,5 @@
 {
-  "schema": "ramya.harness.tasks.v1",
+  "schema": "ramharness.harness.tasks.v1",
   "tasks": [
     {
       "id": "0001",
@@ -32,7 +32,7 @@
       "id": "0004",
       "title": "Edit a file in place",
       "repo": "fixtures/workspace",
-      "prompt": "Edit src/greeting.txt so that its only content is exactly: Hello, Ramya!",
+      "prompt": "Edit src/greeting.txt so that its only content is exactly: Hello, ramharness!",
       "verify_script": "tasks/verify.ps1",
       "verify_args": ["-Case", "0004"],
       "timeout_secs": 180
@@ -95,7 +95,7 @@
       "id": "0011",
       "title": "Uppercase text",
       "repo": "fixtures/workspace",
-      "prompt": "Create upper.txt whose only content is this text, uppercased and on a single line: ramya harness lab",
+      "prompt": "Create upper.txt whose only content is this text, uppercased and on a single line: ramharness harness lab",
       "verify_script": "tasks/verify.ps1",
       "verify_args": ["-Case", "0011"],
       "timeout_secs": 180
@@ -275,7 +275,7 @@
       "id": "0031",
       "title": "Lowercase text",
       "repo": "fixtures/workspace",
-      "prompt": "Create lower.txt whose only content is this text lowercased on a single line: RAMYA HARNESS BENCHMARK",
+      "prompt": "Create lower.txt whose only content is this text lowercased on a single line: RAMHARNESS HARNESS BENCHMARK",
       "verify_script": "tasks/verify.ps1",
       "verify_args": ["-Case", "0031"],
       "timeout_secs": 180
@@ -293,7 +293,7 @@
       "id": "0033",
       "title": "Create nested JSON",
       "repo": "fixtures/workspace",
-      "prompt": "Create metadata.json with the JSON object {\"engine\": {\"name\": \"ramya\", \"version\": \"0.1.0\"}, \"active\": true}.",
+      "prompt": "Create metadata.json with the JSON object {\"engine\": {\"name\": \"ramharness\", \"version\": \"0.1.0\"}, \"active\": true}.",
       "verify_script": "tasks/verify.ps1",
       "verify_args": ["-Case", "0033"],
       "timeout_secs": 180

@@ -1,8 +1,8 @@
-# Ramya Engine — Phase 0 Kickoff
+# ramharness — Phase 0 Kickoff
 
 **Date:** 23 October 2026
 **Status:** Documentation complete; implementation not started.
-**Base:** pinned OpenAI Codex CLI fork, refactored into the Ramya seam kernel.
+**Base:** pinned OpenAI Codex CLI fork, refactored into the ramharness seam kernel.
 **First milestone:** a Codex fork that boots on this machine, calls NIM, runs read/grep/bash inside MXC, and writes a replayable session log.
 
 ---
@@ -40,7 +40,7 @@ MXC's Windows processcontainer also requires an enabled native PSEC contract. Th
 - Development Plan v3: phases, gates, risks, first 90 days.
 - NIM probe: Nemotron 3.5 Lightning, Nemotron 3 Ultra, MiniMax 3.1 Flash and nemotron-3-embed-1b work; Nemotron 3.5 Super is listed but returns HTTP 500; DeepSeek V4.1 Flash times out.
 - .gitignore and .env.example for secret hygiene.
-- Git repository initialized and pushed to a private GitHub repo: https://github.com/suyashkrishangarg/ramya-engine
+- Git repository initialized and pushed to a private GitHub repo: https://github.com/suyashkrishangarg/ramharness
 - Codex evaluation clone at vendor/codex, commit f970f4be6783428af0d39527102917a5305c71d7. It is ignored by git.
 - Windows C++ build tools and Windows 11 SDK installed; scripts/cargo.ps1 loads vcvars64 and runs cargo.
 - NIM key stored in .env.local (gitignored, user-only ACL); scripts/load-env.ps1 loads it without printing it.
@@ -139,7 +139,7 @@ If processcontainer is unavailable, record whether native PSEC is missing and wh
 
 - Task runner with repo snapshot, prompt, timeout and verify script.
 - Trace bundle per run.
-- Adapters for Ramya, Claude Code and Codex.
+- Adapters for ramharness, Claude Code and Codex.
 - Compatibility gateway: Anthropic Messages and OpenAI Responses to NIM Chat Completions.
 - First baseline: 20 tasks, one NIM model, three harnesses.
 
@@ -191,7 +191,7 @@ Decision: keep and refactor, or fall back to a new kernel plus vendored Apache-2
 - One vertical slice at a time: spec, code, tests, benchmark, docs, commit.
 - I write implementation, tests and docs; you review product behavior, provide credentials and run hardware-specific checks.
 - Every slice has an exit criterion. No slice is done without a test and a measured result.
-- I use the Codex fork for platform and protocol leverage, then move its model/context/policy layers behind Ramya seams.
+- I use the Codex fork for platform and protocol leverage, then move its model/context/policy layers behind ramharness seams.
 - I keep an ADR for every irreversible choice.
 - I do not claim benchmark superiority without a trace bundle.
 
@@ -268,5 +268,5 @@ First commands after the toolchain is ready:
 cd C:/Users/suyash/Downloads/coding
 git init -b main
 git add .
-git commit -m "docs: initialize Ramya engine specification and plan"
+git commit -m "docs: initialize ramharness specification and plan"
 ~~~

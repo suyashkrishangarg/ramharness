@@ -1,9 +1,9 @@
-# Ramya Engine — Research & Decisions
+# ramharness — Research & Decisions
 
 **Version:** 1.0
 **Date:** 23 October 2026
 **Purpose:** Decide the first model provider, the sandbox primitive, the meaning of "everything swappable", and whether an existing harness should be the base.
-**Companions:** Ramya Engine — Specification v0.2; Ramya Engine — Development Plan v3.
+**Companions:** ramharness — Specification v0.2; ramharness — Development Plan v3.
 
 ---
 
@@ -14,9 +14,9 @@
 | First model provider | NVIDIA NIM free endpoint, OpenAI-compatible, for testing and development only. Preferred when healthy: nvidia/nemotron-3.5-super-vl-120b-a12b; operational default: nvidia/nemotron-3.5-lightning-30b-a3b. Planner: nvidia/nemotron-3-ultra-550b-a55b. Fast fallback: minimaxai/minimax-m3.1-flash. DeepSeek V4.1 Flash is configured but currently times out on this free account. OpenAI and Anthropic are first-class production providers. |
 | Sandbox primitive | Microsoft MXC SDK, MIT, Rust, cross-platform. Primary local sandbox. Windows 10 gets an AppContainer fallback. OpenShell handles remote/container policy. |
 | Everything swappable | A Rust seam kernel: every capability is a definition, one or more providers, and consumers. Profiles select providers at assembly; a session pins a runtime generation. |
-| Build on an existing harness? | Fork Codex as the base, pin it, and refactor it completely into the Ramya seam kernel. Keep its sandbox, protocol, tools, MCP, code mode and subagents; replace its model/context/policy/plugin layers. Fall back to a new kernel plus vendored sandbox crates only if the Phase 0 spike proves the coupling is fatal. |
+| Build on an existing harness? | Fork Codex as the base, pin it, and refactor it completely into the ramharness seam kernel. Keep its sandbox, protocol, tools, MCP, code mode and subagents; replace its model/context/policy/plugin layers. Fall back to a new kernel plus vendored sandbox crates only if the Phase 0 spike proves the coupling is fatal. |
 | RAG | A swappable pipeline: loader, chunker, embedding provider, vector store, lexical index, retriever, reranker, context assembler. NIM nemotron-3-embed-1b is the verified default; local rerank or none until NIM ranking is verified; local ONNX fallback. |
-| Benchmarking | A Harness Lab with same-model adapters for Ramya, Claude Code and Codex, including compatibility gateways for NIM. |
+| Benchmarking | A Harness Lab with same-model adapters for ramharness, Claude Code and Codex, including compatibility gateways for NIM. |
 | UI | Deferred until the engine is complete. Headless CLI, daemon, protocol and SDKs only. |
 
 ---
@@ -115,7 +115,7 @@ MXC processcontainer requires Windows 11. Windows 10 is not supported, so it nee
 
 Building Seatbelt, Landlock/seccomp, AppContainer and WFP separately is months of security-critical work. MXC provides a tested cross-platform abstraction, lifecycle, PTY and a Rust API. It is also the primitive under OpenShell's native Windows MXC driver, so the two paths align.
 
-This is also the opening against Claude Code. Claude Code's sandbox covers shell commands on macOS, Linux and WSL 2; on native Windows its commands run unsandboxed, and its file tools, MCP servers and hooks run outside the shell sandbox. MXC lets Ramya put every tool inside one native boundary on all three OSes.
+This is also the opening against Claude Code. Claude Code's sandbox covers shell commands on macOS, Linux and WSL 2; on native Windows its commands run unsandboxed, and its file tools, MCP servers and hooks run outside the shell sandbox. MXC lets ramharness put every tool inside one native boundary on all three OSes.
 
 Trade-off: MXC is relatively new, backends vary in maturity, and Windows 10 needs a fallback. The alternative is reimplementing four OS sandboxes.
 
@@ -169,8 +169,8 @@ DeepSeek Harness (dsh) is a TypeScript harness built on Cordis with one slogan: 
 
 ### 3.3 What not to copy
 
-1. Config as executable JavaScript. dsh's !!js tag is arbitrary code at boot. Ramya config is data only.
-2. Live dependency epochs and HMR in the core. Ramya swaps at session boundaries; process/WASM plugins handle live behavior.
+1. Config as executable JavaScript. dsh's !!js tag is arbitrary code at boot. ramharness config is data only.
+2. Live dependency epochs and HMR in the core. ramharness swaps at session boundaries; process/WASM plugins handle live behavior.
 3. A 255-package graph with four layers of assembly. Start small and flat.
 4. Self-modifying the host plugin graph. Forge creates sandboxed tools, not host plugins.
 5. A 710k-line TypeScript codebase. The architecture is the lesson, not the code.
@@ -194,15 +194,15 @@ DeepSeek Harness (dsh) is a TypeScript harness built on Cordis with one slogan: 
 
 Use OpenAI Codex CLI as the base. It is the only Rust harness that already has native MXC, Windows AppContainer/WFP, Linux and macOS sandboxes, tools, subagents, MCP, code mode, an app-server protocol and an SDK. That is too much security-critical and protocol work to reimplement before the first useful agent.
 
-The fork is a starting point, not the architecture. The target is still the Ramya seam kernel.
+The fork is a starting point, not the architecture. The target is still the ramharness seam kernel.
 
 Plan:
 
-1. Fork the codex-rs workspace into ramya-engine. Pin a commit. Keep Apache-2.0 and NOTICE. Rebrand the binary, config paths and protocol names.
+1. Fork the codex-rs workspace into ramharness. Pin a commit. Keep Apache-2.0 and NOTICE. Rebrand the binary, config paths and protocol names.
 2. Phase 0 spike: build it, add a NIM provider, run a task, and map how coupled the core is to OpenAI models, prompts and config.
 3. Keep: MXC sandbox, Windows sandbox, Linux sandbox, app-server, tools, code mode, MCP client, subagent runtime, PTY and process supervision.
 4. Replace: model provider layer, prompt/context layer, session log semantics, policy engine, plugin/seam layer, branding and cloud assumptions.
-5. Refactor the kept parts behind Ramya seams. Profiles select providers. The kernel stays small.
+5. Refactor the kept parts behind ramharness seams. Profiles select providers. The kernel stays small.
 6. Stop tracking upstream after the fork. Cherry-pick security fixes only. Do not attempt a continuous merge.
 
 Fallback gate:
@@ -219,7 +219,7 @@ Why not another base:
 
 Codex caveat: current Codex only supports the OpenAI Responses wire API; Chat Completions was removed. NIM is Chat Completions. Decision: restore a Chat Completions wire path in the fork. A compatibility gateway is still used in the Harness Lab to run Claude Code against NIM, but it is not in the engine path. Anthropic Messages also needs a provider adapter. This is expected work in the model-layer refactor, but it is the main fork-gate risk.
 
-This is the pragmatic compromise: inherit the platform and protocol work from Codex, then replace its model and agent layers with the Ramya seam design.
+This is the pragmatic compromise: inherit the platform and protocol work from Codex, then replace its model and agent layers with the ramharness seam design.
 
 ---
 
@@ -291,7 +291,7 @@ Self-hosted NIM 2.0.12+ also exposes an Anthropic-compatible /v1/messages; use i
 
 ### 7.1 Adapters
 
-- Ramya native.
+- ramharness native.
 - Claude Code official headless/Agent SDK.
 - Codex official app-server/exec.
 - DeepSeek Harness SDK/CLI.
@@ -342,7 +342,7 @@ These are targets, not promises. The Harness Lab publishes the truth.
 
 - NIM first; Nemotron 3.5 Lightning is the development default; Nemotron 3 Ultra is the planner fallback; MiniMax 3.1 Flash is the fast fallback; DeepSeek V4.1 Flash is configured but disabled until it responds.
 - MXC SDK primary; Windows 10 AppContainer fallback; OpenShell remote.
-- Build on a Codex fork, then refactor it into the Ramya seam kernel. Fall back to a new kernel plus vendored sandbox crates only if the Phase 0 spike proves the fork is too coupled.
+- Build on a Codex fork, then refactor it into the ramharness seam kernel. Fall back to a new kernel plus vendored sandbox crates only if the Phase 0 spike proves the fork is too coupled.
 - Claude Code, Codex and DSH as subagent providers.
 - RAG pipeline fully seam-based; nemotron-3-embed-1b is the verified default; rerank is local or none until NIM ranking is verified.
 - Engine only; no UI until GA.
@@ -389,4 +389,4 @@ These are targets, not promises. The Harness Lab publishes the truth.
 
 NIM gives us a free, OpenAI-compatible model path that works today with Nemotron 3.5 Lightning, Nemotron 3 Ultra, MiniMax 3.1 Flash and nemotron-3-embed-1b. MXC gives us a cross-platform sandbox SDK instead of four hand-rolled OS backends. DeepSeek Harness gives us the seam architecture to copy, not the code. Codex gives us the platform, tools, protocol and subagent base to fork; Goose and OpenCode are references, not bases.
 
-Next: a small Rust seam kernel, a NIM adapter, an MXC sandbox, and a Harness Lab that can compare Ramya, Claude Code and Codex on the same NIM model through a compatibility gateway.
+Next: a small Rust seam kernel, a NIM adapter, an MXC sandbox, and a Harness Lab that can compare ramharness, Claude Code and Codex on the same NIM model through a compatibility gateway.

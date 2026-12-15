@@ -117,9 +117,9 @@ recovery payload and the notice.
 ### Clients see the repair
 
 `session/resume` returns a `recovery` object (the same field names as the
-`session.resumed` payload) and, when unclean, a `notice` string. `ramya run
+`session.resumed` payload) and, when unclean, a `notice` string. `ramharness run
 --json` carries both on its `session` line; text mode prints the notice to
-stderr. `ramya log --json` exposes `unclean`, `interrupted_turns` and
+stderr. `ramharness log --json` exposes `unclean`, `interrupted_turns` and
 `interrupted_tools` alongside the events.
 
 ## Consequences
@@ -171,6 +171,6 @@ stderr. `ramya log --json` exposes `unclean`, `interrupted_turns` and
   old-log corpus.
 - `ram-sandbox` tests cover job-object tree kill, reaping, pid-reuse refusal and
   identity JSON round-trip.
-- `ram-server` and `ramya-cli` tests cover `session/resume` recovery fields, the
-  notice, `ramya log --json` fields, and a full crashed-session resume through
+- `ram-server` and `ramharness-cli` tests cover `session/resume` recovery fields, the
+  notice, `ramharness log --json` fields, and a full crashed-session resume through
   the binary.

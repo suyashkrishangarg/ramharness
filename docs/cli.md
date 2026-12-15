@@ -1,6 +1,6 @@
-# Ramya CLI and daemon
+# ramharness CLI and daemon
 
-`ramya` is the headless entry point to the Ramya engine. It has two execution
+`ramharness` is the headless entry point to the ramharness. It has two execution
 paths:
 
 | Path | Commands | Runtime |
@@ -14,36 +14,36 @@ The engine is headless: there is no TUI, desktop, web or IDE surface.
 Build the binary from `engine/`:
 
 ```powershell
-cargo build -p ramya-cli --offline
-# engine/target/debug/ramya.exe
+cargo build -p ramharness-cli --offline
+# engine/target/debug/ramharness.exe
 ```
 
 ## Quick start
 
 ```powershell
 # One prompt, streamed as NDJSON.
-ramya run "say hello" --json --session-id demo
+ramharness run "say hello" --json --session-id demo
 
 # Continue the same durable session.
-ramya run "say it again" --json --session-id demo --resume
+ramharness run "say it again" --json --session-id demo --resume
 
 # Text output (the default) prints only the reply.
-ramya run "say hello"
+ramharness run "say hello"
 
 # Offline provider: deterministic, no key, no network.
-ramya run "hello" --provider echo
+ramharness run "hello" --provider echo
 
 # NIM through the OpenAI-compatible Chat Completions wire.
 $env:NVIDIA_API_KEY = "..."
-ramya run "hello" --provider nim --model nvidia/nemotron-3.5-lightning-30b-a3b
+ramharness run "hello" --provider nim --model nvidia/nemotron-3.5-lightning-30b-a3b
 ```
 
-Sessions live under `%RAMYA_HOME%\ram-events` (`~/.ramya/ram-events` when
-`RAMYA_HOME` is unset). Pass `--root <dir>` to use another directory.
+Sessions live under `%RAMHARNESS_HOME%\ram-events` (`~/.ramharness/ram-events` when
+`RAMHARNESS_HOME` is unset). Pass `--root <dir>` to use another directory.
 
 ## Commands
 
-### `ramya run <PROMPT>`
+### `ramharness run <PROMPT>`
 
 Starts or resumes one session, submits one prompt, streams its events and ends
 the session.
@@ -64,7 +64,7 @@ the session.
 run ended uncleanly, resume repairs the log, reaps orphaned tool processes and
 starts idle with a system notice; see [Crash recovery](#crash-recovery).
 
-### `ramya serve`
+### `ramharness serve`
 
 Serves the JSON-RPC control plane until stdin closes (`--stdio`, the default)
 or until the process is stopped (`--uds <PATH>`).
@@ -75,13 +75,13 @@ or until the process is stopped (`--uds <PATH>`).
 | `--uds <PATH>` | serve on a Unix domain socket; on Windows the path is a named-pipe rendezvous |
 | `--provider`, `--model`, `--root`, `--workspace` | as for `run` |
 
-### `ramya sessions [--limit N] [--json] [--root DIR]`
+### `ramharness sessions [--limit N] [--json] [--root DIR]`
 
 Lists recent sessions from `index.db`, newest update first. Each row carries
 the session id, status, event count, last sequence number, timestamps and the
 session directory.
 
-### `ramya log <SESSION_ID> [--full] [--json] [--root DIR]`
+### `ramharness log <SESSION_ID> [--full] [--json] [--root DIR]`
 
 Replays the durable event log of one session. Without `--full` each payload is
 summarized to 120 characters; `--json` prints one object with `segments`,
@@ -89,12 +89,12 @@ summarized to 120 characters; `--json` prints one object with `segments`,
 `interrupted_tools` and the full `events` array. Reading the log does not
 resume or repair it.
 
-### `ramya version [--json]`
+### `ramharness version [--json]`
 
 Prints the CLI, protocol, schema and server versions. `--json` returns one
 object.
 
-### `ramya doctor [--json] [--provider NAME] [--model ID] [--root DIR]`
+### `ramharness doctor [--json] [--provider NAME] [--model ID] [--root DIR]`
 
 Reports the engine and protocol version, host OS/architecture, session root and
 workspace writability, number of sessions on disk, provider name/model/base URL
@@ -102,16 +102,16 @@ and whether its key is present, available sandbox backends, discovered shells
 and live session count. Secrets are never printed: the report says whether a
 key is configured, not what it is.
 
-### `ramya index build|status|search ...`
+### `ramharness index build|status|search ...`
 
 Builds, inspects and queries the local retrieval index described in
 [`rag.md`](rag.md).
 
 | Command | Meaning |
 | --- | --- |
-| `ramya index build` | index the workspace, updating only changed files |
-| `ramya index status` | print the generation, provider, counters and sizes |
-| `ramya index search <QUERY>` | run one hybrid query and print cited results |
+| `ramharness index build` | index the workspace, updating only changed files |
+| `ramharness index status` | print the generation, provider, counters and sizes |
+| `ramharness index search <QUERY>` | run one hybrid query and print cited results |
 
 All three accept `--root DIR`, `--provider local|nim`, `--model ID` and
 `--dimension N`. `build` adds `--max-chars N`; `search` adds `--limit N`,
@@ -119,17 +119,17 @@ All three accept `--root DIR`, `--provider local|nim`, `--model ID` and
 prints one object or array. `status` and `search` require the exact generation
 to exist; they print the build command when it does not.
 
-### `ramya exec ...`
+### `ramharness exec ...`
 
 Runs one non-interactive turn through the fork's exec loop. Its flags are the
-fork's own; use `ramya exec --help`.
+fork's own; use `ramharness exec --help`.
 
 ## NDJSON schema (`run --json`)
 
 Every line is one JSON object with a `type` field.
 
 ```json
-{"type":"session","session_id":"demo","session_dir":"...","agent_id":"ramya","provider":"echo","resumed":false}
+{"type":"session","session_id":"demo","session_dir":"...","agent_id":"ramharness","provider":"echo","resumed":false}
 {"type":"event","session_id":"demo","event":{"seq":1,"kind":"turn.started","recorded_at_ms":1792898445729,"payload":{"turn_id":"...","turn_index":1,"prompt":"hello"}}}
 {"type":"event","session_id":"demo","event":{"seq":6,"kind":"turn.completed","recorded_at_ms":1792898445748,"payload":{"turn_id":"...","message":"echo: hello","usage":{"input_tokens":1,"output_tokens":2,"total_tokens":3}}}}
 {"type":"result","session_id":"demo","turn_id":"...","status":"completed","message":"echo: hello","reason":null,"error":null,"usage":{"input_tokens":1,"output_tokens":2,"total_tokens":3}}
@@ -166,7 +166,7 @@ The codes are stable and are covered by tests in `ram-cli`.
 
 ## JSON-RPC control plane
 
-`ramya serve` speaks line-delimited JSON-RPC 2.0: one UTF-8 JSON object per
+`ramharness serve` speaks line-delimited JSON-RPC 2.0: one UTF-8 JSON object per
 line, terminated by `\n`. Requests on one connection are handled concurrently,
 so `session/cancel` can arrive while `session/prompt` is still streaming;
 responses carry the request `id` and may interleave with `event`
@@ -179,7 +179,7 @@ its effect (in particular, wait for `session/start` before prompting).
 | --- | --- | --- |
 | `initialize` | optional `Hello` (`protocol`, `schema_version`, `capabilities`) | negotiated schema version and capabilities |
 | `version` | none | engine, protocol, schema and root |
-| `doctor` | none | the same report as `ramya doctor --json` |
+| `doctor` | none | the same report as `ramharness doctor --json` |
 | `session/start` | optional `session_id`, `agent_id`, `provider` | session id, directory, agent and provider |
 | `session/resume` | `session_id` | session id, directory, `turns`, `messages`, `last_seq`, `recovery`, `notice` |
 | `session/prompt` | `session_id`, `prompt` | terminal turn summary; streams `event` notifications |
@@ -198,9 +198,9 @@ its effect (in particular, wait for `session/start` before prompting).
 
 ```text
 {"jsonrpc":"2.0","id":1,"method":"initialize"}
-{"jsonrpc":"2.0","id":1,"result":{"protocol":"ramya-engine","schema_version":{"major":1,"minor":1},"capabilities":{...},"server":{"name":"ramya-engine","version":"0.1.0"}}}
+{"jsonrpc":"2.0","id":1,"result":{"protocol":"ramharness","schema_version":{"major":1,"minor":1},"capabilities":{...},"server":{"name":"ramharness","version":"0.1.0"}}}
 {"jsonrpc":"2.0","id":2,"method":"session/start","params":{"session_id":"demo"}}
-{"jsonrpc":"2.0","id":2,"result":{"session_id":"demo","session_dir":"...","agent_id":"ramya","provider":"echo"}}
+{"jsonrpc":"2.0","id":2,"result":{"session_id":"demo","session_dir":"...","agent_id":"ramharness","provider":"echo"}}
 {"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"session_id":"demo","prompt":"hi"}}
 {"jsonrpc":"2.0","method":"event","params":{"session_id":"demo","event":{...}}}
 {"jsonrpc":"2.0","id":3,"result":{"session_id":"demo","turn_id":"...","status":"completed","message":"echo: hi",...}}
@@ -230,9 +230,9 @@ drift-checked.
 
 | Variable | Effect |
 | --- | --- |
-| `RAMYA_HOME` | base directory; sessions default to `$RAMYA_HOME/ram-events` |
+| `RAMHARNESS_HOME` | base directory; sessions default to `$RAMHARNESS_HOME/ram-events` |
 | `NVIDIA_API_KEY` | key for `--provider nim`; never written to a session |
-| `RAMYA_NIM_BASE_URL` | overrides the NIM base URL, for a local compatible server |
+| `RAMHARNESS_NIM_BASE_URL` | overrides the NIM base URL, for a local compatible server |
 
 NIM models used in development:
 
@@ -252,7 +252,7 @@ the previous run ended unexpectedly and that nothing was re-run. A clean start
 is unchanged.
 
 `session/resume` returns the same detail as a `recovery` object plus a `notice`
-string; `ramya log --json` exposes it without resuming. The full contract,
+string; `ramharness log --json` exposes it without resuming. The full contract,
 including process identity and platform limits, is in
 [recovery.md](recovery.md); the design is in
 [ADR 0009](adr/0009-crash-recovery.md).
@@ -261,7 +261,7 @@ including process identity and platform limits, is in
 
 - The control plane runs text turns. The tool dispatcher built in C1.4 is not
   yet driven by the actor; that multi-step loop (tool calls, the durable
-  `tool.started` barrier, approvals) is a later checkpoint. `ramya exec` still
+  `tool.started` barrier, approvals) is a later checkpoint. `ramharness exec` still
   uses the fork's own tool loop.
 - One prompt per `run`. Use `serve` for multiple prompts in one process.
 - `serve` keeps sessions in memory; a restart resumes them from the log with

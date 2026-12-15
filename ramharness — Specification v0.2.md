@@ -1,16 +1,16 @@
-# Ramya Engine — Specification v0.2
+# ramharness — Specification v0.2
 
 **Status:** Architecture and provider revision. Supersedes the architecture and provider choices of v0.1; the functional detail in the baseline remains normative where not contradicted here.
 **Date:** 23 October 2026
-**Base:** OpenAI Codex CLI fork, pinned and refactored into the Ramya seam kernel
-**Baseline:** Ramya Engine — Functional Baseline v0.1
-**Companions:** Ramya Engine — Research & Decisions; Ramya Engine — Development Plan v3
+**Base:** OpenAI Codex CLI fork, pinned and refactored into the ramharness seam kernel
+**Baseline:** ramharness — Functional Baseline v0.1
+**Companions:** ramharness — Research & Decisions; ramharness — Development Plan v3
 
 ---
 
 ## 0. Summary
 
-Ramya is a model-agnostic agent engine built as a **seam kernel**. Every capability that might reasonably be replaced — model provider, agent loop, session store, sandbox, filesystem, shell, policy, approval, memory, embeddings, vector store, reranker, subagent provider, workflow engine, code runtime, browser, telemetry — is a seam with a stable definition, one or more providers, and consumers.
+ramharness is a model-agnostic agent engine built as a **seam kernel**. Every capability that might reasonably be replaced — model provider, agent loop, session store, sandbox, filesystem, shell, policy, approval, memory, embeddings, vector store, reranker, subagent provider, workflow engine, code runtime, browser, telemetry — is a seam with a stable definition, one or more providers, and consumers.
 
 The engine is assembled from a profile. A profile selects providers and configuration as data. A session pins a runtime generation, so a provider change never mutates a running turn. The session log is the source of truth; everything the model saw is reconstructable from it.
 
@@ -140,7 +140,7 @@ This gives extensibility without letting a plugin replace the security boundary.
 
 The first repository is a pinned fork of the OpenAI Codex CLI (Apache-2.0). It contributes the native MXC/Windows/Linux/macOS sandbox stack, app-server and protocol, tools, PTY and process supervision, MCP client, code mode and subagent runtime.
 
-Ramya replaces the model provider layer, prompt/context layer, session-log semantics, policy engine, plugin/seam layer and branding. The fork stops tracking upstream after the pin; only security fixes are cherry-picked.
+ramharness replaces the model provider layer, prompt/context layer, session-log semantics, policy engine, plugin/seam layer and branding. The fork stops tracking upstream after the pin; only security fixes are cherry-picked.
 
 Phase 0 has a hard gate: if the Codex core is too coupled to OpenAI models or prompts to refactor cleanly, the project falls back to a new Rust kernel and vendors only the Apache-2.0 sandbox/protocol crates.
 
@@ -512,7 +512,7 @@ Forge creates, tests, versions and registers tools: template, HTTP, script, WASM
 
 The Harness Lab is part of the engine, not an afterthought.
 
-- Adapters: Ramya, Claude Code, Codex, DeepSeek Harness, Grok Build.
+- Adapters: ramharness, Claude Code, Codex, DeepSeek Harness, Grok Build.
 - Compatibility gateway: Anthropic Messages and OpenAI Responses to NIM Chat Completions.
 - Suites: Terminal-Bench 2.0, SWE-bench Verified, WinBench, macOS-native, long-horizon, orchestration, injection, RAG.
 - Same model, same tasks, same timeout, 5 seeds, paired confidence intervals.
@@ -571,6 +571,6 @@ The functional baseline remains valid for tool catalogs, event kinds, context ru
 
 ## 16. Bottom line
 
-Ramya v0.2 is a seam-first Rust engine with a small trusted kernel, a broad provider catalog, native MXC sandboxing on all three OSes, a Windows 10 fallback, a NIM-first model layer, a fully swappable RAG pipeline, and a Harness Lab that measures the claim.
+ramharness v0.2 is a seam-first Rust engine with a small trusted kernel, a broad provider catalog, native MXC sandboxing on all three OSes, a Windows 10 fallback, a NIM-first model layer, a fully swappable RAG pipeline, and a Harness Lab that measures the claim.
 
 The next document is the phase plan.

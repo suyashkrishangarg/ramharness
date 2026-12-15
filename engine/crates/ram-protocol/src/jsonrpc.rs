@@ -1,4 +1,4 @@
-//! Versioned JSON-RPC 2.0 wire types for the Ramya engine protocol.
+//! Versioned JSON-RPC 2.0 wire types for the ramharness protocol.
 //!
 //! The wire shape follows JSON-RPC 2.0: a request carries `jsonrpc`, `id`,
 //! `method` and optional `params`; a response carries `jsonrpc`, `id` and

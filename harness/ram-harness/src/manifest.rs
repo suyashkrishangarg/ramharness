@@ -5,7 +5,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 /// Schema written by every C0.6 manifest.
-pub const MANIFEST_SCHEMA: &str = "ramya.harness.tasks.v1";
+pub const MANIFEST_SCHEMA: &str = "ramharness.harness.tasks.v1";
 
 /// A manifest is one JSON file with a fixed schema and an ordered task list.
 #[derive(Debug, Clone, Deserialize, Serialize)]

@@ -32,8 +32,8 @@
 @@ -52,6 +52,11 @@
 +## 4.1 Single Engine Execution Path
 +
-+1. All user-facing commands (`ramya run`, `ramya serve`) and benchmark harnesses must drive execution exclusively through the `ram-core` session actor.
-+2. Legacy fork execution paths (e.g. `ramya exec --legacy`) are retained for historical evaluation only and must never serve as the engine under test for phase exit gates or benchmark comparisons.
++1. All user-facing commands (`ramharness run`, `ramharness serve`) and benchmark harnesses must drive execution exclusively through the `ram-core` session actor.
++2. Legacy fork execution paths (e.g. `ramharness exec --legacy`) are retained for historical evaluation only and must never serve as the engine under test for phase exit gates or benchmark comparisons.
 +3. Every tool execution must structurally pass through the unified pipeline: parse -> validate -> classify -> policy/approval -> scheduler -> checkpoint -> durable tool.started -> sandbox exec -> reduce -> log -> return.
 ```
 

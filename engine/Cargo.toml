@@ -147,7 +147,7 @@ members = [
 ]
 resolver = "2"
 
-# The engine builds the headless `ramya` binary and its dependency closure.
+# The engine builds the headless `ramharness` binary and its dependency closure.
 # Other workspace crates remain for reference and later checkpoints; they are
 # not built by a bare `cargo build`.
 default-members = ["crates/ram-cli"]

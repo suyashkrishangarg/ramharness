@@ -41,10 +41,10 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\secret-scan.ps1
 
       - name: Build the engine binary
-        run: cargo build -p ramya-cli --locked
+        run: cargo build -p ramharness-cli --locked
 
-      - name: Test the Ramya crates
-        run: cargo test -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramya-cli --locked
+      - name: Test the ramharness crates
+        run: cargo test -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramharness-cli --locked
 
       - name: Test the engine tap
         run: cargo test -p codex-exec --lib --locked
@@ -55,8 +55,8 @@ jobs:
       - name: Red team adversarial suite
         run: cargo test -p ram-sandbox --test red_team --locked && cargo test -p ram-policy --test red_team --test shell_corpus --locked
 
-      - name: Clippy the Ramya crates
-        run: cargo clippy -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramya-cli --all-targets --locked -- -D warnings
+      - name: Clippy the ramharness crates
+        run: cargo clippy -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramharness-cli --all-targets --locked -- -D warnings
 
       - name: Clippy the engine tap
         run: cargo clippy -p codex-exec --lib --locked -- -D warnings
@@ -87,19 +87,19 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y bubblewrap slirp4netns iptables
 
       - name: Build the engine binary
-        run: cargo build -p ramya-cli --locked
+        run: cargo build -p ramharness-cli --locked
 
       - name: Live sandbox suite
         run: cargo test -p ram-sandbox --locked --test mxc -- --nocapture
 
-      - name: Test the Ramya crates
-        run: cargo test -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramya-cli --locked
+      - name: Test the ramharness crates
+        run: cargo test -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramharness-cli --locked
 
       - name: Red team adversarial suite
         run: cargo test -p ram-sandbox --test red_team --locked && cargo test -p ram-policy --test red_team --test shell_corpus --locked
 
-      - name: Clippy the Ramya crates
-        run: cargo clippy -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramya-cli --all-targets --locked -- -D warnings
+      - name: Clippy the ramharness crates
+        run: cargo clippy -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramharness-cli --all-targets --locked -- -D warnings
 
       - name: Record sandbox start latency
         run: cargo test -p ram-sandbox --locked --test startup -- --ignored --nocapture
@@ -124,19 +124,19 @@ jobs:
           workspaces: engine -> target
 
       - name: Build the engine binary
-        run: cargo build -p ramya-cli --locked
+        run: cargo build -p ramharness-cli --locked
 
       - name: Live sandbox suite
         run: cargo test -p ram-sandbox --locked --test mxc -- --nocapture
 
-      - name: Test the Ramya crates
-        run: cargo test -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramya-cli --locked
+      - name: Test the ramharness crates
+        run: cargo test -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramharness-cli --locked
 
       - name: Red team adversarial suite
         run: cargo test -p ram-sandbox --test red_team --locked && cargo test -p ram-policy --test red_team --test shell_corpus --locked
 
-      - name: Clippy the Ramya crates
-        run: cargo clippy -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramya-cli --all-targets --locked -- -D warnings
+      - name: Clippy the ramharness crates
+        run: cargo clippy -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramharness-cli --all-targets --locked -- -D warnings
 
       - name: Record sandbox start latency
         run: cargo test -p ram-sandbox --locked --test startup -- --ignored --nocapture

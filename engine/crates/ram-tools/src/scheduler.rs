@@ -392,7 +392,7 @@ fn internal_failure(plan: &ToolPlan) -> ToolResult {
         ToolFailure::new(
             ToolErrorCode::Backend,
             "the scheduler could not run this call",
-            "Retry the call; if it repeats, run `ramya doctor`.",
+            "Retry the call; if it repeats, run `ramharness doctor`.",
         ),
         ToolMetadata::default(),
     )

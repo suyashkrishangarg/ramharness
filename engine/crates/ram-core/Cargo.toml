@@ -3,7 +3,7 @@ name = "ram-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Session actor, turn loop, budgets and event fan-out for the Ramya engine"
+description = "Session actor, turn loop, budgets and event fan-out for the ramharness"
 publish = false
 
 [dependencies]

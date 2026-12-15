@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Probes NVIDIA NIM for the Ramya engine development provider.
+Probes NVIDIA NIM for the ramharness development provider.
 
 .DESCRIPTION
 Sends one small Chat Completions request to Nemotron 3.5 Super and falls back to

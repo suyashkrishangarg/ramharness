@@ -12,7 +12,7 @@ use tempfile::tempdir;
 
 fn test_backend(name: &str) -> AppContainerBackend {
     let pid = std::process::id();
-    let unique_name = format!("ramya_test_{name}_{pid}");
+    let unique_name = format!("ramharness_test_{name}_{pid}");
     AppContainerBackend::new(unique_name).expect("create appcontainer backend")
 }
 

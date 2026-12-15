@@ -127,7 +127,7 @@ mod tests {
     fn workspace() -> PathBuf {
         std::path::absolute(std::env::temp_dir())
             .expect("absolute temp dir")
-            .join("ramya-denial-test")
+            .join("ramharness-denial-test")
     }
 
     fn policy() -> SandboxPolicy {
@@ -168,7 +168,7 @@ mod tests {
                 .message
                 .contains("outside the writable workspace")
         );
-        assert!(explanation.remedy.contains("ramya-denial-test"));
+        assert!(explanation.remedy.contains("ramharness-denial-test"));
     }
 
     #[test]

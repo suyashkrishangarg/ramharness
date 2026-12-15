@@ -9,7 +9,7 @@
 
 Upstream Codex removed the Chat Completions wire path and kept only the Responses
 API. `wire_api = "chat"` was rejected at config-load time with a "no longer
-supported" error. The Ramya engine must reach NIM (and other OpenAI-compatible
+supported" error. The ramharness must reach NIM (and other OpenAI-compatible
 providers) directly: Rules §7 forbids putting a translating gateway in the
 engine's request path.
 

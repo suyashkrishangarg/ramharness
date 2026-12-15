@@ -1,4 +1,4 @@
-//! End-to-end tests for the `ramya` binary.
+//! End-to-end tests for the `ramharness` binary.
 //!
 //! They run the real executable, so the contract they check is the one a script
 //! sees: NDJSON on stdout, stable exit codes, and a JSON-RPC control plane on
@@ -19,8 +19,8 @@ use std::process::ChildStdout;
 use std::process::Stdio;
 use std::time::Duration;
 
-fn ramya() -> Command {
-    assert_cmd::cargo::cargo_bin_cmd!("ramya")
+fn ramharness() -> Command {
+    assert_cmd::cargo::cargo_bin_cmd!("ramharness")
 }
 
 /// Parses every non-empty stdout line as one JSON object.
@@ -46,7 +46,7 @@ fn stderr(output: &std::process::Output) -> String {
 #[test]
 fn run_json_emits_session_events_and_a_result() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let output = ramya()
+    let output = ramharness()
         .args([
             "run",
             "hello",
@@ -91,7 +91,7 @@ fn run_json_emits_session_events_and_a_result() {
 #[test]
 fn run_without_json_prints_only_the_reply() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let output = ramya()
+    let output = ramharness()
         .args(["run", "plain", "--provider", "echo"])
         .arg("--root")
         .arg(temp.path())
@@ -104,7 +104,7 @@ fn run_without_json_prints_only_the_reply() {
 #[test]
 fn resume_continues_the_same_durable_session() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let first = ramya()
+    let first = ramharness()
         .args(["run", "first", "--json", "--session-id", "resumed"])
         .arg("--root")
         .arg(temp.path())
@@ -118,7 +118,7 @@ fn resume_continues_the_same_durable_session() {
         .max()
         .expect("a durable event");
 
-    let second = ramya()
+    let second = ramharness()
         .args([
             "run",
             "second",
@@ -180,7 +180,7 @@ fn log_and_resume_expose_crash_recovery() {
     log.sync().expect("sync");
     drop(log);
 
-    let logged = ramya()
+    let logged = ramharness()
         .args(["log", "crashed", "--json"])
         .arg("--root")
         .arg(temp.path())
@@ -192,7 +192,7 @@ fn log_and_resume_expose_crash_recovery() {
     assert_eq!(value["interrupted_turns"].as_array().map(Vec::len), Some(1));
     assert_eq!(value["interrupted_tools"].as_array().map(Vec::len), Some(1));
 
-    let resumed = ramya()
+    let resumed = ramharness()
         .args([
             "run",
             "continue",
@@ -229,7 +229,7 @@ fn log_and_resume_expose_crash_recovery() {
 #[test]
 fn resuming_an_unknown_session_exits_with_the_session_code() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let output = ramya()
+    let output = ramharness()
         .args(["run", "hi", "--resume", "--session-id", "absent"])
         .arg("--root")
         .arg(temp.path())
@@ -246,7 +246,7 @@ fn resuming_an_unknown_session_exits_with_the_session_code() {
 #[test]
 fn an_unknown_provider_exits_with_the_provider_code() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let output = ramya()
+    let output = ramharness()
         .args(["run", "hi", "--provider", "openai"])
         .arg("--root")
         .arg(temp.path())
@@ -257,22 +257,22 @@ fn an_unknown_provider_exits_with_the_provider_code() {
 
 #[test]
 fn version_json_names_the_protocol() {
-    let output = ramya()
+    let output = ramharness()
         .args(["version", "--json"])
         .output()
         .expect("version");
     assert!(output.status.success());
     let value: Value = serde_json::from_str(stdout(&output).trim()).expect("one JSON object");
-    assert_eq!(value["name"], "ramya");
-    assert_eq!(value["protocol"], "ramya-engine");
+    assert_eq!(value["name"], "ramharness");
+    assert_eq!(value["protocol"], "ramharness");
     assert_eq!(value["schema_version"]["major"], 1);
-    assert_eq!(value["server"]["name"], "ramya-engine");
+    assert_eq!(value["server"]["name"], "ramharness");
 }
 
 #[test]
 fn doctor_json_reports_paths_provider_and_shells() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let output = ramya()
+    let output = ramharness()
         .args(["doctor", "--json", "--provider", "echo"])
         .arg("--root")
         .arg(temp.path())
@@ -280,7 +280,7 @@ fn doctor_json_reports_paths_provider_and_shells() {
         .expect("doctor");
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     let value: Value = serde_json::from_str(stdout(&output).trim()).expect("one JSON object");
-    assert_eq!(value["engine"]["protocol"], "ramya-engine");
+    assert_eq!(value["engine"]["protocol"], "ramharness");
     assert_eq!(value["provider"]["name"], "echo");
     assert_eq!(value["provider"]["configured"], true);
     assert_eq!(value["paths"]["root_writable"], true);
@@ -291,7 +291,7 @@ fn doctor_json_reports_paths_provider_and_shells() {
 #[test]
 fn sessions_lists_what_run_recorded() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let run = ramya()
+    let run = ramharness()
         .args(["run", "listed", "--session-id", "listed", "--json"])
         .arg("--root")
         .arg(temp.path())
@@ -299,7 +299,7 @@ fn sessions_lists_what_run_recorded() {
         .expect("run");
     assert!(run.status.success(), "stderr: {}", stderr(&run));
 
-    let output = ramya()
+    let output = ramharness()
         .args(["sessions", "--json"])
         .arg("--root")
         .arg(temp.path())
@@ -313,7 +313,7 @@ fn sessions_lists_what_run_recorded() {
     assert_eq!(rows[0]["status"], "closed");
 }
 
-/// One `ramya serve --stdio` child, addressed line by line.
+/// One `ramharness serve --stdio` child, addressed line by line.
 struct StdioServer {
     child: Child,
     stdin: Option<ChildStdin>,
@@ -322,7 +322,7 @@ struct StdioServer {
 
 impl StdioServer {
     fn start(root: &Path) -> Self {
-        let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin!("ramya"))
+        let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin!("ramharness"))
             .args(["serve", "--stdio", "--provider", "echo"])
             .arg("--root")
             .arg(root)
@@ -330,7 +330,7 @@ impl StdioServer {
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
-            .unwrap_or_else(|err| panic!("spawn ramya serve: {err}"));
+            .unwrap_or_else(|err| panic!("spawn ramharness serve: {err}"));
         let stdin = child.stdin.take();
         let stdout = match child.stdout.take() {
             Some(stdout) => BufReader::new(stdout).lines(),
@@ -403,7 +403,7 @@ fn serve_stdio_answers_json_rpc_and_streams_prompt_events() {
     let mut server = StdioServer::start(temp.path());
 
     let (init, _) = server.call(1, "initialize", None);
-    assert_eq!(init["result"]["protocol"], "ramya-engine");
+    assert_eq!(init["result"]["protocol"], "ramharness");
     assert_eq!(init["result"]["capabilities"]["event_streaming"], true);
 
     let (start, _) = server.call(2, "session/start", Some(json!({"session_id": "stdio"})));
@@ -462,8 +462,8 @@ fn connect_with_retry(path: &Path) -> SocketStream {
 #[test]
 fn serve_uds_answers_over_a_unix_domain_socket() {
     let temp = tempfile::tempdir().expect("tempdir");
-    let socket = temp.path().join("ramya.sock");
-    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin!("ramya"))
+    let socket = temp.path().join("ramharness.sock");
+    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin!("ramharness"))
         .args(["serve", "--uds"])
         .arg(&socket)
         .args(["--provider", "echo"])
@@ -473,7 +473,7 @@ fn serve_uds_answers_over_a_unix_domain_socket() {
         .stdout(Stdio::null())
         .stderr(Stdio::inherit())
         .spawn()
-        .unwrap_or_else(|err| panic!("spawn ramya serve --uds: {err}"));
+        .unwrap_or_else(|err| panic!("spawn ramharness serve --uds: {err}"));
 
     let stream = connect_with_retry(&socket);
     let mut writer = match stream.try_clone() {
@@ -497,7 +497,7 @@ fn serve_uds_answers_over_a_unix_domain_socket() {
         Err(err) => panic!("socket wrote a non-JSON line: {err}\nline: {line}"),
     };
     assert_eq!(response["id"], 1);
-    assert_eq!(response["result"]["protocol"], "ramya-engine");
+    assert_eq!(response["result"]["protocol"], "ramharness");
 
     drop(writer);
     drop(reader);

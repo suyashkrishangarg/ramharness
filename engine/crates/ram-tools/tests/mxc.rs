@@ -137,7 +137,7 @@ fn an_out_of_root_write_is_denied_with_a_remedy() {
         .path()
         .parent()
         .expect("parent")
-        .join(format!("ramya-escape-{}.txt", std::process::id()));
+        .join(format!("ramharness-escape-{}.txt", std::process::id()));
     let _ = std::fs::remove_file(&escape);
     let escaped = escape.to_string_lossy().replace('\'', "''");
     let command = format!("Set-Content -LiteralPath '{escaped}' -Value nope");

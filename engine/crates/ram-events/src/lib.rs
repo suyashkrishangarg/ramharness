@@ -1,4 +1,4 @@
-//! Durable, replayable event log for the Ramya engine.
+//! Durable, replayable event log for the ramharness.
 //!
 //! C1.1 seeded the envelope and a single-file JSONL log. C1.2 delivers the
 //! real storage layer:
@@ -41,7 +41,7 @@ use uuid::Uuid;
 pub const EVENT_SCHEMA_VERSION: SchemaVersion = SchemaVersion::new(1, 1);
 
 /// Default agent identity for events written by the engine binary.
-pub const DEFAULT_AGENT_ID: &str = "ramya";
+pub const DEFAULT_AGENT_ID: &str = "ramharness";
 
 /// Payloads whose serialized JSON exceeds this size move to the blob store.
 pub const DEFAULT_BLOB_THRESHOLD_BYTES: usize = 8 * 1024;
@@ -54,7 +54,7 @@ pub struct EventEnvelope {
     /// Session this event belongs to. Defaults for C1.1-era records.
     #[serde(default)]
     pub session_id: String,
-    /// Who produced the event (`ramya` for the engine binary).
+    /// Who produced the event (`ramharness` for the engine binary).
     #[serde(default = "default_agent_id")]
     pub agent_id: String,
     /// Monotonic sequence number within the session, starting at zero.
@@ -112,7 +112,7 @@ pub fn unix_time_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Canonical Ramya event kinds.
+/// Canonical ramharness event kinds.
 ///
 /// The engine tap maps fork notifications onto these kinds where the semantics
 /// are stable, and keeps the upstream wire method for everything else. Recovery

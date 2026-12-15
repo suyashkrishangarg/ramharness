@@ -496,7 +496,7 @@ async fn resuming_a_session_continues_the_log_and_replays_history() {
     assert_eq!(turn_indexes, vec![1, 2]);
 }
 
-/// The actor is the writer of the session index too, so `ramya sessions` sees
+/// The actor is the writer of the session index too, so `ramharness sessions` sees
 /// sessions it created without scanning every segment.
 #[tokio::test]
 async fn the_actor_projects_sessions_into_the_index() {

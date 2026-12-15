@@ -15,7 +15,7 @@ Agent workspaces must live outside this repository. A fixture nested under
 `harness/.runs/` made Claude Code walk parent directories, find this repo's
 `AGENTS.md` and git root, and write `hello.txt` at the repo root instead of in
 the fixture. `runner.rs` now copies each fixture to
-`%TEMP%\ramya-harness\<run-id>\workspace` and runs `git init` there, which gives
+`%TEMP%\ramharness-lab\<run-id>\workspace` and runs `git init` there, which gives
 Claude Code a project boundary inside the workspace.
 
 `codex exec` has no approval channel, so `workspace-write` classifies ordinary

@@ -1,8 +1,8 @@
-//! `ramya` — the Ramya engine command-line entry point.
+//! `ramharness` — the ramharness command-line entry point.
 //!
-//! The engine is headless. `ramya exec` runs one non-interactive turn through
-//! the fork's exec loop; `ramya run`, `ramya serve`, `ramya sessions` and
-//! `ramya log` use the fork-free control plane. Interactive, cloud and TUI entry
+//! The engine is headless. `ramharness exec` runs one non-interactive turn through
+//! the fork's exec loop; `ramharness run`, `ramharness serve`, `ramharness sessions` and
+//! `ramharness log` use the fork-free control plane. Interactive, cloud and TUI entry
 //! points are not part of the engine workspace.
 
 use clap::Parser;
@@ -33,10 +33,10 @@ use std::sync::atomic::Ordering;
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "ramya",
-    bin_name = "ramya",
+    name = "ramharness",
+    bin_name = "ramharness",
     version,
-    about = "Ramya Engine — headless agent runtime",
+    about = "ramharness — headless agent runtime",
     arg_required_else_help = true
 )]
 struct TopCli {
@@ -79,7 +79,7 @@ enum Command {
         #[arg(long)]
         json: bool,
 
-        /// Session root; defaults to RAMYA_HOME/ram-events.
+        /// Session root; defaults to RAMHARNESS_HOME/ram-events.
         #[arg(long)]
         root: Option<PathBuf>,
     },
@@ -97,7 +97,7 @@ enum Command {
         #[arg(long)]
         json: bool,
 
-        /// Session root; defaults to RAMYA_HOME/ram-events.
+        /// Session root; defaults to RAMHARNESS_HOME/ram-events.
         #[arg(long)]
         root: Option<PathBuf>,
     },
@@ -131,7 +131,7 @@ struct RunArgs {
     #[arg(long)]
     model: Option<String>,
 
-    /// Session root; defaults to RAMYA_HOME/ram-events.
+    /// Session root; defaults to RAMHARNESS_HOME/ram-events.
     #[arg(long)]
     root: Option<PathBuf>,
 
@@ -158,7 +158,7 @@ struct ServeArgs {
     #[arg(long)]
     model: Option<String>,
 
-    /// Session root; defaults to RAMYA_HOME/ram-events.
+    /// Session root; defaults to RAMHARNESS_HOME/ram-events.
     #[arg(long)]
     root: Option<PathBuf>,
 
@@ -193,7 +193,7 @@ struct DoctorArgs {
     #[arg(long)]
     model: Option<String>,
 
-    /// Session root; defaults to RAMYA_HOME/ram-events.
+    /// Session root; defaults to RAMHARNESS_HOME/ram-events.
     #[arg(long)]
     root: Option<PathBuf>,
 }
@@ -334,7 +334,7 @@ fn main() -> std::process::ExitCode {
     match result {
         Ok(()) => std::process::ExitCode::from(ExitCode::Ok as u8),
         Err(err) => {
-            eprintln!("ramya: {err:#}");
+            eprintln!("ramharness: {err:#}");
             std::process::ExitCode::from(exit_code(&err))
         }
     }
@@ -391,7 +391,7 @@ fn core_exit_code(err: &ram_core::CoreError) -> u8 {
 
 fn events_root() -> anyhow::Result<PathBuf> {
     let home = codex_utils_home_dir::find_codex_home()
-        .map_err(|err| anyhow::anyhow!("cannot resolve RAMYA_HOME: {err}"))?;
+        .map_err(|err| anyhow::anyhow!("cannot resolve RAMHARNESS_HOME: {err}"))?;
     Ok(home.as_path().join("ram-events"))
 }
 
@@ -462,7 +462,7 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     if end.is_err() {
         // The turn already finished; a failed end only means the actor stopped
         // on its own, which the log records.
-        eprintln!("ramya: session did not end cleanly");
+        eprintln!("ramharness: session did not end cleanly");
     }
     printer.finish(&result);
     match result["status"].as_str() {
@@ -486,7 +486,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     let mut config = ServerConfig::new(root, workspace).with_provider(provider);
     let auth_token = args
         .auth_token
-        .or_else(|| std::env::var("RAMYA_AUTH_TOKEN").ok());
+        .or_else(|| std::env::var("RAMHARNESS_AUTH_TOKEN").ok());
     if let Some(token) = auth_token {
         config = config.with_auth_token(token);
     }
@@ -508,20 +508,20 @@ fn version(json: bool) -> anyhow::Result<()> {
         println!(
             "{}",
             serde_json::to_string(&json!({
-                "name": "ramya",
+                "name": "ramharness",
                 "version": env!("CARGO_PKG_VERSION"),
                 "protocol": PROTOCOL_NAME,
                 "schema_version": CURRENT_SCHEMA_VERSION,
                 "server": {
-                    "name": "ramya-engine",
+                    "name": "ramharness",
                     "version": env!("CARGO_PKG_VERSION"),
                 },
             }))?
         );
     } else {
-        println!("ramya {}", env!("CARGO_PKG_VERSION"));
+        println!("ramharness {}", env!("CARGO_PKG_VERSION"));
         println!("protocol {PROTOCOL_NAME}/{CURRENT_SCHEMA_VERSION}");
-        println!("server ramya-engine {}", env!("CARGO_PKG_VERSION"));
+        println!("server ramharness {}", env!("CARGO_PKG_VERSION"));
     }
     Ok(())
 }
@@ -538,7 +538,7 @@ fn doctor(args: DoctorArgs) -> anyhow::Result<()> {
         return Ok(());
     }
     println!(
-        "ramya {} (protocol {}/{})",
+        "ramharness {} (protocol {}/{})",
         env!("CARGO_PKG_VERSION"),
         PROTOCOL_NAME,
         CURRENT_SCHEMA_VERSION
@@ -697,7 +697,7 @@ fn summarize(payload: &Value) -> String {
     }
 }
 
-/// Renders engine output for `ramya run`: streamed text by default, NDJSON
+/// Renders engine output for `ramharness run`: streamed text by default, NDJSON
 /// with `--json`.
 struct Printer {
     json: bool,
@@ -856,7 +856,7 @@ fn index_status(args: IndexStatusArgs) -> anyhow::Result<()> {
     let path = ram_rag::Index::path_for(&root, provider.spec());
     if !path.exists() {
         anyhow::bail!(
-            "no index for generation {} at {}; run `ramya index build`",
+            "no index for generation {} at {}; run `ramharness index build`",
             provider.spec().generation(),
             path.display()
         );
@@ -886,7 +886,7 @@ fn index_search(args: IndexSearchArgs) -> anyhow::Result<()> {
     let path = ram_rag::Index::path_for(&root, provider.spec());
     if !path.exists() {
         anyhow::bail!(
-            "no index for generation {} at {}; run `ramya index build`",
+            "no index for generation {} at {}; run `ramharness index build`",
             provider.spec().generation(),
             path.display()
         );
@@ -937,15 +937,15 @@ mod tests {
 
     #[test]
     fn parses_the_exec_subcommand() {
-        let cli = TopCli::try_parse_from(["ramya", "exec", "--skip-git-repo-check", "hello"])
-            .expect("ramya exec must parse");
+        let cli = TopCli::try_parse_from(["ramharness", "exec", "--skip-git-repo-check", "hello"])
+            .expect("ramharness exec must parse");
         assert!(matches!(cli.command, Command::Exec(_)));
     }
 
     #[test]
     fn parses_run_with_json_and_resume() {
         let cli = TopCli::try_parse_from([
-            "ramya",
+            "ramharness",
             "run",
             "hello",
             "--json",
@@ -955,7 +955,7 @@ mod tests {
             "--provider",
             "echo",
         ])
-        .expect("ramya run must parse");
+        .expect("ramharness run must parse");
         match cli.command {
             Command::Run(args) => {
                 assert_eq!(args.prompt, "hello");
@@ -969,7 +969,7 @@ mod tests {
 
     #[test]
     fn resume_requires_a_session_id() {
-        let err = TopCli::try_parse_from(["ramya", "run", "hello", "--resume"])
+        let err = TopCli::try_parse_from(["ramharness", "run", "hello", "--resume"])
             .expect_err("resume without an id must fail");
         assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
     }
@@ -977,34 +977,34 @@ mod tests {
     #[test]
     fn serve_rejects_stdio_and_uds_together() {
         let err =
-            TopCli::try_parse_from(["ramya", "serve", "--stdio", "--uds", "C:/temp/ramya.sock"])
+            TopCli::try_parse_from(["ramharness", "serve", "--stdio", "--uds", "C:/temp/ramharness.sock"])
                 .expect_err("conflicting transports");
         assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
     }
 
     #[test]
     fn parses_serve_uds_and_version_json() {
-        let cli = TopCli::try_parse_from(["ramya", "serve", "--uds", "C:/temp/ramya.sock"])
+        let cli = TopCli::try_parse_from(["ramharness", "serve", "--uds", "C:/temp/ramharness.sock"])
             .expect("serve must parse");
         match cli.command {
             Command::Serve(args) => {
                 assert!(!args.stdio);
-                assert_eq!(args.uds.as_deref(), Some(Path::new("C:/temp/ramya.sock")));
+                assert_eq!(args.uds.as_deref(), Some(Path::new("C:/temp/ramharness.sock")));
             }
             other => panic!("unexpected command: {other:?}"),
         }
-        let cli = TopCli::try_parse_from(["ramya", "version", "--json"]).expect("version");
+        let cli = TopCli::try_parse_from(["ramharness", "version", "--json"]).expect("version");
         assert!(matches!(cli.command, Command::Version { json: true }));
     }
 
     #[test]
     fn parses_doctor_and_sessions() {
-        let cli = TopCli::try_parse_from(["ramya", "doctor", "--json"]).expect("doctor");
+        let cli = TopCli::try_parse_from(["ramharness", "doctor", "--json"]).expect("doctor");
         match cli.command {
             Command::Doctor(args) => assert!(args.json),
             other => panic!("unexpected command: {other:?}"),
         }
-        let cli = TopCli::try_parse_from(["ramya", "sessions", "--limit", "5", "--json"])
+        let cli = TopCli::try_parse_from(["ramharness", "sessions", "--limit", "5", "--json"])
             .expect("sessions");
         match cli.command {
             Command::Sessions { limit, json, .. } => {
@@ -1017,8 +1017,8 @@ mod tests {
 
     #[test]
     fn parses_log() {
-        let cli = TopCli::try_parse_from(["ramya", "log", "thread-1", "--full", "--json"])
-            .expect("ramya log must parse");
+        let cli = TopCli::try_parse_from(["ramharness", "log", "thread-1", "--full", "--json"])
+            .expect("ramharness log must parse");
         match cli.command {
             Command::Log {
                 session_id,
@@ -1037,7 +1037,7 @@ mod tests {
     #[test]
     fn parses_the_index_subcommands() {
         let cli = TopCli::try_parse_from([
-            "ramya",
+            "ramharness",
             "index",
             "search",
             "reciprocal rank fusion",
@@ -1051,7 +1051,7 @@ mod tests {
             "rust",
             "--json",
         ])
-        .expect("ramya index search must parse");
+        .expect("ramharness index search must parse");
         match cli.command {
             Command::Index(IndexArgs {
                 command: IndexCommand::Search(args),
@@ -1064,8 +1064,8 @@ mod tests {
             other => panic!("unexpected command: {other:?}"),
         }
 
-        let cli = TopCli::try_parse_from(["ramya", "index", "build", "--max-chars", "512"])
-            .expect("ramya index build must parse");
+        let cli = TopCli::try_parse_from(["ramharness", "index", "build", "--max-chars", "512"])
+            .expect("ramharness index build must parse");
         match cli.command {
             Command::Index(IndexArgs {
                 command: IndexCommand::Build(args),
@@ -1114,8 +1114,8 @@ mod tests {
         assert_eq!(long.chars().count(), 123);
     }
 
-    /// Risk 1 fence: fork code may depend on Ramya crates, never the reverse.
-    /// `ramya-cli` is the binary boundary and may call the fork's exec crate.
+    /// Risk 1 fence: fork code may depend on ramharness crates, never the reverse.
+    /// `ramharness-cli` is the binary boundary and may call the fork's exec crate.
     #[test]
     fn the_engine_crates_keep_the_seam_direction() {
         let crates_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1166,14 +1166,14 @@ mod tests {
     }
 
     #[test]
-    fn version_and_help_use_the_ramya_name() {
+    fn version_and_help_use_the_ramharness_name() {
         let mut command = TopCli::command();
         assert_eq!(
             command.render_version(),
-            format!("ramya {}\n", env!("CARGO_PKG_VERSION"))
+            format!("ramharness {}\n", env!("CARGO_PKG_VERSION"))
         );
         let help = command.render_long_help().to_string();
-        assert!(help.contains("Ramya Engine"), "help was: {help}");
+        assert!(help.contains("ramharness"), "help was: {help}");
         assert!(
             !help.to_lowercase().contains("codex") && !help.to_lowercase().contains("openai"),
             "user-facing help leaks a previous brand: {help}"

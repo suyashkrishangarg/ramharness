@@ -40,8 +40,8 @@ After big code changes, refresh the graph with `trail build` (deterministic,
 no API key, $0).
 <!-- trail:end -->
 
-<!-- ramya:start -->
-## Ramya project context
+<!-- ramharness:start -->
+## ramharness project context
 
 Read PROGRESS.md, Phases.md, Rules.md and Architecture.md before work. C1.3 (session actor and turn loop) is done; the current checkpoint is C1.4 (tools v1). The owner directed autonomous continuation through Phase 1, so do not stop between checkpoints; still do not start UI work. NIM is for development only. Restore the Chat Completions wire path in the Codex fork. Never commit the NIM key.
-<!-- ramya:end -->
+<!-- ramharness:end -->

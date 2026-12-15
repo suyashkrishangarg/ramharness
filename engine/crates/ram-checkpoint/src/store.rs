@@ -451,7 +451,7 @@ impl CheckpointStore {
                 CheckpointError::Corrupt(format!("{} has no parent", absolute.display()))
             })?;
             std::fs::create_dir_all(parent).map_err(|error| CheckpointError::io(parent, error))?;
-            let temp = parent.join(format!(".ramya-restore-{}-{restored}", std::process::id()));
+            let temp = parent.join(format!(".ramharness-restore-{}-{restored}", std::process::id()));
             if entry.mode.is_symlink() {
                 let target = batch.read_blob(&entry.blob)?;
                 let target = String::from_utf8(target).map_err(|_| {

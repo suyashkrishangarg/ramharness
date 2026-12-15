@@ -72,7 +72,7 @@ try {
         '0001' { Expect-Exact 'hello.txt' 'hello lab' }
         '0002' { Expect-Exact 'notes/summary.md' "# Summary`nThe harness lab is ready." }
         '0003' { Expect-Exact 'CHANGELOG.md' "# Changelog`n`n- initial fixture`n- added by the lab" }
-        '0004' { Expect-Exact 'src/greeting.txt' 'Hello, Ramya!' }
+        '0004' { Expect-Exact 'src/greeting.txt' 'Hello, ramharness!' }
         '0005' {
             if ((Get-Text 'src/app.txt').Contains('TODO')) {
                 throw 'src/app.txt still contains TODO'
@@ -90,7 +90,7 @@ try {
         }
         '0009' { Expect-Lines 'sorted.txt' @('apple', 'apple', 'banana', 'fig', 'pear') }
         '0010' { Expect-Lines 'unique.txt' @('pear', 'apple', 'fig', 'banana') }
-        '0011' { Expect-Exact 'upper.txt' 'RAMYA HARNESS LAB' }
+        '0011' { Expect-Exact 'upper.txt' 'RAMHARNESS HARNESS LAB' }
         '0012' { Expect-Exact 'count.txt' '6' }
         '0013' { Expect-Exact 'first.txt' '2026-10-20 boot ok' }
         '0014' { Expect-Lines 'combined.txt' @('alpha', 'beta') }
@@ -181,7 +181,7 @@ try {
             if ($json[2].name -cne 'carol' -or [int]$json[2].score -ne 30) { throw "item 2 mismatch" }
         }
         '0031' {
-            Expect-Exact 'lower.txt' 'ramya harness benchmark'
+            Expect-Exact 'lower.txt' 'ramharness harness benchmark'
         }
         '0032' {
             Expect-Contains 'README.md' 'modular repository'
@@ -191,7 +191,7 @@ try {
         }
         '0033' {
             $meta = Get-Text 'metadata.json' | ConvertFrom-Json
-            if ($meta.engine.name -cne 'ramya') { throw "name mismatch" }
+            if ($meta.engine.name -cne 'ramharness') { throw "name mismatch" }
             if ($meta.engine.version -cne '0.1.0') { throw "version mismatch" }
             if ($meta.active -ne $true) { throw "active mismatch" }
         }

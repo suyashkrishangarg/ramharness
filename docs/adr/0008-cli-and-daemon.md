@@ -14,8 +14,8 @@ NDJSON output, a stdio and Unix domain socket server, resume and session list,
 shape the design.
 
 1. **The engine must be scriptable without the fork.** C1.2 put the durable log
-   and protocol in fork-free crates and exposed them through `ramya sessions`
-   and `ramya log`. A control plane that depended on `codex-core` would tie the
+   and protocol in fork-free crates and exposed them through `ramharness sessions`
+   and `ramharness log`. A control plane that depended on `codex-core` would tie the
    engine's public contract to the vendored workspace and make the dependency
    fence meaningless.
 2. **Streaming is part of the contract.** A script that waits for the final
@@ -33,11 +33,11 @@ shape the design.
 `ram-server` depends only on `ram-core`, `ram-events`, `ram-protocol`,
 `ram-sandbox` and `ram-tools`. It owns the method table, the session registry,
 the providers and the doctor report. The dependency-fence test keeps every
-`ram-*` crate except `ramya-cli` free of fork dependencies, so the control
+`ram-*` crate except `ramharness-cli` free of fork dependencies, so the control
 plane cannot drift into the fork.
 
-`ramya-cli` is the only crate that touches both worlds. `ramya exec` still
-calls `codex_exec::run_main`; `ramya run`, `serve`, `sessions`, `log`, `doctor`
+`ramharness-cli` is the only crate that touches both worlds. `ramharness exec` still
+calls `codex_exec::run_main`; `ramharness run`, `serve`, `sessions`, `log`, `doctor`
 and `version` call `ram-server`. This is the documented split: the fork remains
 the exec engine, and the new control plane is the engine's own surface.
 
@@ -93,7 +93,7 @@ that. Opening a session that already has events records `session.resumed` with
 Turn numbering continues from the number of user messages in the seed.
 
 The actor also owns the session index again: it upserts on open and after each
-terminal turn and finishes the row on end. `ramya sessions` no longer depends
+terminal turn and finishes the row on end. `ramharness sessions` no longer depends
 on an external tap to see sessions the actor created.
 
 ### Providers are behind the C1.3 seam
@@ -111,7 +111,7 @@ NIM remains a development and testing provider.
 
 ### Exit codes are part of the interface
 
-`ramya` maps failures to stable process codes: 0 success, 1 runtime, 2 usage,
+`ramharness` maps failures to stable process codes: 0 success, 1 runtime, 2 usage,
 3 policy denied, 4 cancelled, 5 session not found, 6 provider unavailable.
 clap exits 2 for usage errors and 0 for `--help`/`--version`; the CLI parses
 before starting the engine and prints those through the same path. The mapping
@@ -121,7 +121,7 @@ is tested at the unit and integration level.
 
 - A script can run a prompt and consume NDJSON with no fork knowledge, and the
   same server answers over stdio or a socket.
-- `ramya exec` and `ramya run` are different engines today. The split is
+- `ramharness exec` and `ramharness run` are different engines today. The split is
   explicit in the CLI help and in `docs/cli.md`; C2 unifies the tool loop behind
   the actor.
 - The control plane is text-only in C1.5. The tool dispatcher from C1.4 is not
@@ -139,7 +139,7 @@ is tested at the unit and integration level.
 ## Alternatives considered
 
 - **Reuse the fork's `codex-app-server` and its transports.** Rejected: it
-  pulls the fork into the control plane and its protocol is not the Ramya
+  pulls the fork into the control plane and its protocol is not the ramharness
   protocol. `ram-protocol` stays canonical; `codex-app-server` remains an
   internal bridge.
 - **Newline-delimited JSON without JSON-RPC.** Rejected: correlation,

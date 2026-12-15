@@ -59,7 +59,7 @@ file's path, git mode and blob id, plus the empty directories git cannot
 represent. Paths are hex-encoded so spaces, quotes, newlines and unicode need
 no escaping rules, and every path is validated before it can reach the
 filesystem: no absolute paths, no `..`, no empty components, no drive
-prefixes, and no first component of `.git`, `.jj`, `.ram` or `.ramya`.
+prefixes, and no first component of `.git`, `.jj`, `.ram` or `.ramharness`.
 
 The commit history is linear and the ref name is the checkpoint id, so
 `refs/checkpoints/7` is both the identity and the storage location. Listing

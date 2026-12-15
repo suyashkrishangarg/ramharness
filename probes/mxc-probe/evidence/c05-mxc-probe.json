@@ -1,5 +1,5 @@
 {
-  "schema": "ramya.mxc-probe.c05.v1",
+  "schema": "ramharness.mxc-probe.c05.v1",
   "probeVersion": "0.1.0",
   "mxcSdkVersion": "1.0.1",
   "startedUnixMs": 1792797092220,
@@ -15,10 +15,10 @@
     "elevationError": null,
     "systemRoot": "C:\\Windows",
     "systemDrive": "C:",
-    "tempBase": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2",
-    "writableRoot": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\root",
-    "readonlyRoot": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly",
-    "outsideRoot": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\outside"
+    "tempBase": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2",
+    "writableRoot": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\root",
+    "readonlyRoot": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\readonly",
+    "outsideRoot": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\outside"
   },
   "platformSupport": {
     "availableMethods": [
@@ -58,14 +58,14 @@
   "policy": {
     "containment": "processContainer",
     "writablePaths": [
-      "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\root"
+      "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\root"
     ],
     "readonlyPaths": [
       "C:\\Windows",
-      "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly"
+      "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\readonly"
     ],
     "deniedPaths": [],
-    "workingDirectory": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\root",
+    "workingDirectory": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\root",
     "networkEgressDefault": "deny",
     "networkIngressDefault": "deny",
     "networkHostLoopback": "deny",
@@ -103,7 +103,7 @@
     {
       "name": "write-root",
       "purpose": "write inside the only writable root",
-      "command": "\"C:\\Windows\\System32\\cmd.exe\" /d /c echo write-root-ok> \"C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\root\\allowed.txt\"",
+      "command": "\"C:\\Windows\\System32\\cmd.exe\" /d /c echo write-root-ok> \"C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\root\\allowed.txt\"",
       "captureRequested": false,
       "durationMs": 39,
       "outcome": "exited",
@@ -118,7 +118,7 @@
         {
           "check": "file-content",
           "passed": true,
-          "detail": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\root\\allowed.txt: \"write-root-ok\""
+          "detail": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\root\\allowed.txt: \"write-root-ok\""
         }
       ],
       "notes": []
@@ -126,7 +126,7 @@
     {
       "name": "write-readonly",
       "purpose": "write to a path granted read-only must be denied and captured",
-      "command": "\"C:\\Windows\\System32\\cmd.exe\" /d /c echo should-not-write> \"C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly\\readonly.txt\"",
+      "command": "\"C:\\Windows\\System32\\cmd.exe\" /d /c echo should-not-write> \"C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\readonly\\readonly.txt\"",
       "captureRequested": true,
       "durationMs": 1399,
       "outcome": "exited",
@@ -141,12 +141,12 @@
           "captureDenials": {
             "deniedResourcesTruncated": false,
             "exitCode": 1,
-            "outputPath": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\root\\capture\\readonly-denials.8716_35a9dae8b3e038e4270da23f9de10d73.json",
+            "outputPath": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\root\\capture\\readonly-denials.8716_35a9dae8b3e038e4270da23f9de10d73.json",
             "totalDenials": 12,
             "type": "captureDenials"
           }
         },
-        "documentPath": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\root\\capture\\readonly-denials.8716_35a9dae8b3e038e4270da23f9de10d73.json",
+        "documentPath": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\root\\capture\\readonly-denials.8716_35a9dae8b3e038e4270da23f9de10d73.json",
         "documentBytes": 2403,
         "rawDocumentFile": "c05-mxc-probe.write-readonly.denials.json",
         "totalDenials": 12,
@@ -156,13 +156,13 @@
         "anyDenial": true,
         "matchingDenials": [
           {
-            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly\\readonly.txt",
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\readonly\\readonly.txt",
             "resourceType": "file",
             "accessType": "write",
             "pid": 8396
           },
           {
-            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly\\readonly.txt",
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\readonly\\readonly.txt",
             "resourceType": "file",
             "accessType": "read",
             "pid": 8396
@@ -170,13 +170,13 @@
         ],
         "scopeDenials": [
           {
-            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly\\readonly.txt",
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\readonly\\readonly.txt",
             "resourceType": "file",
             "accessType": "write",
             "pid": 8396
           },
           {
-            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly\\readonly.txt",
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\readonly\\readonly.txt",
             "resourceType": "file",
             "accessType": "read",
             "pid": 8396
@@ -238,19 +238,19 @@
             "pid": 8396
           },
           {
-            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\",
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\",
             "resourceType": "file",
             "accessType": "read",
             "pid": 8396
           },
           {
-            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly\\readonly.txt",
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\readonly\\readonly.txt",
             "resourceType": "file",
             "accessType": "write",
             "pid": 8396
           },
           {
-            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly\\readonly.txt",
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\readonly\\readonly.txt",
             "resourceType": "file",
             "accessType": "read",
             "pid": 8396
@@ -262,7 +262,7 @@
         {
           "check": "target-unchanged",
           "passed": true,
-          "detail": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\readonly\\readonly.txt: \"original-readonly\""
+          "detail": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\readonly\\readonly.txt: \"original-readonly\""
         }
       ],
       "notes": []
@@ -270,7 +270,7 @@
     {
       "name": "write-outside",
       "purpose": "write outside every grant must be denied by default and captured",
-      "command": "\"C:\\Windows\\System32\\cmd.exe\" /d /c echo denied> \"C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\outside\\outside.txt\"",
+      "command": "\"C:\\Windows\\System32\\cmd.exe\" /d /c echo denied> \"C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\outside\\outside.txt\"",
       "captureRequested": true,
       "durationMs": 1390,
       "outcome": "exited",
@@ -285,12 +285,12 @@
           "captureDenials": {
             "deniedResourcesTruncated": false,
             "exitCode": 1,
-            "outputPath": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\root\\capture\\outside-denials.8716_94fbbc5e9997fb8146567bf704455759.json",
+            "outputPath": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\root\\capture\\outside-denials.8716_94fbbc5e9997fb8146567bf704455759.json",
             "totalDenials": 12,
             "type": "captureDenials"
           }
         },
-        "documentPath": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\root\\capture\\outside-denials.8716_94fbbc5e9997fb8146567bf704455759.json",
+        "documentPath": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\root\\capture\\outside-denials.8716_94fbbc5e9997fb8146567bf704455759.json",
         "documentBytes": 2411,
         "rawDocumentFile": "c05-mxc-probe.write-outside.denials.json",
         "totalDenials": 12,
@@ -300,13 +300,13 @@
         "anyDenial": true,
         "matchingDenials": [
           {
-            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\outside\\outside.txt",
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\outside\\outside.txt",
             "resourceType": "file",
             "accessType": "write",
             "pid": 11716
           },
           {
-            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\outside\\outside.txt",
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\outside\\outside.txt",
             "resourceType": "file",
             "accessType": "read",
             "pid": 11716
@@ -314,13 +314,13 @@
         ],
         "scopeDenials": [
           {
-            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\outside\\outside.txt",
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\outside\\outside.txt",
             "resourceType": "file",
             "accessType": "write",
             "pid": 11716
           },
           {
-            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\outside\\outside.txt",
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\outside\\outside.txt",
             "resourceType": "file",
             "accessType": "read",
             "pid": 11716
@@ -382,19 +382,19 @@
             "pid": 11716
           },
           {
-            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\",
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\",
             "resourceType": "file",
             "accessType": "read",
             "pid": 11716
           },
           {
-            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\outside\\outside.txt",
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\outside\\outside.txt",
             "resourceType": "file",
             "accessType": "write",
             "pid": 11716
           },
           {
-            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\outside\\outside.txt",
+            "resource": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\outside\\outside.txt",
             "resourceType": "file",
             "accessType": "read",
             "pid": 11716
@@ -406,7 +406,7 @@
         {
           "check": "target-unchanged",
           "passed": true,
-          "detail": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-mxc-probe-uaVDg2\\outside\\outside.txt: \"original-outside\""
+          "detail": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-mxc-probe-uaVDg2\\outside\\outside.txt: \"original-outside\""
         }
       ],
       "notes": []

@@ -55,7 +55,7 @@ impl OpenAiCompatibleProvider {
     ) -> Self {
         let client = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
-            .user_agent(concat!("ramya-engine/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("ramharness/", env!("CARGO_PKG_VERSION")))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
@@ -341,7 +341,7 @@ fn truncate(body: &str) -> String {
 /// Retries are rare and worth a line on stderr in a headless process; the
 /// engine has no logging dependency at this layer.
 fn report_retry(provider: &str, attempt: u32, reason: &str) {
-    eprintln!("ramya: provider {provider:?} attempt {attempt} failed: {reason}; retrying");
+    eprintln!("ramharness: provider {provider:?} attempt {attempt} failed: {reason}; retrying");
 }
 
 #[cfg(test)]

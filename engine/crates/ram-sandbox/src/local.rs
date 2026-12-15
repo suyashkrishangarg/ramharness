@@ -191,7 +191,7 @@ mod tests {
     fn workspace() -> PathBuf {
         std::path::absolute(std::env::temp_dir())
             .expect("absolute temp dir")
-            .join("ramya-local-backend-test")
+            .join("ramharness-local-backend-test")
     }
 
     fn spec(program: &str, args: &[&str], timeout: Duration) -> CommandSpec {

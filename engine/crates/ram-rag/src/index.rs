@@ -41,10 +41,10 @@ use crate::loader::SkippedFile;
 use crate::register_sqlite_vec;
 
 /// The on-disk index schema identity.
-pub const INDEX_SCHEMA: &str = "ramya.rag.index.v1";
+pub const INDEX_SCHEMA: &str = "ramharness.rag.index.v1";
 
 /// The directory, relative to a workspace root, that holds index generations.
-pub const INDEX_DIR: &str = ".ramya/index/rag";
+pub const INDEX_DIR: &str = ".ramharness/index/rag";
 
 /// How a sync runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -678,7 +678,7 @@ mod tests {
     fn a_sync_indexes_new_files_and_reuses_unchanged_ones() {
         let root = workspace(&[
             ("src/lib.rs", "fn alpha() {}\nfn beta() {}\n"),
-            ("README.md", "# Ramya\n\nhybrid retrieval\n"),
+            ("README.md", "# ramharness\n\nhybrid retrieval\n"),
         ]);
         let spec = EmbeddingSpec::new("test", "fixed", 8);
         let path = root.path().join("index.sqlite");
@@ -776,7 +776,7 @@ mod tests {
         let spec = EmbeddingSpec::local();
         let path = Index::path_for(root, &spec);
         assert!(path.ends_with(format!("{}.sqlite", spec.generation())));
-        assert!(path.to_string_lossy().contains("ramya"));
+        assert!(path.to_string_lossy().contains("ramharness"));
     }
 
     #[test]
@@ -791,7 +791,7 @@ mod tests {
             .expect("sync");
         assert_eq!(report.added, 0);
         // The index file itself sits in this root, so filter to the file under
-        // test; production indexes live under the reserved `.ramya` directory.
+        // test; production indexes live under the reserved `.ramharness` directory.
         let big = report
             .skipped
             .iter()

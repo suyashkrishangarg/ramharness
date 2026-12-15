@@ -40,8 +40,8 @@ After big code changes, refresh the graph with `trail build` (deterministic,
 no API key, $0).
 <!-- trail:end -->
 
-<!-- ramya:start -->
-## Ramya project operating context
+<!-- ramharness:start -->
+## ramharness project operating context
 
 Before doing any work:
 
@@ -62,4 +62,4 @@ Current program:
 - No TUI, desktop, web or IDE until engine GA.
 
 Do not start a checkpoint until the owner says go. Do not mark a checkpoint done without tests and evidence. Update PROGRESS.md at every checkpoint. Never commit .env.local or the NIM key.
-<!-- ramya:end -->
+<!-- ramharness:end -->

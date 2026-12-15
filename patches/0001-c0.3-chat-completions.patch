@@ -1504,7 +1504,7 @@ index 811de91..44cd7d2 100644
            "type": "string"
 +        },
 +        {
-+          "description": "The Chat Completions API exposed by OpenAI-compatible providers at `/v1/chat/completions`.\n\nRestored for the Ramya engine so that NIM and other OpenAI-compatible providers can be reached directly, without a gateway in the engine path.",
++          "description": "The Chat Completions API exposed by OpenAI-compatible providers at `/v1/chat/completions`.\n\nRestored for the ramharness so that NIM and other OpenAI-compatible providers can be reached directly, without a gateway in the engine path.",
 +          "enum": [
 +            "chat"
 +          ],
@@ -2506,7 +2506,7 @@ index 177d7c5..df65a12 100644
 +    /// The Chat Completions API exposed by OpenAI-compatible providers at
 +    /// `/v1/chat/completions`.
 +    ///
-+    /// Restored for the Ramya engine so that NIM and other OpenAI-compatible
++    /// Restored for the ramharness so that NIM and other OpenAI-compatible
 +    /// providers can be reached directly, without a gateway in the engine path.
 +    #[serde(rename = "chat")]
 +    ChatCompletions,

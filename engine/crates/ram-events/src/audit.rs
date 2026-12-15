@@ -354,7 +354,7 @@ fn compute_head_signature(
     }
 
     let mut hasher = Hasher::new_keyed(&key_32);
-    hasher.update(b"ramya-signed-audit-head-v1\n");
+    hasher.update(b"ramharness-signed-audit-head-v1\n");
     hasher.update(session_id.as_bytes());
     hasher.update(&head_seq.to_le_bytes());
     hasher.update(head_hash.as_bytes());

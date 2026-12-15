@@ -1,4 +1,4 @@
-//! Versioned protocol vocabulary shared by every Ramya engine surface.
+//! Versioned protocol vocabulary shared by every ramharness surface.
 //!
 //! C1.1 seeded this crate with the schema version and the JSON-RPC error
 //! registry. C1.2 adds the JSON-RPC 2.0 wire types, capability negotiation and
@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde::Serialize;
 
 /// Protocol name reported during a handshake.
-pub const PROTOCOL_NAME: &str = "ramya-engine";
+pub const PROTOCOL_NAME: &str = "ramharness";
 
 /// Schema version carried by every event and protocol envelope.
 #[derive(
@@ -83,7 +83,7 @@ pub struct ErrorSpec {
     pub description: &'static str,
 }
 
-/// Standard JSON-RPC codes plus Ramya-specific engine codes.
+/// Standard JSON-RPC codes plus ramharness-specific engine codes.
 ///
 /// Registry entries are append-only: a shipped code is never renumbered.
 pub mod error_codes {

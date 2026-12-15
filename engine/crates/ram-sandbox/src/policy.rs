@@ -415,7 +415,7 @@ mod tests {
     fn base() -> PathBuf {
         std::path::absolute(std::env::temp_dir())
             .expect("absolute temp dir")
-            .join("ramya-policy-test")
+            .join("ramharness-policy-test")
     }
 
     fn workspace() -> PathBuf {

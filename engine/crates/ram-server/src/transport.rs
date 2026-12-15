@@ -146,7 +146,7 @@ pub async fn serve_tcp(
         let server = server.clone();
         tokio::spawn(async move {
             if let Err(err) = serve_tcp_connection(server, stream, peer).await {
-                eprintln!("ramya: tcp connection from {peer} ended: {err}");
+                eprintln!("ramharness: tcp connection from {peer} ended: {err}");
             }
         });
     }
@@ -244,7 +244,7 @@ async fn serve_tcp_connection(
             if let Some(response) = dispatch(&server, &clean_line, notifier.as_ref()).await
                 && let Err(err) = notifier.send(response).await
             {
-                eprintln!("ramya: could not write tcp response: {err}");
+                eprintln!("ramharness: could not write tcp response: {err}");
             }
         });
     }
@@ -526,13 +526,13 @@ async fn run_requests(
             if let Some(response) = dispatch(&server, &line, notifier.as_ref()).await
                 && let Err(err) = notifier.send(response).await
             {
-                eprintln!("ramya: could not write a response: {err}");
+                eprintln!("ramharness: could not write a response: {err}");
             }
         });
     }
     while let Some(joined) = tasks.join_next().await {
         if let Err(err) = joined {
-            eprintln!("ramya: a request task failed: {err}");
+            eprintln!("ramharness: a request task failed: {err}");
         }
     }
     server.shutdown().await;
@@ -612,7 +612,7 @@ mod platform {
                 let (reader, writer) = stream.into_split();
                 let notifier: Arc<dyn Notifier> = Arc::new(LineWriter::new(writer));
                 if let Err(err) = connection_loop(server, reader, notifier).await {
-                    eprintln!("ramya: uds connection ended: {err}");
+                    eprintln!("ramharness: uds connection ended: {err}");
                 }
             });
         }
@@ -644,7 +644,7 @@ mod platform {
             let server = server.clone();
             tokio::spawn(async move {
                 if let Err(err) = serve_blocking_stream(server, stream).await {
-                    eprintln!("ramya: uds connection ended: {err}");
+                    eprintln!("ramharness: uds connection ended: {err}");
                 }
             });
         }

@@ -1,6 +1,6 @@
 //! Environment and backend diagnostics.
 //!
-//! `ramya doctor` and the `doctor` JSON-RPC method return the same report. It
+//! `ramharness doctor` and the `doctor` JSON-RPC method return the same report. It
 //! answers the questions a script or a person asks before running a turn: is
 //! the session root writable, which sandbox can run, which shells exist, and is
 //! the configured provider usable. Secrets are never included: the report says
@@ -22,7 +22,7 @@ use crate::server::ServerConfig;
 pub fn report(config: &ServerConfig, live_sessions: usize) -> Value {
     json!({
         "engine": {
-            "name": "ramya-engine",
+            "name": "ramharness",
             "version": env!("CARGO_PKG_VERSION"),
             "protocol": PROTOCOL_NAME,
             "schema_version": CURRENT_SCHEMA_VERSION,
@@ -123,7 +123,7 @@ fn probe_write(root: &Path) -> bool {
         return false;
     }
     let probe = root.join(format!(".doctor-probe-{}", std::process::id()));
-    match std::fs::write(&probe, b"ramya") {
+    match std::fs::write(&probe, b"ramharness") {
         Ok(()) => {
             let _ = std::fs::remove_file(&probe);
             true
@@ -144,10 +144,10 @@ fn count_sessions(root: &Path) -> usize {
 
 /// Default session root under the user's home directory.
 pub fn default_root() -> PathBuf {
-    if let Some(root) = std::env::var_os("RAMYA_HOME") {
+    if let Some(root) = std::env::var_os("RAMHARNESS_HOME") {
         return PathBuf::from(root).join("ram-events");
     }
-    home_directory().join(".ramya").join("ram-events")
+    home_directory().join(".ramharness").join("ram-events")
 }
 
 fn home_directory() -> PathBuf {

@@ -40,7 +40,7 @@ add a model, a download and latency without a measured gain on this corpus.
 `EmbeddingSpec::generation` is the first 16 hex characters of a blake3 hash over:
 
 ```text
-ramya.rag
+ramharness.rag
 schema=1
 chunker=ramya-chunker-v1
 provider=<provider>
@@ -50,7 +50,7 @@ dimension=<dimension>
 
 The id covers the on-disk schema, the chunker rules and the embedding spec —
 everything that changes the bytes in the index. The file is
-`<root>/.ramya/index/rag/<generation>.sqlite`.
+`<root>/.ramharness/index/rag/<generation>.sqlite`.
 
 - Changing the model, the dimension, the provider or the chunker writes a new
   file. The old generation is left intact and still opens.
@@ -60,7 +60,7 @@ everything that changes the bytes in the index. The file is
   index. A mismatched provider is `RagError::Generation`, never a silent mix of
   two embedding models.
 
-`Index::open_or_create` writes `.ramya/index/rag/.gitignore` (`*` plus
+`Index::open_or_create` writes `.ramharness/index/rag/.gitignore` (`*` plus
 `!.gitignore`) once. `Index::create` never writes a `.gitignore`; an index at an
 arbitrary path must not drop an ignore file next to unrelated files.
 
@@ -72,7 +72,7 @@ arbitrary path must not drop an ignore file next to unrelated files.
 - no parent, global or home gitignore, so the scan depends only on the
   workspace;
 - symlinks are not followed;
-- `.git`, `.jj`, `.ram` and `.ramya` are always skipped;
+- `.git`, `.jj`, `.ram` and `.ramharness` are always skipped;
 - files over `DEFAULT_MAX_FILE_BYTES` (1 MiB), files with a NUL byte in the
   first 8 KiB and non-UTF-8 files are reported in `skipped` with a
   `SkipReason`, never dropped silently.
@@ -248,12 +248,12 @@ page cache absorbs.
 
 ## 10. CLI
 
-`ramya index build|status|search` wraps the crate for humans:
+`ramharness index build|status|search` wraps the crate for humans:
 
 ```text
-ramya index build  [--root DIR] [--provider local|nim] [--model ID] [--dimension N] [--max-chars N] [--json]
-ramya index status [--root DIR] [--provider local|nim] [--model ID] [--dimension N] [--json]
-ramya index search <QUERY> [--root DIR] [--provider ...] [--limit N] [--candidates N]
+ramharness index build  [--root DIR] [--provider local|nim] [--model ID] [--dimension N] [--max-chars N] [--json]
+ramharness index status [--root DIR] [--provider local|nim] [--model ID] [--dimension N] [--json]
+ramharness index search <QUERY> [--root DIR] [--provider ...] [--limit N] [--candidates N]
                            [--path-prefix P] [--language L]... [--json]
 ```
 

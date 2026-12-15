@@ -7,9 +7,9 @@ import urllib.error
 from .types import ErrorCodes, PingResult, ApprovalOutcome
 
 
-class RamyaClient:
+class RamharnessClient:
     """
-    Python client for interacting with Ramya Engine over HTTP and WebSockets.
+    Python client for interacting with ramharness over HTTP and WebSockets.
     """
 
     def __init__(self, url: str, auth_token: Optional[str] = None, client_id: Optional[str] = None):

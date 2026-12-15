@@ -3,7 +3,7 @@ name = "ram-protocol"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Versioned protocol vocabulary for the Ramya engine"
+description = "Versioned protocol vocabulary for the ramharness"
 publish = false
 
 [dependencies]

@@ -11,7 +11,7 @@ mod event_processor;
 mod event_processor_with_human_output;
 pub(crate) mod event_processor_with_jsonl_output;
 pub(crate) mod exec_events;
-mod ramya_events;
+mod ramharness_events;
 mod worktree;
 
 pub use cli::Cli;
@@ -177,7 +177,7 @@ use uuid::Uuid;
 
 use crate::cli::Command as ExecCommand;
 use crate::event_processor::EventProcessor;
-use crate::ramya_events::EventTap;
+use crate::ramharness_events::EventTap;
 
 const DEFAULT_ANALYTICS_ENABLED: bool = true;
 const EXEC_DEFAULT_LOG_FILTER: &str = "error,opentelemetry_sdk=off,opentelemetry_otlp=off";
@@ -268,8 +268,8 @@ fn exec_stderr_env_filter() -> EnvFilter {
 }
 
 pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
-    if let Err(err) = set_default_originator("ramya_cli".to_string()) {
-        tracing::warn!(?err, "Failed to set ramya exec originator override {err:?}");
+    if let Err(err) = set_default_originator("ramharness_cli".to_string()) {
+        tracing::warn!(?err, "Failed to set ramharness exec originator override {err:?}");
     }
 
     let Cli {
@@ -746,7 +746,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         config_warnings,
         session_source: SessionSource::Exec,
         enable_codex_api_key_env: true,
-        client_name: "ramya_cli".to_string(),
+        client_name: "ramharness_cli".to_string(),
         client_version: env!("CARGO_PKG_VERSION").to_string(),
         experimental_api: true,
         mcp_server_openai_form_elicitation: false,

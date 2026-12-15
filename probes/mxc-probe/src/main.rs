@@ -105,7 +105,7 @@ fn run() -> Result<bool, ProbeError> {
     }
 
     let temp = tempfile::Builder::new()
-        .prefix("ramya-mxc-probe-")
+        .prefix("ramharness-mxc-probe-")
         .tempdir()
         .map_err(|source| ProbeError::Io {
             path: PathBuf::from("temporary probe directory"),

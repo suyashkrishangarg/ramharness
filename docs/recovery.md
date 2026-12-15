@@ -1,6 +1,6 @@
 # Crash recovery
 
-A session is durable. If the engine dies mid-turn, the next `ramya run
+A session is durable. If the engine dies mid-turn, the next `ramharness run
 --resume` or `session/resume` repairs the log, reaps what the dead run left
 running, and resumes **idle**. It never re-runs a turn or a tool.
 
@@ -35,7 +35,7 @@ markers. Recovery is idempotent.
 
 ## What the client sees
 
-`session/resume` (and therefore `ramya run --resume`) returns:
+`session/resume` (and therefore `ramharness run --resume`) returns:
 
 ```json
 {
@@ -70,7 +70,7 @@ history as a `system` message, so the first resumed turn's provider request
 contains it. The model is told that results are unknown and that nothing was
 re-run, because repeating a side effect is worse than asking.
 
-`ramya log <id> --json` exposes the same evidence without resuming:
+`ramharness log <id> --json` exposes the same evidence without resuming:
 
 ```json
 {
@@ -120,7 +120,7 @@ unrelated process is worse than reporting a leftover.
   enters a tool loop. The chaos test writes one side-effect line per real
   execution and asserts it stays one.
 - **Interrupted work is visible.** `turn.interrupted` and `tool.interrupted` are
-  in the log; `ramya log --json` exposes them.
+  in the log; `ramharness log --json` exposes them.
 - **Orphans are removed or reported.** The chaos test records a live sleeper,
   kills the session, and asserts the sleeper is gone after resume.
 - **A clean start is unchanged.** The C1.3 golden fixture still matches exactly.

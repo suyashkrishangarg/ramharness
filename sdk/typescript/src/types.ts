@@ -1,6 +1,6 @@
 // Auto-generated from schema/ram-protocol.schema.json. DO NOT EDIT DIRECTLY.
 
-export const PROTOCOL_NAME = "ramya-engine";
+export const PROTOCOL_NAME = "ramharness";
 export const SCHEMA_VERSION = {"major": 1, "minor": 1};
 
 export type RequestId = number | string;

@@ -3,7 +3,7 @@ name = "ram-context"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Cache-stable context, token ledger and safe compaction for the Ramya engine"
+description = "Cache-stable context, token ledger and safe compaction for the ramharness"
 publish = false
 
 [dependencies]

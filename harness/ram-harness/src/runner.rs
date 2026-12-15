@@ -26,7 +26,7 @@ pub const DEFAULT_MODEL: &str = "nvidia/nemotron-3.5-lightning-30b-a3b";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Harness {
-    Ramya,
+    ramharness,
     Codex,
     Claude,
 }
@@ -34,7 +34,7 @@ pub enum Harness {
 impl Harness {
     pub fn name(self) -> &'static str {
         match self {
-            Harness::Ramya => "ramya",
+            Harness::ramharness => "ramharness",
             Harness::Codex => "codex",
             Harness::Claude => "claude",
         }
@@ -42,11 +42,11 @@ impl Harness {
 
     pub fn parse(value: &str) -> Result<Self, String> {
         match value {
-            "ramya" => Ok(Harness::Ramya),
+            "ramharness" => Ok(Harness::ramharness),
             "codex" => Ok(Harness::Codex),
             "claude" | "claude-code" => Ok(Harness::Claude),
             other => Err(format!(
-                "unknown harness {other:?}; use ramya, codex or claude"
+                "unknown harness {other:?}; use ramharness, codex or claude"
             )),
         }
     }
@@ -97,7 +97,7 @@ pub fn run_task(options: &RunOptions) -> Result<RunSummary, String> {
     // see the repo's own agent instructions and git root.
     let work_root = std::env::var_os("RAM_HARNESS_WORK_ROOT")
         .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::temp_dir().join("ramya-harness"));
+        .unwrap_or_else(|| std::env::temp_dir().join("ramharness-lab"));
     // The child's working directory is this path; an env override must not be
     // relative to the parent's cwd or verification would run elsewhere.
     let work_root = if work_root.is_absolute() {
@@ -262,7 +262,7 @@ pub fn run_task(options: &RunOptions) -> Result<RunSummary, String> {
 
     let passed = output.exit_code == Some(0) && !output.timed_out && verification.passed;
     let summary = RunSummary {
-        schema: "ramya.harness.run.v1".to_string(),
+        schema: "ramharness.harness.run.v1".to_string(),
         run_id,
         task_id: options.task.id.clone(),
         task_title: options.task.title.clone(),
@@ -309,7 +309,7 @@ fn build_command(
     gateway: Option<&GatewayHandle>,
 ) -> Result<Command, String> {
     match options.harness {
-        Harness::Ramya => {
+        Harness::ramharness => {
             let sandbox = sandbox_mode(options.unsandboxed);
             write_codex_config(codex_home, &options.model, "nim", None, sandbox)?;
             let mut command = Command::new(&options.codex_exe);
@@ -555,7 +555,7 @@ fn record_stream(
         }
         let parsed: Option<Value> = serde_json::from_str(line).ok();
         match (harness, parsed) {
-            (Harness::Ramya | Harness::Codex, Some(value)) => {
+            (Harness::ramharness | Harness::Codex, Some(value)) => {
                 record_codex_event(trace, &value, &mut usage)?;
             }
             (Harness::Claude, Some(value)) => {

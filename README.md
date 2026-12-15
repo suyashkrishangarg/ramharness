@@ -1,6 +1,6 @@
-# Ramya Engine
+# ramharness
 
-Ramya is a model-agnostic agent engine built as a seam kernel: every capability is a definition, one or more providers, and consumers. It starts as a pinned Codex CLI fork and is refactored into that kernel. It runs natively on Windows 10/11 x64/ARM64, macOS Intel/Apple Silicon, and Linux x64/ARM64. The first provider is NVIDIA NIM; the primary sandbox is Microsoft MXC.
+ramharness is a model-agnostic agent engine built as a seam kernel: every capability is a definition, one or more providers, and consumers. It starts as a pinned Codex CLI fork and is refactored into that kernel. It runs natively on Windows 10/11 x64/ARM64, macOS Intel/Apple Silicon, and Linux x64/ARM64. The first provider is NVIDIA NIM; the primary sandbox is Microsoft MXC.
 
 ## Source of truth
 
@@ -16,10 +16,10 @@ Start here:
 
 Technical references:
 
-8. [Ramya Engine — Specification v0.2](<Ramya Engine — Specification v0.2.md>) — architecture, seam catalog, providers, sandbox, RAG, security, Harness Lab.
-9. [Ramya Engine — Functional Baseline v0.1](<Ramya Engine — Functional Baseline v0.1.md>) — the detailed functional baseline: event kinds, tools, context rules, protocol, security controls.
-10. [Ramya Engine — Research & Decisions](<Ramya Engine — Research & Decisions.md>) — why NIM, MXC and seam-first; why Codex is the base fork; benchmarking.
-11. [Ramya Engine — Development Plan v3](<Ramya Engine — Development Plan v3.md>) — detailed phase, staffing, risk and benchmark reference. Execution is governed by Phases.md.
+8. [ramharness — Specification v0.2](<ramharness — Specification v0.2.md>) — architecture, seam catalog, providers, sandbox, RAG, security, Harness Lab.
+9. [ramharness — Functional Baseline v0.1](<ramharness — Functional Baseline v0.1.md>) — the detailed functional baseline: event kinds, tools, context rules, protocol, security controls.
+10. [ramharness — Research & Decisions](<ramharness — Research & Decisions.md>) — why NIM, MXC and seam-first; why Codex is the base fork; benchmarking.
+11. [ramharness — Development Plan v3](<ramharness — Development Plan v3.md>) — detailed phase, staffing, risk and benchmark reference. Execution is governed by Phases.md.
 12. [probes/mxc-probe](<probes/mxc-probe/README.md>) — C0.5 evidence that MXC ProcessContainer runs unprivileged on this host, with policy, timings and limits.
 13. [harness/README.md](<harness/README.md>) — C0.6 Harness Lab: task contract, adapters, gateway, commands, results and limits.
 14. [docs/fork-gate/report.md](<docs/fork-gate/report.md>) — C0.7 fork gate: measured coupling, refactor versus new-kernel cost, decision and fallback triggers.
@@ -36,18 +36,18 @@ and protocol) and C1.3 (session actor and turn loop) are done. C0.3 restored
 the Chat Completions wire path in the fork, C0.4 exercised it against NVIDIA
 NIM with a real tool call and a Super→Lightning health fallback, C0.5 proved
 MXC ProcessContainer works unprivileged with structured denials, C0.6 built the
-Harness Lab: 20 tasks run through Ramya, Codex and headless Claude Code, with
+Harness Lab: 20 tasks run through ramharness, Codex and headless Claude Code, with
 trace bundles, a compatibility gateway and a first report (55/60 passed). C0.7
 measured the fork at 168 packages and 2.15M Rust lines, mapped the coupling in
 its session, model, context, policy and plugin layers, and the owner approved
 **keep and refactor** (ADR 0003). C1.1 copied the fork to `engine/`, pruned it
 to 140 packages (33 pruned, contract in `engine/ENGINE_ALLOWLIST.md`), and
-rebranded the user-facing surface: `ramya` 0.1.0, `RAMYA_HOME` defaulting to
-`~/.ramya`, with a branding audit in CI (ADR 0004). C1.2 added the durable,
+rebranded the user-facing surface: `ramharness` 0.1.0, `RAMHARNESS_HOME` defaulting to
+`~/.ramharness`, with a branding audit in CI (ADR 0004). C1.2 added the durable,
 replayable event log (64 MB segments with zstd rotation, BLAKE3 blobs, SQLite
 WAL index), the versioned JSON-RPC protocol with schema drift checking, the
-`EventTap` that records the real `ramya exec` pipeline, and `ramya sessions` /
-`ramya log` for replay. Measured 491k events/s with turn fsync; a NIM
+`EventTap` that records the real `ramharness exec` pipeline, and `ramharness sessions` /
+`ramharness log` for replay. Measured 491k events/s with turn fsync; a NIM
 end-to-end run left a 21-event, replayable segment (ADR 0005). C1.3 added
 `ram-core`, the session actor: one OS thread and one log writer per session, a
 bounded command queue, the turn state machine with turn/token/time budgets, a
@@ -64,20 +64,20 @@ shell and `bash` returns a remedy that names the limitation (ADR 0007). C1.5
 added the headless control surface: `ram-server`, a fork-free JSON-RPC 2.0
 plane over stdio and Unix domain sockets, with a session registry, resume from
 the durable log, session list, doctor, and `echo` plus NIM Chat Completions
-providers; `ramya run` streams text or NDJSON (`session`, `event`, `result`),
-`ramya serve` hosts the plane, `ramya sessions`/`log`/`version`/`doctor`
+providers; `ramharness run` streams text or NDJSON (`session`, `event`, `result`),
+`ramharness serve` hosts the plane, `ramharness sessions`/`log`/`version`/`doctor`
 complete the CLI, and exit codes 0-6 are documented in `docs/cli.md`. Resume
-records `session.resumed` and continues sequence and turn numbering. `ramya
+records `session.resumed` and continues sequence and turn numbering. `ramharness
 exec` keeps the fork exec path. C1.6 made crashes safe: `SessionLog::open`
 truncates a torn frame and marks interrupted turns, tools and items; the actor
 resumes Idle, reaps recorded process trees through a durable `ProcessIdentity`
 (Windows job object, Unix process group, pid-reuse refusal), records a
 `system.notice` and never re-runs a turn or a tool. `session/resume`,
-`ramya run --json` and `ramya log --json` expose the repair. The chaos test
+`ramharness run --json` and `ramharness log --json` expose the repair. The chaos test
 resumed 50/50 after real kills, including torn frames, with no duplicate side
 effect and no surviving orphan (ADR 0009, `docs/recovery.md`). The Phase 1 gate
 is next. See `PROGRESS.md` for evidence.
-GitHub: https://github.com/suyashkrishangarg/ramya-engine
+GitHub: https://github.com/suyashkrishangarg/ramharness
 (private).
 
 ## Locked decisions
@@ -91,7 +91,7 @@ GitHub: https://github.com/suyashkrishangarg/ramya-engine
 - Primary sandbox: Microsoft MXC SDK.
 - Windows 10 fallback: AppContainer + Job Object.
 - Remote/container: OpenShell.
-- Base: pinned Codex CLI fork, refactored into the Ramya seam kernel; the Phase 0 gate decides keep vs fallback.
+- Base: pinned Codex CLI fork, refactored into the ramharness seam kernel; the Phase 0 gate decides keep vs fallback.
 - Subagents: in-process, worktree, container, Claude Code, Codex, DeepSeek Harness, ACP.
 - RAG: fully swappable; nvidia/nemotron-3-embed-1b verified; local rerank or none until NIM ranking is verified.
 - UI: deferred until after engine GA.

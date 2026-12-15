@@ -19,7 +19,7 @@ use crate::error::RagError;
 pub const DEFAULT_MAX_FILE_BYTES: u64 = 1_048_576;
 
 /// Directories the engine owns or that never belong in an index.
-const RESERVED: [&str; 4] = [".git", ".jj", ".ram", ".ramya"];
+const RESERVED: [&str; 4] = [".git", ".jj", ".ram", ".ramharness"];
 
 /// One indexable file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -245,7 +245,7 @@ mod tests {
         write(root.path(), "ignored.txt", b"secret");
         write(root.path(), ".gitignore", b"ignored.txt\n");
         write(root.path(), ".git/config", b"[core]");
-        write(root.path(), ".ramya/memory.md", b"memory");
+        write(root.path(), ".ramharness/memory.md", b"memory");
         write(root.path(), "sub/c.md", b"# heading");
 
         let report = Loader::new(root.path()).scan().expect("scan");

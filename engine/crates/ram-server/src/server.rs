@@ -242,7 +242,7 @@ impl Server {
             "schema_version": welcome.schema_version,
             "capabilities": welcome.capabilities,
             "server": {
-                "name": "ramya-engine",
+                "name": "ramharness",
                 "version": env!("CARGO_PKG_VERSION"),
             },
         }))
@@ -250,7 +250,7 @@ impl Server {
 
     fn version(&self) -> Value {
         json!({
-            "name": "ramya-engine",
+            "name": "ramharness",
             "version": env!("CARGO_PKG_VERSION"),
             "protocol": PROTOCOL_NAME,
             "schema_version": CURRENT_SCHEMA_VERSION,
@@ -710,7 +710,7 @@ mod tests {
         assert_eq!(result["protocol"], PROTOCOL_NAME);
         assert_eq!(result["schema_version"]["major"], 1);
         assert_eq!(result["capabilities"]["event_streaming"], true);
-        assert_eq!(result["server"]["name"], "ramya-engine");
+        assert_eq!(result["server"]["name"], "ramharness");
     }
 
     #[tokio::test]

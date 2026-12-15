@@ -1,4 +1,4 @@
-//! Durable event tap for `ramya exec`.
+//! Durable event tap for `ramharness exec`.
 //!
 //! The engine owns the event log; the fork's app-server remains the internal
 //! transport. This module is the outside-in seam: `codex-exec` depends on
@@ -31,7 +31,7 @@ use serde_json::json;
 use std::path::PathBuf;
 use tracing::warn;
 
-/// Directory under `RAMYA_HOME` that holds event segments and the index.
+/// Directory under `RAMHARNESS_HOME` that holds event segments and the index.
 pub(crate) const EVENTS_DIR: &str = "ram-events";
 
 /// Writes one exec session to the durable log and keeps the SQLite index warm.
@@ -43,10 +43,10 @@ pub(crate) struct EventTap {
 }
 
 impl EventTap {
-    /// Opens the tap under the configured Ramya home.
+    /// Opens the tap under the configured ramharness home.
     pub(crate) fn start(session_id: &str, metadata: Value) -> anyhow::Result<Self> {
         let home = find_codex_home()
-            .map_err(|err| anyhow::anyhow!("cannot resolve RAMYA_HOME for the event log: {err}"))?;
+            .map_err(|err| anyhow::anyhow!("cannot resolve RAMHARNESS_HOME for the event log: {err}"))?;
         Self::start_at(home.as_path().join(EVENTS_DIR), session_id, metadata)
     }
 

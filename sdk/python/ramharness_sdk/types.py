@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any, Dict, Literal, Optional, Union
 from dataclasses import dataclass
 
-PROTOCOL_NAME = "ramya-engine"
+PROTOCOL_NAME = "ramharness"
 SCHEMA_VERSION = {"major": 1, "minor": 1}
 
 RequestId = Union[int, str]

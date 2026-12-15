@@ -15,7 +15,7 @@ use std::path::Path;
 use crate::error::CheckpointError;
 
 /// The first line of an encoded manifest.
-pub const MANIFEST_MAGIC: &str = "RAMYA-CHECKPOINT";
+pub const MANIFEST_MAGIC: &str = "RAMHARNESS-CHECKPOINT";
 /// The manifest format version.
 pub const MANIFEST_VERSION: u32 = 1;
 
@@ -294,7 +294,7 @@ pub fn validate_relative(path: &str) -> Result<(), CheckpointError> {
         .next()
         .unwrap_or_default()
         .to_ascii_lowercase();
-    if matches!(first.as_str(), ".git" | ".jj" | ".ram" | ".ramya") {
+    if matches!(first.as_str(), ".git" | ".jj" | ".ram" | ".ramharness") {
         return Err(unsafe_path());
     }
     Ok(())
@@ -412,7 +412,7 @@ mod tests {
         for path in [
             ".git/config",
             ".GIT/hooks/pre-commit",
-            ".ramya/state",
+            ".ramharness/state",
             ".ram/config",
         ] {
             assert!(
@@ -487,7 +487,7 @@ mod tests {
 
     #[test]
     fn a_huge_file_count_is_rejected_without_reserving_it() {
-        let error = Manifest::decode(b"RAMYA-CHECKPOINT 1\nfiles 999999999\ndirs 0\n")
+        let error = Manifest::decode(b"RAMHARNESS-CHECKPOINT 1\nfiles 999999999\ndirs 0\n")
             .expect_err("huge count");
         assert!(matches!(error, CheckpointError::Corrupt(_)));
     }

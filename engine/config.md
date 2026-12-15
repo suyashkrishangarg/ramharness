@@ -1,7 +1,7 @@
 # Engine configuration
 
-Engine configuration lives in `$RAMYA_HOME/config.toml`, where `RAMYA_HOME`
-defaults to `~/.ramya`. `RAMYA_HOME` wins over the deprecated `CODEX_HOME`
+Engine configuration lives in `$RAMHARNESS_HOME/config.toml`, where `RAMHARNESS_HOME`
+defaults to `~/.ramharness`. `RAMHARNESS_HOME` wins over the deprecated `CODEX_HOME`
 variable, which is still read during the fork transition.
 
 The file is Codex-compatible TOML. The settings the engine uses first:
@@ -20,6 +20,6 @@ wire_api = "chat"
 ```
 
 - `--config key=value` (`-c`) overrides any dotted config path.
-- `ramya exec --help` lists the exec flags.
+- `ramharness exec --help` lists the exec flags.
 - The upstream configuration reference is intentionally not copied into the
   engine; the fork's own docs remain in the pinned evaluation clone.

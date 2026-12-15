@@ -47,7 +47,7 @@ would change the meaning of the `bash` tool.
 `ram-tools` owns tool semantics and the dispatch pipeline and depends on
 `ram-sandbox`. Neither crate depends on a fork crate. The fork may depend on
 `ram-*` through the existing seam, never the reverse; the dependency-fence test
-keeps every `ram-*` crate except `ramya-cli` fork-free.
+keeps every `ram-*` crate except `ramharness-cli` fork-free.
 
 This split keeps the sandbox usable without the tool layer (the CLI can probe
 or run a command without a dispatcher) and keeps tool parsing out of the

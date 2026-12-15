@@ -1,6 +1,6 @@
 # Harness Lab (C0.6)
 
-A minimal, repeatable comparison harness for the Ramya engine, Codex and Claude
+A minimal, repeatable comparison harness for the ramharness, Codex and Claude
 Code. It is **not** part of the engine path. The gateway and the adapters exist
 only so the same task can be run through three agents against NVIDIA NIM during
 Phase 0.
@@ -10,7 +10,7 @@ Phase 0.
 ~~~text
 harness/
   ram-harness/          Rust crate: gateway, runner, verifier driver, report
-  tasks/manifest.json   20 tasks, schema ramya.harness.tasks.v1
+  tasks/manifest.json   20 tasks, schema ramharness.harness.tasks.v1
   tasks/verify.ps1      case-driven verification for every task
   fixtures/workspace/   tiny repository copied for every run
   reports/c06.md        generated result table
@@ -19,7 +19,7 @@ harness/
 
 Each run gets a fresh copy of the fixture, a fresh `CODEX_HOME`/Claude config,
 and its own trace directory under `harness/.runs/<run-id>/` (gitignored). Agent
-workspaces themselves live under `%TEMP%\ramya-harness\<run-id>\workspace` so
+workspaces themselves live under `%TEMP%\ramharness-lab\<run-id>\workspace` so
 Claude Code cannot walk up into this repository's `AGENTS.md` or git root.
 
 ## Task contract
@@ -37,11 +37,11 @@ move, delete, directory trees, report writing and copy.
 
 | Harness | Command | Wire |
 | --- | --- | --- |
-| `ramya` | fork's `codex.exe exec` | built-in `nim` provider, Chat Completions |
+| `ramharness` | fork's `codex.exe exec` | built-in `nim` provider, Chat Completions |
 | `codex` | fork's `codex.exe exec` | Responses to the local gateway, then Chat to NIM |
 | `claude` | `claude -p --output-format stream-json` | Anthropic Messages to the local gateway |
 
-The `ramya` adapter is a stand-in for the engine until C1.1 copies the fork into
+The `ramharness` adapter is a stand-in for the engine until C1.1 copies the fork into
 `engine/`: it uses the restored Chat Completions path from C0.3/C0.4 against
 NIM. It does not use the gateway.
 
@@ -70,7 +70,7 @@ Run from the repository root, after `scripts/load-env.ps1` or with
 
 ~~~powershell
 cargo build --manifest-path harness/ram-harness/Cargo.toml
-.\harness\ram-harness\target\debug\ram-harness.exe run --harness ramya --task 0001
+.\harness\ram-harness\target\debug\ram-harness.exe run --harness ramharness --task 0001
 .\harness\ram-harness\target\debug\ram-harness.exe run-all --harness codex
 .\harness\ram-harness\target\debug\ram-harness.exe report
 ~~~
@@ -79,7 +79,7 @@ cargo build --manifest-path harness/ram-harness/Cargo.toml
 needed, builds the crate and forwards its arguments.
 
 ~~~powershell
-powershell -NoProfile -File scripts\harness.ps1 run --harness ramya --task 0001
+powershell -NoProfile -File scripts\harness.ps1 run --harness ramharness --task 0001
 powershell -NoProfile -File scripts\harness.ps1 report
 ~~~
 

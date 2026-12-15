@@ -1,10 +1,10 @@
-# Ramya Server & SDK Architecture
+# ramharness Server & SDK Architecture
 
-The Ramya Server (`ram-server`) provides the headless control plane for Ramya Engine, enabling both local and remote clients to manage sessions, stream events, execute turns, and resolve approval requests.
+The ramharness Server (`ram-server`) provides the headless control plane for ramharness, enabling both local and remote clients to manage sessions, stream events, execute turns, and resolve approval requests.
 
 ## Transports
 
-Ramya Server supports four wire transports:
+ramharness Server supports four wire transports:
 
 | Transport | Endpoint | Wire Format | Use Case |
 |---|---|---|---|
@@ -16,7 +16,7 @@ Ramya Server supports four wire transports:
 
 ## Authentication
 
-When configured with `--auth-token <SECRET>` (or `RAMYA_AUTH_TOKEN` environment variable):
+When configured with `--auth-token <SECRET>` (or `RAMHARNESS_AUTH_TOKEN` environment variable):
 - **HTTP / SSE / WS:** Clients must supply `Authorization: Bearer <SECRET>` or query parameter `?token=<SECRET>`.
 - **TCP:** Clients must supply `auth_token` in parameter payload or authenticate via the `auth` method.
 - **Unauthorized:** Requests are rejected with HTTP `401 Unauthorized` or JSON-RPC code `-32006` (`UNAUTHORIZED`).
@@ -64,7 +64,7 @@ Approvals are managed through `ram-policy::ApprovalRegistry`:
 ## SDKs
 
 SDK stubs and generated types are maintained in `sdk/`:
-- **TypeScript:** `sdk/typescript/` (`@ramya/sdk`)
-- **Python:** `sdk/python/` (`ramya-sdk`)
+- **TypeScript:** `sdk/typescript/` (`@ramharness/sdk`)
+- **Python:** `sdk/python/` (`ramharness-sdk`)
 - Types are synchronized with the protocol schema via `python scripts/generate-sdk-types.py`.
 

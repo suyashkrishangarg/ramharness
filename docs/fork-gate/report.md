@@ -8,7 +8,7 @@
 
 ## 1. Decision requested
 
-Keep the Codex fork and refactor it into the Ramya seam kernel. Do not fall back
+Keep the Codex fork and refactor it into the ramharness seam kernel. Do not fall back
 to a new kernel in Phase 0.
 
 The recommendation is conditional. The fork is kept only while the seam
@@ -99,11 +99,11 @@ Coupling: the turn loop is not a thin kernel. Guardian review, plan mode,
 multi-agent step settings, skills/plugins and image handling are branches inside
 the same session. History and tool results speak `ResponseItem`, which appears
 1,636 times in 125 files under `core/src`. The loop is valuable, but it must be
-reduced before it can be the Ramya kernel.
+reduced before it can be the ramharness kernel.
 
 Seam action: keep the turn loop and process plumbing, remove guardian, plan,
 realtime and multi-agent branches from the engine path, and replace rollout and
-thread-store with the Ramya append-only event log (C1.2). This is an extraction
+thread-store with the ramharness append-only event log (C1.2). This is an extraction
 job, not a rewrite.
 
 Risk: **medium-high**. This is the one place where hidden coupling can blow the
@@ -129,7 +129,7 @@ across 41, `ModelsManager` 57 times across 14. The provider table is already a
 reasonable seam, and `WireApi` already distinguishes `responses` from `chat`.
 The model *catalogue* and the ChatGPT auth path are the coupled parts.
 
-Seam action: wrap provider selection and `codex-api` behind a Ramya
+Seam action: wrap provider selection and `codex-api` behind a ramharness
 `ModelProvider` seam; replace the OpenAI catalogue with profile-driven model
 descriptors; delete ChatGPT auth, websocket and backend routes from the engine
 path; keep the restored Chat wire. The C0.3 patch demonstrates that a new wire
@@ -156,7 +156,7 @@ Coupling: context is assembled from Codex-shaped fragments and stored as
 `ResponseItem` history; compaction assumes Responses semantics. The `AGENTS.md`
 loader is directly useful. The rest is product-shaped and OpenAI-prompt-shaped.
 
-Seam action: replace context assembly, prompts and compaction behind a Ramya
+Seam action: replace context assembly, prompts and compaction behind a ramharness
 `ContextProvider` seam with an explicit token budget. Do not inherit the
 guardian, apps, memories or plugin fragments. Keep the project-instruction
 loader. C2.5 covers cache-stable context and compaction.
@@ -179,7 +179,7 @@ Where it lives:
 
 Coupling: this is the strongest reason to keep the fork. Sandbox enforcement is
 security-critical, platform-specific and already wired into every tool call.
-It is also the layer Ramya must change most: one policy decision point, a
+It is also the layer ramharness must change most: one policy decision point, a
 Windows 10 AppContainer backend, network deny by default and an approval
 channel for headless runs.
 
@@ -188,7 +188,7 @@ Keep MXC and the platform sandboxers as providers, not consumers. Add Windows 10
 and audit in Phase 3 (C3.1–C3.5). Never reimplement the sandbox.
 
 Risk: **low for reuse, high for the security gate**. The code is there; the
-policy semantics are Codex's, not Ramya's.
+policy semantics are Codex's, not ramharness's.
 
 ### 4.5 Plugins and extensions
 
@@ -208,7 +208,7 @@ already a registry seam, but it is shaped around Codex's extension lifecycle.
 The marketplace and remote-install surface is product-shaped and out of scope
 for the engine.
 
-Seam action: keep the contributor/registry pattern as the seed of the Ramya
+Seam action: keep the contributor/registry pattern as the seed of the ramharness
 runtime registry; drop marketplaces, remote bundles and install policy; expose
 MCP behind a `ToolProvider` seam. Keep `ext/web-search`, `ext/skills` and
 `ext/mcp` as optional providers, not core.
@@ -253,7 +253,7 @@ plan as the baseline. Ranges are deliberately wide; they are not commitments.
 
 Why the fallback is not cheaper in Phase 0:
 
-1. The expensive parts of the fork are exactly the parts Ramya wants: sandbox,
+1. The expensive parts of the fork are exactly the parts ramharness wants: sandbox,
    process supervision, tools, MCP, code mode and protocol. Writing them again
    is 6–9 months of the 20–28 week estimate, before the first useful agent.
 2. C0.2–C0.6 already paid for the fork plumbing: build, Chat wire, NIM, MXC and
@@ -270,7 +270,7 @@ Why the fallback remains credible:
 2. `codex-core` is 473k lines (149k production) and 29 crates depend on it. If
    the session/context extraction cannot be bounded, the fork becomes a
    permanent refactoring project.
-3. The fork's prompts, auth and model catalogue are OpenAI-first. Ramya must
+3. The fork's prompts, auth and model catalogue are OpenAI-first. ramharness must
    replace them, not adapt them.
 
 ## 6. Risks and fallback triggers
@@ -278,7 +278,7 @@ Why the fallback remains credible:
 | Risk | Mitigation | Trigger to fall back |
 | --- | --- | --- |
 | Session/context extraction spreads across core | Time-box C1.1–C1.3; measure touched files and LOC | More than 40% of kept core touched, or >6 weeks spent, before C1.4 |
-| Model vocabulary leaks into tools | Define Ramya event types at the model seam; gate in C1.3 | Tool or policy code requires `ResponseItem` changes to work with a new provider |
+| Model vocabulary leaks into tools | Define ramharness event types at the model seam; gate in C1.3 | Tool or policy code requires `ResponseItem` changes to work with a new provider |
 | Sandbox semantics diverge from Codex | Wrap, never fork the sandbox logic; MXC stays the backend | A policy requirement cannot be expressed without rewriting the sandbox manager |
 | Plugin/catalogue surface creeps back | Engine allowlist in C1.1; no marketplace or remote install | A Phase 1 checkpoint needs a marketplace or cloud account |
 | Upstream security fixes become hard to apply | Keep patches small and ordered; document each in an ADR | A security fix requires merging upstream branches |
@@ -290,7 +290,7 @@ the end of C1.4 without losing the Phase 0 evidence.
 
 ## 7. Recommendation
 
-**Keep and refactor.** The fork gives Ramya the only thing that is genuinely
+**Keep and refactor.** The fork gives ramharness the only thing that is genuinely
 expensive to reproduce — native sandboxing, process supervision, a tool plane,
 MCP and a protocol — and Phase 0 proved each of those works on this host. The
 coupled layers (model catalogue, context, prompts, plugin marketplace) are
@@ -302,9 +302,9 @@ Conditions of approval:
    rebranding. TUI, cloud, guardian, voice and marketplace code are not compiled
    into the engine.
 2. The model seam must not expose `ResponseItem` outside the model/protocol
-   boundary. Ramya event types are defined in C1.2–C1.3.
+   boundary. ramharness event types are defined in C1.2–C1.3.
 3. The context layer is replaced, not inherited. No OpenAI prompt or guardian
-   fragment becomes a Ramya default.
+   fragment becomes a ramharness default.
 4. Policy wraps the existing sandbox and MXC code; every tool dispatch goes
    through one enforcement point. Windows 10 AppContainer remains a Phase 3
    gate.

@@ -2,11 +2,11 @@
 //! never leaves a process behind.
 //!
 //! The crash is real. The helper below re-invokes this test binary as a child
-//! process (`RAMYA_CHAOS_ROOT` selects the child path), which opens a session,
+//! process (`RAMHARNESS_CHAOS_ROOT` selects the child path), which opens a session,
 //! starts a turn, records a `tool.started` for a live sleeper process, syncs
 //! the log and blocks. The parent kills it mid-turn — every other trial also
 //! appends a torn frame — and then resumes through the normal
-//! [`SessionActor`] path, exactly as `ramya run --resume` does.
+//! [`SessionActor`] path, exactly as `ramharness run --resume` does.
 //!
 //! Each of the 50 trials asserts the same contract:
 //!
@@ -45,16 +45,16 @@ use support::TurnScript;
 
 const SESSION: &str = "chaos";
 
-/// Child half of the chaos test. Without `RAMYA_CHAOS_ROOT` this is a no-op
+/// Child half of the chaos test. Without `RAMHARNESS_CHAOS_ROOT` this is a no-op
 /// test; with it, the process becomes the "engine" the parent kills.
 #[test]
 fn chaos_child_writes_and_sleeps() {
-    let Some(root) = std::env::var_os("RAMYA_CHAOS_ROOT") else {
+    let Some(root) = std::env::var_os("RAMHARNESS_CHAOS_ROOT") else {
         return;
     };
-    let session = std::env::var("RAMYA_CHAOS_SESSION").expect("child session");
-    let ready = std::env::var("RAMYA_CHAOS_READY").expect("child ready path");
-    let side_effect = std::env::var("RAMYA_CHAOS_SIDE_EFFECT").expect("child side-effect path");
+    let session = std::env::var("RAMHARNESS_CHAOS_SESSION").expect("child session");
+    let ready = std::env::var("RAMHARNESS_CHAOS_READY").expect("child ready path");
+    let side_effect = std::env::var("RAMHARNESS_CHAOS_SIDE_EFFECT").expect("child side-effect path");
 
     // One side effect per real execution: a resumed session must not add a
     // second line.
@@ -157,10 +157,10 @@ async fn trial(index: usize) -> Result<(), String> {
         std::env::current_exe().map_err(|err| format!("trial {index}: current exe: {err}"))?;
     let mut child = Command::new(exe)
         .args(["--exact", "chaos_child_writes_and_sleeps", "--nocapture"])
-        .env("RAMYA_CHAOS_ROOT", &root)
-        .env("RAMYA_CHAOS_SESSION", SESSION)
-        .env("RAMYA_CHAOS_READY", &ready_path)
-        .env("RAMYA_CHAOS_SIDE_EFFECT", &side_effect_path)
+        .env("RAMHARNESS_CHAOS_ROOT", &root)
+        .env("RAMHARNESS_CHAOS_SESSION", SESSION)
+        .env("RAMHARNESS_CHAOS_READY", &ready_path)
+        .env("RAMHARNESS_CHAOS_SIDE_EFFECT", &side_effect_path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

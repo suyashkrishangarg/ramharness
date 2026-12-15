@@ -17,9 +17,9 @@ export interface ClientOptions {
 export type NotificationHandler = (notification: JsonRpcNotification) => void;
 
 /**
- * Headless client for interacting with Ramya Engine.
+ * Headless client for interacting with ramharness.
  */
-export class RamyaClient {
+export class RamharnessClient {
   private url: string;
   private authToken?: string;
   private clientId: string;

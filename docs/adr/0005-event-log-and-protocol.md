@@ -5,14 +5,14 @@
 - **Checkpoint:** C1.2
 - **Owner decisions:** C1.2 report, 25 October 2026
 - **Crates:** `engine/crates/ram-events`, `engine/crates/ram-protocol`
-- **Engine tap:** `engine/exec/src/ramya_events.rs`
+- **Engine tap:** `engine/exec/src/ramharness_events.rs`
 
 ## Context
 
 C1.1 produced a buildable, rebranded workspace with an event envelope and a
 single-file JSONL sketch. C1.2 has to make the log durable enough to resume a
 crashed session, versioned enough to evolve without breaking replay, and
-connected to the *real* `ramya exec` pipeline rather than a side demo. The
+connected to the *real* `ramharness exec` pipeline rather than a side demo. The
 owner's C1.2 report raised four risks:
 
 1. The event log was not on the engine's actual pipeline.
@@ -30,7 +30,7 @@ is resolved by the implementation itself (see "Engine tap").
 Segments are the source of truth. One session owns one directory:
 
 ```text
-$RAMYA_HOME/ram-events/
+$RAMHARNESS_HOME/ram-events/
   index.db                       SQLite (WAL) session index
   <session_id>/
     seg-000001.raml              append-only JSONL frames
@@ -78,7 +78,7 @@ unbounded channel, so SQLite never blocks the model loop. Sessions are marked
 `open`, `closed` or `interrupted`; dropping an unfinished tap writes
 `session.ended` with `interrupted` and updates the row.
 
-`ramya sessions` reads the index. `ramya log <session-id> [--full]` replays the
+`ramharness sessions` reads the index. `ramharness log <session-id> [--full]` replays the
 segment through the same recovery path and rejects session ids that could
 escape the root.
 
@@ -96,7 +96,7 @@ escape the root.
 
 `codex-app-server` remains an internal translation bridge behind `codex-exec`.
 The engine's outside-in seam is `codex-exec → ram-events`, never the reverse.
-A dependency-fence test in `ramya-cli` asserts that every `ram-*` crate except
+A dependency-fence test in `ramharness-cli` asserts that every `ram-*` crate except
 the binary crate has no fork dependency and no `codex_` reference in its
 sources.
 
@@ -186,7 +186,7 @@ Negative:
 - `engine/crates/ram-events/src/index.rs`
 - `engine/crates/ram-protocol/src/jsonrpc.rs`
 - `engine/crates/ram-protocol/src/schema.rs`
-- `engine/exec/src/ramya_events.rs`
+- `engine/exec/src/ramharness_events.rs`
 - `engine/crates/ram-cli/src/main.rs`
 - `Phases.md` §3.1 (GA Cut Ladder), §3.2 (report resolutions)
 - `PROGRESS.md` §14

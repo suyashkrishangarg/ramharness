@@ -3,18 +3,18 @@
   "error": null,
   "exitCode": 0,
   "gatewayLog": null,
-  "harness": "ramya",
+  "harness": "ramharness",
   "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
   "passed": true,
   "prompt": "Create a file named hello.txt in the repository root. Its only content must be exactly: hello lab",
-  "runId": "0001-ramya-1792801314770",
+  "runId": "0001-ramharness-1792801314770",
   "sandbox": "danger-full-access",
-  "schema": "ramya.harness.run.v1",
+  "schema": "ramharness.harness.run.v1",
   "startedUnixMs": 1792801314770,
   "taskId": "0001",
   "taskTitle": "Create a text file",
   "timedOut": false,
-  "tracePath": "C:\\Users\\suyash\\Downloads\\coding\\harness\\.runs\\0001-ramya-1792801314770\\trace.jsonl",
+  "tracePath": "C:\\Users\\suyash\\Downloads\\coding\\harness\\.runs\\0001-ramharness-1792801314770\\trace.jsonl",
   "usage": {
     "costUsd": 0.0,
     "inputTokens": 29483,
@@ -30,5 +30,5 @@
     "passed": true,
     "script": "tasks/verify.ps1"
   },
-  "workdir": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramya-harness\\0001-ramya-1792801314770\\workspace"
+  "workdir": "C:\\Users\\suyash\\AppData\\Local\\Temp\\ramharness-lab\\0001-ramharness-1792801314770\\workspace"
 }

@@ -20,7 +20,7 @@ use crate::error::RagError;
 /// The local provider id.
 pub const LOCAL_PROVIDER: &str = "local";
 /// The local model id.
-pub const LOCAL_MODEL: &str = "ramya-hash-v1";
+pub const LOCAL_MODEL: &str = "ramharness-hash-v1";
 /// The local embedding dimension.
 pub const LOCAL_DIMENSION: usize = 384;
 
@@ -67,7 +67,7 @@ impl EmbeddingSpec {
     /// provider, the model, the dimension, the chunker rules and the schema.
     pub fn generation(&self) -> String {
         let material = format!(
-            "ramya.rag\nschema={SCHEMA_VERSION}\nchunker={CHUNKER_VERSION}\nprovider={}\nmodel={}\ndimension={}",
+            "ramharness.rag\nschema={SCHEMA_VERSION}\nchunker={CHUNKER_VERSION}\nprovider={}\nmodel={}\ndimension={}",
             self.provider, self.model, self.dimension
         );
         let hash = blake3::hash(material.as_bytes()).to_hex().to_string();

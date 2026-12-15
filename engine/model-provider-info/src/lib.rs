@@ -124,7 +124,7 @@ pub enum WireApi {
     /// The Chat Completions API exposed by OpenAI-compatible providers at
     /// `/v1/chat/completions`.
     ///
-    /// Restored for the Ramya engine so that NIM and other OpenAI-compatible
+    /// Restored for the ramharness so that NIM and other OpenAI-compatible
     /// providers can be reached directly, without a gateway in the engine path.
     #[serde(rename = "chat")]
     ChatCompletions,

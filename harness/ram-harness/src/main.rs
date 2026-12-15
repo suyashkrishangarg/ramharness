@@ -50,8 +50,8 @@ fn dispatch() -> Result<(), String> {
 fn usage() -> String {
     [
         "ram-harness commands:",
-        "  run --harness <ramya|codex|claude> --task <0001> [--manifest PATH] [--out DIR] [--model ID] [--sandboxed]",
-        "  run-all --harness <ramya|codex|claude> [--limit N] [--jobs N] [--retries N] [--retry-delay-secs N] [--manifest PATH] [--out DIR] [--model ID] [--sandboxed]",
+        "  run --harness <ramharness|codex|claude> --task <0001> [--manifest PATH] [--out DIR] [--model ID] [--sandboxed]",
+        "  run-all --harness <ramharness|codex|claude> [--limit N] [--jobs N] [--retries N] [--retry-delay-secs N] [--manifest PATH] [--out DIR] [--model ID] [--sandboxed]",
         "  report [--out DIR] [--markdown PATH]",
         "  gateway [--log PATH] [--model ID]",
         "",

@@ -1,4 +1,4 @@
-# Ramya Engine — Audit, Encryption at Rest & Data Retention Runbook (C3.6)
+# ramharness — Audit, Encryption at Rest & Data Retention Runbook (C3.6)
 
 **Date:** 31 October 2026  
 **Status:** Production Standard  
@@ -8,7 +8,7 @@
 
 ## 1. Overview & Data Classification
 
-The Ramya Engine stores execution records across three primary storage tiers:
+The ramharness stores execution records across three primary storage tiers:
 1. **Durable Event Log Segments:** Append-only framed binary records (`seg-000001.raml`, `seg-000001.raml.zst`) holding turn transitions, tool calls, and model completions.
 2. **Content-Addressed Blob Storage:** Payloads exceeding 8 KB are stored in shard directories (`blobs/<shard>/<blake3>`) to maintain bounded log frame sizes.
 3. **Session SQLite WAL Index:** `index.db` metadata tracking session lifecycle, sequence watermarks, start/update timestamps, and status.

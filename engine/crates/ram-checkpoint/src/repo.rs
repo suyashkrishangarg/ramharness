@@ -33,8 +33,8 @@ use crate::error::CheckpointError;
 use crate::manifest::Manifest;
 use crate::manifest::is_oid;
 
-const AUTHOR_NAME: &str = "Ramya Checkpoint";
-const AUTHOR_EMAIL: &str = "checkpoint@ramya.invalid";
+const AUTHOR_NAME: &str = "ramharness Checkpoint";
+const AUTHOR_EMAIL: &str = "checkpoint@ramharness.invalid";
 
 /// A checkpoint ref, as reported by `for-each-ref`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,7 +59,7 @@ impl ShadowRepo {
         let git_dir = root.join("repo.git");
         let config = root.join("gitconfig");
         if !config.exists() {
-            std::fs::write(&config, b"# Ramya checkpoint shadow repository\n")
+            std::fs::write(&config, b"# ramharness checkpoint shadow repository\n")
                 .map_err(|error| CheckpointError::io(&config, error))?;
         }
         let repo = Self {

@@ -1,14 +1,14 @@
-# Ramya Engine: Technical Specification
+# ramharness: Technical Specification
 
-> **Revision note (23 October 2026):** This document is the functional baseline, not the current architecture. The architecture, provider and sandbox choices are in **Ramya Engine — Specification v0.2**; the phase plan is in **Ramya Engine — Development Plan v3**; the rationale is in **Ramya Engine — Research & Decisions**. This baseline remains normative for detailed event kinds, tool behavior, context rules, protocol methods and security controls where v0.2 does not contradict it.
+> **Revision note (23 October 2026):** This document is the functional baseline, not the current architecture. The architecture, provider and sandbox choices are in **ramharness — Specification v0.2**; the phase plan is in **ramharness — Development Plan v3**; the rationale is in **ramharness — Research & Decisions**. This baseline remains normative for detailed event kinds, tool behavior, context rules, protocol methods and security controls where v0.2 does not contradict it.
 
-**Working codename:** Ramya (binary `ram`, crate prefix `ram-`). Rename freely. **Version:** 0.1, build-kickoff draft. **Date:** 22 Oct 2026. **Conventions:** MUST, SHOULD and MAY follow RFC 2119. (Proposed) marks design intent still to be validated. (Open) marks a decision needed, collected in Appendix E.
+**Working codename:** ramharness (binary `ram`, crate prefix `ram-`). Rename freely. **Version:** 0.1, build-kickoff draft. **Date:** 22 Oct 2026. **Conventions:** MUST, SHOULD and MAY follow RFC 2119. (Proposed) marks design intent still to be validated. (Open) marks a decision needed, collected in Appendix E.
 
 ## 0. Purpose, goals, non-goals
 
 ### 0.1 Purpose
 
-Ramya is a model-agnostic agent engine (a harness): the runtime that turns any LLM API into a capable, safe, observable agent that reads and edits code, runs commands, browses, uses external tools, delegates to subagents and runs for hours. It is a headless library and daemon. Every product surface (terminal UI, desktop app, IDE, CI job, cloud agent) is a thin client over one protocol.
+ramharness is a model-agnostic agent engine (a harness): the runtime that turns any LLM API into a capable, safe, observable agent that reads and edits code, runs commands, browses, uses external tools, delegates to subagents and runs for hours. It is a headless library and daemon. Every product surface (terminal UI, desktop app, IDE, CI job, cloud agent) is a thin client over one protocol.
 
 ### 0.2 Goals
 
@@ -1363,7 +1363,7 @@ Features: multi-session tabs and workspaces; a parallel-agents dashboard; approv
 
 ### 12.5 SDKs
 
-Rust (`ram-engine` crate), TypeScript (`@ramya/sdk`), Python (`ramya-sdk`), generated from the protocol schema and versioned with it. Capabilities: `Engine.start()`, `session.run(prompt)` as an async iterator of events, **in-process custom tools** (registered over the protocol, executed as callback requests), hook callbacks, a permission callback (`can_use_tool`), structured output, and a high-level `query()` convenience.
+Rust (`ram-engine` crate), TypeScript (`@ramharness/sdk`), Python (`ramharness-sdk`), generated from the protocol schema and versioned with it. Capabilities: `Engine.start()`, `session.run(prompt)` as an async iterator of events, **in-process custom tools** (registered over the protocol, executed as callback requests), hook callbacks, a permission callback (`can_use_tool`), structured output, and a high-level `query()` convenience.
 
 ### 12.6 CI and automation
 

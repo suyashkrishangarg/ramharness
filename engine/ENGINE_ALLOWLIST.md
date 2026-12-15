@@ -8,13 +8,13 @@ binary through normal or dev dependencies.
 ## Build entry points
 
 - `default-members = ["crates/ram-cli"]` — a bare `cargo build` in `engine/`
-  builds the `ramya` binary and its dependency closure.
-- CI builds `-p ramya-cli` and tests the `ram-*` crates.
+  builds the `ramharness` binary and its dependency closure.
+- CI builds `-p ramharness-cli` and tests the `ram-*` crates.
 
 ## Kept
 
-148 workspace packages: the 13 Ramya crates plus 135 fork crates in the
-dependency closure of `codex-exec`. The Ramya crates are `ram-cli`,
+148 workspace packages: the 13 ramharness crates plus 135 fork crates in the
+dependency closure of `codex-exec`. The ramharness crates are `ram-cli`,
 `ram-checkpoint`, `ram-context`, `ram-core`, `ram-events`, `ram-policy`,
 `ram-protocol`, `ram-rag`, `ram-runtime`, `ram-sandbox`, `ram-seams`,
 `ram-server` and `ram-tools`.

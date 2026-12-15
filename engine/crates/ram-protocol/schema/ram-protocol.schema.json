@@ -319,7 +319,7 @@
       "type": "object"
     }
   },
-  "description": "Versioned JSON-RPC 2.0 vocabulary for ramya-engine schema 1.1.",
+  "description": "Versioned JSON-RPC 2.0 vocabulary for ramharness schema 1.1.",
   "error_codes": [
     {
       "code": -32700,
@@ -382,10 +382,10 @@
       "name": "already_resolved"
     }
   ],
-  "protocol": "ramya-engine",
+  "protocol": "ramharness",
   "schema_version": {
     "major": 1,
     "minor": 1
   },
-  "title": "Ramya engine protocol"
+  "title": "ramharness protocol"
 }

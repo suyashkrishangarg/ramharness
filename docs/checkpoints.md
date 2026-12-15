@@ -43,7 +43,7 @@ checkpoint id is the numeric ref name, `refs/checkpoints/<id>`.
 The manifest is a UTF-8 text blob:
 
 ```text
-RAMYA-CHECKPOINT 1
+RAMHARNESS-CHECKPOINT 1
 files 2
 100644 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391 0 612e747874
 100755 f328e4d9d04c31d0d70d16d21a07d1613be9d577 13 6469722f622e7273
@@ -59,7 +59,7 @@ dirs 1
 
 `Manifest::new` sorts and deduplicates, then validates: paths must be relative,
 must not contain an empty component, `..`, a drive prefix or a NUL, and the
-first component must not be `.git`, `.jj`, `.ram` or `.ramya`. `decode` is
+first component must not be `.git`, `.jj`, `.ram` or `.ramharness`. `decode` is
 strict about the header, the counts and trailing data.
 
 Empty directories are recorded separately because git cannot represent them.

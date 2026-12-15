@@ -1,8 +1,8 @@
 # Audits user-facing engine surfaces for branding leaks.
 #
-# Usage: powershell -NoProfile -File engine\scripts\branding-audit.ps1 [-Exe path\to\ramya.exe]
+# Usage: powershell -NoProfile -File engine\scripts\branding-audit.ps1 [-Exe path\to\ramharness.exe]
 #
-# Fails when `ramya --version`, `--help`, `exec --help` or `doctor` mentions a
+# Fails when `ramharness --version`, `--help`, `exec --help` or `doctor` mentions a
 # previous brand. Also prints a residual report of brand tokens in the source
 # files that own user-facing strings, which is informational: provider names
 # such as "openai" in configuration are legitimate.
@@ -14,30 +14,30 @@ $ErrorActionPreference = 'Stop'
 
 $engineRoot = Split-Path -Parent $PSScriptRoot
 if (-not $Exe) {
-    $Exe = Join-Path $engineRoot 'target\debug\ramya.exe'
+    $Exe = Join-Path $engineRoot 'target\debug\ramharness.exe'
 }
 if (-not (Test-Path -LiteralPath $Exe)) {
-    throw "ramya binary not found at $Exe; run: cargo build -p ramya-cli"
+    throw "ramharness binary not found at $Exe; run: cargo build -p ramharness-cli"
 }
 
 $brandPattern = '(?i)\b(codex|openai)\b'
 $failures = New-Object System.Collections.Generic.List[string]
 
-function Invoke-Ramya {
+function Invoke-ramharness {
     param([string[]]$Arguments)
     $output = & $Exe @Arguments 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) {
-        throw "ramya $($Arguments -join ' ') exited with $LASTEXITCODE`n$output"
+        throw "ramharness $($Arguments -join ' ') exited with $LASTEXITCODE`n$output"
     }
     return $output
 }
 
-$version = (Invoke-Ramya @('--version')).Trim()
-$help = Invoke-Ramya @('--help')
-$execHelp = Invoke-Ramya @('exec', '--help')
-$doctor = Invoke-Ramya @('doctor')
+$version = (Invoke-ramharness @('--version')).Trim()
+$help = Invoke-ramharness @('--help')
+$execHelp = Invoke-ramharness @('exec', '--help')
+$doctor = Invoke-ramharness @('doctor')
 
-if ($version -notmatch '^ramya \d+\.\d+\.\d+$') {
+if ($version -notmatch '^ramharness \d+\.\d+\.\d+$') {
     $failures.Add("unexpected --version output: $version")
 }
 
@@ -60,7 +60,7 @@ if ($doctorIdentity -match $brandPattern) {
     $failures.Add("doctor identity output leaks a previous brand")
 }
 
-Write-Host "ramya:   $version"
+Write-Host "ramharness:   $version"
 Write-Host "root:    $(($doctor -split "`n" | Where-Object { $_ -match '^\s*root ' } | Select-Object -First 1).Trim())"
 Write-Host ''
 

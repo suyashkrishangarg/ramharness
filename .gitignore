@@ -5,7 +5,7 @@
 *.pem
 *.key
 /secrets/
-.ramya/secrets/
+.ramharness/secrets/
 
 # Rust
 target/
@@ -26,7 +26,7 @@ __pycache__/
 
 # Runtime data
 .ram/
-.ramya/
+.ramharness/
 harness/.runs/
 *.log
 *.jsonl

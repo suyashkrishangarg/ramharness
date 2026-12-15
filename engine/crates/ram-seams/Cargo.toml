@@ -3,7 +3,7 @@ name = "ram-seams"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Seam registry for the Ramya engine"
+description = "Seam registry for the ramharness"
 publish = false
 
 [dependencies]

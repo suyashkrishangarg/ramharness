@@ -1,4 +1,4 @@
-# Ramya Engine — Red Team Adversarial Security Report (C3.5)
+# ramharness — Red Team Adversarial Security Report (C3.5)
 
 **Date:** 31 October 2026  
 **Status:** Complete — 0 Escapes Verified Across Platforms  
@@ -8,7 +8,7 @@
 
 ## 1. Executive Summary
 
-Checkpoint C3.5 subjected the Ramya engine harness to adversarial penetration testing covering filesystem traversal, time-of-check to time-of-use (TOCTOU) races, dynamic linker injections, container daemon escapes, cloud instance metadata queries, DNS rebinding and exfiltration, environment secret leaks, and Windows shell obfuscation.
+Checkpoint C3.5 subjected the ramharness harness to adversarial penetration testing covering filesystem traversal, time-of-check to time-of-use (TOCTOU) races, dynamic linker injections, container daemon escapes, cloud instance metadata queries, DNS rebinding and exfiltration, environment secret leaks, and Windows shell obfuscation.
 
 ### Key Results
 - **Escapes Detected:** 0 escapes (100% blocked / fail-closed across all tested platform vectors).

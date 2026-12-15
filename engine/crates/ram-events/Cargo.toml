@@ -3,7 +3,7 @@ name = "ram-events"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Durable, replayable event log for the Ramya engine"
+description = "Durable, replayable event log for the ramharness"
 publish = false
 
 [dependencies]

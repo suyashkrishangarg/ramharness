@@ -1,4 +1,4 @@
-# Rules — Ramya Engine
+# Rules — ramharness
 
 **Version:** 1.0
 **Date:** 24 October 2026
@@ -53,7 +53,7 @@ Do not start work without identifying the checkpoint id.
 - Do not commit secrets, .env.local, vendor/codex, target/, node_modules or Trail cache.
 - Run git status before every commit.
 - Push after a clean checkpoint unless the owner says otherwise.
-- Use the current private repo: https://github.com/suyashkrishangarg/ramya-engine.
+- Use the current private repo: https://github.com/suyashkrishangarg/ramharness.
 - Preserve Apache-2.0, NOTICE and Codex attribution when forking.
 - Do not delete user changes to resolve a conflict. Ask.
 
@@ -80,7 +80,7 @@ Do not start work without identifying the checkpoint id.
 
 - Pin the fork commit and record it.
 - Keep the sandbox, protocol, tools, MCP, code mode and subagent runtime unless there is a written reason to replace them.
-- Replace the model, context, policy and plugin layers behind Ramya seams.
+- Replace the model, context, policy and plugin layers behind ramharness seams.
 - Restore the Chat Completions wire path; do not put a gateway in the engine path for NIM.
 - Do not track upstream continuously. Cherry-pick security fixes only.
 - Do not copy OpenAI branding, prompts or proprietary content beyond the Apache-2.0 code.

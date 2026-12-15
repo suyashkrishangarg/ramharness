@@ -59,7 +59,7 @@ minimum supported build 22000; Windows 10 AppContainer lands in C3.2
 
 `MxcProbe::diagnostics()` returns the whole picture as JSON — `supported`,
 `methods`, `containment`, `windows_build`, `minimum_windows_build`,
-`proxy_enforcement`, `reason`, `warnings` — and `ramya doctor` reports it on
+`proxy_enforcement`, `reason`, `warnings` — and `ramharness doctor` reports it on
 every platform.
 
 **There is no host-execution fallback.** When the probe reports unavailable, the

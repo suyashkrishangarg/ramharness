@@ -861,7 +861,7 @@ mod tests {
     use uuid::Uuid;
 
     fn open(dir: &tempfile::TempDir, session: &str) -> (SessionLog, RecoveryReport) {
-        SessionLog::open(dir.path(), session, "ramya").expect("open session")
+        SessionLog::open(dir.path(), session, "ramharness").expect("open session")
     }
 
     #[test]
@@ -879,7 +879,7 @@ mod tests {
         assert_eq!(first.seq, 0);
         assert_eq!(second.seq, 1);
         assert_eq!(first.session_id, "thread-1");
-        assert_eq!(first.agent_id, "ramya");
+        assert_eq!(first.agent_id, "ramharness");
         assert_eq!(log.event_count(), 2);
         log.sync().expect("sync");
         drop(log);
@@ -1100,7 +1100,7 @@ mod tests {
         let (mut log, _) = SessionLog::open_with_limits(
             dir.path(),
             "thread-6",
-            "ramya",
+            "ramharness",
             /*max_segment_bytes*/ 512,
             /*blob_threshold_bytes*/ crate::DEFAULT_BLOB_THRESHOLD_BYTES,
         )

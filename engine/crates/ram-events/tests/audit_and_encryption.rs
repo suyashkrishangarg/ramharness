@@ -302,7 +302,7 @@ async fn retention_purging_completely_removes_logs_blobs_and_index() {
         .expect("open index");
     let record = SessionRecord {
         session_id: session_id.to_string(),
-        agent_id: "ramya".to_string(),
+        agent_id: "ramharness".to_string(),
         started_at_ms: 1000,
         updated_at_ms: 2000,
         last_seq: Some(5),

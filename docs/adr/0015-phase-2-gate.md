@@ -9,7 +9,7 @@
 
 ## Context
 
-Phase 2 established Ramya's agent capabilities and core tool foundation across eight checkpoints:
+Phase 2 established ramharness's agent capabilities and core tool foundation across eight checkpoints:
 1. **C2.1 (Edit & Patch):** Matching ladder, unique-match enforcement, atomic writes, transactional multi-file patch (134 tests).
 2. **C2.2 (Parallel Scheduler):** Resource lock manager, typed conflicts, eager execution, deterministic ordering, cooperative cancellation (160 tests).
 3. **C2.3 (Policy & Approvals):** `ram-policy` deny-by-default engine, path protection, project trust, `ApprovalRegistry` with first-writer-wins and timeout (69 tests).
@@ -21,7 +21,7 @@ Phase 2 established Ramya's agent capabilities and core tool foundation across e
 
 ## Decision
 
-Close the Phase 2 Gate and certify Ramya's core agent tools and capabilities as meeting all acceptance criteria:
+Close the Phase 2 Gate and certify ramharness's core agent tools and capabilities as meeting all acceptance criteria:
 
 1. **Zero Regression Against Phase 1:** All 20 Phase 1 tasks pass on the Phase 2 engine.
 2. **50-Task Benchmark:** 50/50 tasks pass (100% pass rate) with a median duration of 15.7s (outperforming Phase 1 median of 16.1s) and 0 USD development cost on NVIDIA NIM.

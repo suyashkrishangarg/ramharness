@@ -131,7 +131,7 @@ $coupling = foreach ($entry in $patterns.GetEnumerator()) {
 }
 
 $result = [pscustomobject]@{
-    schema = 'ramya.fork-gate.metrics.v1'
+    schema = 'ramharness.fork-gate.metrics.v1'
     generatedAtUtc = [DateTime]::UtcNow.ToString('o')
     forkCommit = $commit
     forkDirtyLines = $dirty

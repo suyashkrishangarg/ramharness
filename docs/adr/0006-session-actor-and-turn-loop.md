@@ -181,7 +181,7 @@ Negative:
 - History is bounded; very old resync ranges require durable replay.
 - A second prompt is rejected rather than queued; clients must wait or cancel.
 - Token budgets are coarse (next-turn gate) until provider-side accounting.
-- The actor is not yet on the `ramya exec` path; C1.5 owns that integration.
+- The actor is not yet on the `ramharness exec` path; C1.5 owns that integration.
 
 ## Alternatives considered
 

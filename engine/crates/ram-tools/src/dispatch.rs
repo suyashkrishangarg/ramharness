@@ -560,9 +560,9 @@ impl ToolDispatcher {
                 ToolErrorCode::Backend,
                 format!("no `{}` shell was found on this host", call.name),
                 if call.name == "bash" {
-                    "Install Git for Windows (Git Bash) or set RAMYA_BASH to a bash.exe path."
+                    "Install Git for Windows (Git Bash) or set RAMHARNESS_BASH to a bash.exe path."
                 } else {
-                    "Install PowerShell 7 or set RAMYA_PWSH to a pwsh.exe path."
+                    "Install PowerShell 7 or set RAMHARNESS_PWSH to a pwsh.exe path."
                 },
             )
         })?;
@@ -921,7 +921,7 @@ fn backend_failure(error: SandboxError) -> ToolFailure {
     ToolFailure::new(
         ToolErrorCode::Backend,
         format!("the sandbox could not run the command: {error}"),
-        "Run `ramya doctor` to check the sandbox backend, then retry.",
+        "Run `ramharness doctor` to check the sandbox backend, then retry.",
     )
 }
 

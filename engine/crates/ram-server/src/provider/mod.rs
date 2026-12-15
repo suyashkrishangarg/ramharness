@@ -32,7 +32,7 @@ pub const NIM_DEFAULT_MODEL: &str = "nvidia/nemotron-3.5-super-vl-120b-a12b";
 /// Smaller, faster development model.
 pub const NIM_LIGHTNING_MODEL: &str = "nvidia/nemotron-3.5-lightning-30b-a3b";
 /// Overrides [`NIM_BASE_URL`] for a local compatible server.
-pub const NIM_BASE_URL_ENV: &str = "RAMYA_NIM_BASE_URL";
+pub const NIM_BASE_URL_ENV: &str = "RAMHARNESS_NIM_BASE_URL";
 
 /// Which provider a session runs against.
 #[derive(Debug, Clone, PartialEq, Eq)]

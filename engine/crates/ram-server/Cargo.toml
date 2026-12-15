@@ -3,7 +3,7 @@ name = "ram-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Ramya Engine headless control plane: JSON-RPC over stdio and Unix domain sockets"
+description = "ramharness headless control plane: JSON-RPC over stdio and Unix domain sockets"
 publish = false
 
 [dependencies]

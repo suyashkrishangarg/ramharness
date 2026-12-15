@@ -445,9 +445,9 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let index = SessionIndex::open(dir.path()).await.expect("open index");
 
-        let first = SessionRecord::started("thread-1", "ramya", "C:/sessions/thread-1");
+        let first = SessionRecord::started("thread-1", "ramharness", "C:/sessions/thread-1");
         index.upsert(&first).await.expect("upsert first");
-        let mut second = SessionRecord::started("thread-2", "ramya", "C:/sessions/thread-2");
+        let mut second = SessionRecord::started("thread-2", "ramharness", "C:/sessions/thread-2");
         second.last_seq = Some(7);
         second.event_count = 8;
         index.upsert(&second).await.expect("upsert second");
@@ -492,7 +492,7 @@ mod tests {
         let writer = IndexWriter::spawn(dir.path()).expect("spawn writer");
         writer.upsert(SessionRecord::started(
             "thread-w",
-            "ramya",
+            "ramharness",
             "C:/sessions/thread-w",
         ));
         writer.finish("thread-w", SessionStatus::Closed, Some(0), 1);

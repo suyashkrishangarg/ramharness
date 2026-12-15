@@ -10,7 +10,7 @@
 
 ## 1. Executive Summary
 
-Checkpoint C3.2 introduces the **Windows 10 AppContainer** backend for the Ramya Engine. On Windows 10 (build < 22000), Microsoft's MXC ProcessContainer is unavailable. Rather than silently falling back to unconfined execution, Ramya provides a first-class, defense-in-depth isolation boundary utilizing the Windows AppContainer NT security model, Discretionary Access Control Lists (DACLs), and Windows Job Objects.
+Checkpoint C3.2 introduces the **Windows 10 AppContainer** backend for the ramharness. On Windows 10 (build < 22000), Microsoft's MXC ProcessContainer is unavailable. Rather than silently falling back to unconfined execution, ramharness provides a first-class, defense-in-depth isolation boundary utilizing the Windows AppContainer NT security model, Discretionary Access Control Lists (DACLs), and Windows Job Objects.
 
 The base tier requires **zero administrative elevation** and runs cleanly under a standard user token.
 
@@ -44,7 +44,7 @@ Standard user profiles grant access only to the user's personal SID, Administrat
 1. **Writable Roots:** The backend explicitly attaches an `ACCESS_ALLOWED_ACE` granting `FILE_ALL_ACCESS` with `CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE` to the session's AppContainer SID on the workspace and temporary directories.
 2. **Read-Only Roots:** Explicit ACEs granting `FILE_GENERIC_READ | FILE_GENERIC_EXECUTE` are applied to explicitly permitted toolchain directories.
 3. **Denied Paths:** Any path outside the granted roots (including `.ssh`, `.aws`, credential stores, host registries, and other user directories) has no ACE for the AppContainer SID. The kernel rejects any file access with `ERROR_ACCESS_DENIED`.
-4. **Protected Paths Check:** Ramya's dispatcher verifies in-process that protected files (e.g., `.git/config`, `.git/hooks`) are never reachable.
+4. **Protected Paths Check:** ramharness's dispatcher verifies in-process that protected files (e.g., `.git/config`, `.git/hooks`) are never reachable.
 
 ### 3.3 WindowStation and Desktop Subsystem
 

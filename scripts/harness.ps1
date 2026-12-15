@@ -1,7 +1,7 @@
 # Build and run the C0.6 Harness Lab.
 # Usage: powershell -NoProfile -File scripts\harness.ps1 <run|run-all|report|gateway> [options]
 # Examples:
-#   scripts\harness.ps1 run --harness ramya --task 0001
+#   scripts\harness.ps1 run --harness ramharness --task 0001
 #   scripts\harness.ps1 run-all --harness codex
 #   scripts\harness.ps1 report
 #

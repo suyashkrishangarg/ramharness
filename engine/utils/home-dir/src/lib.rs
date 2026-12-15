@@ -2,41 +2,41 @@ use codex_utils_absolute_path::AbsolutePathBuf;
 use dirs::home_dir;
 use std::path::PathBuf;
 
-/// Environment variable that selects the Ramya configuration directory.
-pub const RAMYA_HOME_ENV_VAR: &str = "RAMYA_HOME";
+/// Environment variable that selects the ramharness configuration directory.
+pub const RAMHARNESS_HOME_ENV_VAR: &str = "RAMHARNESS_HOME";
 
 /// Legacy variable accepted during the fork transition.
 ///
 /// Kept so existing checkouts, scripts and the inherited test suite keep
-/// working. New installs use [`RAMYA_HOME_ENV_VAR`].
+/// working. New installs use [`RAMHARNESS_HOME_ENV_VAR`].
 pub const LEGACY_HOME_ENV_VAR: &str = "CODEX_HOME";
 
-/// Returns the path to the Ramya configuration directory.
+/// Returns the path to the ramharness configuration directory.
 ///
-/// `RAMYA_HOME` is the engine's variable. `CODEX_HOME` is accepted as a
-/// deprecated fallback; when both are set, `RAMYA_HOME` wins. If neither is
-/// set, this defaults to `~/.ramya`.
+/// `RAMHARNESS_HOME` is the engine's variable. `CODEX_HOME` is accepted as a
+/// deprecated fallback; when both are set, `RAMHARNESS_HOME` wins. If neither is
+/// set, this defaults to `~/.ramharness`.
 ///
 /// - If an override is set, the value must exist and be a directory. The value
 ///   will be canonicalized and this function will Err otherwise.
 /// - If no override is set, this function does not verify that the directory
 ///   exists.
 pub fn find_codex_home() -> std::io::Result<AbsolutePathBuf> {
-    let ramya_home = std::env::var(RAMYA_HOME_ENV_VAR)
+    let ramharness_home = std::env::var(RAMHARNESS_HOME_ENV_VAR)
         .ok()
         .filter(|val| !val.is_empty());
     let legacy_home = std::env::var(LEGACY_HOME_ENV_VAR)
         .ok()
         .filter(|val| !val.is_empty());
-    find_ramya_home(ramya_home.as_deref(), legacy_home.as_deref())
+    find_ramharness_home(ramharness_home.as_deref(), legacy_home.as_deref())
 }
 
-fn find_ramya_home(
-    ramya_home_env: Option<&str>,
+fn find_ramharness_home(
+    ramharness_home_env: Option<&str>,
     legacy_home_env: Option<&str>,
 ) -> std::io::Result<AbsolutePathBuf> {
-    let (var, val) = match (ramya_home_env, legacy_home_env) {
-        (Some(val), _) => (RAMYA_HOME_ENV_VAR, val),
+    let (var, val) = match (ramharness_home_env, legacy_home_env) {
+        (Some(val), _) => (RAMHARNESS_HOME_ENV_VAR, val),
         (None, Some(val)) => (LEGACY_HOME_ENV_VAR, val),
         (None, None) => {
             let mut path = home_dir().ok_or_else(|| {
@@ -45,7 +45,7 @@ fn find_ramya_home(
                     "Could not find home directory",
                 )
             })?;
-            path.push(".ramya");
+            path.push(".ramharness");
             return AbsolutePathBuf::from_absolute_path(path);
         }
     };
@@ -77,8 +77,8 @@ fn find_ramya_home(
 
 #[cfg(test)]
 mod tests {
-    use super::RAMYA_HOME_ENV_VAR;
-    use super::find_ramya_home;
+    use super::RAMHARNESS_HOME_ENV_VAR;
+    use super::find_ramharness_home;
     use codex_utils_absolute_path::AbsolutePathBuf;
     use dirs::home_dir;
     use pretty_assertions::assert_eq;
@@ -89,15 +89,15 @@ mod tests {
     #[test]
     fn missing_override_path_is_fatal() {
         let temp_home = TempDir::new().expect("temp home");
-        let missing = temp_home.path().join("missing-ramya-home");
+        let missing = temp_home.path().join("missing-ramharness-home");
         let missing_str = missing
             .to_str()
-            .expect("missing ramya home path should be valid utf-8");
+            .expect("missing ramharness home path should be valid utf-8");
 
-        let err = find_ramya_home(Some(missing_str), None).expect_err("missing RAMYA_HOME");
+        let err = find_ramharness_home(Some(missing_str), None).expect_err("missing RAMHARNESS_HOME");
         assert_eq!(err.kind(), ErrorKind::NotFound);
         assert!(
-            err.to_string().contains(RAMYA_HOME_ENV_VAR),
+            err.to_string().contains(RAMHARNESS_HOME_ENV_VAR),
             "unexpected error: {err}"
         );
     }
@@ -105,13 +105,13 @@ mod tests {
     #[test]
     fn override_that_is_a_file_is_fatal() {
         let temp_home = TempDir::new().expect("temp home");
-        let file_path = temp_home.path().join("ramya-home.txt");
+        let file_path = temp_home.path().join("ramharness-home.txt");
         fs::write(&file_path, "not a directory").expect("write temp file");
         let file_str = file_path
             .to_str()
-            .expect("file ramya home path should be valid utf-8");
+            .expect("file ramharness home path should be valid utf-8");
 
-        let err = find_ramya_home(Some(file_str), None).expect_err("file RAMYA_HOME");
+        let err = find_ramharness_home(Some(file_str), None).expect_err("file RAMHARNESS_HOME");
         assert_eq!(err.kind(), ErrorKind::InvalidInput);
         assert!(
             err.to_string().contains("not a directory"),
@@ -125,9 +125,9 @@ mod tests {
         let temp_str = temp_home
             .path()
             .to_str()
-            .expect("temp ramya home path should be valid utf-8");
+            .expect("temp ramharness home path should be valid utf-8");
 
-        let resolved = find_ramya_home(Some(temp_str), None).expect("valid RAMYA_HOME");
+        let resolved = find_ramharness_home(Some(temp_str), None).expect("valid RAMHARNESS_HOME");
         let expected = temp_home
             .path()
             .canonicalize()
@@ -137,17 +137,17 @@ mod tests {
     }
 
     #[test]
-    fn ramya_home_wins_over_the_deprecated_variable() {
-        let ramya_home = TempDir::new().expect("ramya home");
+    fn ramharness_home_wins_over_the_deprecated_variable() {
+        let ramharness_home = TempDir::new().expect("ramharness home");
         let legacy_home = TempDir::new().expect("legacy home");
-        let ramya_str = ramya_home.path().to_str().expect("ramya utf-8");
+        let ramharness_str = ramharness_home.path().to_str().expect("ramharness utf-8");
         let legacy_str = legacy_home.path().to_str().expect("legacy utf-8");
 
-        let resolved = find_ramya_home(Some(ramya_str), Some(legacy_str)).expect("canonical");
-        let expected = ramya_home
+        let resolved = find_ramharness_home(Some(ramharness_str), Some(legacy_str)).expect("canonical");
+        let expected = ramharness_home
             .path()
             .canonicalize()
-            .expect("canonicalize ramya home");
+            .expect("canonicalize ramharness home");
         assert_eq!(
             resolved,
             AbsolutePathBuf::from_absolute_path(expected).expect("absolute")
@@ -159,7 +159,7 @@ mod tests {
         let legacy_home = TempDir::new().expect("legacy home");
         let legacy_str = legacy_home.path().to_str().expect("legacy utf-8");
 
-        let resolved = find_ramya_home(None, Some(legacy_str)).expect("legacy fallback");
+        let resolved = find_ramharness_home(None, Some(legacy_str)).expect("legacy fallback");
         let expected = legacy_home
             .path()
             .canonicalize()
@@ -171,10 +171,10 @@ mod tests {
     }
 
     #[test]
-    fn without_an_override_the_default_is_a_ramya_directory() {
-        let resolved = find_ramya_home(None, None).expect("default home");
+    fn without_an_override_the_default_is_a_ramharness_directory() {
+        let resolved = find_ramharness_home(None, None).expect("default home");
         let mut expected = home_dir().expect("home dir");
-        expected.push(".ramya");
+        expected.push(".ramharness");
         let expected = AbsolutePathBuf::from_absolute_path(expected).expect("absolute home");
         assert_eq!(resolved, expected);
     }

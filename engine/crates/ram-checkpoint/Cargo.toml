@@ -3,7 +3,7 @@ name = "ram-checkpoint"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Shadow git checkpoints and byte-identical rewind for the Ramya engine"
+description = "Shadow git checkpoints and byte-identical rewind for the ramharness"
 publish = false
 
 [dependencies]

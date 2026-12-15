@@ -39,8 +39,8 @@ Furthermore, human-in-the-loop approvals (`ram-policy`) must resolve consistentl
 
 5. **SDK Skeletons & Schema Code Generation:**
    - Schema drift check: `scripts/generate-sdk-types.py` deterministically parses `schema/ram-protocol.schema.json` and generates TypeScript and Python types.
-   - TypeScript SDK (`@ramya/sdk`): `RamyaClient` with typed RPC, session attachment, ping, and approval handling.
-   - Python SDK (`ramya-sdk`): `RamyaClient` with typed RPC, session attachment, ping, and approval handling.
+   - TypeScript SDK (`@ramharness/sdk`): `RamharnessClient` with typed RPC, session attachment, ping, and approval handling.
+   - Python SDK (`ramharness-sdk`): `RamharnessClient` with typed RPC, session attachment, ping, and approval handling.
 
 ## Consequences
 

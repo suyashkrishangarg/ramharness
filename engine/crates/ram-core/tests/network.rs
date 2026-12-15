@@ -1,6 +1,6 @@
 //! The session actor's runtime must host providers that use network I/O.
 //!
-//! `ramya run --provider nim` used to panic with "A Tokio 1.x context was
+//! `ramharness run --provider nim` used to panic with "A Tokio 1.x context was
 //! found, but IO is disabled" because the actor built a current-thread runtime
 //! with `enable_time()` only. The provider is polled on that runtime, so every
 //! `reqwest` connection failed before the first byte reached NIM. This test

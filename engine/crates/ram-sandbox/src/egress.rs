@@ -13,7 +13,7 @@
 //! validation. Absolute-form HTTP is rewritten to origin-form and forwarded
 //! with `Connection: close`.
 //!
-//! [`EgressProxy::diagnostics`] returns a JSON-safe bundle for `ramya doctor`
+//! [`EgressProxy::diagnostics`] returns a JSON-safe bundle for `ramharness doctor`
 //! and bug reports: the listen address, the allowlist, request/denial counts
 //! and the most recent denials.
 
@@ -236,7 +236,7 @@ impl EgressProxy {
             let counters = Arc::clone(&counters);
             let policy = policy.clone();
             std::thread::Builder::new()
-                .name("ramya-egress-proxy".to_string())
+                .name("ramharness-egress-proxy".to_string())
                 .spawn(move || {
                     while !shutdown.load(Ordering::SeqCst) {
                         match listener.accept() {
@@ -246,7 +246,7 @@ impl EgressProxy {
                                 let resolver = Arc::clone(&resolver);
                                 let counters = Arc::clone(&counters);
                                 let _ = std::thread::Builder::new()
-                                    .name("ramya-egress-connection".to_string())
+                                    .name("ramharness-egress-connection".to_string())
                                     .spawn(move || {
                                         let _ =
                                             serve(stream, &policy, resolver.as_ref(), &counters);
@@ -555,7 +555,7 @@ fn tunnel(client: TcpStream, upstream: TcpStream, timeout: Duration) -> Result<(
     let mut client_read = client.try_clone()?;
     let mut upstream_write = upstream.try_clone()?;
     let forward = std::thread::Builder::new()
-        .name("ramya-egress-forward".to_string())
+        .name("ramharness-egress-forward".to_string())
         .spawn(move || {
             let _ = std::io::copy(&mut client_read, &mut upstream_write);
             let _ = upstream_write.shutdown(Shutdown::Write);
