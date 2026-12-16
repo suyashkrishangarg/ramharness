@@ -36,6 +36,10 @@ happens.
   | `PostToolUse` | after a call completed | `[PostToolUse hook] reason` is added to the result before it is logged |
   | `UserPromptSubmit` | before the first model call | the turn ends with the reason and no model call. Plain stdout, or `hookSpecificOutput.additionalContext`, is added as context |
   | `Stop` | when the model gives a final answer | the reason goes back to the model, which continues. At most 3 times per turn (`MAX_STOP_HOOK_CONTINUES`); `stop_hook_active` tells the hook it already sent the model back |
+  | `SubagentStop` | when a subagent gives its final answer | as `Stop`, inside the subagent's turn (added 17 December 2026) |
+  | `SessionStart` | before the first turn a session runs in this process; matcher on `source` (`startup` with no history, else `resume`) | cannot block; plain stdout or `additionalContext` is added as context (added 17 December 2026) |
+  | `PreCompact` | before older context is summarized; matcher on `trigger` (always `auto`; `reason` is `threshold` or `overflow`) | cannot block: the context is already full (added 17 December 2026) |
+  | `Notification` | when a call waits for the user's approval; input has `message` and `tool_name` | runs in the background so the question is not delayed; output is ignored (added 17 December 2026) |
 
 - **The protocol:**
   - The command gets one JSON object on stdin: `hook_event_name`, `cwd`, plus `tool_name`,
@@ -57,8 +61,13 @@ happens.
   message: many local chat templates refuse a system message after the first. The message reads
   `[<Event> hook] …` in the log and in the live request. PreToolUse and PostToolUse text is part
   of the logged tool result.
-- **Subagents run only the tool hooks** (`Hooks::for_subagent`). A child's prompt and answer
-  belong to the parent's turn, so its parent's `UserPromptSubmit` and `Stop` cover them.
+- **What subagents run** (`Hooks::for_subagent`):
+  - the tool hooks, `PreCompact` and `Notification`, as they are;
+  - `SubagentStop`, in place of `Stop`. Its input names the event `SubagentStop`.
+  - A child's prompt, start and answer belong to the parent's turn. The parent's
+    `UserPromptSubmit`, `SessionStart` and `Stop` hooks do not run in the child.
+- **Not yet supported:** `SessionEnd`, since no process-level end is seen by the loop. Settings
+  that name it get a note.
 - **Stop hooks do not run when a guard or the step budget ends the turn.** Only a final answer
   is checked.
 
@@ -73,6 +82,13 @@ happens.
   - The write is refused, the file does not exist and a `policy.decision` is logged.
   - The read result carries the PostToolUse note.
   - The Stop hook sends the model back once.
+- **Integration, added later** (`session_start_pre_compact_and_notification_hooks_run`), over two
+  turns of one session with a 1 024-token window and a read-only policy:
+  - `SessionStart` runs once, and only its `startup` matcher.
+  - `PreCompact` receives `{"trigger":"auto","reason":"threshold"}` on stdin.
+  - `Notification` receives the waiting `edit` call's name and message.
+- **Unit test, added later** (`a_subagent_runs_subagent_stop_in_place_of_stop`): the child keeps
+  `SubagentStop` and `Notification`, and its stop hook is told `SubagentStop`.
   - Two `context.note` events are logged, and a resumed session rebuilds exactly the messages
     of the last live request.
 - **Live (16 December 2026).** Workspace hooks in Python: PreToolUse refuses anything naming

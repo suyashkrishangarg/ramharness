@@ -227,3 +227,162 @@ async fn every_hook_point_acts_and_replays_identically() {
         .collect();
     assert_eq!(replayed, live);
 }
+
+/// A model that writes summaries when asked (a request without tools) and
+/// otherwise plays its script.
+struct SummarizingModel(ScriptedModel);
+
+impl ModelClient for SummarizingModel {
+    fn name(&self) -> &str {
+        "scripted"
+    }
+
+    fn model(&self) -> &str {
+        "script"
+    }
+
+    fn complete(
+        &self,
+        request: ModelRequest,
+        stream: StreamTarget,
+        cancel: CancellationToken,
+    ) -> ModelFuture {
+        if request.tools.is_empty() {
+            return Box::pin(async { Ok(text_reply("SUMMARY: read a.txt.")) });
+        }
+        self.0.complete(request, stream, cancel)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn session_start_pre_compact_and_notification_hooks_run() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    std::fs::write(workspace.path().join("a.txt"), "alpha line\n".repeat(60)).expect("seed");
+    let save = |file: &str| {
+        if cfg!(windows) {
+            format!("more > {file}")
+        } else {
+            format!("cat > {file}")
+        }
+    };
+    let command = |command: String| json!({"type": "command", "command": command});
+    let settings = json!({"hooks": {
+        "SessionStart": [
+            {"matcher": "startup", "hooks": [command("echo started fresh".to_string())]},
+            {"matcher": "resume", "hooks": [command("echo resumed".to_string())]},
+        ],
+        "PreCompact": [{"matcher": "auto", "hooks": [command(save("pre.json"))]}],
+        "Notification": [{"hooks": [command(save("note.json"))]}],
+    }});
+    let (hooks, notes) = Hooks::from_settings(workspace.path(), &settings);
+    assert!(notes.is_empty(), "{notes:?}");
+
+    let shells = ShellInventory::discover();
+    let mut policy = workspace_policy(workspace.path(), &shells);
+    policy.allow_unconfined = true;
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+            .expect("dispatcher"),
+    );
+    let mut profile =
+        Profile::build(ProfileKind::Standard, workspace.path(), &shells).with_context_window(1024);
+    profile.clear_tool_outputs_at = None;
+    profile.compact_at = Some(0.5);
+    profile.keep_steps_on_compact = 1;
+    let read = |id: &str| ModelReply {
+        tool_calls: vec![call(id, "read", r#"{"path":"a.txt"}"#)],
+        ..ModelReply::default()
+    };
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = SummarizingModel(ScriptedModel {
+        replies: Mutex::new(VecDeque::from(vec![
+            read("r1"),
+            read("r2"),
+            read("r3"),
+            ModelReply {
+                tool_calls: vec![call(
+                    "e1",
+                    "edit",
+                    r#"{"path":"a.txt","old_string":"alpha","new_string":"beta"}"#,
+                )],
+                ..ModelReply::default()
+            },
+            text_reply("done"),
+            text_reply("done again"),
+        ])),
+        requests: requests.clone(),
+    });
+    let engine = ram_policy::PolicyEngine::new(
+        ram_policy::PolicyConfig::new(workspace.path(), ram_policy::PermissionMode::ReadOnly)
+            .with_sandboxed(true),
+    )
+    .expect("policy");
+    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile)
+        .with_hooks(hooks)
+        .with_policy(
+            Arc::new(engine),
+            Some(Arc::new(ram_agent::approval::FixedApprover(false))),
+        );
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("start"),
+    )
+    .expect("spawn");
+    for prompt in ["read a.txt", "again"] {
+        let summary = session
+            .prompt(prompt)
+            .await
+            .expect("prompt")
+            .wait()
+            .await
+            .expect("turn");
+        assert_eq!(summary.status, TurnStatus::Completed, "{}", summary.message);
+    }
+    session.shutdown().await.expect("shutdown");
+
+    let requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    // SessionStart ran once, for `startup` only, and its text was added.
+    assert_eq!(
+        requests[0].messages.last().expect("note").content,
+        "[SessionStart hook] started fresh"
+    );
+    let last = requests.last().expect("second turn");
+    let starts = last
+        .messages
+        .iter()
+        .filter(|m| m.content.starts_with("[SessionStart hook]"))
+        .count();
+    assert!(starts <= 1, "SessionStart ran again: {starts}");
+    assert!(
+        !last.messages.iter().any(|m| m.content.contains("resumed")),
+        "the resume hook ran"
+    );
+
+    // PreCompact got the trigger on stdin.
+    let pre = std::fs::read_to_string(workspace.path().join("pre.json")).expect("pre.json");
+    let pre: serde_json::Value = serde_json::from_str(pre.trim()).expect("json");
+    assert_eq!(pre["hook_event_name"], "PreCompact");
+    assert_eq!(pre["trigger"], "auto");
+    assert_eq!(pre["reason"], "threshold");
+
+    // Notification runs in the background; give it a moment.
+    let note = workspace.path().join("note.json");
+    for _ in 0..50 {
+        if std::fs::read_to_string(&note).is_ok_and(|text| text.trim_end().ends_with('}')) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let note: serde_json::Value =
+        serde_json::from_str(std::fs::read_to_string(&note).expect("note.json").trim())
+            .expect("json");
+    assert_eq!(note["hook_event_name"], "Notification");
+    assert_eq!(note["tool_name"], "edit");
+    assert_eq!(
+        note["message"],
+        "ramharness needs your permission to use edit"
+    );
+}

@@ -40,14 +40,27 @@ pub enum HookEvent {
     UserPromptSubmit,
     /// When the model gives its final answer; can send it back to work.
     Stop,
+    /// When a subagent gives its final answer; can send it back to work.
+    SubagentStop,
+    /// At the first turn a session runs in this process (`startup` or
+    /// `resume`); can add context.
+    SessionStart,
+    /// Before older context is summarized (`auto`); cannot stop it.
+    PreCompact,
+    /// When a call waits for the user's approval; runs without waiting.
+    Notification,
 }
 
 impl HookEvent {
-    pub const ALL: [HookEvent; 4] = [
+    pub const ALL: [HookEvent; 8] = [
         HookEvent::PreToolUse,
         HookEvent::PostToolUse,
         HookEvent::UserPromptSubmit,
         HookEvent::Stop,
+        HookEvent::SubagentStop,
+        HookEvent::SessionStart,
+        HookEvent::PreCompact,
+        HookEvent::Notification,
     ];
 
     pub fn name(self) -> &'static str {
@@ -56,11 +69,23 @@ impl HookEvent {
             HookEvent::PostToolUse => "PostToolUse",
             HookEvent::UserPromptSubmit => "UserPromptSubmit",
             HookEvent::Stop => "Stop",
+            HookEvent::SubagentStop => "SubagentStop",
+            HookEvent::SessionStart => "SessionStart",
+            HookEvent::PreCompact => "PreCompact",
+            HookEvent::Notification => "Notification",
         }
     }
 
+    /// Events whose `matcher` is read: the tool name, the session start's
+    /// source, or the compaction trigger.
     fn uses_matcher(self) -> bool {
-        matches!(self, HookEvent::PreToolUse | HookEvent::PostToolUse)
+        matches!(
+            self,
+            HookEvent::PreToolUse
+                | HookEvent::PostToolUse
+                | HookEvent::SessionStart
+                | HookEvent::PreCompact
+        )
     }
 }
 
@@ -89,6 +114,9 @@ pub struct Hooks {
     commands: Vec<HookCommand>,
     /// The workspace: the commands' working directory.
     cwd: PathBuf,
+    /// A subagent's hooks: `Stop` commands came from `SubagentStop` and are
+    /// told so.
+    subagent: bool,
 }
 
 /// The default time a command may run.
@@ -116,6 +144,7 @@ impl Hooks {
         let mut hooks = Self {
             commands: Vec::new(),
             cwd: workspace.to_path_buf(),
+            subagent: false,
         };
         for file in files {
             let Ok(text) = std::fs::read_to_string(&file) else {
@@ -141,6 +170,7 @@ impl Hooks {
         let mut hooks = Self {
             commands: Vec::new(),
             cwd: workspace.to_path_buf(),
+            subagent: false,
         };
         let notes = hooks.add_settings(settings);
         (hooks, notes)
@@ -206,11 +236,32 @@ impl Hooks {
         notes
     }
 
-    /// Keeps only the tool hooks, for a subagent: its prompt and its answer
-    /// belong to the parent's turn.
+    /// The hooks a subagent runs: tool hooks, `PreCompact` and
+    /// `Notification` as they are, and `SubagentStop` in place of `Stop`.
+    /// The parent's prompt, start and stop hooks belong to the parent's turn.
     pub fn for_subagent(mut self) -> Self {
-        self.commands.retain(|command| command.event.uses_matcher());
+        self.commands.retain_mut(|command| match command.event {
+            HookEvent::PreToolUse
+            | HookEvent::PostToolUse
+            | HookEvent::PreCompact
+            | HookEvent::Notification => true,
+            HookEvent::SubagentStop => {
+                command.event = HookEvent::Stop;
+                true
+            }
+            HookEvent::UserPromptSubmit | HookEvent::Stop | HookEvent::SessionStart => false,
+        });
+        self.subagent = true;
         self
+    }
+
+    /// The name hooks are told for `event`.
+    fn event_name(&self, event: HookEvent) -> &'static str {
+        if self.subagent && event == HookEvent::Stop {
+            HookEvent::SubagentStop.name()
+        } else {
+            event.name()
+        }
     }
 
     /// Each configured command as (event, matcher, command, timeout in
@@ -264,7 +315,7 @@ impl Hooks {
     pub async fn run(&self, event: HookEvent, tool: Option<&str>, mut input: Value) -> HookOutcome {
         let mut outcome = HookOutcome::default();
         if let Some(object) = input.as_object_mut() {
-            object.insert("hook_event_name".to_string(), json!(event.name()));
+            object.insert("hook_event_name".to_string(), json!(self.event_name(event)));
             object.insert("cwd".to_string(), json!(self.cwd.to_string_lossy()));
         }
         let stdin = input.to_string();
@@ -278,7 +329,7 @@ impl Hooks {
                     if code != Some(0) {
                         eprintln!(
                             "ramharness: {} hook `{}` failed ({}): {}",
-                            event.name(),
+                            self.event_name(event),
                             command.command,
                             code.map_or("killed".to_string(), |c| format!("exit {c}")),
                             stderr.trim()
@@ -301,7 +352,11 @@ impl Hooks {
                             }
                         }
                         _ => {
-                            if event == HookEvent::UserPromptSubmit && !stdout.is_empty() {
+                            if matches!(
+                                event,
+                                HookEvent::UserPromptSubmit | HookEvent::SessionStart
+                            ) && !stdout.is_empty()
+                            {
                                 outcome.context.push(stdout.to_string());
                             }
                         }
@@ -309,7 +364,7 @@ impl Hooks {
                 }
                 Err(err) => eprintln!(
                     "ramharness: {} hook `{}` did not run: {err}",
-                    event.name(),
+                    self.event_name(event),
                     command.command
                 ),
             }
@@ -409,6 +464,54 @@ mod tests {
         hooks
     }
 
+    #[tokio::test]
+    async fn a_subagent_runs_subagent_stop_in_place_of_stop() {
+        let echo_input = if cfg!(windows) {
+            "more 1>&2 & exit /b 2"
+        } else {
+            "cat >&2; exit 2"
+        };
+        let parent = if cfg!(windows) {
+            "echo parent 1>&2 & exit /b 2"
+        } else {
+            "echo parent >&2; exit 2"
+        };
+        let hooks = hooks(json!({"hooks": {
+            "Stop": [{"hooks": [{"type": "command", "command": parent}]}],
+            "SubagentStop": [{"hooks": [{"type": "command", "command": echo_input}]}],
+            "SessionStart": [{"hooks": [{"type": "command", "command": "echo hi"}]}],
+            "Notification": [{"hooks": [{"type": "command", "command": "echo hi"}]}],
+        }}));
+        let parent_outcome = hooks.run(HookEvent::Stop, None, json!({})).await;
+        assert_eq!(parent_outcome.blocked.as_deref(), Some("parent"));
+
+        let child = hooks.for_subagent();
+        let events: Vec<&str> = child
+            .describe()
+            .into_iter()
+            .map(|(event, ..)| event)
+            .collect();
+        assert_eq!(events, vec!["Notification", "Stop"]);
+        let blocked = child
+            .run(HookEvent::Stop, None, json!({}))
+            .await
+            .blocked
+            .expect("blocked");
+        let input: Value = serde_json::from_str(blocked.trim()).expect("json");
+        assert_eq!(input["hook_event_name"], "SubagentStop");
+    }
+
+    #[test]
+    fn session_start_and_pre_compact_match_their_source() {
+        let hooks = hooks(json!({"hooks": {
+            "SessionStart": [{"matcher": "startup|clear", "hooks": [{"type": "command", "command": "x"}]}],
+            "PreCompact": [{"matcher": "manual", "hooks": [{"type": "command", "command": "x"}]}],
+        }}));
+        assert!(hooks.has(HookEvent::SessionStart, Some("startup")));
+        assert!(!hooks.has(HookEvent::SessionStart, Some("resume")));
+        assert!(!hooks.has(HookEvent::PreCompact, Some("auto")));
+    }
+
     #[test]
     fn matchers_match_whole_tool_names() {
         let hooks = hooks(json!({"hooks": {"PreToolUse": [
@@ -436,7 +539,7 @@ mod tests {
         let (hooks, notes) = Hooks::from_settings(
             Path::new("."),
             &json!({"hooks": {
-                "Notification": [{"hooks": [{"command": "x"}]}],
+                "SessionEnd": [{"hooks": [{"command": "x"}]}],
                 "PreToolUse": [{"matcher": "(", "hooks": [{"command": "x"}]},
                                {"hooks": [{"type": "prompt", "prompt": "p"}]}]
             }}),

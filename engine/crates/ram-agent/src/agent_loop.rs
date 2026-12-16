@@ -67,6 +67,8 @@ pub struct AgentLoop {
     /// Background jobs; shared by the clones that run each turn, so they
     /// belong to the session (ADR 0022).
     jobs: Arc<crate::jobs::Jobs>,
+    /// Set once SessionStart hooks have run; shared like `jobs`.
+    session_started: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// How many times Stop hooks may send one turn back to work.
@@ -102,6 +104,7 @@ impl AgentLoop {
             external: Vec::new(),
             hooks: None,
             jobs: Arc::new(crate::jobs::Jobs::default()),
+            session_started: Arc::default(),
         }
     }
 
@@ -235,6 +238,35 @@ impl AgentLoop {
         let mut compacted_at_bytes: Option<usize> = None;
         let mut compactions: u32 = 0;
 
+        if !self
+            .session_started
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            let source = if request.history.is_empty() {
+                "startup"
+            } else {
+                "resume"
+            };
+            if let Some(hooks) = self.hooks_for(HookEvent::SessionStart, Some(source)) {
+                let outcome = hooks
+                    .run(
+                        HookEvent::SessionStart,
+                        Some(source),
+                        serde_json::json!({ "source": source }),
+                    )
+                    .await;
+                for context in outcome.context {
+                    self.hook_feedback(
+                        HookEvent::SessionStart,
+                        &context,
+                        &mut messages,
+                        &events,
+                        &cancel,
+                    )
+                    .await?;
+                }
+            }
+        }
         if let Some(hooks) = self.hooks_for(HookEvent::UserPromptSubmit, None) {
             let outcome = hooks
                 .run(
@@ -669,6 +701,20 @@ impl AgentLoop {
         let (label, denial) = if decision.requires_approval() {
             match &self.approver {
                 Some(approver) => {
+                    // Notification hooks run without holding up the question.
+                    if let Some(hooks) = self
+                        .hooks
+                        .clone()
+                        .filter(|hooks| hooks.has(HookEvent::Notification, None))
+                    {
+                        let input = serde_json::json!({
+                            "message": format!("ramharness needs your permission to use {}", call.name),
+                            "tool_name": call.name,
+                        });
+                        tokio::spawn(async move {
+                            hooks.run(HookEvent::Notification, None, input).await;
+                        });
+                    }
                     let approved = tokio::select! {
                         _ = cancel.cancelled() => return Err(CoreError::Cancelled),
                         approved = approver.ask(&call.name, &request.summary(), &decision.reason) => approved,
@@ -767,6 +813,16 @@ impl AgentLoop {
         let Some(plan) = compact::plan(messages, self.profile.keep_steps_on_compact) else {
             return Ok(false);
         };
+        // PreCompact hooks are told and cannot stop it: the context is full.
+        if let Some(hooks) = self.hooks_for(HookEvent::PreCompact, Some("auto")) {
+            hooks
+                .run(
+                    HookEvent::PreCompact,
+                    Some("auto"),
+                    serde_json::json!({ "trigger": "auto", "reason": trigger }),
+                )
+                .await;
+        }
         // About half the window, at roughly four bytes a token.
         let budget = usize::try_from(self.profile.context_window)
             .unwrap_or(usize::MAX / 4)
