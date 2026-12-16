@@ -428,19 +428,84 @@ impl ProviderSpec {
                 Err(err) => eprintln!("ramharness: checkpoints are off for this session: {err}"),
             }
         }
-        if let Some(mode) = options.permission_mode {
-            let config = PolicyConfig::new(&root, mode)
-                .with_sandboxed(sandboxed)
-                .with_full_access(mode == PermissionMode::DangerFullAccess)
-                .with_trust(options.trust);
-            let policy = PolicyEngine::new(config).map_err(|err| ProviderError::Setup {
-                provider: name.to_string(),
-                reason: format!("permission policy: {err}"),
-            })?;
+        let (rules, notes) = permission_rules(&root, home.as_deref(), trusted);
+        for note in notes {
+            eprintln!("ramharness: permissions: {note}");
+        }
+        // Settings rules apply with or without a permission mode. Without
+        // one there was no policy: the rules alone decide, and a call they
+        // do not name runs as before.
+        let config = match options.permission_mode {
+            Some(mode) => Some(
+                PolicyConfig::new(&root, mode)
+                    .with_sandboxed(sandboxed)
+                    .with_full_access(mode == PermissionMode::DangerFullAccess)
+                    .with_trust(options.trust),
+            ),
+            None if !rules.is_empty() => Some(
+                PolicyConfig::new(&root, PermissionMode::DangerFullAccess)
+                    .with_sandboxed(sandboxed)
+                    .with_full_access(true)
+                    .with_trust(ram_policy::ProjectTrust::Trusted),
+            ),
+            None => None,
+        };
+        if let Some(config) = config {
+            let policy = PolicyEngine::new(config.with_rules(ram_policy::RuleSet::new(rules)))
+                .map_err(|err| ProviderError::Setup {
+                    provider: name.to_string(),
+                    reason: format!("permission policy: {err}"),
+                })?;
             agent = agent.with_policy(Arc::new(policy), options.approver.clone());
         }
         Ok(Arc::new(agent))
     }
+}
+
+/// Permission rules from `.ramharness/settings.json` and
+/// `settings.local.json`: the home folder's as user rules, then, for a
+/// trusted workspace, the workspace's as project rules.
+pub fn permission_rules(
+    workspace: &Path,
+    home: Option<&Path>,
+    trusted: bool,
+) -> (Vec<ram_policy::Rule>, Vec<String>) {
+    let mut files = Vec::new();
+    if let Some(home) = home {
+        for name in ["settings.json", "settings.local.json"] {
+            files.push((
+                home.join(".ramharness").join(name),
+                ram_policy::RuleSource::User,
+            ));
+        }
+    }
+    if trusted {
+        for name in ["settings.json", "settings.local.json"] {
+            files.push((
+                workspace.join(".ramharness").join(name),
+                ram_policy::RuleSource::Project,
+            ));
+        }
+    }
+    let mut rules = Vec::new();
+    let mut notes = Vec::new();
+    for (file, source) in files {
+        let Ok(text) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let Ok(settings) = serde_json::from_str::<serde_json::Value>(&text) else {
+            // The hooks reader reports a file that is not JSON.
+            continue;
+        };
+        let (found, skipped) = ram_policy::settings::rules_from_settings(&settings, source, home);
+        rules.extend(found);
+        notes.extend(
+            skipped
+                .into_iter()
+                .map(|note| format!("{}: {note}", file.display())),
+        );
+    }
+    (rules, notes)
 }
 
 /// What a session's agent loop is built with, besides the provider.
@@ -560,6 +625,34 @@ pub fn agent_dispatcher(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_rules_come_from_home_and_a_trusted_workspace_only() {
+        let home = tempfile::tempdir().expect("home");
+        let workspace = tempfile::tempdir().expect("workspace");
+        for (root, rule) in [(home.path(), "Bash(rm:*)"), (workspace.path(), "WebFetch")] {
+            std::fs::create_dir_all(root.join(".ramharness")).expect("dir");
+            std::fs::write(
+                root.join(".ramharness").join("settings.json"),
+                serde_json::json!({"permissions": {"deny": [rule, "Bash(ls"]}}).to_string(),
+            )
+            .expect("settings");
+        }
+        let (rules, notes) = permission_rules(workspace.path(), Some(home.path()), false);
+        assert_eq!(
+            rules
+                .iter()
+                .map(|rule| rule.tool.as_deref())
+                .collect::<Vec<_>>(),
+            vec![Some("bash"), Some("pwsh")]
+        );
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        let (rules, notes) = permission_rules(workspace.path(), Some(home.path()), true);
+        assert_eq!(rules.len(), 3);
+        assert_eq!(rules[2].tool.as_deref(), Some("web_fetch"));
+        assert_eq!(rules[2].source, ram_policy::RuleSource::Project);
+        assert_eq!(notes.len(), 2);
+    }
 
     #[test]
     fn echo_is_always_configured() {

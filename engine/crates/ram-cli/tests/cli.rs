@@ -531,7 +531,7 @@ fn list_commands_show_what_a_run_would_load_without_secrets() {
         workspace.path().join(".ramharness/settings.json"),
         json!({"hooks": {"PreToolUse": [{"matcher": "shell", "hooks": [
             {"type": "command", "command": "echo pre", "timeout": 5}
-        ]}]}})
+        ]}]}, "permissions": {"deny": ["Bash(git push:*)"]}})
         .to_string(),
     )
     .expect("settings");
@@ -560,6 +560,14 @@ fn list_commands_show_what_a_run_would_load_without_secrets() {
     assert_eq!(hooks["hooks"][0]["event"], "PreToolUse");
     assert_eq!(hooks["hooks"][0]["matcher"], "shell");
     assert_eq!(hooks["hooks"][0]["timeout_secs"], 5);
+    let permissions = list("permissions");
+    assert_eq!(permissions["rules"][0]["decision"], "deny");
+    assert_eq!(permissions["rules"][0]["tool"], "bash");
+    assert_eq!(
+        permissions["rules"][0]["command_prefix"],
+        json!(["git", "push"])
+    );
+    assert_eq!(permissions["rules"][0]["source"], "project");
 }
 
 #[test]

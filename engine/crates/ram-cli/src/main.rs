@@ -130,6 +130,10 @@ enum Command {
 
     /// List the custom slash commands (`/name` prompts) of this workspace.
     Commands(ListArgs),
+
+    /// List the permission rules from settings a session in this workspace
+    /// applies.
+    Permissions(ListArgs),
 }
 
 #[derive(Debug, clap::Args)]
@@ -613,6 +617,7 @@ fn main() -> std::process::ExitCode {
             },
             Command::Hooks(args) => list_hooks(&args)?,
             Command::Commands(args) => list_commands(&args)?,
+            Command::Permissions(args) => list_permissions(&args)?,
         }
         Ok(())
     });
@@ -745,10 +750,11 @@ async fn run_turn(args: RunArgs) -> anyhow::Result<Value> {
         args.default_provider.unwrap_or("echo"),
     )?;
     let mode = permission_mode(args.permission_mode.as_deref())?;
-    // Ask on the terminal only when someone is there to answer.
-    let approver: Option<std::sync::Arc<dyn ram_agent::Approver>> =
-        (mode.is_some() && !args.json && std::io::IsTerminal::is_terminal(&std::io::stdin()))
-            .then(|| std::sync::Arc::new(ram_agent::approval::TerminalApprover) as _);
+    // Ask on the terminal only when someone is there to answer: the
+    // permission mode's questions, or an `ask` rule from settings.
+    let approver: Option<std::sync::Arc<dyn ram_agent::Approver>> = (!args.json
+        && std::io::IsTerminal::is_terminal(&std::io::stdin()))
+    .then(|| std::sync::Arc::new(ram_agent::approval::TerminalApprover) as _);
     let server = Server::new(
         ServerConfig::new(root, workspace)
             .with_provider(provider)
@@ -1099,6 +1105,44 @@ fn list_hooks(args: &ListArgs) -> anyhow::Result<()> {
     for (event, matcher, command, timeout) in &hooks {
         let matcher = matcher.as_deref().unwrap_or("*");
         println!("{event} [{matcher}]  {command}  (timeout {timeout}s)");
+    }
+    for note in &notes {
+        println!("note: {note}");
+    }
+    Ok(())
+}
+
+fn list_permissions(args: &ListArgs) -> anyhow::Result<()> {
+    let workspace = list_workspace(args)?;
+    let home = ram_server::provider::user_home();
+    let (rules, notes) = ram_server::provider::permission_rules(&workspace, home.as_deref(), true);
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({ "rules": rules, "notes": notes }))?
+        );
+        return Ok(());
+    }
+    if rules.is_empty() && notes.is_empty() {
+        println!(
+            "no permission rules (searched .ramharness/settings.json and settings.local.json in the workspace and the home folder)"
+        );
+    }
+    for rule in &rules {
+        let mut line = format!(
+            "{} {}",
+            rule.decision.as_str(),
+            rule.tool.as_deref().unwrap_or("*")
+        );
+        if let Some(tokens) = &rule.command_prefix {
+            let tail = if rule.exact { "" } else { " ..." };
+            line.push_str(&format!(" `{}{tail}`", tokens.join(" ")));
+        }
+        if let Some(path) = &rule.path {
+            line.push_str(&format!(" {path}"));
+        }
+        let source = serde_json::to_value(rule.source)?;
+        println!("{line}  ({})", source.as_str().unwrap_or("user"));
     }
     for note in &notes {
         println!("note: {note}");

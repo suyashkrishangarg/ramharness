@@ -65,6 +65,9 @@ pub struct Rule {
     pub tool: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command_prefix: Option<Vec<String>>,
+    /// The command must be exactly `command_prefix`, with nothing after it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exact: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -98,6 +101,7 @@ impl Rule {
             decision,
             tool: None,
             command_prefix: None,
+            exact: false,
             path: None,
             access: None,
             source: RuleSource::User,
@@ -112,6 +116,13 @@ impl Rule {
 
     pub fn command_prefix(mut self, tokens: Vec<String>) -> Self {
         self.command_prefix = Some(tokens);
+        self
+    }
+
+    /// Matches only the command `tokens`, with no further arguments.
+    pub fn exact_command(mut self, tokens: Vec<String>) -> Self {
+        self.command_prefix = Some(tokens);
+        self.exact = true;
         self
     }
 
@@ -176,7 +187,8 @@ impl Rule {
 
         if let Some(prefix) = &self.command_prefix {
             let command = request.command.as_ref()?;
-            if !command.starts_with(prefix) {
+            if !command.starts_with(prefix) || (self.exact && command.tokens.len() != prefix.len())
+            {
                 return None;
             }
             // An allow rule must not cover a compound command: allowing the

@@ -103,7 +103,7 @@ and whether its key is present, available sandbox backends, discovered shells
 and live session count. Secrets are never printed: the report says whether a
 key is configured, not what it is.
 
-### `ramharness skills|mcp|hooks [--workspace DIR] [--json]`
+### `ramharness skills|mcp|hooks|permissions [--workspace DIR] [--json]`
 
 These commands list what a `run` in that workspace would load (the current folder by default).
 Like `run`, they treat the workspace as trusted.
@@ -112,6 +112,39 @@ Like `run`, they treat the workspace as trusted.
 - **`mcp`:** the MCP servers that would start (stdio command, or HTTP url), and the entries that
   would be skipped, with the reason. Env and header values are never printed, only their names.
 - **`hooks`:** each hook's event, matcher, command and timeout, plus notes on any entries skipped.
+- **`permissions`:** each permission rule from settings (decision, tool, command or path, and
+  whether it is a user or project rule), plus notes on entries that could not be expressed.
+
+### Permission rules in settings
+
+`.ramharness/settings.json` and `settings.local.json`, in the home folder and in a trusted
+workspace, take Claude Code's `permissions` block:
+
+```json
+{"permissions": {"allow": ["Bash(cargo test:*)", "Read(src/**)"],
+                 "ask":   ["Bash(git push:*)"],
+                 "deny":  ["Read(./.env)", "Edit(secrets/**)", "WebFetch"]}}
+```
+
+- **Tool names.** Claude Code's names map to the ramharness tools that do the same work:
+  - `Bash` → `bash` and `pwsh`
+  - `Read` → `read`, `glob`, `grep` and `list_dir`
+  - `Edit` and `Write` → `edit` and `apply_patch`
+  - `WebFetch` → `web_fetch`
+  - `Task` → `task`
+
+  ramharness names and `mcp__server__tool` work as written.
+- **Commands.** `cmd:*` is a prefix: the command and anything after it. A plain command must
+  match exactly.
+- **Paths.** A path is a glob. `./x` and `/x` are relative to the workspace, `//x` is the
+  absolute path `/x`, and `~/x` is under the home folder.
+- **Precedence.** A deny rule wins over an ask rule, which wins over an allow rule.
+- **With or without `--permission-mode`.** The rules apply with any mode. Without one, the
+  rules alone decide, and a call they do not name runs as before.
+- **Ask rules.** An `ask` rule asks on the terminal, or the connected client under `serve`. With
+  nobody to answer (`--json`, or no terminal) the call is denied.
+- **What is not supported yet:** whole MCP servers (`mcp__server`), `WebFetch(domain:…)` and
+  `defaultMode`. Entries using them are reported as notes, never guessed.
 
 `RAMHARNESS_USER_HOME` changes which home folder is read.
 

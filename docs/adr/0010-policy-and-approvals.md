@@ -142,3 +142,35 @@ metacharacters in a real file name are escaped.
   engine; wiring them into `ram-server` is the next step.
 - The policy engine is not yet driven by the `ram-core` actor's multi-step
   loop. That wiring lands with the server and tool-loop checkpoint.
+
+## Addendum (17 December 2026): rules from settings files
+
+- **Where rules come from.** Rules are read from the `permissions` block of
+  `.ramharness/settings.json` and `settings.local.json` (`ram-policy::settings`,
+  `ram-server::provider::permission_rules`):
+  - the home folder's files give user rules;
+  - a trusted workspace's files give project rules.
+- **Syntax.** The syntax is Claude Code's, so existing rules can be copied over. Tool names
+  are mapped to ramharness tools. Entries that cannot be expressed become notes and are not
+  approximated. `docs/cli.md` lists the mapping.
+- **Exact commands.** `Rule.exact` was added for them. `Bash(npm run build)` must not allow
+  `npm run build --anything`, which a prefix rule would.
+- **Sessions without a permission mode.** Until now these had no policy. When settings hold
+  rules, they now get one: `danger-full-access` plus the rules, with the session treated as
+  trusted (as `run` already does).
+  - A call no rule names runs as before.
+  - A deny rule blocks.
+  - An ask rule asks the terminal, or a client under `serve`, and denies when nobody can
+    answer.
+  - Sessions without rules are unchanged.
+- **Tests:**
+  - parsing and notes (`ram-policy/src/settings.rs`);
+  - an exact rule not covering extra arguments, through `PolicyEngine`;
+  - discovery and trust gating (`ram-server` provider tests);
+  - `ramharness permissions --json` (CLI test).
+- **Live check** on NIM Super VL, with no permission mode and a home rule
+  `deny: ["Read(secret.txt)"]`:
+  - `open.txt` was read;
+  - the `secret.txt` read was logged as `policy.decision` `deny` ("a user rule denies this
+    call");
+  - the model reported the refusal.

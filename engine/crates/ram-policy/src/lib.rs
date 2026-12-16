@@ -24,6 +24,7 @@ pub mod engine;
 pub mod journal;
 pub mod mode;
 pub mod rule;
+pub mod settings;
 pub mod suggest;
 pub mod trust;
 
