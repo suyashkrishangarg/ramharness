@@ -288,6 +288,10 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         prompt,
         output_schema: output_schema_path,
         mut config_overrides,
+        legacy: _,
+        provider: _,
+        agent_profile: _,
+        context_window: _,
     } = cli;
     if cyber_access_program.is_some() {
         match command.as_ref() {

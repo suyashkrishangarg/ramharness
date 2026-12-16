@@ -139,7 +139,7 @@ Decision: restore a Chat Completions wire path in the fork. This is a first-clas
 
 ### 5.5 Wiring convergence
 
-During Phase 1–3, `ramharness exec` retains the fork loop with the `EventTap` and restored Chat Completions wire path, while `ramharness run` and `ramharness serve` execute through `ram-core`. Before Phase 4 entry, `ram-core` converges as the single unified execution engine driving `ram-tools::scheduler`, `ram-policy`, and `ram-checkpoint` natively across all execution paths.
+During Phase 1–3, `ramharness exec` retains the fork loop with the `EventTap` and restored Chat Completions wire path, while `ramharness run` and `ramharness serve` execute through `ram-core`. Before Phase 4 entry, `ram-core` converges as the single unified execution engine driving `ram-tools::scheduler`, `ram-policy`, and `ram-checkpoint` natively across all execution paths. Status (16 December 2026): `exec` runs on the actor; the fork loop remains only behind `exec --legacy` (ADR 0016).
 
 ## 6. Platform sandbox
 

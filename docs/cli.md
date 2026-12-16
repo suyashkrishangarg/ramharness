@@ -1,14 +1,14 @@
 # ramharness CLI and daemon
 
-`ramharness` is the headless entry point to the ramharness. It has two execution
-paths:
+`ramharness` is the headless entry point to the ramharness. Every command runs on
+one engine:
 
 | Path | Commands | Runtime |
 | --- | --- | --- |
-| Fork-free control plane | `run`, `serve`, `sessions`, `log`, `doctor`, `version` | `ram-core` session actor behind `ram-server` |
-| Fork exec loop | `exec` | the pinned Codex exec pipeline with the C1.2 `EventTap` |
+| Fork-free control plane | `run`, `exec`, `serve`, `sessions`, `log`, `doctor`, `version` | `ram-core` session actor behind `ram-server` |
+| Legacy fork exec loop | `exec --legacy` | the pinned Codex exec pipeline, kept for comparison only |
 
-`exec` is unchanged from C1.2. Everything below describes the control plane.
+Everything below describes the control plane.
 The engine is headless: there is no TUI, desktop, web or IDE surface.
 
 Build the binary from `engine/`:
@@ -119,10 +119,29 @@ All three accept `--root DIR`, `--provider local|nim`, `--model ID` and
 prints one object or array. `status` and `search` require the exact generation
 to exist; they print the build command when it does not.
 
-### `ramharness exec ...`
+### `ramharness exec [PROMPT]`
 
-Runs one non-interactive turn through the fork's exec loop. Its flags are the
-fork's own; use `ramharness exec --help`.
+A compatibility alias for `run` with the fork's exec flags. It runs one turn on
+the session actor:
+
+| `exec` flag | Actor meaning |
+| --- | --- |
+| `PROMPT`, `-`, or none | the prompt; `-` or none reads stdin, and piped stdin after a prompt is appended as a `<stdin>` block |
+| `--provider NAME` | provider; else `--local-provider`, else `--oss` (raminfer), else `RAMHARNESS_PROVIDER`, else `raminfer` |
+| `-m, --model ID` | model id |
+| `--agent-profile P`, `--context-window N` | as `run --profile` and `run --context-window` |
+| `-s, --sandbox MODE` | `--permission-mode` (same names); `--yolo` is `danger-full-access` |
+| `-C, --cd DIR` | workspace |
+| `--json` | the NDJSON schema below (not the fork's thread events) |
+| `-o, --output-last-message FILE` | writes the turn's final message |
+| `--ephemeral` | a temporary session root, removed after the turn; no checkpoints |
+
+`--legacy` runs the fork's exec loop instead; it is kept for historical
+comparison and is never the engine under test. Options only the fork implements
+(`resume`, `fork`, `review`, `--image`, `--output-schema`, `--worktree`,
+`--add-dir`, `--profile`, `--approve-for-me`, `--cyber-access-program`) run it
+too and print a note saying so; combined with an actor-only flag they are
+refused.
 
 ## NDJSON schema (`run --json`)
 

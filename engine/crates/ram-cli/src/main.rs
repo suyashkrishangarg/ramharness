@@ -1,8 +1,8 @@
 //! `ramharness` — the ramharness command-line entry point.
 //!
-//! The engine is headless. `ramharness exec` runs one non-interactive turn through
-//! the fork's exec loop; `ramharness run`, `ramharness serve`, `ramharness sessions` and
-//! `ramharness log` use the fork-free control plane. Interactive, cloud and TUI entry
+//! The engine is headless. `ramharness run`, `ramharness exec`, `ramharness serve`,
+//! `ramharness sessions` and `ramharness log` use the fork-free control plane;
+//! `ramharness exec --legacy` keeps the fork's exec loop for comparison only. Interactive, cloud and TUI entry
 //! points are not part of the engine workspace.
 
 use clap::Parser;
@@ -30,6 +30,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
+
+mod exec_alias;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -69,7 +71,8 @@ enum Command {
     /// Print environment, sandbox, shell and provider diagnostics.
     Doctor(DoctorArgs),
 
-    /// Run one non-interactive turn through the fork's exec loop.
+    /// Run one non-interactive turn through the session actor (`--legacy`:
+    /// the fork's exec loop).
     Exec(Box<ExecCli>),
 
     /// List recently updated durable sessions.
@@ -380,12 +383,15 @@ fn main() -> std::process::ExitCode {
             Command::Serve(args) => serve(args).await?,
             Command::Version { json } => version(json)?,
             Command::Doctor(args) => doctor(args)?,
-            Command::Exec(mut exec_cli) => {
-                exec_cli
-                    .config_overrides
-                    .prepend_root_overrides(top_cli.config_overrides);
-                codex_exec::run_main(*exec_cli, arg0_paths).await?;
-            }
+            Command::Exec(mut exec_cli) => match exec_alias::plan(&exec_cli)? {
+                exec_alias::Route::Actor => exec_alias::run(*exec_cli).await?,
+                exec_alias::Route::Legacy => {
+                    exec_cli
+                        .config_overrides
+                        .prepend_root_overrides(top_cli.config_overrides);
+                    codex_exec::run_main(*exec_cli, arg0_paths).await?;
+                }
+            },
             Command::Sessions { limit, json, root } => sessions(limit, json, root).await?,
             Command::Rewind(args) => rewind(args)?,
             Command::Log {
@@ -470,6 +476,13 @@ fn session_root(override_root: Option<PathBuf>) -> anyhow::Result<PathBuf> {
 }
 
 async fn run(args: RunArgs) -> anyhow::Result<()> {
+    let result = run_turn(args).await?;
+    turn_outcome(&result)
+}
+
+/// Runs one turn through the session actor, prints it and returns the turn's
+/// result object. `run` and the `exec` alias share it.
+async fn run_turn(args: RunArgs) -> anyhow::Result<Value> {
     let root = session_root(args.root)?;
     let workspace = match args.workspace {
         Some(workspace) => workspace,
@@ -544,6 +557,10 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         eprintln!("ramharness: session did not end cleanly");
     }
     printer.finish(&result);
+    Ok(result)
+}
+
+fn turn_outcome(result: &Value) -> anyhow::Result<()> {
     match result["status"].as_str() {
         Some("completed") => Ok(()),
         Some("cancelled") => Err(ServerError::Core(ram_core::CoreError::Cancelled).into()),

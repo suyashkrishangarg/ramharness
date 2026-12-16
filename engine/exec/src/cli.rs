@@ -56,6 +56,24 @@ pub struct Cli {
     #[clap(skip)]
     pub config_overrides: CliConfigOverrides,
 
+    /// Run the legacy fork loop instead of the ram-core session actor.
+    /// Kept for historical comparison only; never the engine under test.
+    #[arg(long = "legacy", default_value_t = false)]
+    pub legacy: bool,
+
+    /// Actor path: provider (raminfer, nim, openai, openrouter, ollama,
+    /// compatible or echo). Defaults to RAMHARNESS_PROVIDER, else raminfer.
+    #[arg(long = "provider", value_name = "NAME")]
+    pub provider: Option<String>,
+
+    /// Actor path: agent profile (standard, minimal or chat).
+    #[arg(long = "agent-profile", value_name = "PROFILE")]
+    pub agent_profile: Option<String>,
+
+    /// Actor path: the model's context window in tokens.
+    #[arg(long = "context-window", value_name = "TOKENS")]
+    pub context_window: Option<u64>,
+
     /// Specifies color settings for use in the output.
     #[arg(long = "color", value_enum, default_value_t = Color::Auto)]
     pub color: Color,

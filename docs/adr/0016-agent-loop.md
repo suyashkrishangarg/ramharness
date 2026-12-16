@@ -179,11 +179,22 @@ header, else the body's Gemini `retryDelay` ("17s") or OpenRouter `X-RateLimit-R
 ms), else backoff of 1, 2, 4, 8, 16, then 30 seconds. A wait over two minutes (a daily quota)
 is reported at once instead of hanging the turn. A unit test covers both body formats.
 
+### `exec` on the actor (16 December 2026)
+
+`ramharness exec` is now an alias onto the session actor (Architecture.md's convergence item):
+its flags map onto `run` (`--sandbox` to the permission mode, `-C` to the workspace, `-o`,
+`--ephemeral`, stdin), and the fork loop runs only with `--legacy` or a fork-only option, which
+prints a note. Live on NVIDIA NIM, `exec` fixed a planted bug in `calc.py` with both
+`qwen/qwen4-35b-a3b` (edit, then ran it to verify) and `nvidia/nemotron-3.5-super-vl-120b-a12b`
+(read, edit), each writing its last message with `-o`; a piped-stdin `--json` turn returned the
+actor schema. The Phase 2 benchmark must be rerun on this path before its numbers are cited
+for the actor.
+
 ## Open
 
 - Cloud runs of the third increment (rewind, read-only, compaction) once a free cloud model is
   available again.
 - Summaries by a separate, stronger model (H1 routing).
 - Approved calls do not yet honour arguments edited by a client.
-- `ramharness exec` still uses the legacy fork loop.
+- Rerun the Phase 2 benchmark on the actor path (`exec` no longer uses the fork loop).
 - A Harness Lab suite on local and cloud models is needed before any profile is called better.
