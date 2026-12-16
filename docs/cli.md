@@ -161,6 +161,34 @@ Routing flags (`run`, `exec`, `serve`; a route is `provider` or `provider:model`
 | `--fallback ROUTE` | model to try when the one before it fails; repeatable, in order (ADR 0017) |
 | `--summarizer ROUTE` | model that writes compaction summaries |
 | `--escalate-to ROUTE` | stronger model a turn moves to after 3 failed tool calls or 12 steps |
+| `--routing FILE` | routing file to read instead of `~/.ramharness/routing.json` (ADR 0025) |
+
+A routing file (`ramharness.routing.v1`) sets the same routes once and picks a
+variant for each model:
+
+```json
+{
+  "schema": "ramharness.routing.v1",
+  "default": "nim:nvidia/nemotron-3.5-bolt-e4b",
+  "fallbacks": ["nim:qwen/qwen4-35b-a3b"],
+  "summarizer": "nim:nvidia/nemotron-3.5-bolt-e4b",
+  "escalate_to": "nim:qwen/qwen4-35b-a3b",
+  "variants": {
+    "nim:nvidia/nemotron-3.5-bolt-e4b": "variants/bolt.json",
+    "gemini": "variants/gemini.json"
+  }
+}
+```
+
+It is read from `--routing FILE`, else from `.ramharness/routing.json` in the
+home folder (`RAMHARNESS_USER_HOME` overrides the home folder), and never from
+a workspace, so a cloned repository cannot choose where its code is sent. Every
+field is optional. A flag wins over the file field by field: `--provider` over
+`default`, `--fallback` over `fallbacks`, and so on; `--variant` over the
+variant the file names. A variant key is `provider:model` or a bare provider
+(any of its models); the exact key wins. Variant paths are relative to the
+file's folder. A route or variant file that does not load stops the run with
+the file named in the message.
 
 `--legacy` runs the fork's exec loop instead; it is kept for historical
 comparison and is never the engine under test. Options only the fork implements

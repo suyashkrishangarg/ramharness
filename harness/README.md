@@ -13,6 +13,9 @@ harness/
   tasks/manifest.json   20 tasks, schema ramharness.harness.tasks.v1
   tasks/verify.ps1      case-driven verification for every task
   fixtures/workspace/   tiny repository copied for every run
+  tasks/coding.json     24 harder coding tasks (1001-1024) on four Python projects
+  tasks/coding/         hidden tests, verifier, reference solutions, self-test
+  fixtures/coding/      inventory, textkit, minicalc, todo (each with planted bugs)
   reports/c06.md        generated result table
   reports/c06/          committed evidence for one task per harness
 ~~~
@@ -32,6 +35,19 @@ files are exactly right. The same prompt is sent to every harness.
 The 20 tasks cover create, edit, append, replace, sum, CSV parsing, JSON,
 sorting, dedupe, case conversion, line counting, extraction, concatenation,
 move, delete, directory trees, report writing and copy.
+
+The coding suite (`--manifest harness/tasks/coding.json`) is harder: fixing
+seeded bugs, finding bugs the visible tests do not cover, adding features to a
+parser and a CLI, refactoring without changing behaviour, and writing tests
+that must catch planted mutants (1011). A case passes when all of these hold:
+
+- its hidden tests pass;
+- the project's visible tests show no new failures;
+- the visible test files are unchanged.
+
+Verification needs Python 3 on `PATH`. `python harness/tasks/coding/selftest.py`
+checks that every case fails on the untouched fixture and passes with its
+reference solution (48 checks).
 
 ## Harnesses
 

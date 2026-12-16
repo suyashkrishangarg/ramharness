@@ -173,6 +173,14 @@ impl ProviderSpec {
         })
     }
 
+    /// `provider:model` (or `echo`), the form routes and routing files use.
+    pub fn route_key(&self) -> String {
+        match self {
+            Self::Echo => "echo".to_string(),
+            Self::Chat { name, model, .. } => format!("{name}:{model}"),
+        }
+    }
+
     /// Provider names `parse` accepts.
     pub fn names() -> Vec<&'static str> {
         let mut names = vec!["echo"];

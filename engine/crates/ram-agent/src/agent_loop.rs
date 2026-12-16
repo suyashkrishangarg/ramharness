@@ -398,6 +398,18 @@ impl AgentLoop {
                     note("harness", message, &mut messages, &events, &cancel).await?;
                     continue;
                 }
+                if !guards.text_call_nudged
+                    && let Some(name) = text_tool_call(&reply.text, &tools)
+                {
+                    // A small model sometimes writes the call it means to make
+                    // as plain text; ending the turn on it would answer nothing.
+                    guards.text_call_nudged = true;
+                    let message = format!(
+                        "[harness] Your reply was the text {name}{{...}}, not a tool call, so nothing ran. Make the call through the tools interface, or reply with the result."
+                    );
+                    note("harness", message, &mut messages, &events, &cancel).await?;
+                    continue;
+                }
                 let running = self.jobs.running();
                 if !running.is_empty() && !guards.jobs_reminded {
                     guards.jobs_reminded = true;
@@ -1166,6 +1178,32 @@ struct TurnGuards {
     jobs_reminded: bool,
     /// Whether the model was asked to go on after an empty reply.
     empty_nudged: bool,
+    /// Whether the model was told that a reply was a tool call written as text.
+    text_call_nudged: bool,
+}
+
+/// The tool name when `text` is nothing but a call to one of `tools` written
+/// as text, such as `list_dir{depth:1}` or `read_file(path="a.py")`.
+fn text_tool_call<'a>(text: &str, tools: &'a [crate::model::ToolSchema]) -> Option<&'a str> {
+    let text = text.trim().trim_matches('`').trim();
+    if text.len() > 400 || text.contains('\n') && text.lines().count() > 3 {
+        return None;
+    }
+    let end = text.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))?;
+    let (name, rest) = text.split_at(end);
+    let rest = rest.trim_start();
+    let closes = match rest.chars().next()? {
+        '{' => '}',
+        '(' => ')',
+        _ => return None,
+    };
+    if !rest.ends_with(closes) {
+        return None;
+    }
+    tools
+        .iter()
+        .find(|tool| tool.name == name)
+        .map(|tool| tool.name.as_str())
 }
 
 /// Cuts an output longer than `cap` bytes to its head and tail with a note,
@@ -1382,6 +1420,21 @@ async fn emit(
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn a_tool_call_written_as_text_is_recognised() {
+        let tools = vec![crate::model::ToolSchema {
+            name: "list_dir".to_string(),
+            description: String::new(),
+            parameters: serde_json::json!({}),
+        }];
+        let call = |text: &str| super::text_tool_call(text, &tools);
+        assert_eq!(call("list_dir{depth:1}"), Some("list_dir"));
+        assert_eq!(call("`list_dir(path=\".\")`"), Some("list_dir"));
+        assert_eq!(call("read_file{path:1}"), None, "unknown tool");
+        assert_eq!(call("Done: list_dir{depth:1} showed it"), None);
+        assert_eq!(call("All tests pass."), None);
+    }
 
     fn call(id: &str) -> ModelToolCall {
         ModelToolCall {

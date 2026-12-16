@@ -136,9 +136,10 @@ struct RunArgs {
     #[arg(long, requires = "session_id")]
     resume: bool,
 
-    /// Provider: echo, raminfer, nim, openai, openrouter, gemini, ollama or compatible.
-    #[arg(long, default_value = "echo")]
-    provider: String,
+    /// Provider: echo, raminfer, nim, openai, openrouter, gemini, ollama or
+    /// compatible. Default: the routing file's `default`, else echo.
+    #[arg(long)]
+    provider: Option<String>,
 
     /// Agent profile: standard (file tools), minimal (one shell tool) or chat (no tools).
     #[arg(long, default_value = "standard")]
@@ -189,6 +190,11 @@ struct RunArgs {
     /// A harness variant: profile changes as data (ADR 0024).
     #[arg(long, value_name = "FILE")]
     variant: Option<PathBuf>,
+
+    /// The provider used when neither --provider nor a routing file names
+    /// one (`exec` uses raminfer).
+    #[arg(skip)]
+    default_provider: Option<&'static str>,
 }
 
 /// Model routing flags shared by `run` and `exec`. A route is `provider`
@@ -206,15 +212,84 @@ pub(crate) struct RoutingArgs {
     /// Stronger model a turn moves to after 3 failed tool calls or 12 steps.
     #[arg(long = "escalate-to", value_name = "ROUTE")]
     pub(crate) escalate_to: Option<String>,
+
+    /// Routing file (ADR 0025); default: ~/.ramharness/routing.json when it
+    /// exists. Flags win over it.
+    #[arg(long = "routing", value_name = "FILE")]
+    pub(crate) file: Option<PathBuf>,
+}
+
+/// The model a run starts on, its routing and its variant, from the flags,
+/// then the routing file, then `default_provider`.
+struct Route {
+    provider: ProviderSpec,
+    routing: ram_server::Routing,
+    variant: Option<std::sync::Arc<ram_agent::variant::Variant>>,
 }
 
 impl RoutingArgs {
-    fn resolve(&self) -> anyhow::Result<ram_server::Routing> {
+    fn config(&self) -> anyhow::Result<Option<ram_server::RoutingConfig>> {
+        let config = match &self.file {
+            Some(path) => Some(ram_server::RoutingConfig::load(path)),
+            None => ram_server::RoutingConfig::discover().transpose(),
+        };
+        config.transpose().map_err(|err| anyhow::anyhow!(err))
+    }
+
+    fn route(
+        &self,
+        provider: Option<&str>,
+        model: Option<&str>,
+        variant: Option<&std::path::Path>,
+        default_provider: &str,
+    ) -> anyhow::Result<Route> {
+        let config = self.config()?;
         let parse = |text: &String| ProviderSpec::parse_route(text).map_err(ServerError::from);
-        Ok(ram_server::Routing {
-            fallbacks: self.fallback.iter().map(parse).collect::<Result<_, _>>()?,
-            summarizer: self.summarizer.as_ref().map(parse).transpose()?,
-            escalate: self.escalate_to.as_ref().map(parse).transpose()?,
+        let primary = match (provider, config.as_ref().and_then(|c| c.default.as_ref())) {
+            (Some(name), _) => ProviderSpec::parse(name, model),
+            (None, Some(route)) => match model {
+                Some(model) => ProviderSpec::parse_route(route)
+                    .and_then(|spec| ProviderSpec::parse(spec.name(), Some(model))),
+                None => ProviderSpec::parse_route(route),
+            },
+            (None, None) => ProviderSpec::parse(default_provider, model),
+        }
+        .map_err(ServerError::from)?;
+        let empty = ram_server::RoutingConfig::default();
+        let file = config.as_ref().unwrap_or(&empty);
+        let fallbacks = if self.fallback.is_empty() {
+            &file.fallbacks
+        } else {
+            &self.fallback
+        };
+        let routing = ram_server::Routing {
+            fallbacks: fallbacks.iter().map(parse).collect::<Result<_, _>>()?,
+            summarizer: self
+                .summarizer
+                .as_ref()
+                .or(file.summarizer.as_ref())
+                .map(parse)
+                .transpose()?,
+            escalate: self
+                .escalate_to
+                .as_ref()
+                .or(file.escalate_to.as_ref())
+                .map(parse)
+                .transpose()?,
+        };
+        let variant_path = variant
+            .map(std::path::Path::to_path_buf)
+            .or_else(|| file.variant_for(&primary));
+        let variant = variant_path
+            .as_deref()
+            .map(ram_agent::variant::Variant::load)
+            .transpose()
+            .map_err(|err| anyhow::anyhow!(err))?
+            .map(std::sync::Arc::new);
+        Ok(Route {
+            provider: primary,
+            routing,
+            variant,
         })
     }
 }
@@ -253,9 +328,10 @@ struct ServeArgs {
     #[arg(long)]
     uds: Option<PathBuf>,
 
-    /// Provider: echo, raminfer, nim, openai, openrouter, gemini, ollama or compatible.
-    #[arg(long, default_value = "echo")]
-    provider: String,
+    /// Provider: echo, raminfer, nim, openai, openrouter, gemini, ollama or
+    /// compatible. Default: the routing file's `default`, else echo.
+    #[arg(long)]
+    provider: Option<String>,
 
     /// Agent profile: standard (file tools), minimal (one shell tool) or chat (no tools).
     #[arg(long, default_value = "standard")]
@@ -587,16 +663,17 @@ async fn run_turn(args: RunArgs) -> anyhow::Result<Value> {
     let workspace = worktree
         .as_ref()
         .map_or(workspace, |tree| tree.workspace.clone());
-    let provider =
-        ProviderSpec::parse(&args.provider, args.model.as_deref()).map_err(ServerError::from)?;
+    let Route {
+        provider,
+        routing,
+        variant,
+    } = args.routing.route(
+        args.provider.as_deref(),
+        args.model.as_deref(),
+        args.variant.as_deref(),
+        args.default_provider.unwrap_or("echo"),
+    )?;
     let mode = permission_mode(args.permission_mode.as_deref())?;
-    let variant = args
-        .variant
-        .as_deref()
-        .map(ram_agent::variant::Variant::load)
-        .transpose()
-        .map_err(|err| anyhow::anyhow!(err))?
-        .map(std::sync::Arc::new);
     // Ask on the terminal only when someone is there to answer.
     let approver: Option<std::sync::Arc<dyn ram_agent::Approver>> =
         (mode.is_some() && !args.json && std::io::IsTerminal::is_terminal(&std::io::stdin()))
@@ -609,7 +686,7 @@ async fn run_turn(args: RunArgs) -> anyhow::Result<Value> {
             .with_permissions(mode, approver)
             // Starting `run` in a folder is the trust decision (see ServerConfig::trust).
             .with_trust(ram_policy::ProjectTrust::Trusted)
-            .with_routing(args.routing.resolve()?)
+            .with_routing(routing)
             .with_variant(variant)
             .with_checkpoints(!args.no_checkpoints),
     )?;
@@ -734,15 +811,24 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         Some(workspace) => workspace,
         None => std::env::current_dir()?,
     };
-    let provider =
-        ProviderSpec::parse(&args.provider, args.model.as_deref()).map_err(ServerError::from)?;
+    let Route {
+        provider,
+        routing,
+        variant,
+    } = args.routing.route(
+        args.provider.as_deref(),
+        args.model.as_deref(),
+        None,
+        "echo",
+    )?;
     let mut config = ServerConfig::new(root, workspace)
         .with_provider(provider)
         .with_profile(args.profile.clone())
         .with_context_window(args.context_window)
         .with_permissions(permission_mode(args.permission_mode.as_deref())?, None)
         .with_client_approvals(true)
-        .with_routing(args.routing.resolve()?)
+        .with_routing(routing)
+        .with_variant(variant)
         .with_checkpoints(!args.no_checkpoints);
     let auth_token = args
         .auth_token

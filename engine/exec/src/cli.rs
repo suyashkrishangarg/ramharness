@@ -92,6 +92,10 @@ pub struct Cli {
     #[arg(long = "variant", value_name = "FILE")]
     pub variant: Option<std::path::PathBuf>,
 
+    /// Actor path: a routing file (ADR 0025).
+    #[arg(long = "routing", value_name = "FILE")]
+    pub routing: Option<std::path::PathBuf>,
+
     /// Specifies color settings for use in the output.
     #[arg(long = "color", value_enum, default_value_t = Color::Auto)]
     pub color: Color,

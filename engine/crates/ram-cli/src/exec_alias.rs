@@ -38,7 +38,8 @@ pub(crate) fn plan(cli: &ExecCli) -> anyhow::Result<Route> {
         || !cli.fallback.is_empty()
         || cli.summarizer.is_some()
         || cli.escalate_to.is_some()
-        || cli.variant.is_some();
+        || cli.variant.is_some()
+        || cli.routing.is_some();
     if actor_only {
         anyhow::bail!(
             "{option} runs only on the legacy exec loop, which ignores --provider, \
@@ -95,11 +96,13 @@ pub(crate) async fn run(cli: ExecCli) -> anyhow::Result<()> {
             fallback: cli.fallback.clone(),
             summarizer: cli.summarizer.clone(),
             escalate_to: cli.escalate_to.clone(),
+            file: cli.routing.clone(),
         },
         root: ephemeral.clone(),
         workspace: cli.cwd.clone(),
         worktree: cli.worktree.then(String::new),
         variant: cli.variant.clone(),
+        default_provider: Some("raminfer"),
     };
     let result = run_turn(args).await;
     if let Some(root) = &ephemeral {
@@ -116,7 +119,9 @@ pub(crate) async fn run(cli: ExecCli) -> anyhow::Result<()> {
 
 /// `--provider`, else `--local-provider`, else `--oss` (raminfer), else
 /// RAMHARNESS_PROVIDER, else raminfer, the default local engine.
-fn provider(cli: &ExecCli) -> String {
+/// The provider flags and environment; `None` leaves the choice to the
+/// routing file, then raminfer.
+fn provider(cli: &ExecCli) -> Option<String> {
     cli.provider
         .clone()
         .or_else(|| cli.oss_provider.clone())
@@ -126,7 +131,6 @@ fn provider(cli: &ExecCli) -> String {
                 .ok()
                 .filter(|value| !value.trim().is_empty())
         })
-        .unwrap_or_else(|| "raminfer".to_string())
 }
 
 /// The fork's `--sandbox` names match ram-policy's permission modes.
@@ -247,11 +251,17 @@ mod tests {
 
     #[test]
     fn provider_flags_win_over_the_default() {
-        assert_eq!(provider(&parse(&["--provider", "nim", "x"])), "nim");
-        assert_eq!(provider(&parse(&["--oss", "x"])), "raminfer");
         assert_eq!(
-            provider(&parse(&["--local-provider", "ollama", "x"])),
-            "ollama"
+            provider(&parse(&["--provider", "nim", "x"])).as_deref(),
+            Some("nim")
+        );
+        assert_eq!(
+            provider(&parse(&["--oss", "x"])).as_deref(),
+            Some("raminfer")
+        );
+        assert_eq!(
+            provider(&parse(&["--local-provider", "ollama", "x"])).as_deref(),
+            Some("ollama")
         );
     }
 

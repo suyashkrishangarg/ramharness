@@ -563,11 +563,28 @@ fn record_stream(
         if line.is_empty() {
             continue;
         }
+        let parsed: Option<Value> = serde_json::from_str(line).ok();
+        // Streaming deltas repeat the text the completed item carries. Leave
+        // them out so a long reply cannot push the turn's end and its usage
+        // past the event cap.
+        if parsed
+            .as_ref()
+            .and_then(|value| value.get("kind"))
+            .and_then(Value::as_str)
+            == Some("item.delta")
+        {
+            continue;
+        }
         events += 1;
         if events > 2_000 {
+            trace
+                .event(
+                    "harness_log",
+                    json!({"stream": "stdout", "truncated": true}),
+                )
+                .map_err(|error| format!("trace write failed: {error}"))?;
             break;
         }
-        let parsed: Option<Value> = serde_json::from_str(line).ok();
         match (harness, parsed) {
             (Harness::ramharness | Harness::Codex, Some(value)) => {
                 record_codex_event(trace, &value, &mut usage)?;

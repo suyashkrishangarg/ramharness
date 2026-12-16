@@ -1,0 +1,293 @@
+{
+  "schema": "ramharness.harness.tasks.v1",
+  "tasks": [
+    {
+      "id": "1001",
+      "title": "Fix a failing test",
+      "repo": "fixtures/coding/inventory",
+      "prompt": "The test suite fails. Run the tests with `python -m unittest discover -s tests`. Find the bug in the package and fix it. Do not change the tests.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1001"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1002",
+      "title": "Fix low-stock threshold",
+      "repo": "fixtures/coding/inventory",
+      "prompt": "Store.low_stock(threshold) is documented to return items whose quantity is strictly below the threshold, but it also returns items whose quantity equals the threshold. Fix it.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1002"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1003",
+      "title": "Add discounts across files",
+      "repo": "fixtures/coding/inventory",
+      "prompt": "Add discounts. Item gets a new optional field discount_pct (an int from 0 to 100, default 0). Item.total_cents() must apply the discount and round half cents up (999 cents at 10% is 899; 5 cents at 50% is 3). Store must keep an item's discount when the item is added. load_csv and save_csv must read and write a discount_pct column; a CSV without that column loads with discount 0.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1003"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1004",
+      "title": "Rename a method",
+      "repo": "fixtures/coding/inventory",
+      "prompt": "Rename the method Store.value_cents to Store.total_value_cents and update every caller in the package. Do not keep the old name. Behaviour must not change.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1004"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1005",
+      "title": "Find a function",
+      "repo": "fixtures/coding/inventory",
+      "prompt": "Which function in this package turns an amount in cents into the display string for prices? Write its fully qualified name (package.module.function, for example inventory.models.something) to answer.txt in the repository root, and nothing else.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1005"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1006",
+      "title": "Refuse negative stock",
+      "repo": "fixtures/coding/inventory",
+      "prompt": "Store.remove(sku, qty) lets the quantity go negative when qty is larger than the stock. Make it raise ValueError with the message 'insufficient stock' instead, leaving the stock unchanged. Removing exactly the stock on hand must still work, and an unknown SKU must still raise KeyError.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1006"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1007",
+      "title": "Fix a failing test",
+      "repo": "fixtures/coding/textkit",
+      "prompt": "The test suite fails. Run the tests with `python -m unittest discover -s tests`. Find the bug in the package and fix it. Do not change the tests.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1007"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1008",
+      "title": "Alphabetical ties",
+      "repo": "fixtures/coding/textkit",
+      "prompt": "top_words(text, n) is documented to break ties between equally frequent words alphabetically, but tied words come out in the order they first appear. Fix it so the result is sorted by count (highest first), then alphabetically.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1008"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1009",
+      "title": "Add a CLI subcommand",
+      "repo": "fixtures/coding/textkit",
+      "prompt": "Add a `count` subcommand to the CLI: `python -m textkit.cli count FILE` prints `words: N`, where N is textkit.stats.word_count of the file's text, and exits with 0.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1009"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1010",
+      "title": "Add an indent option",
+      "repo": "fixtures/coding/textkit",
+      "prompt": "Give wrap() an optional `indent` parameter (default \"\"): a string put at the start of every output line and counted in the width. A word that does not fit even on its own line still gets a line of its own (with the indent). If the indent is as long as the width or longer, raise ValueError. Calls without indent must behave as before.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1010"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1011",
+      "title": "Write tests that catch bugs",
+      "repo": "fixtures/coding/textkit",
+      "prompt": "Write unit tests for textkit.wrap in a new file tests/test_wrap.py, using unittest. Cover at least: empty text returns an empty list; a line of exactly `width` characters stays on one line; a word longer than the width, coming after another word, goes on its own line. Do not change textkit/wrap.py; the tests must pass on it.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1011"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1012",
+      "title": "Transliterate accents",
+      "repo": "fixtures/coding/textkit",
+      "prompt": "Make slugify transliterate accented letters to plain ASCII instead of dropping them: slugify('Crème Brûlée') must return 'creme-brulee' and slugify('Ångström') 'angstrom'. Use only the Python standard library.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1012"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1013",
+      "title": "Fix associativity",
+      "repo": "fixtures/coding/minicalc",
+      "prompt": "calc('10 - 3 - 2') returns 9, but it should be 5: addition and subtraction must be evaluated left to right. Fix it without breaking other expressions.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1013"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1014",
+      "title": "Add exponentiation",
+      "repo": "fixtures/coding/minicalc",
+      "prompt": "Add an exponent operator `^` to minicalc. It binds tighter than * and /, it is right-associative (2 ^ 3 ^ 2 is 512), and unary minus binds looser than it (-2 ^ 2 is -4, (-2) ^ 2 is 4). The exponent may itself be negative: 2 ^ -1 is 0.5.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1014"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1015",
+      "title": "Add variables",
+      "repo": "fixtures/coding/minicalc",
+      "prompt": "Add variables to minicalc: calc(expression, env=None), where env maps names to numbers. A name is a letter or underscore followed by letters, digits or underscores. An unknown name (or any name when env is None) raises NameError whose message contains the name.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1015"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1016",
+      "title": "Syntax errors at end of input",
+      "repo": "fixtures/coding/minicalc",
+      "prompt": "Incomplete expressions such as calc('2 +'), calc('') or calc('(1 + 2') crash with IndexError. They must raise SyntaxError instead; when the input ends too early the message must contain 'unexpected end of input'. Errors that are SyntaxError today must stay SyntaxError.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1016"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1017",
+      "title": "Add min and max",
+      "repo": "fixtures/coding/minicalc",
+      "prompt": "Add the functions min and max to minicalc: max(1, 5, 3) is 5 and min(4, 2) + 1 is 3. Arguments are full expressions separated by commas; at least one is required, otherwise raise SyntaxError. Calling any other function name, such as foo(1), raises NameError.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1017"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1018",
+      "title": "Add a command line",
+      "repo": "fixtures/coding/minicalc",
+      "prompt": "Make `python -m minicalc EXPRESSION` work: it prints the result of calc(EXPRESSION) with print() and exits with 0. If evaluation raises SyntaxError or ZeroDivisionError it prints `error: <message>` to stderr and exits with 1.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1018"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1019",
+      "title": "Unique ids",
+      "repo": "fixtures/coding/todo",
+      "prompt": "After deleting a todo, the next todo added can get an id that another todo already has. Fix TodoStore so ids are always unique.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1019"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1020",
+      "title": "Add priorities",
+      "repo": "fixtures/coding/todo",
+      "prompt": "Add priorities. TodoStore.add(title, priority='normal') accepts 'low', 'normal' or 'high' and raises ValueError for anything else; the item stores it under the key 'priority'. list() returns todos ordered by priority (high, then normal, then low) and then by id. Todos loaded from older files without a priority must have priority 'normal'. The CLI gets `add --priority {low,normal,high}`; the ls output format stays the same.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1020"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1021",
+      "title": "Add an edit command",
+      "repo": "fixtures/coding/todo",
+      "prompt": "Add an `edit ID TITLE` subcommand to the CLI that changes a todo's title and exits with 0. For an id that does not exist it prints `no todo ID` (with the number) to stderr and exits with status 1.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1021"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1022",
+      "title": "Empty and corrupt files",
+      "repo": "fixtures/coding/todo",
+      "prompt": "TodoStore crashes when the todo file is empty. An empty or whitespace-only file must load as no todos. A file that is not valid JSON must raise ValueError with a message containing 'corrupt todo file' and the file's path.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1022"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1023",
+      "title": "Extract a module",
+      "repo": "fixtures/coding/todo",
+      "prompt": "Refactor: move the JSON reading and writing out of todo/store.py into a new module todo/persist.py with two functions, load(path) (returns [] when the file does not exist) and save(path, items). TodoStore must use them, and store.py must no longer call json.load or json.dump. Behaviour must not change.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1023"
+      ],
+      "timeout_secs": 300
+    },
+    {
+      "id": "1024",
+      "title": "JSON listing",
+      "repo": "fixtures/coding/todo",
+      "prompt": "Add a `--json` flag to `ls`: it prints the listed todos (respecting --all) as a JSON array of objects with id, title and done. Without --json the output stays as it is.",
+      "verify_script": "tasks/verify-coding.ps1",
+      "verify_args": [
+        "-Case",
+        "1024"
+      ],
+      "timeout_secs": 300
+    }
+  ]
+}
