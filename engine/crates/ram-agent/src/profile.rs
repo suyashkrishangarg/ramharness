@@ -183,6 +183,7 @@ impl Profile {
                     .into_iter()
                     .flatten(),
             )
+            .chain((kind == ProfileKind::Standard).then(crate::todo::schema))
             .collect();
         Self {
             kind,

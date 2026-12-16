@@ -478,6 +478,10 @@ impl AgentLoop {
                     ));
                     continue;
                 }
+                if call.name == crate::todo::TODO_TOOL && self.profile.allows(&call.name) {
+                    internal.push(Some(crate::todo::answer(&call.arguments)));
+                    continue;
+                }
                 if call.name == crate::skills::SKILL_TOOL && self.profile.allows(&call.name) {
                     let arguments =
                         serde_json::from_str::<Value>(&call.arguments).unwrap_or(Value::Null);
@@ -794,9 +798,18 @@ impl AgentLoop {
         drainer.abort();
         let reply = reply?;
         total.add(reply.usage);
-        let summary = reply.text.trim().to_string();
+        let mut summary = reply.text.trim().to_string();
         if summary.is_empty() {
             return Ok(false);
+        }
+        // The todo list lives in tool-call arguments the summary replaces;
+        // carry it in the logged summary so replay rebuilds the same text.
+        // A list in the kept steps is still visible and is not repeated.
+        if !crate::todo::called_in(&messages[plan.keep_at..])
+            && let Some(todos) = crate::todo::current(messages)
+        {
+            summary.push_str("\n\n");
+            summary.push_str(&todos);
         }
         emit(
             events,

@@ -26,6 +26,7 @@ pub mod openai;
 pub mod profile;
 pub mod route;
 pub mod skills;
+pub mod todo;
 pub mod variant;
 
 pub use agent_loop::AgentLoop;

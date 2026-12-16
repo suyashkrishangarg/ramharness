@@ -240,6 +240,32 @@ Policy still classes it as a command and the sandbox is unchanged; only scheduli
 Live on Qwen 4: three `pwsh` reads in one step ran 892, 893 and 983 ms and finished together in
 1,061 ms.
 
+## Addendum (17 December 2026): `todo_write`
+
+The standard profile has a `todo_write` tool, like Claude Code's TodoWrite.
+
+- **What it takes.** The model sends the whole list each time. Each item has `content` and a
+  `status` of `pending`, `in_progress` or `completed`.
+- **Who answers.** The loop answers the call itself, with no sandbox and no policy, in one line:
+  `Todo list saved: 3 items, 1 done, 1 pending, in progress: fix the bug.`
+- **What it refuses**, each with the fix in the message:
+  - more than one item in progress;
+  - more than 50 items;
+  - an empty item, or one over 500 bytes;
+  - arguments that do not parse.
+- **Where the list is kept.** It lives in the transcript, so `--resume` keeps it with no extra
+  state.
+  - A summary replaces those calls. So when the latest list is in the summarized part and still
+    has open items, the loop appends it to the summary as a checklist before logging it, and
+    replay rebuilds the same text.
+  - When the latest call is in the steps that compaction keeps, it is not repeated.
+- **The loop guard.** `todo_write` counts as bookkeeping in the guard, like `forget`, so it
+  cannot reset the failure counts of a call that keeps failing.
+- **Tests:** unit tests in `todo.rs`, and `the_todo_list_survives_a_summary_and_replays_identically`
+  in `tests/loop.rs`.
+- **Live check** on NIM Super VL with a two-bug fix plus a new test file: the model called
+  `todo_write` 3 times and fixed both functions. The turn used 36k tokens.
+
 ## Open
 
 - Summaries by a separate, stronger model (H1 routing).

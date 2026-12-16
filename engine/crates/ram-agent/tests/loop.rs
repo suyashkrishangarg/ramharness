@@ -665,6 +665,52 @@ async fn a_context_overflow_is_summarized_retried_and_replayed_identically() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_todo_list_survives_a_summary_and_replays_identically() {
+    let todos = r#"{"todos":[{"content":"read big.txt","status":"completed"},{"content":"count lines","status":"in_progress"}]}"#;
+    let overflow = ModelReply {
+        finish_reason: Some(OVERFLOW.to_string()),
+        ..ModelReply::default()
+    };
+    let replies = vec![
+        tools_reply(vec![call("t0", "todo_write", todos)]),
+        read_big("r1"),
+        read_big("r2"),
+        overflow,
+        text_reply("SUMMARY: reading."),
+        text_reply("done"),
+    ];
+    let (requests, rebuilt, _sessions) =
+        run_and_replay("todo", "count lines", replies, |profile| {
+            profile.clear_tool_outputs_at = None;
+            profile.compact_at = None;
+        })
+        .await;
+
+    let first_answer = requests[1]
+        .messages
+        .iter()
+        .find(|m| m.tool_call_id.as_deref() == Some("t0"))
+        .expect("todo result");
+    assert!(
+        first_answer
+            .content
+            .starts_with("Todo list saved: 2 items, 1 done, 0 pending, in progress: count lines."),
+        "{}",
+        first_answer.content
+    );
+    let last = &requests.last().expect("request").messages;
+    assert!(
+        last[1]
+            .content
+            .contains("- [x] read big.txt\n- [>] count lines"),
+        "{}",
+        last[1].content
+    );
+    assert!(last.iter().all(|m| m.tool_call_id.as_deref() != Some("t0")));
+    assert_eq!(&rebuilt[..last.len()], &last[..]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_empty_reply_is_nudged_once_and_replayed_identically() {
     let replies = vec![text_reply(""), text_reply(""), text_reply("never asked")];
     let (requests, rebuilt, _sessions) =

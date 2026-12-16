@@ -77,7 +77,7 @@ impl RepeatGuard {
     /// Tools whose success is bookkeeping, not progress: a 2B model
     /// alternated a failing `edit` with a no-op `forget` 18 times, and each
     /// "success" cleared the counts (Harness Lab evolve run, 2026-12-16).
-    pub const NOT_PROGRESS: &[&str] = &["forget", "job_output"];
+    pub const NOT_PROGRESS: &[&str] = &["forget", "job_output", "todo_write"];
 
     /// Records one call's outcome and returns a note to append to its result,
     /// if any. A success clears every count, unless the tool is bookkeeping.
