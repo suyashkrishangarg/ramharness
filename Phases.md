@@ -86,6 +86,19 @@ Consequences:
 - Phases 4–7 remain in this plan for traceability but are marked deferred.
 - Pulling Tier 1 work forward needs owner approval and a written scope trade.
 
+### 3.1a Amendment (owner approval, 16 December 2026)
+
+The owner approved reordering the program (docs/research/harness-landscape-2026-12.md,
+docs/remediation/NEEDS-OWNER.md). It supersedes §3.1 where they differ:
+
+- Order: R2 wiring convergence, then H1 providers and meter, H2 profiles, H3 ecosystem (tool
+  search, skills, hooks, MCP), H4 orchestration, H5 self-improving Harness Lab, H6 surfaces
+  (TUI first). C3.7 and C3.8 continue as a parallel security and platform track.
+- MCP, skills, hooks and deferred tool search are in GA scope (were Tier 1).
+- A TUI is allowed before engine GA, after R2.
+- Every harness approach is evaluated on at least one local model (raminfer) and one cloud
+  model before it is adopted; results go in the Harness Lab with trace bundles.
+
 ### 3.2 C1.2 report resolutions
 
 | Risk | Resolution | Where |

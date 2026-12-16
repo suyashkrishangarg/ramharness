@@ -27,6 +27,7 @@ use crate::bus::EventStream;
 use crate::error::CoreError;
 use crate::history::crash_notice;
 use crate::provider::TokenUsage;
+use crate::provider::ToolStatus;
 use crate::provider::TurnEvent;
 use crate::provider::TurnMessage;
 use crate::provider::TurnOutcome;
@@ -1009,6 +1010,72 @@ fn record_turn_event(
                     "text": text,
                 }),
                 true,
+            )?;
+        }
+        TurnEvent::ToolStarted {
+            call_id,
+            tool,
+            arguments,
+            durable,
+        } => {
+            record(
+                log,
+                bus,
+                kinds::TOOL_STARTED,
+                json!({
+                    "turn_id": turn_id,
+                    "call_id": call_id,
+                    "tool": tool,
+                    "arguments": arguments,
+                }),
+                true,
+            )?;
+            // `record` with fsync returned, so the call is on disk. Only now
+            // may the provider run it.
+            durable.fire();
+        }
+        TurnEvent::ToolFinished {
+            call_id,
+            tool,
+            status,
+            output,
+        } => {
+            let kind = match status {
+                ToolStatus::Completed => kinds::TOOL_COMPLETED,
+                ToolStatus::Failed => kinds::TOOL_FAILED,
+                ToolStatus::Denied => kinds::TOOL_DENIED,
+            };
+            record(
+                log,
+                bus,
+                kind,
+                json!({
+                    "turn_id": turn_id,
+                    "call_id": call_id,
+                    "tool": tool,
+                    "output": output,
+                }),
+                true,
+            )?;
+        }
+        TurnEvent::ModelCall {
+            step,
+            usage,
+            cached_input_tokens,
+            tool_calls,
+        } => {
+            record(
+                log,
+                bus,
+                kinds::MODEL_CALL,
+                json!({
+                    "turn_id": turn_id,
+                    "step": step,
+                    "usage": usage_json(usage),
+                    "cached_input_tokens": cached_input_tokens,
+                    "tool_calls": tool_calls,
+                }),
+                false,
             )?;
         }
     }

@@ -123,9 +123,13 @@ struct RunArgs {
     #[arg(long, requires = "session_id")]
     resume: bool,
 
-    /// Provider: echo or nim.
+    /// Provider: echo, raminfer, nim, openai, openrouter, ollama or compatible.
     #[arg(long, default_value = "echo")]
     provider: String,
+
+    /// Agent profile: standard (file tools), minimal (one shell tool) or chat (no tools).
+    #[arg(long, default_value = "standard")]
+    profile: String,
 
     /// Model id override for the provider.
     #[arg(long)]
@@ -150,9 +154,13 @@ struct ServeArgs {
     #[arg(long)]
     uds: Option<PathBuf>,
 
-    /// Provider: echo or nim.
+    /// Provider: echo, raminfer, nim, openai, openrouter, ollama or compatible.
     #[arg(long, default_value = "echo")]
     provider: String,
+
+    /// Agent profile: standard (file tools), minimal (one shell tool) or chat (no tools).
+    #[arg(long, default_value = "standard")]
+    profile: String,
 
     /// Model id override for the provider.
     #[arg(long)]
@@ -410,7 +418,11 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     };
     let provider =
         ProviderSpec::parse(&args.provider, args.model.as_deref()).map_err(ServerError::from)?;
-    let server = Server::new(ServerConfig::new(root, workspace).with_provider(provider))?;
+    let server = Server::new(
+        ServerConfig::new(root, workspace)
+            .with_provider(provider)
+            .with_profile(args.profile.clone()),
+    )?;
     let printer = Printer::new(args.json);
 
     let session_id = if args.resume {
@@ -483,7 +495,9 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     };
     let provider =
         ProviderSpec::parse(&args.provider, args.model.as_deref()).map_err(ServerError::from)?;
-    let mut config = ServerConfig::new(root, workspace).with_provider(provider);
+    let mut config = ServerConfig::new(root, workspace)
+        .with_provider(provider)
+        .with_profile(args.profile.clone());
     let auth_token = args
         .auth_token
         .or_else(|| std::env::var("RAMHARNESS_AUTH_TOKEN").ok());
@@ -784,6 +798,32 @@ impl Notifier for Printer {
             let _ = out.write_all(delta.as_bytes());
             let _ = out.flush();
             self.streamed.store(true, Ordering::Relaxed);
+        } else if let Some(kind) = event["kind"].as_str()
+            && kind.starts_with("tool.")
+        {
+            // Tool activity goes to stderr so stdout stays the answer.
+            let payload = &event["payload"];
+            let tool = payload["tool"].as_str().unwrap_or("tool");
+            let line = match kind {
+                ram_events::kinds::TOOL_STARTED => {
+                    let mut args = payload["arguments"].to_string();
+                    if args.chars().count() > 160 {
+                        args = args.chars().take(160).collect::<String>() + "...";
+                    }
+                    format!("\n[{tool}] {args}")
+                }
+                ram_events::kinds::TOOL_COMPLETED => format!("[{tool}] done"),
+                other => {
+                    let first = payload["output"]
+                        .as_str()
+                        .unwrap_or("")
+                        .lines()
+                        .next()
+                        .unwrap_or("");
+                    format!("[{tool}] {}: {first}", other.trim_start_matches("tool."))
+                }
+            };
+            eprintln!("{line}");
         }
         Box::pin(async { Ok(()) })
     }
@@ -976,20 +1016,29 @@ mod tests {
 
     #[test]
     fn serve_rejects_stdio_and_uds_together() {
-        let err =
-            TopCli::try_parse_from(["ramharness", "serve", "--stdio", "--uds", "C:/temp/ramharness.sock"])
-                .expect_err("conflicting transports");
+        let err = TopCli::try_parse_from([
+            "ramharness",
+            "serve",
+            "--stdio",
+            "--uds",
+            "C:/temp/ramharness.sock",
+        ])
+        .expect_err("conflicting transports");
         assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
     }
 
     #[test]
     fn parses_serve_uds_and_version_json() {
-        let cli = TopCli::try_parse_from(["ramharness", "serve", "--uds", "C:/temp/ramharness.sock"])
-            .expect("serve must parse");
+        let cli =
+            TopCli::try_parse_from(["ramharness", "serve", "--uds", "C:/temp/ramharness.sock"])
+                .expect("serve must parse");
         match cli.command {
             Command::Serve(args) => {
                 assert!(!args.stdio);
-                assert_eq!(args.uds.as_deref(), Some(Path::new("C:/temp/ramharness.sock")));
+                assert_eq!(
+                    args.uds.as_deref(),
+                    Some(Path::new("C:/temp/ramharness.sock"))
+                );
             }
             other => panic!("unexpected command: {other:?}"),
         }

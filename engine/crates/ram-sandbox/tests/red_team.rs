@@ -327,7 +327,11 @@ fn red_team_process_containment_kills_entire_tree_on_timeout() {
     let workspace = tempdir().expect("tempdir");
     let ws_path = workspace.path().to_path_buf();
     let policy = SandboxPolicy::new(&ws_path)
-        .with_environment(std::env::vars().collect::<Vec<_>>())
+        .with_environment(
+            std::env::vars()
+                .filter(|(key, _)| !key.starts_with('='))
+                .collect::<Vec<_>>(),
+        )
         .with_allow_unconfined(true);
     let backend = LocalBackend::new();
 

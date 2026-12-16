@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/ram-agent",
     "crates/ram-cli",
     "crates/ram-checkpoint",
     "crates/ram-context",
@@ -163,6 +164,7 @@ license = "Apache-2.0"
 
 [workspace.dependencies]
 # Internal
+ram-agent = { path = "crates/ram-agent" }
 ram-checkpoint = { path = "crates/ram-checkpoint" }
 ram-context = { path = "crates/ram-context" }
 ram-core = { path = "crates/ram-core" }

@@ -54,7 +54,8 @@ fn chaos_child_writes_and_sleeps() {
     };
     let session = std::env::var("RAMHARNESS_CHAOS_SESSION").expect("child session");
     let ready = std::env::var("RAMHARNESS_CHAOS_READY").expect("child ready path");
-    let side_effect = std::env::var("RAMHARNESS_CHAOS_SIDE_EFFECT").expect("child side-effect path");
+    let side_effect =
+        std::env::var("RAMHARNESS_CHAOS_SIDE_EFFECT").expect("child side-effect path");
 
     // One side effect per real execution: a resumed session must not add a
     // second line.

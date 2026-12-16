@@ -1,9 +1,9 @@
 # PROGRESS — ramharness
 
-**Last updated:** 31 October 2026
+**Last updated:** 16 December 2026
 **Current phase:** Phase 3 in progress — Native platform GA and security
 **Current checkpoint:** C3.6 — Audit and encryption — done
-**Next action:** C3.7 — Managed policy v1.
+**Next action:** R2 continues: carry tool calls in history across turns, drive context/compaction, checkpoints and approvals from the agent loop; then H1 providers and meter. C3.7 runs as a parallel track (Phases.md §3.1a).
 **Do not start:** any UI, TUI, desktop, web or IDE work before engine GA.
 
 ---
@@ -2319,6 +2319,19 @@ Tamper-evident audit provenance, authenticated encryption at rest, and complete 
 ### 20.1 Architectural Convergence Tracking (Phase 3 -> Phase 4 Gate Requirement)
 
 - **Wiring Convergence:** Currently `ramharness exec` uses the legacy fork loop while `ramharness run` uses `ram-core`. Before Phase 4 entry, the `ram-core` actor must become the unified execution engine driving `ram-tools::scheduler`, `ram-policy`, and `ram-checkpoint` natively across all execution surfaces.
+
+## 20.2 R2 first increment: agent loop (16 December 2026)
+
+Owner approved the reordered program (Phases.md §3.1a). `ramharness run` now runs a real tool
+loop: new crate `ram-agent` (ADR 0016), `tool.started` durable before execution through an
+actor ack, `model.call` usage and cache events, one OpenAI-compatible client for raminfer, NIM,
+OpenAI, OpenRouter, Ollama and compatible endpoints, `--profile minimal|standard|chat`, and host
+toolchains exposed read-only in the sandbox. Tests and clippy pass on the touched crates; a
+live OpenRouter run (Muse Ember 1.1) fixed and verified a failing test under MXC with both
+profiles. Evidence and open items: docs/adr/0016-agent-loop.md. Baseline note: the
+`ram-sandbox` MXC test `a_denied_write_returns_a_structured_violation` fails on this host
+(denials of parent-folder reads come back instead of the write); not caused by this change and
+not yet investigated.
 
 ## 21. Open owner decisions
 

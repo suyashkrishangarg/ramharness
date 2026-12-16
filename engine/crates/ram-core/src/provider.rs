@@ -91,7 +91,81 @@ pub enum TurnEvent {
     ItemDelta { item_id: String, delta: String },
     /// The item finished with its final text.
     ItemCompleted { item_id: String, text: String },
+    /// A tool call is about to run. The actor records `tool.started` with an
+    /// fsync and only then fires `durable`; a provider must wait for it before
+    /// it executes the call, so no side effect precedes its log record.
+    ToolStarted {
+        call_id: String,
+        tool: String,
+        arguments: serde_json::Value,
+        durable: DurableAck,
+    },
+    /// A tool call finished, failed or was refused by policy.
+    ToolFinished {
+        call_id: String,
+        tool: String,
+        status: ToolStatus,
+        output: String,
+    },
+    /// One model call inside a turn finished. A turn with tools makes several.
+    ModelCall {
+        step: u32,
+        usage: TokenUsage,
+        cached_input_tokens: u64,
+        tool_calls: u32,
+    },
 }
+
+/// How a tool call ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolStatus {
+    Completed,
+    Failed,
+    Denied,
+}
+
+/// One-shot signal the actor fires once an event is durable.
+///
+/// Equality ignores the channel: two acks are equal, so [`TurnEvent`] keeps
+/// value semantics in tests.
+#[derive(Clone, Default)]
+pub struct DurableAck(std::sync::Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>>);
+
+impl DurableAck {
+    /// A new ack and the receiver that resolves when the actor fires it.
+    pub fn new() -> (Self, tokio::sync::oneshot::Receiver<()>) {
+        let (sender, receiver) = tokio::sync::oneshot::channel();
+        (
+            Self(std::sync::Arc::new(std::sync::Mutex::new(Some(sender)))),
+            receiver,
+        )
+    }
+
+    /// Fires the ack. Later calls do nothing.
+    pub fn fire(&self) {
+        let sender = match self.0.lock() {
+            Ok(mut slot) => slot.take(),
+            Err(poisoned) => poisoned.into_inner().take(),
+        };
+        if let Some(sender) = sender {
+            let _ = sender.send(());
+        }
+    }
+}
+
+impl std::fmt::Debug for DurableAck {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("DurableAck")
+    }
+}
+
+impl PartialEq for DurableAck {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for DurableAck {}
 
 /// Tokens reported by one turn.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

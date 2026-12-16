@@ -273,6 +273,11 @@ impl ToolDispatcher {
         &self.policy
     }
 
+    /// Name of the sandbox backend commands run under, such as `mxc` or `local`.
+    pub fn backend_name(&self) -> &str {
+        self.backend.name()
+    }
+
     pub fn shells(&self) -> &ShellInventory {
         &self.shells
     }

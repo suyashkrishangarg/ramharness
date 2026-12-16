@@ -1,0 +1,31 @@
+//! The ramharness agent loop.
+//!
+//! The loop is a provider behind [`ram_core::TurnProvider`], so the session
+//! actor keeps owning the log, budgets and cancellation while the loop owns
+//! the model conversation inside one turn:
+//!
+//! ```text
+//! model call -> text and tool calls -> prepare (policy) -> tool.started (fsync)
+//!            -> scheduler (parallel, conflict-aware) -> tool results -> model call ...
+//! ```
+//!
+//! Three seams meet here: a [`model::ModelClient`] (any wire protocol), a
+//! [`profile::Profile`] (prompt, tools, step budget, meter) and the
+//! [`ram_tools::ToolDispatcher`] (policy and sandbox).
+
+pub mod agent_loop;
+pub mod model;
+pub mod openai;
+pub mod profile;
+
+pub use agent_loop::AgentLoop;
+pub use model::ChatMessage;
+pub use model::ChatRole;
+pub use model::ModelClient;
+pub use model::ModelReply;
+pub use model::ModelRequest;
+pub use model::ModelToolCall;
+pub use model::ToolSchema;
+pub use openai::OpenAiChatClient;
+pub use profile::Profile;
+pub use profile::ProfileKind;

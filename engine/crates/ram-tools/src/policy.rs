@@ -37,6 +37,18 @@ pub fn workspace_policy(workspace: &Path, shells: &ShellInventory) -> SandboxPol
         }
     }
 
+    // Developer toolchains on the host PATH (python, node, git, cargo...)
+    // are exposed read-only so the agent can build and test its work.
+    // RAMHARNESS_SANDBOX_TOOLCHAINS=0 turns this off.
+    if std::env::var("RAMHARNESS_SANDBOX_TOOLCHAINS").map_or(true, |value| value != "0") {
+        for directory in toolchain_dirs(&canonical, std::env::var_os("PATH").as_deref()) {
+            if !policy.readonly_roots.contains(&directory) {
+                policy = policy.with_readonly_root(&directory);
+            }
+            search_dirs.push(directory);
+        }
+    }
+
     let path_value = build_path(&policy, &search_dirs);
     policy.environment.insert("PATH".to_string(), path_value);
     policy
@@ -80,6 +92,48 @@ fn base_policy(workspace: &Path) -> SandboxPolicy {
     SandboxPolicy::unix_process(workspace)
 }
 
+/// Executables whose folders are worth exposing to the sandbox.
+const TOOLCHAIN_EXECUTABLES: &[&str] = &[
+    "python", "python3", "py", "node", "npm", "git", "cargo", "rustc", "go", "java", "dotnet",
+    "uv", "pip", "deno", "bun",
+];
+
+/// Folders on `path` that hold a known toolchain executable, excluding the
+/// home folder itself, anything that contains the workspace, and Windows
+/// app-execution aliases (they cannot start inside a container).
+pub fn toolchain_dirs(workspace: &Path, path: Option<&std::ffi::OsStr>) -> Vec<PathBuf> {
+    let Some(path) = path else {
+        return Vec::new();
+    };
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from);
+    let mut found: Vec<PathBuf> = Vec::new();
+    for directory in std::env::split_paths(path) {
+        if !directory.is_dir() || workspace.starts_with(&directory) {
+            continue;
+        }
+        if home.as_ref().is_some_and(|home| &directory == home) {
+            continue;
+        }
+        let lower = directory.to_string_lossy().to_ascii_lowercase();
+        if lower.contains("windowsapps") {
+            continue;
+        }
+        let has_tool = TOOLCHAIN_EXECUTABLES.iter().any(|name| {
+            let plain = directory.join(name);
+            plain.is_file()
+                || directory.join(format!("{name}.exe")).is_file()
+                || directory.join(format!("{name}.cmd")).is_file()
+        });
+        let directory = dunce::canonicalize(&directory).unwrap_or(directory);
+        if has_tool && !found.contains(&directory) {
+            found.push(directory);
+        }
+    }
+    found
+}
+
 fn build_path(policy: &SandboxPolicy, search_dirs: &[PathBuf]) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(existing) = policy.environment.get("PATH") {
@@ -117,6 +171,27 @@ mod tests {
         assert!(!policy.allows_write(&temp.path().join(".git").join("config")));
         assert!(!policy.allows_read(&temp.path().join(".env")));
         assert!(!policy.allow_unconfined);
+    }
+
+    #[test]
+    fn toolchain_folders_are_found_and_unsafe_ones_skipped() {
+        let tools = tempfile::tempdir().expect("tools");
+        let empty = tempfile::tempdir().expect("empty");
+        let exe = if cfg!(windows) {
+            "python.exe"
+        } else {
+            "python"
+        };
+        std::fs::write(tools.path().join(exe), "").expect("write");
+        let workspace = tools.path().join("ws");
+        std::fs::create_dir(&workspace).expect("ws");
+        let path = std::env::join_paths([tools.path(), empty.path()]).expect("join");
+
+        let found = toolchain_dirs(Path::new("C:/elsewhere"), Some(&path));
+        let canonical = dunce::canonicalize(tools.path()).expect("canonical");
+        assert_eq!(found, vec![canonical]);
+        // A folder that contains the workspace is never exposed.
+        assert!(toolchain_dirs(&workspace, Some(&path)).is_empty());
     }
 
     #[test]

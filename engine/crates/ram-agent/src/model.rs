@@ -1,0 +1,145 @@
+//! The model seam: one call to a model with messages and tools.
+
+use std::future::Future;
+use std::pin::Pin;
+
+use ram_core::CoreError;
+use ram_core::TokenUsage;
+use ram_core::TurnEventSender;
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+
+/// Who wrote a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatRole {
+    System,
+    User,
+    Assistant,
+    Tool,
+}
+
+impl ChatRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::User => "user",
+            Self::Assistant => "assistant",
+            Self::Tool => "tool",
+        }
+    }
+}
+
+/// A tool call the model asked for. `arguments` is the raw JSON text the
+/// model produced; the loop parses it so a malformed call can be reported
+/// back to the model instead of failing the turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
+/// One message in the conversation the loop sends to the model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatMessage {
+    pub role: ChatRole,
+    pub content: String,
+    /// Calls an assistant message made.
+    pub tool_calls: Vec<ModelToolCall>,
+    /// The call a tool message answers.
+    pub tool_call_id: Option<String>,
+}
+
+impl ChatMessage {
+    fn plain(role: ChatRole, content: impl Into<String>) -> Self {
+        Self {
+            role,
+            content: content.into(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+        }
+    }
+
+    pub fn system(content: impl Into<String>) -> Self {
+        Self::plain(ChatRole::System, content)
+    }
+
+    pub fn user(content: impl Into<String>) -> Self {
+        Self::plain(ChatRole::User, content)
+    }
+
+    pub fn assistant(content: impl Into<String>, tool_calls: Vec<ModelToolCall>) -> Self {
+        Self {
+            role: ChatRole::Assistant,
+            content: content.into(),
+            tool_calls,
+            tool_call_id: None,
+        }
+    }
+
+    pub fn tool(call_id: impl Into<String>, content: impl Into<String>) -> Self {
+        Self {
+            role: ChatRole::Tool,
+            content: content.into(),
+            tool_calls: Vec::new(),
+            tool_call_id: Some(call_id.into()),
+        }
+    }
+}
+
+/// A tool the model may call.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolSchema {
+    pub name: String,
+    pub description: String,
+    pub parameters: Value,
+}
+
+/// One model call.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelRequest {
+    pub messages: Vec<ChatMessage>,
+    pub tools: Vec<ToolSchema>,
+}
+
+/// What one model call produced.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModelReply {
+    pub text: String,
+    /// Reasoning the provider streamed separately, when it does.
+    pub reasoning: String,
+    pub tool_calls: Vec<ModelToolCall>,
+    pub usage: TokenUsage,
+    /// Input tokens served from the provider's prompt cache.
+    pub cached_input_tokens: u64,
+    pub finish_reason: Option<String>,
+}
+
+/// Where a client streams visible text while a call runs.
+#[derive(Debug, Clone)]
+pub struct StreamTarget {
+    pub events: TurnEventSender,
+    /// Item id for the assistant text of this call.
+    pub item_id: String,
+}
+
+pub type ModelFuture = Pin<Box<dyn Future<Output = Result<ModelReply, CoreError>> + Send>>;
+
+/// One model endpoint.
+///
+/// A client streams `item.started` and `item.delta` for visible text to the
+/// target and returns the whole reply. It must observe `cancel`.
+pub trait ModelClient: Send + Sync {
+    /// Stable provider name, recorded in the session log.
+    fn name(&self) -> &str;
+
+    /// Model id, when the client has one.
+    fn model(&self) -> &str;
+
+    fn complete(
+        &self,
+        request: ModelRequest,
+        stream: StreamTarget,
+        cancel: CancellationToken,
+    ) -> ModelFuture;
+}

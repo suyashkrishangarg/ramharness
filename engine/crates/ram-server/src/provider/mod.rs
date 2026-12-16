@@ -12,7 +12,19 @@
 pub mod echo;
 pub mod openai;
 
+use std::path::Path;
 use std::sync::Arc;
+
+use ram_agent::AgentLoop;
+use ram_agent::OpenAiChatClient;
+use ram_agent::Profile;
+use ram_agent::ProfileKind;
+use ram_sandbox::LocalBackend;
+use ram_sandbox::MxcBackend;
+use ram_sandbox::SandboxBackend;
+use ram_tools::ToolDispatcher;
+use ram_tools::policy::workspace_policy;
+use ram_tools::shell::ShellInventory;
 
 use ram_core::TurnProvider;
 
@@ -34,34 +46,128 @@ pub const NIM_LIGHTNING_MODEL: &str = "nvidia/nemotron-3.5-lightning-30b-a3b";
 /// Overrides [`NIM_BASE_URL`] for a local compatible server.
 pub const NIM_BASE_URL_ENV: &str = "RAMHARNESS_NIM_BASE_URL";
 
+/// raminfer's default OpenAI-compatible base URL (`raminfer serve`).
+pub const RAMINFER_BASE_URL: &str = "http://127.0.0.1:8080/v1";
+/// Overrides [`RAMINFER_BASE_URL`].
+pub const RAMINFER_BASE_URL_ENV: &str = "RAMHARNESS_RAMINFER_BASE_URL";
+/// raminfer answers with the loaded model when a request names this id.
+pub const RAMINFER_DEFAULT_MODEL: &str = "local";
+/// Base URL and key for the generic `compatible` provider.
+pub const COMPATIBLE_BASE_URL_ENV: &str = "RAMHARNESS_COMPATIBLE_BASE_URL";
+pub const COMPATIBLE_KEY_ENV: &str = "RAMHARNESS_COMPATIBLE_API_KEY";
+
+/// One OpenAI-compatible endpoint family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Family {
+    name: &'static str,
+    base_url: &'static str,
+    base_url_env: &'static str,
+    key_env: Option<&'static str>,
+    /// Whether a missing key is fatal.
+    key_required: bool,
+    default_model: &'static str,
+}
+
+const FAMILIES: &[Family] = &[
+    Family {
+        name: "raminfer",
+        base_url: RAMINFER_BASE_URL,
+        base_url_env: RAMINFER_BASE_URL_ENV,
+        key_env: None,
+        key_required: false,
+        default_model: RAMINFER_DEFAULT_MODEL,
+    },
+    Family {
+        name: NIM_PROVIDER_NAME,
+        base_url: NIM_BASE_URL,
+        base_url_env: NIM_BASE_URL_ENV,
+        key_env: Some(NIM_ENV_KEY),
+        key_required: true,
+        default_model: NIM_DEFAULT_MODEL,
+    },
+    Family {
+        name: "openai",
+        base_url: "https://api.openai.com/v1",
+        base_url_env: "RAMHARNESS_OPENAI_BASE_URL",
+        key_env: Some("OPENAI_API_KEY"),
+        key_required: true,
+        default_model: "gpt-5.5",
+    },
+    Family {
+        name: "openrouter",
+        base_url: "https://openrouter.ai/api/v1",
+        base_url_env: "RAMHARNESS_OPENROUTER_BASE_URL",
+        key_env: Some("OPENROUTER_API_KEY"),
+        key_required: true,
+        default_model: "openrouter/auto",
+    },
+    Family {
+        name: "ollama",
+        base_url: "http://127.0.0.1:11434/v1",
+        base_url_env: "RAMHARNESS_OLLAMA_BASE_URL",
+        key_env: None,
+        key_required: false,
+        default_model: "qwen3.5:4b",
+    },
+    Family {
+        name: "compatible",
+        base_url: "http://127.0.0.1:8000/v1",
+        base_url_env: COMPATIBLE_BASE_URL_ENV,
+        key_env: Some(COMPATIBLE_KEY_ENV),
+        key_required: false,
+        default_model: "default",
+    },
+];
+
 /// Which provider a session runs against.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderSpec {
     /// Deterministic offline provider.
     Echo,
-    /// OpenAI-compatible Chat Completions provider.
-    Nim { base_url: String, model: String },
+    /// An OpenAI-compatible Chat Completions endpoint.
+    Chat {
+        name: &'static str,
+        base_url: String,
+        model: String,
+        key_env: Option<&'static str>,
+        key_required: bool,
+    },
 }
 
 impl ProviderSpec {
     /// Resolves a provider name.
     pub fn parse(name: &str, model: Option<&str>) -> Result<Self, ProviderError> {
-        match name {
-            "echo" => Ok(Self::Echo),
-            NIM_PROVIDER_NAME => Ok(Self::Nim {
-                base_url: std::env::var(NIM_BASE_URL_ENV)
-                    .unwrap_or_else(|_| NIM_BASE_URL.to_string()),
-                model: model.unwrap_or(NIM_DEFAULT_MODEL).to_string(),
-            }),
-            other => Err(ProviderError::Unknown(other.to_string())),
+        if name == "echo" {
+            return Ok(Self::Echo);
         }
+        let family = FAMILIES
+            .iter()
+            .find(|family| family.name == name)
+            .ok_or_else(|| ProviderError::Unknown(name.to_string()))?;
+        Ok(Self::Chat {
+            name: family.name,
+            base_url: std::env::var(family.base_url_env)
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| family.base_url.to_string()),
+            model: model.unwrap_or(family.default_model).to_string(),
+            key_env: family.key_env,
+            key_required: family.key_required,
+        })
+    }
+
+    /// Provider names `parse` accepts.
+    pub fn names() -> Vec<&'static str> {
+        let mut names = vec!["echo"];
+        names.extend(FAMILIES.iter().map(|family| family.name));
+        names
     }
 
     /// Stable provider name, also recorded in the session log.
     pub fn name(&self) -> &'static str {
         match self {
             Self::Echo => "echo",
-            Self::Nim { .. } => NIM_PROVIDER_NAME,
+            Self::Chat { name, .. } => name,
         }
     }
 
@@ -69,7 +175,7 @@ impl ProviderSpec {
     pub fn model(&self) -> Option<&str> {
         match self {
             Self::Echo => None,
-            Self::Nim { model, .. } => Some(model),
+            Self::Chat { model, .. } => Some(model),
         }
     }
 
@@ -77,50 +183,142 @@ impl ProviderSpec {
     pub fn base_url(&self) -> Option<&str> {
         match self {
             Self::Echo => None,
-            Self::Nim { base_url, .. } => Some(base_url),
+            Self::Chat { base_url, .. } => Some(base_url),
         }
     }
 
-    /// Environment variable that must hold the key, when one is needed.
+    /// Environment variable that holds the key, when the provider uses one.
     pub fn key_env(&self) -> Option<&'static str> {
         match self {
             Self::Echo => None,
-            Self::Nim { .. } => Some(NIM_ENV_KEY),
+            Self::Chat { key_env, .. } => *key_env,
         }
     }
 
     /// Whether the provider can run right now.
     pub fn is_configured(&self) -> bool {
-        match self.key_env() {
-            None => true,
-            Some(variable) => std::env::var_os(variable).is_some_and(|value| !value.is_empty()),
+        match self {
+            Self::Echo => true,
+            Self::Chat {
+                key_env,
+                key_required,
+                ..
+            } => !key_required || key_env.is_some_and(|variable| read_key(variable).is_some()),
         }
     }
 
-    /// Builds the provider instance a session will run against.
-    pub fn build(&self) -> Result<Arc<dyn TurnProvider>, ProviderError> {
+    fn key(&self) -> Result<Option<String>, ProviderError> {
         match self {
-            Self::Echo => Ok(Arc::new(EchoProvider::new())),
-            Self::Nim { base_url, model } => {
-                let key = std::env::var(NIM_ENV_KEY).map_err(|_| ProviderError::MissingKey {
-                    provider: NIM_PROVIDER_NAME.to_string(),
-                    variable: NIM_ENV_KEY.to_string(),
-                })?;
-                if key.trim().is_empty() {
+            Self::Echo => Ok(None),
+            Self::Chat {
+                name,
+                key_env,
+                key_required,
+                ..
+            } => {
+                let key = key_env.and_then(read_key);
+                if key.is_none() && *key_required {
                     return Err(ProviderError::MissingKey {
-                        provider: NIM_PROVIDER_NAME.to_string(),
-                        variable: NIM_ENV_KEY.to_string(),
+                        provider: name.to_string(),
+                        variable: key_env.unwrap_or_default().to_string(),
                     });
                 }
-                Ok(Arc::new(OpenAiCompatibleProvider::new(
-                    NIM_PROVIDER_NAME,
-                    base_url.clone(),
-                    model.clone(),
-                    key,
-                )))
+                Ok(key)
             }
         }
     }
+
+    /// Builds a text-only provider (no tools): the C1.5 behaviour, kept for
+    /// the `chat` profile and for tests.
+    pub fn build(&self) -> Result<Arc<dyn TurnProvider>, ProviderError> {
+        match self {
+            Self::Echo => Ok(Arc::new(EchoProvider::new())),
+            Self::Chat {
+                name,
+                base_url,
+                model,
+                ..
+            } => Ok(Arc::new(OpenAiCompatibleProvider::new(
+                *name,
+                base_url.clone(),
+                model.clone(),
+                self.key()?.unwrap_or_default(),
+            ))),
+        }
+    }
+
+    /// Builds the provider for a session: the agent loop with `profile`
+    /// over the workspace's tools, or text-only for `chat` and `echo`.
+    pub fn build_for(
+        &self,
+        workspace: &Path,
+        profile: &str,
+    ) -> Result<Arc<dyn TurnProvider>, ProviderError> {
+        if matches!(self, Self::Echo) || profile == "chat" {
+            return self.build();
+        }
+        let Self::Chat {
+            name,
+            base_url,
+            model,
+            ..
+        } = self
+        else {
+            return self.build();
+        };
+        let kind = ProfileKind::parse(profile).ok_or_else(|| ProviderError::Setup {
+            provider: name.to_string(),
+            reason: format!("unknown profile {profile:?}; use minimal, standard or chat"),
+        })?;
+        let client = OpenAiChatClient::new(*name, base_url.clone(), model.clone(), self.key()?);
+        let (dispatcher, shells) =
+            agent_dispatcher(workspace).map_err(|reason| ProviderError::Setup {
+                provider: name.to_string(),
+                reason,
+            })?;
+        let mut profile = Profile::build(kind, dispatcher.workspace().root(), &shells);
+        if cfg!(windows) && dispatcher.backend_name() == "mxc" {
+            // Git Bash cannot start inside an MXC ProcessContainer (ADR 0007).
+            profile = profile.without_tool("bash");
+        }
+        Ok(Arc::new(AgentLoop::new(
+            Arc::new(client),
+            Arc::new(dispatcher),
+            profile,
+        )))
+    }
+}
+
+fn read_key(variable: &str) -> Option<String> {
+    std::env::var(variable)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+}
+
+/// The tool dispatcher for an agent session.
+///
+/// MXC confines every command when the host supports it. Otherwise commands
+/// run unconfined (file tools stay policy-checked), and the
+/// `RAMHARNESS_REQUIRE_SANDBOX=1` setting refuses to start instead.
+pub fn agent_dispatcher(workspace: &Path) -> Result<(ToolDispatcher, ShellInventory), String> {
+    let shells = ShellInventory::discover();
+    let mut policy = workspace_policy(workspace, &shells);
+    let mxc = MxcBackend::new();
+    let backend: Arc<dyn SandboxBackend> = if mxc.available() {
+        Arc::new(mxc)
+    } else {
+        if std::env::var("RAMHARNESS_REQUIRE_SANDBOX").is_ok_and(|value| value == "1") {
+            return Err(
+                "no OS sandbox is available on this host and RAMHARNESS_REQUIRE_SANDBOX=1"
+                    .to_string(),
+            );
+        }
+        policy.allow_unconfined = true;
+        Arc::new(LocalBackend::new())
+    };
+    let dispatcher =
+        ToolDispatcher::new(workspace, policy, backend).map_err(|failure| failure.render())?;
+    Ok((dispatcher, shells))
 }
 
 #[cfg(test)]
@@ -147,7 +345,22 @@ mod tests {
 
     #[test]
     fn an_unknown_provider_is_rejected_by_name() {
-        let err = ProviderSpec::parse("openai", None).expect_err("unknown provider");
-        assert!(matches!(err, ProviderError::Unknown(name) if name == "openai"));
+        let err = ProviderSpec::parse("nope", None).expect_err("unknown provider");
+        assert!(matches!(err, ProviderError::Unknown(name) if name == "nope"));
+    }
+
+    #[test]
+    fn raminfer_is_local_and_needs_no_key() {
+        let spec = ProviderSpec::parse("raminfer", None).expect("raminfer");
+        assert_eq!(spec.key_env(), None);
+        assert!(spec.is_configured());
+        assert_eq!(spec.model(), Some(RAMINFER_DEFAULT_MODEL));
+    }
+
+    #[test]
+    fn every_listed_name_parses() {
+        for name in ProviderSpec::names() {
+            assert!(ProviderSpec::parse(name, None).is_ok(), "{name}");
+        }
     }
 }

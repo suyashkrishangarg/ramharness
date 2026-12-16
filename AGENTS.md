@@ -53,13 +53,16 @@ Before doing any work:
 
 Current program:
 
-- Phase 0 — Foundations and fork gate.
+- See PROGRESS.md and Phases.md §3.1a (owner amendment, 16 December 2026): R2 wiring
+  convergence, then providers, profiles, ecosystem, orchestration, self-improving Lab, TUI.
+- Test every harness approach with a local model (raminfer, docs/providers/raminfer.md) and a
+  cloud model before adopting it.
 - Base: pinned Codex CLI fork at f970f4be6783428af0d39527102917a5305c71d7.
 - Restore the Chat Completions wire path; do not add a NIM gateway to the engine path.
 - MXC is the primary sandbox; Windows 10 uses AppContainer.
 - NIM is for testing and development only.
 - Solo human + AI lead agent.
-- No TUI, desktop, web or IDE until engine GA.
+- A TUI is allowed after R2 (owner, 16 December 2026); desktop, web and IDE wait for engine GA.
 
 Do not start a checkpoint until the owner says go. Do not mark a checkpoint done without tests and evidence. Update PROGRESS.md at every checkpoint. Never commit .env.local or the NIM key.
 <!-- ramharness:end -->

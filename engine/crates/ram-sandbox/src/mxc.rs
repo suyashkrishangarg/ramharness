@@ -1058,7 +1058,10 @@ fn denial_document_path() -> PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or(0);
-    std::env::temp_dir().join(format!("ramharness-denials-{}-{stamp}.json", std::process::id()))
+    std::env::temp_dir().join(format!(
+        "ramharness-denials-{}-{stamp}.json",
+        std::process::id()
+    ))
 }
 
 #[cfg(windows)]

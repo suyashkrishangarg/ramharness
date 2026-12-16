@@ -555,7 +555,15 @@ mod tests {
             ProtectedPaths::with_home(workspace.path(), Some(home.path().to_path_buf()));
         assert!(protected.is_protected(&home.path().join(".ssh").join("id_rsa")));
         assert!(protected.is_protected(&home.path().join(".aws").join("credentials")));
-        assert!(protected.is_protected(&home.path().join(".ramharness").join("secrets").join("token")));
+        assert!(
+            protected.is_protected(
+                &home
+                    .path()
+                    .join(".ramharness")
+                    .join("secrets")
+                    .join("token")
+            )
+        );
         assert!(!protected.is_protected(&home.path().join("projects").join("main.rs")));
     }
 

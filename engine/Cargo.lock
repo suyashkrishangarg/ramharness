@@ -10154,6 +10154,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "ram-agent"
+version = "0.1.0"
+dependencies = [
+ "eventsource-stream",
+ "futures",
+ "pretty_assertions",
+ "ram-core",
+ "ram-events",
+ "ram-sandbox",
+ "ram-tools",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "ram-checkpoint"
 version = "0.1.0"
 dependencies = [
@@ -10309,6 +10328,7 @@ dependencies = [
  "eventsource-stream",
  "futures",
  "pretty_assertions",
+ "ram-agent",
  "ram-core",
  "ram-events",
  "ram-policy",

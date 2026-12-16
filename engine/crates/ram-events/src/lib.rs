@@ -154,6 +154,8 @@ pub mod kinds {
     /// Emitted when compaction reduces context, so replay can reconstruct why
     /// the visible history is shorter than the transcript (C2 compaction).
     pub const CONTEXT_REDUCED: &str = "context.reduced";
+    /// One model call inside a turn finished, with its usage and cache hits.
+    pub const MODEL_CALL: &str = "model.call";
 }
 
 /// A destination for engine events.

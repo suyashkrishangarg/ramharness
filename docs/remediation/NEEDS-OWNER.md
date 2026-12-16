@@ -22,3 +22,24 @@
 - **Context:** Remediation package R4 mandates dropping the claim "zero escapes" until independent review (C8.5).
 - **Needed Decision:** Direction on whether an external third-party security firm will be contracted for C8.5, or what independent audit protocol the owner intends to establish before GA sign-off.
 
+
+---
+
+## Resolved 16 December 2026 (owner, in session)
+
+The owner approved the proposals in `docs/research/harness-landscape-2026-12.md` §8 with
+"yes i approve", and set the program goal: the best harness in performance and quality, for
+local and cloud models with manual and automatic routing, every approach tested with both a
+local and a cloud model, a self-evolving harness if possible, and the full feature set of
+Claude Code and Claude Cowork for power and normal users. Also: verify everything before
+claiming it, and keep the device's storage manageable.
+
+| Item | Decision |
+| --- | --- |
+| 2. Frontier baseline budget | Approved. Keys are still to be provided; none are configured on this host as of 16 December 2026. |
+| 3. PRD §7 vs GA Cut Ladder | Resolved the other way: MCP, skills, hooks and deferred tool search move into GA. See Phases.md §3.1 amendment. |
+| New: provider and profile order | Providers (H1) and profiles (H2) come before C3.7 and C3.8. |
+| New: UI rule | A TUI may be built before engine GA, after the agent loop converges (R2). |
+| New: default local engine | raminfer, see `docs/providers/raminfer.md`. |
+
+Items 1 (Windows 10 host) and 4 (independent security review) stay open.

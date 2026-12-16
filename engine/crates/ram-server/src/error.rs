@@ -94,8 +94,12 @@ impl ServerError {
 /// Why a provider could not be built or could not answer.
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {
-    #[error("unknown provider {0:?}; supported providers are echo and nim")]
+    #[error(
+        "unknown provider {0:?}; supported providers are echo, raminfer, nim, openai, openrouter, ollama and compatible"
+    )]
     Unknown(String),
+    #[error("provider {provider:?} cannot start: {reason}")]
+    Setup { provider: String, reason: String },
     #[error("provider {provider:?} needs the {variable} environment variable")]
     MissingKey { provider: String, variable: String },
     #[error("provider {provider:?} cannot reach {url}: {reason}")]
@@ -136,6 +140,7 @@ fn provider_name(err: &ProviderError) -> String {
     match err {
         ProviderError::Unknown(provider)
         | ProviderError::MissingKey { provider, .. }
+        | ProviderError::Setup { provider, .. }
         | ProviderError::Unreachable { provider, .. }
         | ProviderError::Status { provider, .. }
         | ProviderError::Stream { provider, .. }

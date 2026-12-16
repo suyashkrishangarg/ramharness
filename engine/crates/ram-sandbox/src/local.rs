@@ -212,7 +212,13 @@ mod tests {
 
     fn unconfined_policy() -> SandboxPolicy {
         let mut policy =
-            SandboxPolicy::new(workspace()).with_environment(std::env::vars().collect::<Vec<_>>());
+            // cmd.exe passes hidden per-drive entries such as `=C:`; they are not
+            // valid policy keys, so a test launched from cmd must skip them.
+            SandboxPolicy::new(workspace()).with_environment(
+                std::env::vars()
+                    .filter(|(key, _)| !key.starts_with('='))
+                    .collect::<Vec<_>>(),
+            );
         policy.allow_unconfined = true;
         policy
     }

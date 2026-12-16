@@ -1,0 +1,559 @@
+//! OpenAI-compatible Chat Completions client with streaming tool calls.
+//!
+//! One client serves raminfer (local), NIM, OpenAI, OpenRouter, Ollama and any
+//! other server that speaks `/chat/completions`. Differences handled here:
+//!
+//! - Tool calls arrive either whole in one chunk (raminfer) or as fragments
+//!   keyed by `index` (OpenAI, NIM). Both are accumulated the same way.
+//! - Prompt-cache hits are reported in `usage.prompt_tokens_details.cached_tokens`
+//!   (OpenAI) or in `timings.cache_n` (raminfer, llama.cpp). Both are read.
+//! - Reasoning text may stream in `delta.reasoning_content` or `delta.reasoning`.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use eventsource_stream::Eventsource;
+use futures::StreamExt;
+use ram_core::CoreError;
+use ram_core::TokenUsage;
+use ram_core::TurnEvent;
+use serde_json::Value;
+use serde_json::json;
+use tokio_util::sync::CancellationToken;
+
+use crate::model::ChatMessage;
+use crate::model::ChatRole;
+use crate::model::ModelClient;
+use crate::model::ModelFuture;
+use crate::model::ModelReply;
+use crate::model::ModelRequest;
+use crate::model::ModelToolCall;
+use crate::model::StreamTarget;
+
+const MAX_ERROR_BODY: usize = 600;
+
+/// An OpenAI-compatible endpoint.
+#[derive(Clone)]
+pub struct OpenAiChatClient {
+    name: String,
+    base_url: String,
+    model: String,
+    api_key: Option<String>,
+    client: reqwest::Client,
+    idle_timeout: Duration,
+    max_attempts: u32,
+    /// Extra body fields, such as `temperature` or `max_tokens`.
+    extra: serde_json::Map<String, Value>,
+}
+
+impl std::fmt::Debug for OpenAiChatClient {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("OpenAiChatClient")
+            .field("name", &self.name)
+            .field("base_url", &self.base_url)
+            .field("model", &self.model)
+            .field("api_key", &self.api_key.as_ref().map(|_| "<set>"))
+            .finish_non_exhaustive()
+    }
+}
+
+impl OpenAiChatClient {
+    pub fn new(
+        name: impl Into<String>,
+        base_url: impl Into<String>,
+        model: impl Into<String>,
+        api_key: Option<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            base_url: base_url.into().trim_end_matches('/').to_string(),
+            model: model.into(),
+            api_key: api_key.filter(|key| !key.trim().is_empty()),
+            client: reqwest::Client::new(),
+            // Local models on a laptop can think for minutes before the first
+            // token; the idle timeout is per chunk, not per call.
+            idle_timeout: Duration::from_secs(300),
+            max_attempts: 3,
+            extra: serde_json::Map::new(),
+        }
+    }
+
+    pub fn with_idle_timeout(mut self, timeout: Duration) -> Self {
+        self.idle_timeout = timeout;
+        self
+    }
+
+    pub fn with_max_attempts(mut self, attempts: u32) -> Self {
+        self.max_attempts = attempts.max(1);
+        self
+    }
+
+    /// Adds a body field sent with every request.
+    pub fn with_body_field(mut self, key: impl Into<String>, value: Value) -> Self {
+        self.extra.insert(key.into(), value);
+        self
+    }
+
+    fn endpoint(&self) -> String {
+        format!("{}/chat/completions", self.base_url)
+    }
+
+    /// The request body. Public for tests and for the Harness Lab's
+    /// prefix-stability checks.
+    pub fn body(&self, request: &ModelRequest) -> Value {
+        let messages: Vec<Value> = request.messages.iter().map(message_json).collect();
+        let mut body = serde_json::Map::new();
+        body.insert("model".to_string(), json!(self.model));
+        body.insert("messages".to_string(), Value::Array(messages));
+        body.insert("stream".to_string(), json!(true));
+        body.insert(
+            "stream_options".to_string(),
+            json!({ "include_usage": true }),
+        );
+        if !request.tools.is_empty() {
+            let tools: Vec<Value> = request
+                .tools
+                .iter()
+                .map(|tool| {
+                    json!({
+                        "type": "function",
+                        "function": {
+                            "name": tool.name,
+                            "description": tool.description,
+                            "parameters": tool.parameters,
+                        }
+                    })
+                })
+                .collect();
+            body.insert("tools".to_string(), Value::Array(tools));
+        }
+        for (key, value) in &self.extra {
+            body.insert(key.clone(), value.clone());
+        }
+        Value::Object(body)
+    }
+
+    async fn stream_once(
+        &self,
+        request: &ModelRequest,
+        stream: &StreamTarget,
+        cancel: &CancellationToken,
+    ) -> Result<ModelReply, Attempt> {
+        let mut builder = self
+            .client
+            .post(self.endpoint())
+            .header(reqwest::header::ACCEPT, "text/event-stream")
+            .json(&self.body(request));
+        if let Some(key) = &self.api_key {
+            builder = builder.bearer_auth(key);
+        }
+        let response = tokio::select! {
+            _ = cancel.cancelled() => return Err(Attempt::Fatal(CoreError::Cancelled)),
+            response = builder.send() => response,
+        }
+        .map_err(|err| {
+            if err.is_connect() || err.is_timeout() {
+                Attempt::Retryable(format!("request to {} failed: {err}", self.base_url))
+            } else {
+                Attempt::Fatal(CoreError::Provider(format!("request failed: {err}")))
+            }
+        })?;
+
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            let message = format!("HTTP {}: {}", status.as_u16(), truncate(&body));
+            return if status.as_u16() == 429 || status.is_server_error() {
+                Err(Attempt::Retryable(message))
+            } else {
+                Err(Attempt::Fatal(CoreError::Provider(message)))
+            };
+        }
+
+        let mut events = response.bytes_stream().eventsource();
+        let mut acc = Accumulator::default();
+        loop {
+            let next = tokio::select! {
+                _ = cancel.cancelled() => return Err(Attempt::Fatal(CoreError::Cancelled)),
+                next = tokio::time::timeout(self.idle_timeout, events.next()) => next,
+            };
+            let event = match next {
+                Err(_) => {
+                    return Err(Attempt::stream(
+                        "the provider stopped streaming",
+                        acc.emitted,
+                    ));
+                }
+                Ok(None) => break,
+                Ok(Some(Err(err))) => {
+                    return Err(Attempt::stream(
+                        format!("SSE stream error: {err}"),
+                        acc.emitted,
+                    ));
+                }
+                Ok(Some(Ok(event))) => event,
+            };
+            let data = event.data.trim();
+            if data == "[DONE]" {
+                break;
+            }
+            if data.is_empty() {
+                continue;
+            }
+            let chunk: Value = serde_json::from_str(data).map_err(|err| {
+                Attempt::Fatal(CoreError::Provider(format!(
+                    "provider sent malformed JSON: {err}"
+                )))
+            })?;
+            if let Some(error) = chunk.get("error") {
+                return Err(Attempt::Fatal(CoreError::Provider(format!(
+                    "provider error: {}",
+                    truncate(&error.to_string())
+                ))));
+            }
+            if let Some(text) = acc.apply(&chunk) {
+                if !acc.emitted {
+                    acc.emitted = true;
+                    send(
+                        stream,
+                        cancel,
+                        TurnEvent::ItemStarted {
+                            item_id: stream.item_id.clone(),
+                            item_type: "message".to_string(),
+                        },
+                    )
+                    .await?;
+                }
+                send(
+                    stream,
+                    cancel,
+                    TurnEvent::ItemDelta {
+                        item_id: stream.item_id.clone(),
+                        delta: text,
+                    },
+                )
+                .await?;
+            }
+        }
+        Ok(acc.finish())
+    }
+}
+
+impl ModelClient for OpenAiChatClient {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn model(&self) -> &str {
+        &self.model
+    }
+
+    fn complete(
+        &self,
+        request: ModelRequest,
+        stream: StreamTarget,
+        cancel: CancellationToken,
+    ) -> ModelFuture {
+        let client = self.clone();
+        Box::pin(async move {
+            let mut attempt = 1;
+            loop {
+                match client.stream_once(&request, &stream, &cancel).await {
+                    Ok(reply) => return Ok(reply),
+                    Err(Attempt::Fatal(err)) => return Err(err),
+                    Err(Attempt::Retryable(reason)) if attempt < client.max_attempts => {
+                        let delay = Duration::from_millis(500 * u64::from(attempt));
+                        attempt += 1;
+                        eprintln!(
+                            "ramharness: provider {:?} attempt {attempt} after: {reason}",
+                            client.name
+                        );
+                        tokio::select! {
+                            _ = cancel.cancelled() => return Err(CoreError::Cancelled),
+                            _ = tokio::time::sleep(delay) => {}
+                        }
+                    }
+                    Err(Attempt::Retryable(reason)) => {
+                        return Err(CoreError::Provider(format!(
+                            "provider {:?} gave up after {attempt} attempts: {reason}",
+                            client.name
+                        )));
+                    }
+                }
+            }
+        })
+    }
+}
+
+fn message_json(message: &ChatMessage) -> Value {
+    match message.role {
+        ChatRole::Assistant if !message.tool_calls.is_empty() => {
+            let calls: Vec<Value> = message
+                .tool_calls
+                .iter()
+                .map(|call| {
+                    json!({
+                        "id": call.id,
+                        "type": "function",
+                        "function": { "name": call.name, "arguments": call.arguments },
+                    })
+                })
+                .collect();
+            let content = if message.content.is_empty() {
+                Value::Null
+            } else {
+                json!(message.content)
+            };
+            json!({ "role": "assistant", "content": content, "tool_calls": calls })
+        }
+        ChatRole::Tool => json!({
+            "role": "tool",
+            "tool_call_id": message.tool_call_id.clone().unwrap_or_default(),
+            "content": message.content,
+        }),
+        role => json!({ "role": role.as_str(), "content": message.content }),
+    }
+}
+
+/// Accumulates streamed chunks into one reply.
+#[derive(Debug, Default)]
+pub struct Accumulator {
+    text: String,
+    reasoning: String,
+    calls: BTreeMap<u64, ModelToolCall>,
+    usage: TokenUsage,
+    cached: u64,
+    finish_reason: Option<String>,
+    /// Visible text was already streamed, so a retry would duplicate it.
+    pub emitted: bool,
+}
+
+impl Accumulator {
+    /// Applies one chunk; returns visible text to stream, if any.
+    pub fn apply(&mut self, chunk: &Value) -> Option<String> {
+        if let Some(usage) = chunk.get("usage").filter(|usage| !usage.is_null()) {
+            self.usage = TokenUsage {
+                input_tokens: usage
+                    .get("prompt_tokens")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+                output_tokens: usage
+                    .get("completion_tokens")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+            };
+            if let Some(cached) = usage
+                .pointer("/prompt_tokens_details/cached_tokens")
+                .and_then(Value::as_u64)
+            {
+                self.cached = self.cached.max(cached);
+            }
+        }
+        if let Some(cached) = chunk.pointer("/timings/cache_n").and_then(Value::as_u64) {
+            self.cached = self.cached.max(cached);
+        }
+        let choice = chunk.get("choices").and_then(|choices| choices.get(0))?;
+        if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
+            self.finish_reason = Some(reason.to_string());
+        }
+        let delta = choice.get("delta").or_else(|| choice.get("message"))?;
+        for key in ["reasoning_content", "reasoning"] {
+            if let Some(text) = delta.get(key).and_then(Value::as_str) {
+                self.reasoning.push_str(text);
+            }
+        }
+        if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
+            for (position, call) in calls.iter().enumerate() {
+                let index = call
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(position as u64);
+                let entry = self.calls.entry(index).or_insert_with(|| ModelToolCall {
+                    id: String::new(),
+                    name: String::new(),
+                    arguments: String::new(),
+                });
+                if let Some(id) = call.get("id").and_then(Value::as_str)
+                    && !id.is_empty()
+                {
+                    entry.id = id.to_string();
+                }
+                if let Some(function) = call.get("function") {
+                    if let Some(name) = function.get("name").and_then(Value::as_str) {
+                        entry.name.push_str(name);
+                    }
+                    match function.get("arguments") {
+                        Some(Value::String(fragment)) => entry.arguments.push_str(fragment),
+                        // Some servers send parsed objects instead of text.
+                        Some(object @ Value::Object(_)) => entry.arguments = object.to_string(),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let text = delta.get("content").and_then(Value::as_str)?;
+        if text.is_empty() {
+            return None;
+        }
+        self.text.push_str(text);
+        Some(text.to_string())
+    }
+
+    pub fn finish(self) -> ModelReply {
+        let tool_calls = self
+            .calls
+            .into_iter()
+            .filter(|(_, call)| !call.name.is_empty())
+            .enumerate()
+            .map(|(position, (_, mut call))| {
+                if call.id.is_empty() {
+                    call.id = format!("call_{position}");
+                }
+                if call.arguments.trim().is_empty() {
+                    call.arguments = "{}".to_string();
+                }
+                call
+            })
+            .collect();
+        ModelReply {
+            text: self.text,
+            reasoning: self.reasoning,
+            tool_calls,
+            usage: self.usage,
+            cached_input_tokens: self.cached,
+            finish_reason: self.finish_reason,
+        }
+    }
+}
+
+enum Attempt {
+    Retryable(String),
+    Fatal(CoreError),
+}
+
+impl Attempt {
+    fn stream(reason: impl std::fmt::Display, emitted: bool) -> Self {
+        if emitted {
+            Self::Fatal(CoreError::Provider(format!(
+                "{reason} after partial output; not retrying"
+            )))
+        } else {
+            Self::Retryable(reason.to_string())
+        }
+    }
+}
+
+async fn send(
+    stream: &StreamTarget,
+    cancel: &CancellationToken,
+    event: TurnEvent,
+) -> Result<(), Attempt> {
+    tokio::select! {
+        _ = cancel.cancelled() => Err(Attempt::Fatal(CoreError::Cancelled)),
+        sent = stream.events.send(event) => sent.map_err(|_| {
+            Attempt::Fatal(CoreError::Provider("turn event channel closed".to_string()))
+        }),
+    }
+}
+
+fn truncate(body: &str) -> String {
+    let mut chars = body.chars();
+    let short: String = chars.by_ref().take(MAX_ERROR_BODY).collect();
+    if chars.next().is_some() {
+        format!("{short}...")
+    } else {
+        short
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+
+    #[test]
+    fn fragmented_tool_calls_are_joined_by_index() {
+        let mut acc = Accumulator::default();
+        acc.apply(&json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"re","arguments":"{\"pa"}}]}}]}));
+        acc.apply(&json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"ad","arguments":"th\":\"a\"}"}}]}}]}));
+        acc.apply(&json!({"choices":[{"delta":{"tool_calls":[{"index":1,"id":"c2","function":{"name":"glob","arguments":"{}"}}]}}]}));
+        acc.apply(&json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}));
+        let reply = acc.finish();
+        assert_eq!(reply.tool_calls.len(), 2);
+        assert_eq!(reply.tool_calls[0].name, "read");
+        assert_eq!(reply.tool_calls[0].arguments, "{\"path\":\"a\"}");
+        assert_eq!(reply.tool_calls[1].id, "c2");
+        assert_eq!(reply.finish_reason.as_deref(), Some("tool_calls"));
+    }
+
+    #[test]
+    fn a_whole_call_in_one_chunk_works_like_raminfer_sends_it() {
+        let mut acc = Accumulator::default();
+        acc.apply(&json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"bash","arguments":"{\"command\":\"ls\"}"}}]}}]}));
+        let reply = acc.finish();
+        assert_eq!(reply.tool_calls[0].arguments, "{\"command\":\"ls\"}");
+    }
+
+    #[test]
+    fn cache_hits_are_read_from_usage_or_timings() {
+        let mut openai = Accumulator::default();
+        openai.apply(&json!({"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":64}}}));
+        assert_eq!(openai.finish().cached_input_tokens, 64);
+
+        let mut raminfer = Accumulator::default();
+        raminfer.apply(&json!({"choices":[{"delta":{},"finish_reason":"stop"}],"timings":{"cache_n":283,"prompt_n":7}}));
+        let reply = raminfer.finish();
+        assert_eq!(reply.cached_input_tokens, 283);
+    }
+
+    #[test]
+    fn text_and_reasoning_are_kept_apart() {
+        let mut acc = Accumulator::default();
+        assert_eq!(
+            acc.apply(&json!({"choices":[{"delta":{"reasoning_content":"think"}}]})),
+            None
+        );
+        assert_eq!(
+            acc.apply(&json!({"choices":[{"delta":{"content":"hi"}}]})),
+            Some("hi".to_string())
+        );
+        let reply = acc.finish();
+        assert_eq!(reply.text, "hi");
+        assert_eq!(reply.reasoning, "think");
+    }
+
+    #[test]
+    fn assistant_tool_calls_and_tool_results_use_the_wire_shape() {
+        let client = OpenAiChatClient::new("raminfer", "http://127.0.0.1:8080/v1/", "m", None);
+        let body = client.body(&ModelRequest {
+            messages: vec![
+                ChatMessage::user("go"),
+                ChatMessage::assistant(
+                    "",
+                    vec![ModelToolCall {
+                        id: "c1".into(),
+                        name: "read".into(),
+                        arguments: "{}".into(),
+                    }],
+                ),
+                ChatMessage::tool("c1", "out"),
+            ],
+            tools: Vec::new(),
+        });
+        assert_eq!(body["messages"][1]["content"], Value::Null);
+        assert_eq!(
+            body["messages"][1]["tool_calls"][0]["function"]["name"],
+            "read"
+        );
+        assert_eq!(
+            body["messages"][2],
+            json!({"role":"tool","tool_call_id":"c1","content":"out"})
+        );
+        assert!(body.get("tools").is_none());
+        assert_eq!(
+            client.endpoint(),
+            "http://127.0.0.1:8080/v1/chat/completions"
+        );
+    }
+}

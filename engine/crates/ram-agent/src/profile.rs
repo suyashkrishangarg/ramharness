@@ -1,0 +1,210 @@
+//! Profiles: what the harness decides for the model, as data.
+//!
+//! - `minimal` follows Microsoft Freehand ("the best harness decides the
+//!   least"): one shell tool, a prompt that describes the runtime and
+//!   prescribes no workflow, and a meter line after every step. Freehand
+//!   reports it beats first-party harnesses with frontier models and loses to
+//!   them with weaker ones, so it is not the default for local models.
+//! - `standard` adds the file tools (read, glob, grep, list_dir, edit,
+//!   apply_patch) and short working guidance. It is the default.
+//!
+//! Which profile wins for which model is decided by Harness Lab runs on a
+//! local and a cloud model, not here.
+
+use std::path::Path;
+
+use ram_tools::ToolSpec;
+use ram_tools::catalog;
+use ram_tools::shell::ShellInventory;
+
+use crate::model::ToolSchema;
+
+/// Built-in profiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileKind {
+    Minimal,
+    Standard,
+}
+
+impl ProfileKind {
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "minimal" => Some(Self::Minimal),
+            "standard" => Some(Self::Standard),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Minimal => "minimal",
+            Self::Standard => "standard",
+        }
+    }
+}
+
+/// A resolved profile for one workspace.
+#[derive(Debug, Clone)]
+pub struct Profile {
+    pub kind: ProfileKind,
+    pub system_prompt: String,
+    pub tools: Vec<ToolSchema>,
+    /// Model calls allowed in one turn.
+    pub max_steps: u32,
+    /// Append a one-line meter (step, context, cache, time) after each step.
+    pub meter: bool,
+}
+
+impl Profile {
+    /// Builds a profile for `workspace` with the shells found on this host.
+    pub fn build(kind: ProfileKind, workspace: &Path, shells: &ShellInventory) -> Self {
+        let shell_tools = available_shells(shells);
+        let os = std::env::consts::OS;
+        let shell_names = shell_tools.join(", ");
+        let runtime = format!(
+            "You are running inside ramharness on {os}. Your working directory is {} and it \
+             is the only place you can write. Commands run inside a sandbox with your user's \
+             files outside the workspace read-only or hidden. Available shell tool(s): \
+             {shell_names}.",
+            workspace.display()
+        );
+        let (system_prompt, names): (String, Vec<&str>) = match kind {
+            ProfileKind::Minimal => (
+                format!(
+                    "{runtime}\n\nA tool call runs a command and returns its output. Replying \
+                     without a tool call ends your turn and shows the reply to the user. After \
+                     each step a [meter] line reports the step number, context size, prompt-cache \
+                     hits and elapsed time.\n\nNothing else is decided for you. How you approach \
+                     the task, which commands you run, how long you let them run and how you use \
+                     your context are yours to manage."
+                ),
+                shell_tools.clone(),
+            ),
+            ProfileKind::Standard => {
+                let mut names = vec!["read", "glob", "grep", "list_dir", "edit", "apply_patch"];
+                names.extend(shell_tools.iter().copied());
+                (
+                    format!(
+                        "{runtime}\n\nYou are a coding agent. Use the tools to inspect and change \
+                         the workspace, then reply to the user without a tool call when the task \
+                         is done.\n\nWorking rules:\n- Read a file before you edit it; use `edit` \
+                         for small changes and `apply_patch` for multi-file changes.\n- Use \
+                         `grep` and `glob` instead of shell commands to search.\n- Calls that do \
+                         not depend on each other can be made together in one step.\n- Check your \
+                         work (run the build or tests) before you say it is done, and say plainly \
+                         if something could not be checked.\n- Keep the final reply short: what \
+                         changed, where, and what was verified."
+                    ),
+                    names,
+                )
+            }
+        };
+        let specs = catalog();
+        let tools = names
+            .iter()
+            .filter_map(|name| specs.iter().find(|spec| spec.name == *name))
+            .map(schema)
+            .collect();
+        Self {
+            kind,
+            system_prompt,
+            tools,
+            max_steps: 60,
+            meter: true,
+        }
+    }
+
+    /// Removes a tool, for example `bash` when the sandbox cannot start it.
+    pub fn without_tool(mut self, tool: &str) -> Self {
+        if self.tools.len() > 1 {
+            self.tools.retain(|schema| schema.name != tool);
+            self.system_prompt = self
+                .system_prompt
+                .replace(&format!("{tool}, "), "")
+                .replace(&format!(", {tool}"), "");
+        }
+        self
+    }
+
+    pub fn allows(&self, tool: &str) -> bool {
+        self.tools.iter().any(|schema| schema.name == tool)
+    }
+}
+
+/// Shell tools this host can run, preferred one first.
+fn available_shells(shells: &ShellInventory) -> Vec<&'static str> {
+    let order: &[&'static str] = if cfg!(windows) {
+        // Git Bash cannot start inside an MXC ProcessContainer (ADR 0007).
+        &["pwsh", "bash"]
+    } else {
+        &["bash", "pwsh"]
+    };
+    let found: Vec<&'static str> = order
+        .iter()
+        .copied()
+        .filter(|tool| shells.shell_for(tool).is_some())
+        .collect();
+    if found.is_empty() {
+        vec![order[0]]
+    } else {
+        found
+    }
+}
+
+fn schema(spec: &ToolSpec) -> ToolSchema {
+    ToolSchema {
+        name: spec.name.to_string(),
+        description: spec.description.to_string(),
+        parameters: spec.parameters.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn minimal_has_only_shell_tools_and_a_short_prompt() {
+        let shells = ShellInventory::discover();
+        let profile = Profile::build(ProfileKind::Minimal, Path::new("."), &shells);
+        assert!(!profile.tools.is_empty());
+        assert!(
+            profile
+                .tools
+                .iter()
+                .all(|tool| tool.name == "bash" || tool.name == "pwsh")
+        );
+        // Freehand's prompt is about 200 words; stay in that range.
+        assert!(profile.system_prompt.split_whitespace().count() < 220);
+    }
+
+    #[test]
+    fn standard_adds_file_tools() {
+        let shells = ShellInventory::discover();
+        let profile = Profile::build(ProfileKind::Standard, Path::new("."), &shells);
+        for name in ["read", "edit", "apply_patch", "grep"] {
+            assert!(profile.allows(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_tool_can_be_removed_but_not_the_last_one() {
+        let shells = ShellInventory::discover();
+        let profile =
+            Profile::build(ProfileKind::Standard, Path::new("."), &shells).without_tool("bash");
+        assert!(!profile.allows("bash"));
+        assert!(profile.allows("read"));
+        let mut single = Profile::build(ProfileKind::Minimal, Path::new("."), &shells);
+        single.tools.truncate(1);
+        let only = single.tools[0].name.clone();
+        assert_eq!(single.without_tool(&only).tools.len(), 1);
+    }
+
+    #[test]
+    fn names_round_trip() {
+        for kind in [ProfileKind::Minimal, ProfileKind::Standard] {
+            assert_eq!(ProfileKind::parse(kind.as_str()), Some(kind));
+        }
+        assert_eq!(ProfileKind::parse("nope"), None);
+    }
+}

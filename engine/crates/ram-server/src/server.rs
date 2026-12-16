@@ -101,6 +101,8 @@ pub struct ServerConfig {
     pub model: Option<String>,
     /// Optional bearer token required to authenticate clients.
     pub auth_token: Option<String>,
+    /// Agent profile: `minimal`, `standard` (default) or `chat` (no tools).
+    pub profile: String,
 }
 
 impl ServerConfig {
@@ -112,7 +114,14 @@ impl ServerConfig {
             provider: ProviderSpec::Echo,
             model: None,
             auth_token: None,
+            profile: "standard".to_string(),
         }
+    }
+
+    /// Sets the agent profile sessions run with.
+    pub fn with_profile(mut self, profile: impl Into<String>) -> Self {
+        self.profile = profile.into();
+        self
     }
 
     pub fn with_provider(mut self, provider: ProviderSpec) -> Self {
@@ -608,7 +617,7 @@ impl Server {
             }
             _ => self.config.provider.clone(),
         };
-        Ok(spec.build()?)
+        Ok(spec.build_for(&self.config.workspace, &self.config.profile)?)
     }
 
     fn spawn_session(
