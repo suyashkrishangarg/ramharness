@@ -130,6 +130,9 @@ Everything lands in `--out`: `candidates/cN.json`, each score's run folders, `hi
 
 ## Results and evidence
 
+Evolve results (ADR 0024): the promoted variants and their reports are in
+`reports/variants/` (`bolt`, `gemini`, `2b`).
+
 First report: `reports/c06.md`. One complete bundle per harness is committed
 under `reports/c06/evidence/0001-<harness>/` (trace, summary, gateway log for
 the two gateway harnesses). All strings pass through a redactor that removes the

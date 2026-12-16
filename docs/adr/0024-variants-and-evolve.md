@@ -84,9 +84,43 @@ thresholds. So a change the loop proposes can be a small, typed document, not a 
   showed only those. It also missed failed calls, the most important evidence.
   `ram-harness evolve-brief DIR` prints a brief for any scored folder.
 
-## Results
+## Results (17 December 2026, hermetic runs)
 
-See "Live results" below.
+- **Setup:** 3 iterations, with Qwen 4 (`qwen/qwen4-35b-a3b`, NIM) as the proposer. The cloud
+  targets ran 8 training and 7 held-out tasks with `--cost`. The local target ran 6 training
+  and 4 held-out tasks. Each task ran once per score.
+
+| Target | Base (train / held-out) | Best | Outcome |
+| --- | --- | --- | --- |
+| Nemotron 3.5 Bolt e4b (NIM) | 6/8 · 7/7 | c3: 8/8 · 7/7 | c1 fixed the 2 failures; c3 kept 8/8 with 18% fewer tokens than c1 |
+| Gemini 3.5 Flash Lite | 7/8 · 7/7 | c2: 8/8 · 7/7 | c1 fixed the failure; c2 cut tokens 26% on training and 20% on held-out against the base |
+| Nemotron 3.5 Super VL (NIM) | 8/8 · 7/7 | base | no candidate saved 10% of tokens (best: 4%); nothing promoted |
+| Qwen3.5 2B Q8 (raminfer, local) | 2/6 · 0/4 | c3: 2/6 · 1/4 | c1 tied and c2 lost; c3 routes file work through shell pipelines and keeps 2/6 with 55% fewer tokens (123k → 55k) |
+
+- **Transfer to Qwen 4, all 15 tasks:**
+  - base variant: 15/15, 168k tokens;
+  - Bolt's best: 15/15, 187k tokens (this total includes one rate-limited attempt that was
+    retried);
+  - Gemini's best: 15/15, 147k tokens (12% fewer);
+  - the 2B's best: 15/15, 154k tokens (8% fewer; one rate-limited attempt was retried).
+
+  The evolved variants did not lose a pass on a model they were not evolved on.
+- **What the proposer wrote, unprompted, across targets:**
+  - `read`'s line-number prefix is not file content (2B, Bolt);
+  - Windows PowerShell 5.1 traps: `>` writes UTF-16, the pipeline binds only the last
+    expression, and you cannot pipe into a cast;
+  - do not retype content, transform it with a shell pipeline;
+  - do not glob a path the prompt already gives.
+
+  These recur across models, so they are candidates for the default profile.
+- **On the 2B a variant buys cost, not passes.** Two candidates tied or lost. The third kept
+  2/6 at less than half the tokens by sending file work to shell pipelines. Most of the 2B's
+  failures were a harness-level loop or a path confusion, and those got code fixes (listed
+  above), not rules.
+- **These are single runs.** Each task ran once per score, and run-to-run variance was not
+  measured. A single promotion is weak
+  evidence: the held-out gate and the Qwen 4 transfer check are what make these results usable.
+  Use `--rounds 3` for decisions that matter.
 
 ## Consequences
 
@@ -105,4 +139,12 @@ See "Live results" below.
 
 - Run the loop with more rounds and a larger suite once raminfer batches prefill.
 - Per-model variants chosen by the router (a variant per route).
-- Let the brief include passing runs' token costs, so the proposer can also shrink prompts.
+- Promote the recurring lessons into the standard profile once a test shows they help.
+  Adding two of them to the default descriptions (the `read` line-number prefix, and UTF-16 from
+  `>`) was measured and reverted:
+  - Bolt: 12/15 at 139k tokens, against 13/15 at 149k;
+  - Qwen 4: 15/15 at 164k, against 15/15 at 168k.
+
+  That is neutral within single-run noise. The 2B, which needs them most, is the test to run
+  next, with `--rounds 3`.
+- Give the proposer the system prompt's size, so cost-mode candidates stop only adding rules.
