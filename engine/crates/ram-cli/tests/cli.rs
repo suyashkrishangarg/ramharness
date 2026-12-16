@@ -615,3 +615,38 @@ fn mcp_add_and_remove_edit_the_home_file_only() {
     assert!(config["mcpServers"].get("notes").is_none());
     assert!(config["mcpServers"].get("docs").is_some());
 }
+
+#[test]
+fn a_slash_command_prompt_is_expanded_before_the_turn() {
+    let home = tempfile::tempdir().expect("home");
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    let dir = workspace.path().join(".claude/commands");
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(
+        dir.join("greet.md"),
+        "---\ndescription: Greet\n---\nSay hello to $ARGUMENTS.",
+    )
+    .expect("command");
+    let output = ramharness()
+        .env("RAMHARNESS_USER_HOME", home.path())
+        .current_dir(workspace.path())
+        .args(["run", "--json", "--provider", "echo", "--root"])
+        .arg(sessions.path())
+        .arg("/greet the team")
+        .output()
+        .expect("run");
+    assert!(output.status.success(), "{output:?}");
+    let lines = json_lines(&stdout(&output));
+    assert_eq!(
+        lines.last().expect("result")["message"],
+        "echo: Say hello to the team."
+    );
+    let listed = ramharness()
+        .env("RAMHARNESS_USER_HOME", home.path())
+        .args(["commands", "--workspace"])
+        .arg(workspace.path())
+        .output()
+        .expect("list");
+    assert_eq!(stdout(&listed).trim(), "/greet  Greet");
+}

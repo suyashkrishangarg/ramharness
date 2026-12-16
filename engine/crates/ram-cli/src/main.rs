@@ -127,6 +127,9 @@ enum Command {
 
     /// List the hooks a session in this workspace runs.
     Hooks(ListArgs),
+
+    /// List the custom slash commands (`/name` prompts) of this workspace.
+    Commands(ListArgs),
 }
 
 #[derive(Debug, clap::Args)]
@@ -601,6 +604,7 @@ fn main() -> std::process::ExitCode {
                 Some(action) => edit_mcp(action)?,
             },
             Command::Hooks(args) => list_hooks(&args)?,
+            Command::Commands(args) => list_commands(&args)?,
         }
         Ok(())
     });
@@ -1021,6 +1025,38 @@ fn tempfile_dir() -> anyhow::Result<PathBuf> {
     ));
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+fn list_commands(args: &ListArgs) -> anyhow::Result<()> {
+    let workspace = list_workspace(args)?;
+    let home = ram_server::provider::user_home();
+    let commands = ram_agent::commands::Commands::discover(&workspace, home.as_deref());
+    if args.json {
+        let list: Vec<Value> = commands
+            .list()
+            .iter()
+            .map(|command| {
+                json!({
+                    "name": command.name,
+                    "description": command.description,
+                    "file": command.file.display().to_string(),
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({ "commands": list }))?
+        );
+    } else if commands.list().is_empty() {
+        println!(
+            "no commands (searched .ramharness/commands and .claude/commands in the workspace and the home folder)"
+        );
+    } else {
+        for command in commands.list() {
+            println!("/{}  {}", command.name, command.description);
+        }
+    }
+    Ok(())
 }
 
 fn list_hooks(args: &ListArgs) -> anyhow::Result<()> {

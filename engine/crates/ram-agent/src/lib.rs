@@ -15,6 +15,7 @@
 
 pub mod agent_loop;
 pub mod approval;
+pub mod commands;
 pub mod compact;
 pub mod external;
 pub mod guard;

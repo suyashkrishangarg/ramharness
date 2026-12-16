@@ -122,6 +122,23 @@ server. Write secrets as `${ENV_VAR}`, so they are read from the environment and
 checked the same way a session checks it before it is written, so plain `http://` to another
 host is refused.
 
+### Custom slash commands (`ramharness commands [--workspace DIR] [--json]`)
+
+A prompt that starts with `/name` runs a custom command, through `run`, `exec` and `serve` alike.
+
+- **Where they live.** A command is a Markdown file in `.ramharness/commands/` or
+  `.claude/commands/` (Claude Code's format), in the workspace first, then the home folder.
+  `git/commit.md` is `/git:commit`.
+- **Arguments.** `$ARGUMENTS` in the body is replaced by the text after the name, and `$1`–`$9`
+  by its words. A body with neither gets the arguments appended.
+- **Description.** Frontmatter may give a `description`; otherwise the body's first line is used.
+- **Anything else is sent as is.** A prompt starting with an unknown `/name`, such as a path, is
+  not changed.
+- **Listing.** `ramharness commands` lists them.
+
+A command is only prompt text and runs nothing by itself, so workspace commands need no trust
+decision.
+
 ### `ramharness index build|status|search ...`
 
 Builds, inspects and queries the local retrieval index described in

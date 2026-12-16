@@ -458,8 +458,15 @@ impl Server {
             .registry
             .get(&params.session_id)
             .ok_or_else(|| ServerError::SessionNotFound(params.session_id.clone()))?;
+        // `/name args` runs a custom command: its template is the prompt.
+        let prompt = ram_agent::commands::Commands::discover(
+            &self.config.workspace,
+            crate::provider::user_home().as_deref(),
+        )
+        .expand(&params.prompt)
+        .unwrap_or(params.prompt);
         let mut stream = handle.subscribe_from_current();
-        let turn_id = handle.submit(params.prompt).await?;
+        let turn_id = handle.submit(prompt).await?;
 
         loop {
             let event = stream.next().await.map_err(|err| match err {
