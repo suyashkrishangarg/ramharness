@@ -253,6 +253,29 @@ fn shell_cwd_is_confined_to_the_workspace() {
 }
 
 #[test]
+fn a_missing_shell_cwd_fails_instead_of_running_elsewhere() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let tools = dispatcher(&temp);
+    let result = tools.run(&ToolCall::new(
+        "c1",
+        "bash",
+        json!({ "command": "pwd", "cwd": "workspace" }),
+    ));
+    assert!(!result.ok);
+    assert!(
+        result.metadata.exit_code.is_none(),
+        "the command must not run"
+    );
+    let failure = result.failure.expect("failure");
+    assert_eq!(failure.code, ToolErrorCode::NotFound);
+    assert!(
+        failure.remedy.contains("use \".\" for the root"),
+        "{}",
+        failure.remedy
+    );
+}
+
+#[test]
 fn results_serialize_with_stable_field_names() {
     let temp = tempfile::tempdir().expect("tempdir");
     write(&temp, "a.txt", "one\n");

@@ -63,6 +63,10 @@ pub struct RunOptions {
     pub codex_exe: PathBuf,
     pub claude_command: String,
     pub nim_key: String,
+    /// The `ramharness` adapter's provider (`nim`, `raminfer`, ...).
+    pub provider: String,
+    /// A harness variant file passed to `exec --variant` (ADR 0024).
+    pub variant: Option<PathBuf>,
     /// `true` runs Codex with `danger-full-access`.
     ///
     /// `codex exec` has no interactive approval channel: ordinary commands under
@@ -317,7 +321,11 @@ fn build_command(
             // passed explicitly because the actor does not read config.toml.
             command
                 .args(["exec", "--json", "--skip-git-repo-check"])
-                .args(["--provider", "nim", "--model", &options.model])
+                .args(["--provider", &options.provider, "--model", &options.model]);
+            if let Some(variant) = &options.variant {
+                command.arg("--variant").arg(variant);
+            }
+            command
                 .arg("-C")
                 .arg(workdir)
                 .arg("--sandbox")
@@ -327,6 +335,9 @@ fn build_command(
                 .env("CODEX_HOME", codex_home)
                 .env("RUST_LOG", "error")
                 .env("NVIDIA_API_KEY", &options.nim_key)
+                // Hermetic runs: no skills, hooks or MCP servers from the
+                // host user's home folder.
+                .env("RAMHARNESS_USER_HOME", codex_home)
                 .stdin(Stdio::null());
             Ok(command)
         }
@@ -977,10 +988,8 @@ mod tests {
 
     #[test]
     fn actor_ndjson_yields_usage_and_trace_kinds() {
-        let path = std::env::temp_dir().join(format!(
-            "ram-harness-actor-{}.jsonl",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("ram-harness-actor-{}.jsonl", std::process::id()));
         let mut trace = TraceWriter::create(&path, Redactor::default()).expect("trace");
         let mut usage = UsageReport::default();
         let lines = [

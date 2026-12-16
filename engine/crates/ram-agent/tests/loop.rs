@@ -665,6 +665,25 @@ async fn a_context_overflow_is_summarized_retried_and_replayed_identically() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_empty_reply_is_nudged_once_and_replayed_identically() {
+    let replies = vec![text_reply(""), text_reply(""), text_reply("never asked")];
+    let (requests, rebuilt, _sessions) =
+        run_and_replay("empty", "say something", replies, |_| {}).await;
+
+    // One nudge after the first empty reply; the second empty reply ends the turn.
+    assert_eq!(requests.len(), 2);
+    let last = &requests[1].messages;
+    assert!(
+        last.last()
+            .expect("note")
+            .content
+            .contains("Your reply was empty"),
+        "{last:?}"
+    );
+    assert_eq!(&rebuilt[..last.len()], &last[..]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn forget_clears_older_outputs_and_replays_identically() {
     // r0 carries provider data (a Gemini-style thought signature): replay must
     // send it back too.

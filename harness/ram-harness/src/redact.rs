@@ -7,8 +7,13 @@
 
 /// Prefixes that introduce a credential inline, with the minimum token length
 /// that makes the match credible. Short words such as `sk-learn` must survive.
-const TOKEN_PREFIXES: [(&str, usize); 4] =
-    [("nvapi-", 16), ("sk-ant-", 16), ("sk-", 20), ("Bearer ", 8)];
+const TOKEN_PREFIXES: [(&str, usize); 5] = [
+    ("nvapi-", 16),
+    ("sk-ant-", 16),
+    ("sk-", 20),
+    ("AIza", 30),
+    ("Bearer ", 8),
+];
 
 /// Replaces credentials in free text with `<redacted>`.
 #[derive(Debug, Clone, Default)]
@@ -25,6 +30,8 @@ impl Redactor {
             "OPENAI_API_KEY",
             "ANTHROPIC_API_KEY",
             "ANTHROPIC_AUTH_TOKEN",
+            "GEMINI_API_KEY",
+            "OPENROUTER_API_KEY",
         ] {
             if let Ok(value) = std::env::var(name) {
                 redactor.add_secret(value);

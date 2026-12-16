@@ -7,6 +7,7 @@
 //! - `run-all`: run every task in the manifest through one harness.
 //! - `report`: aggregate run summaries into a Markdown report.
 
+mod evolve;
 mod gateway;
 mod manifest;
 mod redact;
@@ -20,7 +21,7 @@ use gateway::GatewayConfig;
 use manifest::{Manifest, Task};
 use runner::{DEFAULT_MODEL, Harness, NIM_BASE_URL, RunOptions, run_task, write_report};
 
-const DEFAULT_MANIFEST: &str = "harness/tasks/manifest.json";
+pub(crate) const DEFAULT_MANIFEST: &str = "harness/tasks/manifest.json";
 
 fn main() {
     if let Err(error) = dispatch() {
@@ -37,6 +38,8 @@ fn dispatch() -> Result<(), String> {
     match command {
         "run" => run_command(&args[1..]),
         "run-all" => run_all_command(&args[1..]),
+        "evolve" => evolve::evolve_command(&args[1..]),
+        "evolve-brief" => evolve::brief_command(&args[1..]),
         "report" => report_command(&args[1..]),
         "gateway" => gateway_command(&args[1..]),
         "help" | "--help" | "-h" => {
@@ -51,7 +54,9 @@ fn usage() -> String {
     [
         "ram-harness commands:",
         "  run --harness <ramharness|codex|claude> --task <0001> [--manifest PATH] [--out DIR] [--model ID] [--sandboxed]",
-        "  run-all --harness <ramharness|codex|claude> [--limit N] [--jobs N] [--retries N] [--retry-delay-secs N] [--manifest PATH] [--out DIR] [--model ID] [--sandboxed]",
+        "  run-all --harness <ramharness|codex|claude> [--tasks ID,ID] [--provider P] [--variant FILE] [--limit N] [--jobs N] [--retries N] [--retry-delay-secs N] [--manifest PATH] [--out DIR] [--model ID] [--sandboxed]",
+        "  evolve --model ID --train ID,ID --holdout ID,ID --proposer-model ID --out DIR [--provider P] [--proposer-provider P] [--base FILE] [--rounds N] [--iterations N] [--jobs N] [--retries N] [--cost]",
+        "  evolve-brief DIR   (prints the proposer's brief for a scored folder)",
         "  report [--out DIR] [--markdown PATH]",
         "  gateway [--log PATH] [--model ID]",
         "",
@@ -123,55 +128,19 @@ fn run_all_command(args: &[String]) -> Result<(), String> {
             .map_err(|error| format!("invalid --retry-delay-secs: {error}"))?
             .unwrap_or(30),
     );
-    let tasks: Vec<_> = context.manifest.tasks.iter().take(limit).cloned().collect();
+    // `--tasks 0001,0007` picks tasks by id, in manifest order.
+    let wanted: Option<Vec<String>> =
+        flag(args, "--tasks").map(|list| list.split(',').map(|id| id.trim().to_string()).collect());
+    let tasks: Vec<_> = context
+        .manifest
+        .tasks
+        .iter()
+        .filter(|task| wanted.as_ref().is_none_or(|ids| ids.contains(&task.id)))
+        .take(limit)
+        .cloned()
+        .collect();
 
-    // Each task has its own workspace, CODEX_HOME and run directory, so the
-    // only shared state is the task cursor and the result list. Scope the
-    // threads to this call so a panic in one run still unwinds cleanly.
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let results = std::sync::Mutex::new(Vec::new());
-    std::thread::scope(|scope| {
-        for _ in 0..jobs.min(tasks.len().max(1)) {
-            scope.spawn(|| {
-                loop {
-                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(task) = tasks.get(index) else {
-                        break;
-                    };
-                    let mut attempt = 0usize;
-                    let result = loop {
-                        let result = context.run_one(harness, task, args);
-                        let retryable = match &result {
-                            Ok(summary) => {
-                                !summary.passed && !summary.timed_out && is_rate_limited(summary)
-                            }
-                            Err(_) => false,
-                        };
-                        if !retryable || attempt >= retries {
-                            break result;
-                        }
-                        attempt += 1;
-                        println!(
-                            "{} {}: rate limited, retry {attempt}/{retries} in {}s",
-                            task.id,
-                            harness.name(),
-                            retry_delay.as_secs()
-                        );
-                        std::thread::sleep(retry_delay);
-                    };
-                    results
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .push((index, task.id.clone(), result));
-                }
-            });
-        }
-    });
-
-    let mut results = results
-        .into_inner()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    results.sort_by_key(|(index, _, _)| *index);
+    let results = run_batch(&context, harness, &tasks, jobs, retries, retry_delay, args);
 
     let mut passed = 0usize;
     let mut failed = Vec::new();
@@ -214,6 +183,68 @@ fn run_all_command(args: &[String]) -> Result<(), String> {
     }
 }
 
+/// One task's outcome in a batch: its index in the batch, id and result.
+pub(crate) type BatchResult = (usize, String, Result<trace::RunSummary, String>);
+
+/// Runs `tasks` with `jobs` workers, retrying only rate-limited runs, and
+/// returns the results in task order.
+pub(crate) fn run_batch(
+    context: &Context,
+    harness: Harness,
+    tasks: &[Task],
+    jobs: usize,
+    retries: usize,
+    retry_delay: std::time::Duration,
+    args: &[String],
+) -> Vec<BatchResult> {
+    // Each task has its own workspace, CODEX_HOME and run directory, so the
+    // only shared state is the task cursor and the result list. Scope the
+    // threads to this call so a panic in one run still unwinds cleanly.
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..jobs.min(tasks.len().max(1)) {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(task) = tasks.get(index) else {
+                        break;
+                    };
+                    let mut attempt = 0usize;
+                    let result = loop {
+                        let result = context.run_one(harness, task, args);
+                        let retryable = match &result {
+                            Ok(summary) => !summary.passed && is_rate_limited(summary),
+                            Err(_) => false,
+                        };
+                        if !retryable || attempt >= retries {
+                            break result;
+                        }
+                        attempt += 1;
+                        println!(
+                            "{} {}: rate limited, retry {attempt}/{retries} in {}s",
+                            task.id,
+                            harness.name(),
+                            retry_delay.as_secs()
+                        );
+                        std::thread::sleep(retry_delay);
+                    };
+                    results
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push((index, task.id.clone(), result));
+                }
+            });
+        }
+    });
+
+    let mut results = results
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    results.sort_by_key(|(index, _, _)| *index);
+    results
+}
+
 /// A run is retryable only when its last recorded error is a rate limit.
 fn is_rate_limited(summary: &trace::RunSummary) -> bool {
     std::fs::read_to_string(&summary.trace_path)
@@ -222,12 +253,21 @@ fn is_rate_limited(summary: &trace::RunSummary) -> bool {
 }
 
 fn last_error_is_rate_limit(trace: &str) -> bool {
+    // The fork logs `harness_error`; the actor engine logs `harness_stderr`
+    // ("HTTP 429", "rate-limited; attempt N"). A run that timed out while
+    // waiting out rate limits is retryable too.
     trace
         .lines()
         .rev()
-        .find(|line| line.contains("\"kind\":\"harness_error\""))
+        .find(|line| {
+            line.contains("\"kind\":\"harness_error\"")
+                || line.contains("\"kind\":\"harness_stderr\"")
+        })
         .is_some_and(|line| {
-            line.contains("429 Too Many Requests") || line.contains("exceeded retry limit")
+            line.contains("429 Too Many Requests")
+                || line.contains("exceeded retry limit")
+                || line.contains("HTTP 429")
+                || line.contains("rate-limited")
         })
 }
 
@@ -271,11 +311,11 @@ fn gateway_command(args: &[String]) -> Result<(), String> {
     }
 }
 
-struct Context {
+pub(crate) struct Context {
     harness_root: PathBuf,
-    manifest: Manifest,
+    pub(crate) manifest: Manifest,
     nim_key: String,
-    codex_exe: PathBuf,
+    pub(crate) codex_exe: PathBuf,
     claude_command: String,
 }
 
@@ -315,7 +355,7 @@ impl Context {
         })
     }
 
-    fn run_one(
+    pub(crate) fn run_one(
         &self,
         harness: Harness,
         task: &Task,
@@ -344,6 +384,10 @@ impl Context {
             codex_exe: absolute(&self.codex_exe)?,
             claude_command: self.claude_command.clone(),
             nim_key: self.nim_key.clone(),
+            provider: flag(args, "--provider").unwrap_or_else(|| "nim".to_string()),
+            variant: flag(args, "--variant")
+                .map(|path| absolute(Path::new(&path)))
+                .transpose()?,
             unsandboxed: !args.iter().any(|arg| arg == "--sandboxed"),
         })
     }
@@ -390,7 +434,7 @@ fn default_claude_command() -> String {
     "claude.cmd".to_string()
 }
 
-fn flag(args: &[String], name: &str) -> Option<String> {
+pub(crate) fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter()
         .position(|arg| arg == name)
         .and_then(|index| args.get(index + 1))
@@ -401,7 +445,7 @@ fn required_flag(args: &[String], name: &str) -> Result<String, String> {
     flag(args, name).ok_or_else(|| format!("missing required flag {name}"))
 }
 
-fn absolute(path: &Path) -> Result<PathBuf, String> {
+pub(crate) fn absolute(path: &Path) -> Result<PathBuf, String> {
     if path.is_absolute() {
         return Ok(path.to_path_buf());
     }
@@ -438,5 +482,15 @@ mod tests {
         assert!(!last_error_is_rate_limit(
             "{\"kind\":\"harness_exit\",\"data\":{\"exitCode\":0}}\n"
         ));
+    }
+
+    #[test]
+    fn an_actor_engine_rate_limit_is_retryable() {
+        let trace = concat!(
+            "{\"kind\":\"harness_event\"}\n",
+            "{\"kind\":\"harness_stderr\",\"data\":{\"line\":\"ramharness: turn failed: provider error: ",
+            "provider \\\"nim\\\" gave up after 6 attempts: HTTP 429\"}}\n",
+        );
+        assert!(last_error_is_rate_limit(trace));
     }
 }

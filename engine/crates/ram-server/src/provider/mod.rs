@@ -57,6 +57,10 @@ pub const RAMINFER_BASE_URL: &str = "http://127.0.0.1:8080/v1";
 pub const RAMINFER_BASE_URL_ENV: &str = "RAMHARNESS_RAMINFER_BASE_URL";
 /// raminfer answers with the loaded model when a request names this id.
 pub const RAMINFER_DEFAULT_MODEL: &str = "local";
+/// Replaces the home folder that user-level skills, MCP servers and hooks
+/// are read from.
+pub const USER_HOME_ENV: &str = "RAMHARNESS_USER_HOME";
+
 /// Base URL and key for the generic `compatible` provider.
 pub const COMPATIBLE_BASE_URL_ENV: &str = "RAMHARNESS_COMPATIBLE_BASE_URL";
 pub const COMPATIBLE_KEY_ENV: &str = "RAMHARNESS_COMPATIBLE_API_KEY";
@@ -105,6 +109,14 @@ const FAMILIES: &[Family] = &[
         key_env: Some("OPENROUTER_API_KEY"),
         key_required: true,
         default_model: "openrouter/auto",
+    },
+    Family {
+        name: "gemini",
+        base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
+        base_url_env: "RAMHARNESS_GEMINI_BASE_URL",
+        key_env: Some("GEMINI_API_KEY"),
+        key_required: true,
+        default_model: "gemini-3.5-flash-lite",
     },
     Family {
         name: "ollama",
@@ -325,8 +337,13 @@ impl ProviderSpec {
                 reason,
             })?;
         let root = dispatcher.workspace().root().to_path_buf();
-        let home =
-            std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+        // User-level skills, MCP servers and hooks come from this folder.
+        // RAMHARNESS_USER_HOME replaces it, so a benchmark run is not shaped
+        // by the host user's own skills (the Lab found a host skill steering
+        // every run, 2026-12-17).
+        let home = std::env::var_os(USER_HOME_ENV)
+            .or_else(|| std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }))
+            .map(PathBuf::from);
         let mut profile = Profile::build(kind, &root, &shells)
             .with_project_memory(&root)
             .with_skills(ram_agent::skills::Skills::discover(&root, home.as_deref()));
@@ -336,6 +353,14 @@ impl ProviderSpec {
         if cfg!(windows) && dispatcher.backend_name() == "mxc" {
             // Git Bash cannot start inside an MXC ProcessContainer (ADR 0007).
             profile = profile.without_tool("bash");
+        }
+        if let Some(variant) = &options.variant {
+            profile = variant
+                .apply(profile)
+                .map_err(|reason| ProviderError::Setup {
+                    provider: name.to_string(),
+                    reason,
+                })?;
         }
         let sandboxed = dispatcher.backend_name() == "mxc";
         let mut agent = AgentLoop::new(client, Arc::new(dispatcher), profile);
@@ -418,6 +443,8 @@ pub struct AgentOptions {
     pub subagents: Option<SubagentHome>,
     /// This session is a subagent: only tool hooks run.
     pub is_subagent: bool,
+    /// Profile changes as data (ADR 0024); subagents inherit it.
+    pub variant: Option<Arc<ram_agent::variant::Variant>>,
 }
 
 /// Where a session's subagents live.

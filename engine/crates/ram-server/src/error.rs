@@ -95,7 +95,7 @@ impl ServerError {
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {
     #[error(
-        "unknown provider {0:?}; supported providers are echo, raminfer, nim, openai, openrouter, ollama and compatible"
+        "unknown provider {0:?}; supported providers are echo, raminfer, nim, openai, openrouter, gemini, ollama and compatible"
     )]
     Unknown(String),
     #[error("provider {provider:?} cannot start: {reason}")]

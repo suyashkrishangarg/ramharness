@@ -3,7 +3,7 @@
 **Last updated:** 16 December 2026
 **Current phase:** Phase 3 in progress — Native platform GA and security
 **Current checkpoint:** C3.6 — Audit and encryption — done
-**Next action:** routing (ADR 0017), parallel read-only shell commands Agent Skills (ADR 0018), stdio MCP servers (ADR 0019) subagents (ADR 0020), hooks (ADR 0021), background jobs (ADR 0022) and worktrees (ADR 0023) shipped; next the Harness Lab and self-evolution; then the per-model token meter, a routing config file and a per-turn router tuned on Lab data. C3.7 runs as a parallel track (Phases.md §3.1a).
+**Next action:** routing (ADR 0017), parallel read-only shell commands Agent Skills (ADR 0018), stdio MCP servers (ADR 0019) subagents (ADR 0020), hooks (ADR 0021), background jobs (ADR 0022), worktrees (ADR 0023) and harness variants with the Lab `evolve` loop (ADR 0024) shipped; next the per-model token meter, a routing config file and a per-turn router tuned on Lab data. C3.7 runs as a parallel track (Phases.md §3.1a).
 **Do not start:** any UI, TUI, desktop, web or IDE work before engine GA.
 
 ---

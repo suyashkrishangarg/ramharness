@@ -37,7 +37,8 @@ pub(crate) fn plan(cli: &ExecCli) -> anyhow::Result<Route> {
         || cli.context_window.is_some()
         || !cli.fallback.is_empty()
         || cli.summarizer.is_some()
-        || cli.escalate_to.is_some();
+        || cli.escalate_to.is_some()
+        || cli.variant.is_some();
     if actor_only {
         anyhow::bail!(
             "{option} runs only on the legacy exec loop, which ignores --provider, \
@@ -98,6 +99,7 @@ pub(crate) async fn run(cli: ExecCli) -> anyhow::Result<()> {
         root: ephemeral.clone(),
         workspace: cli.cwd.clone(),
         worktree: cli.worktree.then(String::new),
+        variant: cli.variant.clone(),
     };
     let result = run_turn(args).await;
     if let Some(root) = &ephemeral {

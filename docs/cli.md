@@ -57,6 +57,7 @@ the session.
 | `--model <ID>` | model override for the provider |
 | `--root <DIR>` | session root |
 | `--workspace <DIR>` | workspace recorded in diagnostics; defaults to the current directory |
+| `--variant <FILE>` | harness variant to apply (ADR 0024; see `exec` below) |
 
 `--resume` reopens the durable log, rebuilds the conversation from
 `turn.started`/`turn.completed` pairs and records `session.resumed` instead of
@@ -136,6 +137,7 @@ the session actor:
 | `-o, --output-last-message FILE` | writes the turn's final message |
 | `--ephemeral` | a temporary session root, removed after the turn; no checkpoints |
 | `--worktree` | as `run --worktree` (not with `--ephemeral`) |
+| `--variant FILE` | as `run --variant` |
 
 `run --worktree [NAME]` (and `exec --worktree`) runs the turn in a new git
 worktree made from `HEAD` on branch `ramharness/NAME` (default: the session id,
@@ -143,6 +145,14 @@ else `run-<millis>`), under `<root>/worktrees/`. Uncommitted changes in the
 workspace are not in it. At the end an unchanged worktree is removed with its
 branch; a changed one is kept, and its path and branch are printed and added to
 the `--json` result as `worktree` (ADR 0023).
+
+`run --variant FILE` (and `exec --variant`) applies a harness variant
+(`ramharness.variant.v1`, ADR 0024): extra working rules and lessons in the
+system prompt, replacement tool descriptions, disabled tools, the step limit, the
+meter and the context-management thresholds. `ramharness variant-check FILE`
+validates one against this host's standard profile (unknown tool names are
+refused) and prints it normalized. The Harness Lab's `evolve` command writes and
+scores variants.
 
 Routing flags (`run`, `exec`, `serve`; a route is `provider` or `provider:model`):
 
@@ -268,11 +278,21 @@ drift-checked.
 | `RAMHARNESS_HOME` | base directory; sessions default to `$RAMHARNESS_HOME/ram-events` |
 | `NVIDIA_API_KEY` | key for `--provider nim`; never written to a session |
 | `RAMHARNESS_NIM_BASE_URL` | overrides the NIM base URL, for a local compatible server |
+| `RAMHARNESS_USER_HOME` | folder user-level skills, MCP servers and hooks are read from, instead of the home folder; the Harness Lab points it at each run's own folder |
+| `GEMINI_API_KEY` | key for `--provider gemini` (Google's OpenAI-compatible endpoint; default model `gemini-3.5-flash-lite`) |
+| `RAMHARNESS_GEMINI_BASE_URL` | overrides the Gemini base URL |
 
 NIM models used in development:
 
 - `nvidia/nemotron-3.5-super-vl-120b-a12b` (primary)
 - `nvidia/nemotron-3.5-lightning-30b-a3b` (smaller, faster)
+- `qwen/qwen4-35b-a3b`, `nvidia/nemotron-3.5-bolt-e4b` (small) and
+  `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`, all under 1 s to first token
+  (measured 17 December 2026)
+
+NIM rate-limits per key (HTTP 429). About 16 concurrent sessions on one key failed runs
+after six retries, so keep parallel NIM sessions to about four and spread wider sweeps
+across providers.
 
 NIM is a development and testing provider. Requests go directly to the
 OpenAI-compatible endpoint; there is no gateway in the engine path.

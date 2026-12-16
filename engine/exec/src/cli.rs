@@ -88,6 +88,10 @@ pub struct Cli {
     #[arg(long = "escalate-to", value_name = "ROUTE")]
     pub escalate_to: Option<String>,
 
+    /// Actor path: a harness variant file (ADR 0024).
+    #[arg(long = "variant", value_name = "FILE")]
+    pub variant: Option<std::path::PathBuf>,
+
     /// Specifies color settings for use in the output.
     #[arg(long = "color", value_enum, default_value_t = Color::Auto)]
     pub color: Color,

@@ -110,6 +110,13 @@ enum Command {
 
     /// Build, inspect or query the local retrieval index.
     Index(IndexArgs),
+
+    /// Check a harness variant file: prints it normalized, or the error
+    /// (ADR 0024).
+    VariantCheck {
+        /// The variant file.
+        file: PathBuf,
+    },
 }
 
 #[derive(Debug, clap::Args)]
@@ -129,7 +136,7 @@ struct RunArgs {
     #[arg(long, requires = "session_id")]
     resume: bool,
 
-    /// Provider: echo, raminfer, nim, openai, openrouter, ollama or compatible.
+    /// Provider: echo, raminfer, nim, openai, openrouter, gemini, ollama or compatible.
     #[arg(long, default_value = "echo")]
     provider: String,
 
@@ -178,6 +185,10 @@ struct RunArgs {
         conflicts_with = "resume"
     )]
     worktree: Option<String>,
+
+    /// A harness variant: profile changes as data (ADR 0024).
+    #[arg(long, value_name = "FILE")]
+    variant: Option<PathBuf>,
 }
 
 /// Model routing flags shared by `run` and `exec`. A route is `provider`
@@ -242,7 +253,7 @@ struct ServeArgs {
     #[arg(long)]
     uds: Option<PathBuf>,
 
-    /// Provider: echo, raminfer, nim, openai, openrouter, ollama or compatible.
+    /// Provider: echo, raminfer, nim, openai, openrouter, gemini, ollama or compatible.
     #[arg(long, default_value = "echo")]
     provider: String,
 
@@ -447,6 +458,14 @@ fn main() -> std::process::ExitCode {
                 root,
             } => log(&session_id, full, json, root)?,
             Command::Index(args) => index(args)?,
+            Command::VariantCheck { file } => {
+                let variant =
+                    ram_agent::variant::Variant::load(&file).map_err(|err| anyhow::anyhow!(err))?;
+                variant
+                    .check_against_host()
+                    .map_err(|err| anyhow::anyhow!(err))?;
+                println!("{}", serde_json::to_string_pretty(&variant)?);
+            }
         }
         Ok(())
     });
@@ -571,6 +590,13 @@ async fn run_turn(args: RunArgs) -> anyhow::Result<Value> {
     let provider =
         ProviderSpec::parse(&args.provider, args.model.as_deref()).map_err(ServerError::from)?;
     let mode = permission_mode(args.permission_mode.as_deref())?;
+    let variant = args
+        .variant
+        .as_deref()
+        .map(ram_agent::variant::Variant::load)
+        .transpose()
+        .map_err(|err| anyhow::anyhow!(err))?
+        .map(std::sync::Arc::new);
     // Ask on the terminal only when someone is there to answer.
     let approver: Option<std::sync::Arc<dyn ram_agent::Approver>> =
         (mode.is_some() && !args.json && std::io::IsTerminal::is_terminal(&std::io::stdin()))
@@ -584,6 +610,7 @@ async fn run_turn(args: RunArgs) -> anyhow::Result<Value> {
             // Starting `run` in a folder is the trust decision (see ServerConfig::trust).
             .with_trust(ram_policy::ProjectTrust::Trusted)
             .with_routing(args.routing.resolve()?)
+            .with_variant(variant)
             .with_checkpoints(!args.no_checkpoints),
     )?;
     let printer = Printer::new(args.json);

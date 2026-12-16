@@ -74,9 +74,17 @@ impl RepeatGuard {
     /// Failures of one call that end the turn.
     pub const STOP_AT: u32 = 5;
 
+    /// Tools whose success is bookkeeping, not progress: a 2B model
+    /// alternated a failing `edit` with a no-op `forget` 18 times, and each
+    /// "success" cleared the counts (Harness Lab evolve run, 2026-12-16).
+    pub const NOT_PROGRESS: &[&str] = &["forget", "job_output"];
+
     /// Records one call's outcome and returns a note to append to its result,
-    /// if any. Any success clears every count.
+    /// if any. A success clears every count, unless the tool is bookkeeping.
     pub fn observe(&mut self, tool: &str, arguments: &str, failed: bool) -> Option<String> {
+        if !failed && Self::NOT_PROGRESS.contains(&tool) {
+            return None;
+        }
         if !failed {
             self.failures.clear();
             self.worst = None;
@@ -236,5 +244,18 @@ mod tests {
         guard.observe("pwsh", "{\"command\":\"b\"}", false);
         assert!(guard.observe("pwsh", "{\"command\":\"a\"}", true).is_none());
         assert!(guard.stopped().is_none());
+    }
+
+    #[test]
+    fn bookkeeping_successes_do_not_hide_a_loop() {
+        let mut guard = RepeatGuard::default();
+        let edit = "{\"path\":\"hello.txt\",\"old_string\":\"\"}";
+        for _ in 0..4 {
+            guard.observe("edit", edit, true);
+            guard.observe("forget", "{\"keep_last\":1}", false);
+        }
+        assert!(guard.stopped().is_none());
+        guard.observe("edit", edit, true);
+        assert!(guard.stopped().is_some());
     }
 }

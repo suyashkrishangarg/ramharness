@@ -117,6 +117,8 @@ pub struct ServerConfig {
     pub trust: ram_policy::ProjectTrust,
     /// Fallbacks, summarizer and escalation models.
     pub routing: crate::provider::Routing,
+    /// A harness variant applied to every session's profile (ADR 0024).
+    pub variant: Option<std::sync::Arc<ram_agent::variant::Variant>>,
     /// Snapshot the workspace before each turn's first change.
     pub checkpoints: bool,
     /// Without an approver, ask the session's connected clients
@@ -139,12 +141,22 @@ impl ServerConfig {
             approver: None,
             trust: ram_policy::ProjectTrust::Unknown,
             routing: crate::provider::Routing::default(),
+            variant: None,
             checkpoints: true,
             client_approvals: false,
         }
     }
 
     /// Sets the session's model routing.
+    /// Applies a harness variant to every session's profile.
+    pub fn with_variant(
+        mut self,
+        variant: Option<std::sync::Arc<ram_agent::variant::Variant>>,
+    ) -> Self {
+        self.variant = variant;
+        self
+    }
+
     pub fn with_routing(mut self, routing: crate::provider::Routing) -> Self {
         self.routing = routing;
         self
@@ -698,6 +710,7 @@ impl Server {
             permission_mode: self.config.permission_mode,
             trust: self.config.trust,
             routing: self.config.routing.clone(),
+            variant: self.config.variant.clone(),
             subagents: Some(crate::provider::SubagentHome {
                 root: self.config.root.clone(),
                 parent: session_id.to_string(),

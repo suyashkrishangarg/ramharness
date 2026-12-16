@@ -581,6 +581,11 @@ impl ToolDispatcher {
             Some(path) => self.resolve(path, ResourceAccess::Execute)?,
             None => self.workspace.root().to_path_buf(),
         };
+        // A missing folder must fail here: a sandbox backend given one ran
+        // the command in C:\Windows\system32 instead (Harness Lab, 2026-12-17).
+        if !cwd.is_dir() {
+            return Err(crate::list_dir::missing_base(&cwd, &self.workspace));
+        }
         // A command that only reads claims a read of its folder, so the
         // scheduler can overlap it with other reads; policy still sees a
         // command (ToolClass::Exec).

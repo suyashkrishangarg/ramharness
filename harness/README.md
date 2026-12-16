@@ -94,6 +94,40 @@ concern.
 `report` de-duplicates re-runs by `(task, harness)`, keeping the newest, and
 writes `harness/reports/c06.md`.
 
+## Self-evolution (`evolve`, ADR 0024)
+
+A **variant** is a JSON file that changes the agent's harness without code: extra
+working rules, lessons, replacement tool descriptions, disabled tools, the step
+limit, the meter and the context-management thresholds
+(`ramharness.variant.v1`, see `engine/crates/ram-agent/src/variant.rs`).
+`ramharness run|exec --variant FILE` applies one, and `ramharness variant-check FILE`
+validates it. `run-all --variant FILE --tasks ID,ID --provider P` scores one.
+
+`evolve` improves a variant in a loop:
+
+~~~powershell
+ram-harness evolve --provider raminfer --model Qwen3.5-2B-Q8_0 `
+  --train 0001,0006,0010 --holdout 0002,0007,0012 `
+  --proposer-provider nim --proposer-model qwen/qwen4-35b-a3b `
+  --iterations 3 --jobs 2 --codex <ramharness.exe> --out harness/.runs/evolve-2b
+~~~
+
+1. Score the base variant (`--base FILE`, or an empty one) on training and held-out tasks.
+2. Write `iter-N/brief.md`: for each failed training run, the prompt, the verifier's output and
+   the agent's last steps from the trace, plus `schema.md`, `current.json` and `history.json`.
+3. Run ramharness itself on the proposer model, in that folder, to write `candidate.json`.
+   `variant-check` validates it; one retry with the error.
+4. Score the candidate on training. It must beat the best (more passes, or the same passes
+   with at least 10% fewer tokens). Only then is it scored on held-out tasks, and it is promoted
+   only if held-out passes do not drop.
+
+`--cost` keeps going after training is perfect: the brief then lists every run's tokens
+and steps with the two most expensive traces, and the proposer aims at fewer tokens. This is
+the useful mode for strong cloud models that already pass the suite.
+
+Everything lands in `--out`: `candidates/cN.json`, each score's run folders, `history.json`,
+`best.json` and `report.md`. `--rounds N` repeats each task for less noise.
+
 ## Results and evidence
 
 First report: `reports/c06.md`. One complete bundle per harness is committed

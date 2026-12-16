@@ -23,6 +23,9 @@ pub fn list_dir(
     workspace: &Workspace,
     limits: &Limits,
 ) -> Result<(String, bool), ToolFailure> {
+    if !request.base.exists() {
+        return Err(missing_base(&request.base, workspace));
+    }
     if !request.base.is_dir() {
         return Err(ToolFailure::new(
             ToolErrorCode::NotAFile,
@@ -86,6 +89,19 @@ pub fn list_dir(
     Ok((output, truncated))
 }
 
+/// A search or listing base that does not exist: say so, and where relative
+/// paths start (models often pass the workspace's own name as a path).
+pub(crate) fn missing_base(base: &std::path::Path, workspace: &Workspace) -> ToolFailure {
+    ToolFailure::new(
+        ToolErrorCode::NotFound,
+        format!("{} does not exist", base.display()),
+        format!(
+            "Relative paths start at the workspace root ({}); use \".\" for the root itself.",
+            workspace.root().display()
+        ),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,5 +139,21 @@ mod tests {
         let (output, _) = list_dir(&request, &workspace, &Limits::default()).expect("list");
         assert!(output.contains("main.rs"));
         assert!(!output.contains("config"));
+    }
+
+    #[test]
+    fn a_missing_base_says_where_relative_paths_start() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let request = ListDirRequest {
+            base: workspace.root().join("workspace"),
+            depth: 1,
+            protected: ProtectedPaths::with_home(workspace.root(), None),
+        };
+        let failure = list_dir(&request, &workspace, &Limits::default()).expect_err("missing");
+        let text = failure.render();
+        assert!(text.starts_with("not_found:"), "{text}");
+        assert!(text.contains("does not exist"), "{text}");
+        assert!(text.contains("use \".\" for the root"), "{text}");
     }
 }

@@ -40,6 +40,9 @@ pub fn glob(
                 "Use a pattern such as `**/*.rs` or `src/**/*.ts`.",
             )
         })?;
+    if !request.base.exists() {
+        return Err(crate::list_dir::missing_base(&request.base, workspace));
+    }
     let matcher = glob.compile_matcher();
     let matches_anywhere = !request.pattern.contains('/') && !request.pattern.contains('\\');
 

@@ -387,6 +387,17 @@ impl AgentLoop {
                 reply.tool_calls.clone(),
             ));
             if reply.tool_calls.is_empty() {
+                // An empty reply is a model hiccup, not an answer: ask once
+                // more before ending the turn on nothing.
+                if reply.text.trim().is_empty() && !guards.empty_nudged {
+                    guards.empty_nudged = true;
+                    // The log replays no message for an empty reply; keep the
+                    // live conversation the same.
+                    messages.pop();
+                    let message = "[harness] Your reply was empty. Continue the task with a tool call, or reply with the result.".to_string();
+                    note("harness", message, &mut messages, &events, &cancel).await?;
+                    continue;
+                }
                 let running = self.jobs.running();
                 if !running.is_empty() && !guards.jobs_reminded {
                     guards.jobs_reminded = true;
@@ -1153,6 +1164,8 @@ struct TurnGuards {
     background: Vec<String>,
     /// Whether the model was reminded of running jobs before finishing.
     jobs_reminded: bool,
+    /// Whether the model was asked to go on after an empty reply.
+    empty_nudged: bool,
 }
 
 /// Cuts an output longer than `cap` bytes to its head and tail with a note,
