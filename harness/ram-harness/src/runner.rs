@@ -67,6 +67,9 @@ pub struct RunOptions {
     pub provider: String,
     /// A harness variant file passed to `exec --variant` (ADR 0024).
     pub variant: Option<PathBuf>,
+    /// A routing file passed to `exec --routing` (ADR 0025): fallbacks,
+    /// escalation and per-model variants.
+    pub routing: Option<PathBuf>,
     /// `true` runs Codex with `danger-full-access`.
     ///
     /// `codex exec` has no interactive approval channel: ordinary commands under
@@ -322,6 +325,9 @@ fn build_command(
             command
                 .args(["exec", "--json", "--skip-git-repo-check"])
                 .args(["--provider", &options.provider, "--model", &options.model]);
+            if let Some(routing) = &options.routing {
+                command.arg("--routing").arg(routing);
+            }
             if let Some(variant) = &options.variant {
                 command.arg("--variant").arg(variant);
             }
@@ -634,6 +640,9 @@ fn record_codex_event(
     value: &Value,
     usage: &mut UsageReport,
 ) -> Result<(), String> {
+    if value.get("kind").and_then(Value::as_str) == Some("model.call") {
+        count_model_call(usage, value.get("payload").unwrap_or(&Value::Null));
+    }
     let kind = value
         .get("type")
         .and_then(Value::as_str)
@@ -724,6 +733,22 @@ fn record_codex_event(
         }
     }
     Ok(())
+}
+
+/// Adds one `model.call` to the per-model usage.
+fn count_model_call(usage: &mut UsageReport, payload: &Value) {
+    let model = payload
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+        .to_string();
+    let counts = payload.get("usage").unwrap_or(&Value::Null);
+    let count = |key: &str| counts.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let entry = usage.by_model.entry(model).or_default();
+    entry.calls += 1;
+    entry.input_tokens += count("input_tokens");
+    entry.output_tokens += count("output_tokens");
+    entry.total_tokens += count("total_tokens");
 }
 
 fn record_claude_event(
@@ -975,6 +1000,26 @@ pub fn write_report(out_dir: &Path, markdown_path: &Path) -> Result<usize, Strin
         }
     }
 
+    let mut by_model: BTreeMap<&str, crate::trace::ModelUsage> = BTreeMap::new();
+    for summary in &summaries {
+        for (model, usage) in &summary.usage.by_model {
+            let entry = by_model.entry(model.as_str()).or_default();
+            entry.calls += usage.calls;
+            entry.input_tokens += usage.input_tokens;
+            entry.output_tokens += usage.output_tokens;
+            entry.total_tokens += usage.total_tokens;
+        }
+    }
+    if !by_model.is_empty() {
+        markdown.push_str("\n## Tokens by model\n\n| Model | Calls | Input | Output | Total |\n| --- | ---: | ---: | ---: | ---: |\n");
+        for (model, usage) in &by_model {
+            markdown.push_str(&format!(
+                "| {model} | {} | {} | {} | {} |\n",
+                usage.calls, usage.input_tokens, usage.output_tokens, usage.total_tokens
+            ));
+        }
+    }
+
     let failures: Vec<&RunSummary> = summaries.iter().filter(|summary| !summary.passed).collect();
     if !failures.is_empty() {
         markdown.push_str("\n## Failures\n\n");
@@ -1002,6 +1047,20 @@ pub fn write_report(out_dir: &Path, markdown_path: &Path) -> Result<usize, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_calls_are_counted_per_model() {
+        let mut usage = UsageReport::default();
+        for (model, total) in [("nim:a", 10), ("nim:b", 5), ("nim:a", 7)] {
+            count_model_call(
+                &mut usage,
+                &serde_json::json!({"model": model, "usage": {"input_tokens": total - 1, "output_tokens": 1, "total_tokens": total}}),
+            );
+        }
+        assert_eq!(usage.by_model["nim:a"].calls, 2);
+        assert_eq!(usage.by_model["nim:a"].total_tokens, 17);
+        assert_eq!(usage.by_model["nim:b"].output_tokens, 1);
+    }
 
     #[test]
     fn actor_ndjson_yields_usage_and_trace_kinds() {

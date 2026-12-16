@@ -95,12 +95,17 @@ cargo build --manifest-path harness/ram-harness/Cargo.toml
 `scripts/harness.ps1` wraps the same commands: it loads `.env.local` when
 needed, builds the crate and forwards its arguments.
 
+When the harness is ramharness, each run's `summary.json` lists tokens by
+model (`usage.byModel`), taken from the `model.call` events, and `report`
+adds a "Tokens by model" table. This shows how a routed run (fallback or
+escalation) split its work between models.
+
 ~~~powershell
 powershell -NoProfile -File scripts\harness.ps1 run --harness ramharness --task 0001
 powershell -NoProfile -File scripts\harness.ps1 report
 ~~~
 
-Flags: `--manifest`, `--out`, `--model`, `--sandboxed`. The default is
+Flags: `--manifest`, `--out`, `--model`, `--sandboxed`, `--variant FILE` and `--routing FILE` (passed to `exec`; ADR 0024, 0025). The default is
 `danger-full-access` because `codex exec` has no approval channel: ordinary
 commands under `workspace-write` are classified as needing approval and are then
 rejected by policy on this host. Every trace and summary records the mode

@@ -48,6 +48,21 @@ pub struct UsageReport {
     pub total_tokens: u64,
     pub cost_usd: f64,
     pub pricing: String,
+    /// Tokens per `provider:model`, from the `model.call` events, when the
+    /// harness reports them (ramharness). Shows how a routed run split its
+    /// work between models.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub by_model: std::collections::BTreeMap<String, ModelUsage>,
+}
+
+/// One model's share of a run.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelUsage {
+    pub calls: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub total_tokens: u64,
 }
 
 /// Result of the task's verification script.
@@ -207,6 +222,7 @@ mod tests {
                 total_tokens: 7,
                 cost_usd: 0.0,
                 pricing: "nim-free-dev".to_string(),
+                by_model: Default::default(),
             },
             verification: VerificationReport {
                 script: "verify.ps1".to_string(),

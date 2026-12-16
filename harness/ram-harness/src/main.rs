@@ -54,7 +54,7 @@ fn usage() -> String {
     [
         "ram-harness commands:",
         "  run --harness <ramharness|codex|claude> --task <0001> [--manifest PATH] [--out DIR] [--model ID] [--sandboxed]",
-        "  run-all --harness <ramharness|codex|claude> [--tasks ID,ID] [--provider P] [--variant FILE] [--limit N] [--jobs N] [--retries N] [--retry-delay-secs N] [--manifest PATH] [--out DIR] [--model ID] [--sandboxed]",
+        "  run-all --harness <ramharness|codex|claude> [--tasks ID,ID] [--provider P] [--variant FILE] [--routing FILE] [--limit N] [--jobs N] [--retries N] [--retry-delay-secs N] [--manifest PATH] [--out DIR] [--model ID] [--sandboxed]",
         "  evolve --model ID --train ID,ID --holdout ID,ID --proposer-model ID --out DIR [--provider P] [--proposer-provider P] [--base FILE] [--rounds N] [--iterations N] [--jobs N] [--retries N] [--cost]",
         "  evolve-brief DIR   (prints the proposer's brief for a scored folder)",
         "  report [--out DIR] [--markdown PATH]",
@@ -386,6 +386,9 @@ impl Context {
             nim_key: self.nim_key.clone(),
             provider: flag(args, "--provider").unwrap_or_else(|| "nim".to_string()),
             variant: flag(args, "--variant")
+                .map(|path| absolute(Path::new(&path)))
+                .transpose()?,
+            routing: flag(args, "--routing")
                 .map(|path| absolute(Path::new(&path)))
                 .transpose()?,
             unsandboxed: !args.iter().any(|arg| arg == "--sandboxed"),
