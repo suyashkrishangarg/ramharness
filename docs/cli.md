@@ -103,6 +103,18 @@ and whether its key is present, available sandbox backends, discovered shells
 and live session count. Secrets are never printed: the report says whether a
 key is configured, not what it is.
 
+### `ramharness skills|mcp|hooks [--workspace DIR] [--json]`
+
+These commands list what a `run` in that workspace would load (the current folder by default).
+Like `run`, they treat the workspace as trusted.
+
+- **`skills`:** each skill's name, description and folder.
+- **`mcp`:** the MCP servers that would start (stdio command, or HTTP url), and the entries that
+  would be skipped, with the reason. Env and header values are never printed, only their names.
+- **`hooks`:** each hook's event, matcher, command and timeout, plus notes on any entries skipped.
+
+`RAMHARNESS_USER_HOME` changes which home folder is read.
+
 ### `ramharness index build|status|search ...`
 
 Builds, inspects and queries the local retrieval index described in

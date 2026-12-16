@@ -51,6 +51,32 @@ No server process was left running after either session.
 
 ## Open
 
-- HTTP (streamable) MCP servers and OAuth.
-- Resources and prompts; `ramharness mcp list/add/remove`; per-server tool allow-lists.
+- OAuth for HTTP servers. Streamable HTTP servers with static headers were added on 17 December
+  2026 (see "Addendum: HTTP servers").
+- Resources and prompts; `ramharness mcp add/remove` (`ramharness mcp` lists); per-server tool allow-lists.
 - A deferred tool list when servers offer many tools (search, then load), as Claude Code does.
+
+## Addendum: HTTP servers (17 December 2026)
+
+- **Config.** An entry with `url` (and optionally `"type": "http"`) is a Streamable HTTP server:
+
+  ```json
+  { "type": "http", "url": "https://example.com/mcp",
+    "headers": { "Authorization": "Bearer ${DOCS_TOKEN}" } }
+  ```
+
+- **Headers.** `${NAME}` in a header value is read from the environment when the session starts,
+  so tokens stay out of the file. If the variable is unset, the entry is skipped with the name
+  given.
+- **URL.** It must be `https://`; plain `http://` is accepted only for localhost, because headers
+  and tool calls would otherwise cross the network unencrypted.
+- **Not supported.** `"type": "sse"` (the deprecated transport) is skipped with a reason.
+- **Trust.** HTTP entries follow the same rule as stdio ones: a workspace file is read only in a
+  trusted workspace.
+- **Listing.** `ramharness mcp` lists the servers a run would start, and the entries it would
+  skip. It prints header and env names, never their values.
+- **Evidence.** The integration test `an_http_server_gets_its_headers_with_env_expanded` runs a
+  Python Streamable HTTP server: it lists the tool, calls it, and checks that the server received
+  the expanded `Authorization` header. `http_entries_are_checked_when_read` covers the plain-http,
+  SSE and unset-variable refusals.
+

@@ -61,6 +61,14 @@ pub const RAMINFER_DEFAULT_MODEL: &str = "local";
 /// are read from.
 pub const USER_HOME_ENV: &str = "RAMHARNESS_USER_HOME";
 
+/// The folder user-level skills, MCP servers, hooks and the routing file are
+/// read from: `RAMHARNESS_USER_HOME`, else the user's home folder.
+pub fn user_home() -> Option<PathBuf> {
+    std::env::var_os(USER_HOME_ENV)
+        .or_else(|| std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }))
+        .map(PathBuf::from)
+}
+
 /// Base URL and key for the generic `compatible` provider.
 pub const COMPATIBLE_BASE_URL_ENV: &str = "RAMHARNESS_COMPATIBLE_BASE_URL";
 pub const COMPATIBLE_KEY_ENV: &str = "RAMHARNESS_COMPATIBLE_API_KEY";
@@ -349,9 +357,7 @@ impl ProviderSpec {
         // RAMHARNESS_USER_HOME replaces it, so a benchmark run is not shaped
         // by the host user's own skills (the Lab found a host skill steering
         // every run, 2026-12-17).
-        let home = std::env::var_os(USER_HOME_ENV)
-            .or_else(|| std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }))
-            .map(PathBuf::from);
+        let home = user_home();
         let mut profile = Profile::build(kind, &root, &shells)
             .with_project_memory(&root)
             .with_skills(ram_agent::skills::Skills::discover(&root, home.as_deref()));

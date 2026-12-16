@@ -3,12 +3,17 @@ name = "ram-mcp"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "ramharness MCP client: stdio MCP servers as agent tools"
+description = "ramharness MCP client: stdio and HTTP MCP servers as agent tools"
 publish = false
 
 [dependencies]
 ram-agent = { workspace = true }
-rmcp = { workspace = true, default-features = false, features = ["client", "transport-child-process"] }
+http = { workspace = true }
+rmcp = { workspace = true, default-features = false, features = [
+    "client",
+    "transport-child-process",
+    "transport-streamable-http-client-reqwest",
+] }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "process", "rt-multi-thread", "sync", "time"] }
 

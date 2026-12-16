@@ -10,8 +10,19 @@
 //! Files, first name wins: `<workspace>/.ramharness/mcp.json` and
 //! `<workspace>/.mcp.json` (only in a trusted workspace: a project file that
 //! starts programs is executable project configuration), then
-//! `~/.ramharness/mcp.json`. Only stdio servers are supported; entries with a
-//! `url` are reported and skipped.
+//! `~/.ramharness/mcp.json`.
+//!
+//! Remote servers use the Streamable HTTP transport:
+//!
+//! ```json
+//! { "mcpServers": { "docs": { "type": "http", "url": "https://example.com/mcp",
+//!   "headers": { "Authorization": "Bearer ${DOCS_TOKEN}" } } } }
+//! ```
+//!
+//! `${NAME}` in a header is read from the environment when the session
+//! starts, so tokens stay out of the file; an entry whose variable is unset
+//! is skipped. `http://` is accepted only for localhost. The older SSE
+//! transport (`"type": "sse"`) is not supported.
 //!
 //! Servers start on the first turn that needs the tool list, in parallel,
 //! each within [`START_TIMEOUT`]; one that fails to start is reported and
@@ -32,7 +43,9 @@ use rmcp::RoleClient;
 use rmcp::ServiceExt;
 use rmcp::model::CallToolRequestParams;
 use rmcp::service::RunningService;
+use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::TokioChildProcess;
+use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use serde_json::Value;
 
 /// How long a server may take to start and list its tools.
@@ -41,13 +54,17 @@ pub const START_TIMEOUT: Duration = Duration::from_secs(30);
 /// The prefix of every MCP tool name.
 pub const PREFIX: &str = "mcp__";
 
-/// One stdio MCP server.
+/// One MCP server: a stdio program, or a Streamable HTTP endpoint when `url`
+/// is set (then `command`, `args` and `env` are empty).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerConfig {
     pub name: String,
     pub command: String,
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
+    pub url: Option<String>,
+    /// HTTP headers, with `${NAME}` still unexpanded.
+    pub headers: BTreeMap<String, String>,
     /// The file it came from.
     pub source: PathBuf,
 }
@@ -104,11 +121,48 @@ fn server_from(name: &str, entry: &Value, file: &Path) -> Result<ServerConfig, S
     {
         return Err("the name may only hold letters, digits, `-` and `_`".to_string());
     }
-    if entry.get("url").is_some() {
-        return Err("HTTP MCP servers are not supported yet; use a stdio server".to_string());
-    }
     if entry.get("disabled").and_then(Value::as_bool) == Some(true) {
         return Err("disabled".to_string());
+    }
+    let kind = entry.get("type").and_then(Value::as_str);
+    if kind == Some("sse") {
+        return Err("the SSE transport is not supported; use a Streamable HTTP (`\"type\": \"http\"`) or stdio server".to_string());
+    }
+    if let Some(url) = entry.get("url") {
+        let url = url.as_str().ok_or("`url` must be a string")?;
+        check_url(url)?;
+        let headers = entry
+            .get("headers")
+            .and_then(Value::as_object)
+            .map(|map| {
+                map.iter()
+                    .filter_map(|(key, value)| {
+                        value.as_str().map(|value| (key.clone(), value.to_string()))
+                    })
+                    .collect::<BTreeMap<_, _>>()
+            })
+            .unwrap_or_default();
+        for (key, value) in &headers {
+            http::HeaderName::from_bytes(key.as_bytes())
+                .map_err(|_| format!("header name {key:?} is not valid"))?;
+            expand_env(value)
+                .map_err(|var| format!("header {key} needs ${{{var}}}, which is not set"))?;
+        }
+        return Ok(ServerConfig {
+            name: name.to_string(),
+            command: String::new(),
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            url: Some(url.to_string()),
+            headers,
+            source: file.to_path_buf(),
+        });
+    }
+    if kind.is_some_and(|kind| kind != "stdio") {
+        return Err(format!(
+            "unknown server type {:?}",
+            kind.unwrap_or_default()
+        ));
     }
     let command = entry
         .get("command")
@@ -144,8 +198,57 @@ fn server_from(name: &str, entry: &Value, file: &Path) -> Result<ServerConfig, S
         command,
         args: strings("args"),
         env,
+        url: None,
+        headers: BTreeMap::new(),
         source: file.to_path_buf(),
     })
+}
+
+/// `https://` anywhere, `http://` only on this machine: a plain-text request
+/// to another host would expose the headers and every tool call.
+fn check_url(url: &str) -> Result<(), String> {
+    if url.starts_with("https://") {
+        return Ok(());
+    }
+    if let Some(rest) = url.strip_prefix("http://") {
+        let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
+        let host = if host.starts_with('[') {
+            host.split_once(']')
+                .map_or(host, |(inner, _)| inner.trim_start_matches('['))
+        } else {
+            host.split(':').next().unwrap_or_default()
+        };
+        if matches!(host, "localhost" | "127.0.0.1" | "::1") {
+            return Ok(());
+        }
+        return Err(format!(
+            "{url}: plain http is only allowed for localhost; use https"
+        ));
+    }
+    Err(format!(
+        "{url}: the url must start with https:// (or http://localhost)"
+    ))
+}
+
+/// Replaces each `${NAME}` with the environment variable; the error is the
+/// first name that is not set.
+fn expand_env(text: &str) -> Result<String, String> {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find('}') else {
+            out.push_str(&rest[start..]);
+            return Ok(out);
+        };
+        let name = &after[..end];
+        out.push_str(&std::env::var(name).map_err(|_| name.to_string())?);
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
 }
 
 /// The tool name the model sees: `mcp__<server>__<tool>`, cut to the 64
@@ -280,18 +383,43 @@ async fn start(
     config: &ServerConfig,
     workspace: &Path,
 ) -> Result<(RunningService<RoleClient, ()>, Vec<rmcp::model::Tool>), String> {
+    let service = match &config.url {
+        Some(url) => {
+            let mut headers = std::collections::HashMap::new();
+            for (key, value) in &config.headers {
+                let value = expand_env(value)
+                    .map_err(|var| format!("header {key} needs ${{{var}}}, which is not set"))?;
+                let name = http::HeaderName::from_bytes(key.as_bytes())
+                    .map_err(|_| format!("header name {key:?} is not valid"))?;
+                let value = http::HeaderValue::from_str(&value)
+                    .map_err(|_| format!("header {key} has a value that is not valid"))?;
+                headers.insert(name, value);
+            }
+            let transport = StreamableHttpClientTransport::from_config(
+                StreamableHttpClientTransportConfig::with_uri(url.as_str()).custom_headers(headers),
+            );
+            ().serve(transport).await.map_err(|err| err.to_string())?
+        }
+        None => start_stdio(config, workspace).await?,
+    };
+    let tools = service
+        .list_all_tools()
+        .await
+        .map_err(|err| format!("tools/list failed: {err}"))?;
+    Ok((service, tools))
+}
+
+async fn start_stdio(
+    config: &ServerConfig,
+    workspace: &Path,
+) -> Result<RunningService<RoleClient, ()>, String> {
     let mut command = tokio::process::Command::new(resolve_program(&config.command));
     command
         .args(&config.args)
         .envs(&config.env)
         .current_dir(workspace);
     let transport = TokioChildProcess::new(command).map_err(|err| err.to_string())?;
-    let service = ().serve(transport).await.map_err(|err| err.to_string())?;
-    let tools = service
-        .list_all_tools()
-        .await
-        .map_err(|err| format!("tools/list failed: {err}"))?;
-    Ok((service, tools))
+    ().serve(transport).await.map_err(|err| err.to_string())
 }
 
 /// Finds `npx`-style shims on Windows, where spawning needs the extension.
@@ -405,10 +533,14 @@ mod tests {
             .iter()
             .map(|server| (server.name.as_str(), server.command.as_str()))
             .collect();
-        assert_eq!(names, vec![("notes", "python"), ("files", "fs-server")]);
+        assert_eq!(
+            names,
+            vec![("notes", "python"), ("web", ""), ("files", "fs-server")]
+        );
         assert_eq!(servers[0].args, vec!["notes.py"]);
         assert_eq!(servers[0].env.get("K").map(String::as_str), Some("v"));
-        assert_eq!(skipped.len(), 2, "{skipped:?}");
+        assert_eq!(servers[1].url.as_deref(), Some("https://example.test/mcp"));
+        assert_eq!(skipped.len(), 1, "{skipped:?}");
 
         // An untrusted workspace's file is not read at all.
         let (servers, _) = discover(workspace.path(), Some(home.path()), false);

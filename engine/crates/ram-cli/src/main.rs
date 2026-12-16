@@ -117,6 +117,27 @@ enum Command {
         /// The variant file.
         file: PathBuf,
     },
+
+    /// List the skills a session in this workspace can load.
+    Skills(ListArgs),
+
+    /// List the MCP servers a session in this workspace starts, and the
+    /// entries it skips.
+    Mcp(ListArgs),
+
+    /// List the hooks a session in this workspace runs.
+    Hooks(ListArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct ListArgs {
+    /// The workspace (default: the current folder). Its own skills, MCP
+    /// servers and hooks are listed as `run` would load them there.
+    #[arg(long)]
+    workspace: Option<PathBuf>,
+    /// Print JSON.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Debug, clap::Args)]
@@ -542,6 +563,9 @@ fn main() -> std::process::ExitCode {
                     .map_err(|err| anyhow::anyhow!(err))?;
                 println!("{}", serde_json::to_string_pretty(&variant)?);
             }
+            Command::Skills(args) => list_skills(&args)?,
+            Command::Mcp(args) => list_mcp(&args)?,
+            Command::Hooks(args) => list_hooks(&args)?,
         }
         Ok(())
     });
@@ -752,6 +776,144 @@ async fn run_turn(args: RunArgs) -> anyhow::Result<Value> {
     }
     printer.finish(&result);
     Ok(result)
+}
+
+fn list_workspace(args: &ListArgs) -> anyhow::Result<PathBuf> {
+    let workspace = match &args.workspace {
+        Some(workspace) => workspace.clone(),
+        None => std::env::current_dir()?,
+    };
+    if !workspace.is_dir() {
+        anyhow::bail!("workspace {} is not a folder", workspace.display());
+    }
+    Ok(workspace)
+}
+
+fn list_skills(args: &ListArgs) -> anyhow::Result<()> {
+    let workspace = list_workspace(args)?;
+    let home = ram_server::provider::user_home();
+    let skills = ram_agent::skills::Skills::discover(&workspace, home.as_deref());
+    if args.json {
+        let list: Vec<Value> = skills
+            .list()
+            .iter()
+            .map(|skill| {
+                json!({
+                    "name": skill.name,
+                    "description": skill.description,
+                    "dir": skill.dir.display().to_string(),
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({ "skills": list }))?
+        );
+    } else if skills.is_empty() {
+        println!(
+            "no skills (searched .ramharness/skills, .claude/skills and .agents/skills in the workspace and the home folder)"
+        );
+    } else {
+        for skill in skills.list() {
+            println!("{}  {}", skill.name, skill.description);
+            println!("    {}", skill.dir.display());
+        }
+    }
+    Ok(())
+}
+
+fn list_mcp(args: &ListArgs) -> anyhow::Result<()> {
+    let workspace = list_workspace(args)?;
+    let home = ram_server::provider::user_home();
+    // `run` trusts the folder it starts in, so list what it would load.
+    let (servers, skipped) = ram_mcp::discover(&workspace, home.as_deref(), true);
+    if args.json {
+        let list: Vec<Value> = servers
+            .iter()
+            .map(|server| {
+                // Values can be secrets: env and headers list names only.
+                match &server.url {
+                    Some(url) => json!({
+                        "name": server.name,
+                        "url": url,
+                        "headers": server.headers.keys().collect::<Vec<_>>(),
+                        "source": server.source.display().to_string(),
+                    }),
+                    None => json!({
+                        "name": server.name,
+                        "command": server.command,
+                        "args": server.args,
+                        "env": server.env.keys().collect::<Vec<_>>(),
+                        "source": server.source.display().to_string(),
+                    }),
+                }
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({ "servers": list, "skipped": skipped }))?
+        );
+        return Ok(());
+    }
+    if servers.is_empty() && skipped.is_empty() {
+        println!(
+            "no MCP servers (searched .ramharness/mcp.json and .mcp.json in the workspace, ~/.ramharness/mcp.json)"
+        );
+    }
+    for server in &servers {
+        match &server.url {
+            Some(url) => println!("{}  {url} (http)", server.name),
+            None => println!(
+                "{}  {} {}",
+                server.name,
+                server.command,
+                server.args.join(" ")
+            ),
+        }
+        println!("    from {}", server.source.display());
+    }
+    for note in &skipped {
+        println!("skipped: {note}");
+    }
+    Ok(())
+}
+
+fn list_hooks(args: &ListArgs) -> anyhow::Result<()> {
+    let workspace = list_workspace(args)?;
+    let home = ram_server::provider::user_home();
+    let (hooks, notes) = ram_agent::hooks::Hooks::discover(&workspace, home.as_deref(), true);
+    let hooks = hooks.describe();
+    if args.json {
+        let list: Vec<Value> = hooks
+            .iter()
+            .map(|(event, matcher, command, timeout)| {
+                json!({
+                    "event": event,
+                    "matcher": matcher,
+                    "command": command,
+                    "timeout_secs": timeout,
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({ "hooks": list, "notes": notes }))?
+        );
+        return Ok(());
+    }
+    if hooks.is_empty() && notes.is_empty() {
+        println!(
+            "no hooks (searched .ramharness/settings.json and settings.local.json in the workspace and the home folder)"
+        );
+    }
+    for (event, matcher, command, timeout) in &hooks {
+        let matcher = matcher.as_deref().unwrap_or("*");
+        println!("{event} [{matcher}]  {command}  (timeout {timeout}s)");
+    }
+    for note in &notes {
+        println!("note: {note}");
+    }
+    Ok(())
 }
 
 fn turn_outcome(result: &Value) -> anyhow::Result<()> {

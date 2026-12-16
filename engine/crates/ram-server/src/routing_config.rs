@@ -25,7 +25,6 @@ use std::path::PathBuf;
 use serde::Deserialize;
 
 use crate::ProviderSpec;
-use crate::provider::USER_HOME_ENV;
 
 pub const SCHEMA: &str = "ramharness.routing.v1";
 
@@ -82,10 +81,8 @@ impl RoutingConfig {
 
     /// The home folder's routing file, if there is one.
     pub fn discover() -> Result<Option<Self>, String> {
-        let home = std::env::var_os(USER_HOME_ENV)
-            .or_else(|| std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }))
-            .map(PathBuf::from);
-        match home.map(|home| home.join(".ramharness").join("routing.json")) {
+        match crate::provider::user_home().map(|home| home.join(".ramharness").join("routing.json"))
+        {
             Some(path) if path.is_file() => Self::load(&path).map(Some),
             _ => Ok(None),
         }

@@ -213,6 +213,29 @@ impl Hooks {
         self
     }
 
+    /// Each configured command as (event, matcher, command, timeout in
+    /// seconds), in the order they run.
+    pub fn describe(&self) -> Vec<(&'static str, Option<String>, String, u64)> {
+        self.commands
+            .iter()
+            .map(|hook| {
+                (
+                    hook.event.name(),
+                    hook.matcher.as_ref().map(|matcher| {
+                        let anchored = matcher.as_str();
+                        anchored
+                            .strip_prefix("^(?:")
+                            .and_then(|inner| inner.strip_suffix(")$"))
+                            .unwrap_or(anchored)
+                            .to_string()
+                    }),
+                    hook.command.clone(),
+                    hook.timeout.as_secs(),
+                )
+            })
+            .collect()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.commands.is_empty()
     }

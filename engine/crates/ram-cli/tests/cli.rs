@@ -504,3 +504,60 @@ fn serve_uds_answers_over_a_unix_domain_socket() {
     let _ = child.kill();
     let _ = child.wait();
 }
+
+#[test]
+fn list_commands_show_what_a_run_would_load_without_secrets() {
+    let home = tempfile::tempdir().expect("home");
+    let workspace = tempfile::tempdir().expect("workspace");
+    let skill = workspace.path().join(".claude/skills/build");
+    std::fs::create_dir_all(&skill).expect("skill dir");
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: build\ndescription: Build the project\n---\nbody\n",
+    )
+    .expect("skill");
+    std::fs::write(
+        workspace.path().join(".mcp.json"),
+        json!({"mcpServers": {
+            "notes": {"command": "python", "args": ["s.py"], "env": {"TOKEN": "env-secret-1"}},
+            "remote": {"type": "http", "url": "https://example.test/mcp",
+                       "headers": {"Authorization": "Bearer header-secret-2"}}
+        }})
+        .to_string(),
+    )
+    .expect("mcp");
+    std::fs::create_dir_all(workspace.path().join(".ramharness")).expect("settings dir");
+    std::fs::write(
+        workspace.path().join(".ramharness/settings.json"),
+        json!({"hooks": {"PreToolUse": [{"matcher": "shell", "hooks": [
+            {"type": "command", "command": "echo pre", "timeout": 5}
+        ]}]}})
+        .to_string(),
+    )
+    .expect("settings");
+
+    let list = |command: &str| -> Value {
+        let output = ramharness()
+            .env("RAMHARNESS_USER_HOME", home.path())
+            .args([command, "--json", "--workspace"])
+            .arg(workspace.path())
+            .output()
+            .expect("run");
+        assert!(output.status.success(), "{command}: {output:?}");
+        let text = stdout(&output);
+        assert!(
+            !text.contains("secret"),
+            "{command} printed a secret: {text}"
+        );
+        serde_json::from_str(&text).expect("json")
+    };
+    assert_eq!(list("skills")["skills"][0]["name"], "build");
+    let mcp = list("mcp");
+    assert_eq!(mcp["servers"][0]["env"], json!(["TOKEN"]));
+    assert_eq!(mcp["servers"][1]["url"], "https://example.test/mcp");
+    assert_eq!(mcp["servers"][1]["headers"], json!(["Authorization"]));
+    let hooks = list("hooks");
+    assert_eq!(hooks["hooks"][0]["event"], "PreToolUse");
+    assert_eq!(hooks["hooks"][0]["matcher"], "shell");
+    assert_eq!(hooks["hooks"][0]["timeout_secs"], 5);
+}
