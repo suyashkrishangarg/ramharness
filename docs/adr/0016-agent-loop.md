@@ -168,7 +168,16 @@ failed on its second call: HTTP 400, "Function call is missing a thought_signatu
 attaches `extra_content` (thought signatures) to each tool call and requires it back. Tool calls
 now keep that field (`ModelToolCall::extra`, `TurnToolCall::extra`), log it in `model.call`,
 replay it, and send it back unchanged; other providers see the plain OpenAI shape. Unit and
-replay tests cover it; a live rerun on Gemini is pending the owner's permission.
+replay tests cover it. A live rerun on Gemini passed: three calls (glob, read, answer), the
+signatures were logged and accepted, and a transient 503 was retried.
+
+### Rate limits (16 December 2026)
+
+Free cloud tiers answer HTTP 429 often (OpenRouter's free tier: 50 requests a day; Gemini's
+per-minute quota). A 429 is now retried up to six times with its own wait: the `Retry-After`
+header, else the body's Gemini `retryDelay` ("17s") or OpenRouter `X-RateLimit-Reset` (epoch
+ms), else backoff of 1, 2, 4, 8, 16, then 30 seconds. A wait over two minutes (a daily quota)
+is reported at once instead of hanging the turn. A unit test covers both body formats.
 
 ## Open
 

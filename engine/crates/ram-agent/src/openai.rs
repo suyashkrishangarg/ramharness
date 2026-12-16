@@ -164,9 +164,27 @@ impl OpenAiChatClient {
 
         let status = response.status();
         if !status.is_success() {
+            let header_wait = response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.trim().parse::<u64>().ok())
+                .map(Duration::from_secs);
             let body = response.text().await.unwrap_or_default();
             let message = format!("HTTP {}: {}", status.as_u16(), truncate(&body));
-            return if status.as_u16() == 429 || status.is_server_error() {
+            if status.as_u16() == 429 {
+                let wait = header_wait.or_else(|| retry_delay_in_body(&body));
+                return if wait.is_some_and(|wait| wait > MAX_RATE_LIMIT_WAIT) {
+                    // A daily quota, not a per-minute limit: waiting will not help.
+                    Err(Attempt::Fatal(CoreError::Provider(format!(
+                        "{message} (the provider asks to wait more than {} s; not retrying)",
+                        MAX_RATE_LIMIT_WAIT.as_secs()
+                    ))))
+                } else {
+                    Err(Attempt::RateLimited(message, wait))
+                };
+            }
+            return if status.is_server_error() {
                 Err(Attempt::Retryable(message))
             } else {
                 Err(Attempt::Fatal(CoreError::Provider(message)))
@@ -278,8 +296,29 @@ impl ModelClient for OpenAiChatClient {
                 match client.stream_once(&request, &stream, &cancel).await {
                     Ok(reply) => return Ok(reply),
                     Err(Attempt::Fatal(err)) => return Err(err),
+                    Err(Attempt::RateLimited(_, wait))
+                        if attempt < client.max_attempts.max(RATE_LIMIT_ATTEMPTS) =>
+                    {
+                        let delay = wait.unwrap_or_else(|| backoff(attempt));
+                        attempt += 1;
+                        eprintln!(
+                            "ramharness: provider {:?} rate-limited; attempt {attempt} in {} s",
+                            client.name,
+                            delay.as_secs()
+                        );
+                        tokio::select! {
+                            _ = cancel.cancelled() => return Err(CoreError::Cancelled),
+                            _ = tokio::time::sleep(delay) => {}
+                        }
+                    }
+                    Err(Attempt::RateLimited(reason, _)) => {
+                        return Err(CoreError::Provider(format!(
+                            "provider {:?} gave up after {attempt} attempts: {reason}",
+                            client.name
+                        )));
+                    }
                     Err(Attempt::Retryable(reason)) if attempt < client.max_attempts => {
-                        let delay = Duration::from_millis(500 * u64::from(attempt));
+                        let delay = backoff(attempt);
                         attempt += 1;
                         eprintln!(
                             "ramharness: provider {:?} attempt {attempt} after: {reason}",
@@ -483,7 +522,48 @@ impl Accumulator {
 
 enum Attempt {
     Retryable(String),
+    /// HTTP 429, with the wait the provider asked for when it said.
+    RateLimited(String, Option<Duration>),
     Fatal(CoreError),
+}
+
+/// Attempts allowed for rate limits, which free tiers hit often.
+const RATE_LIMIT_ATTEMPTS: u32 = 6;
+/// A longer requested wait means a quota, not a burst limit.
+const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(120);
+
+/// 1, 2, 4, 8, 16, then 30 seconds.
+fn backoff(attempt: u32) -> Duration {
+    Duration::from_secs((1u64 << attempt.saturating_sub(1).min(5)).min(30))
+}
+
+/// The wait a provider puts in the body: Gemini's `"retryDelay": "17s"`,
+/// or OpenRouter's `X-RateLimit-Reset` (epoch milliseconds) in metadata.
+fn retry_delay_in_body(body: &str) -> Option<Duration> {
+    if let Some(at) = body.find("\"retryDelay\"") {
+        let rest = &body[at + "\"retryDelay\"".len()..];
+        let digits: String = rest
+            .chars()
+            .skip_while(|c| !c.is_ascii_digit())
+            .take_while(char::is_ascii_digit)
+            .collect();
+        if let Ok(seconds) = digits.parse::<u64>() {
+            return Some(Duration::from_secs(seconds.max(1)));
+        }
+    }
+    let at = body.find("\"X-RateLimit-Reset\"")?;
+    let rest = &body[at + "\"X-RateLimit-Reset\"".len()..];
+    let digits: String = rest
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(char::is_ascii_digit)
+        .collect();
+    let reset_ms = digits.parse::<u64>().ok()?;
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis() as u64;
+    Some(Duration::from_millis(reset_ms.saturating_sub(now_ms)))
 }
 
 impl Attempt {
@@ -607,6 +687,24 @@ mod tests {
             }],
         ));
         assert!(plain["tool_calls"][0].get("extra_content").is_none());
+    }
+
+    #[test]
+    fn rate_limit_waits_are_read_from_gemini_and_openrouter_bodies() {
+        let gemini = r#"{"error":{"code":429,"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"17s"}]}}"#;
+        assert_eq!(retry_delay_in_body(gemini), Some(Duration::from_secs(17)));
+        // A reset a day away is a quota: far more than the two-minute cap.
+        let tomorrow = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|now| now.as_millis() as u64 + 86_400_000)
+            .unwrap_or_default();
+        let openrouter =
+            format!(r#"{{"metadata":{{"headers":{{"X-RateLimit-Reset":"{tomorrow}"}}}}}}"#);
+        assert!(retry_delay_in_body(&openrouter).is_some_and(|wait| wait > MAX_RATE_LIMIT_WAIT));
+        assert_eq!(retry_delay_in_body("{}"), None);
+        assert_eq!(backoff(1), Duration::from_secs(1));
+        assert_eq!(backoff(3), Duration::from_secs(4));
+        assert_eq!(backoff(9), Duration::from_secs(30));
     }
 
     #[test]
