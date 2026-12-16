@@ -1,0 +1,28 @@
+//! Tools served outside the dispatcher, such as MCP servers.
+//!
+//! The loop treats them like its own tools: policy (class `Mcp`), the
+//! checkpoint before the first change, a durable `tool.started` before the
+//! call, and a logged result. Implementations decide how to reach the tool.
+
+use std::future::Future;
+use std::pin::Pin;
+
+use serde_json::Value;
+
+use crate::model::ToolSchema;
+
+pub type ExternalSchemasFuture<'a> = Pin<Box<dyn Future<Output = Vec<ToolSchema>> + Send + 'a>>;
+pub type ExternalCallFuture = Pin<Box<dyn Future<Output = Result<String, String>> + Send>>;
+
+/// A set of tools reached outside the dispatcher.
+pub trait ExternalTools: Send + Sync {
+    /// The tools on offer. Called at the start of each turn, so a source can
+    /// connect lazily and report tools that appear later.
+    fn schemas(&self) -> ExternalSchemasFuture<'_>;
+
+    /// Whether `name` is one of these tools.
+    fn handles(&self, name: &str) -> bool;
+
+    /// Runs one call; `Err` is a failed call whose text the model reads.
+    fn call(&self, name: &str, arguments: Value) -> ExternalCallFuture;
+}

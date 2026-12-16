@@ -10238,6 +10238,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ram-mcp"
+version = "0.1.0"
+dependencies = [
+ "pretty_assertions",
+ "ram-agent",
+ "rmcp",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "ram-policy"
 version = "0.1.0"
 dependencies = [
@@ -10335,6 +10347,7 @@ dependencies = [
  "ram-checkpoint",
  "ram-core",
  "ram-events",
+ "ram-mcp",
  "ram-policy",
  "ram-protocol",
  "ram-sandbox",

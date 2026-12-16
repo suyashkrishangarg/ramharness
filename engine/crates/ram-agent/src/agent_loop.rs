@@ -1,6 +1,7 @@
 //! The tool loop, as a [`TurnProvider`].
 
 use std::sync::Arc;
+use std::time::Duration;
 use std::time::Instant;
 
 use ram_checkpoint::CheckpointStore;
@@ -26,7 +27,6 @@ use ram_tools::ToolCall;
 use ram_tools::ToolClass;
 use ram_tools::ToolDispatcher;
 use ram_tools::ToolErrorCode;
-use ram_tools::ToolPlan;
 use ram_tools::ToolResult;
 use ram_tools::scheduler;
 use ram_tools::scheduler::ScheduleOptions;
@@ -59,6 +59,8 @@ pub struct AgentLoop {
     summarizer: Option<Arc<dyn ModelClient>>,
     /// Auto-routing: the stronger model a troubled turn moves to.
     escalation: Option<crate::route::Escalation>,
+    /// Tools served outside the dispatcher (MCP servers).
+    external: Option<Arc<dyn crate::external::ExternalTools>>,
 }
 
 impl std::fmt::Debug for AgentLoop {
@@ -88,7 +90,14 @@ impl AgentLoop {
             approver: None,
             summarizer: None,
             escalation: None,
+            external: None,
         }
+    }
+
+    /// Offers tools served outside the dispatcher, such as MCP servers.
+    pub fn with_external_tools(mut self, tools: Arc<dyn crate::external::ExternalTools>) -> Self {
+        self.external = Some(tools);
+        self
     }
 
     /// Writes compaction summaries with `client` instead of the main model.
@@ -173,6 +182,10 @@ impl AgentLoop {
     ) -> Result<TurnOutcome, CoreError> {
         let started = Instant::now();
         let mut messages = self.initial_messages(&request.history, &request.prompt);
+        let mut tools = self.profile.tools.clone();
+        if let Some(external) = &self.external {
+            tools.extend(external.schemas().await);
+        }
         let mut total = TokenUsage::default();
         let mut last_text = String::new();
         let mut guards = TurnGuards::default();
@@ -227,7 +240,7 @@ impl AgentLoop {
                     .complete(
                         ModelRequest {
                             messages: messages.clone(),
-                            tools: self.profile.tools.clone(),
+                            tools: tools.clone(),
                         },
                         StreamTarget {
                             events: events.clone(),
@@ -468,18 +481,45 @@ impl AgentLoop {
 
     /// Applies the permission policy to one prepared call. Returns the text
     /// of a denial, or `None` when the call may run.
+    /// Logs `tool.started` and waits until it is durable: nothing runs before
+    /// the log has it (the pre-spawn barrier).
+    async fn log_start(
+        &self,
+        call: &ModelToolCall,
+        arguments: Value,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<(), CoreError> {
+        let (durable, written) = DurableAck::new();
+        emit(
+            events,
+            cancel,
+            TurnEvent::ToolStarted {
+                call_id: call.id.clone(),
+                tool: call.name.clone(),
+                arguments,
+                durable,
+            },
+        )
+        .await?;
+        tokio::select! {
+            _ = cancel.cancelled() => Err(CoreError::Cancelled),
+            acked = written => acked.map_err(|_| {
+                CoreError::Provider("the session stopped before the tool call was logged".to_string())
+            }),
+        }
+    }
+
     async fn check_policy(
         &self,
         call: &ModelToolCall,
-        plan: &ToolPlan,
-        arguments: &Value,
+        request: PolicyRequest,
         events: &TurnEventSender,
         cancel: &CancellationToken,
     ) -> Result<Option<String>, CoreError> {
         let Some(policy) = &self.policy else {
             return Ok(None);
         };
-        let request = PolicyRequest::from_plan(plan, arguments.clone());
         let decision = policy.evaluate(&request);
         if decision.is_allowed() {
             return Ok(None);
@@ -652,6 +692,7 @@ impl AgentLoop {
         let mut outputs: Vec<Option<(ToolStatus, String)>> = vec![None; calls.len()];
         let mut plans = Vec::new();
         let mut plan_slots = Vec::new();
+        let mut external_calls: Vec<(usize, String, Value)> = Vec::new();
 
         for (index, call) in calls.iter().enumerate() {
             if let Some(Some(text)) = internal.get(index) {
@@ -668,6 +709,26 @@ impl AgentLoop {
                     continue;
                 }
             };
+            if let Some(external) = &self.external
+                && external.handles(&call.name)
+            {
+                let request =
+                    PolicyRequest::new(call.id.clone(), call.name.clone(), ToolClass::Mcp)
+                        .with_arguments(arguments.clone());
+                if let Some(denial) = self.check_policy(call, request, events, cancel).await? {
+                    outputs[index] = Some((ToolStatus::Denied, denial));
+                    continue;
+                }
+                // An external tool can change anything: snapshot first.
+                if !guards.checkpointed {
+                    guards.checkpointed = true;
+                    self.checkpoint(events, cancel).await?;
+                }
+                self.log_start(call, arguments.clone(), events, cancel)
+                    .await?;
+                external_calls.push((index, call.name.clone(), arguments));
+                continue;
+            }
             if !self.profile.allows(&call.name) {
                 let known: Vec<&str> = self
                     .profile
@@ -690,7 +751,12 @@ impl AgentLoop {
             )) {
                 Ok(plan) => {
                     if let Some(denial) = self
-                        .check_policy(call, &plan, &arguments, events, cancel)
+                        .check_policy(
+                            call,
+                            PolicyRequest::from_plan(&plan, arguments.clone()),
+                            events,
+                            cancel,
+                        )
                         .await?
                     {
                         outputs[index] = Some((ToolStatus::Denied, denial));
@@ -702,26 +768,7 @@ impl AgentLoop {
                         guards.checkpointed = true;
                         self.checkpoint(events, cancel).await?;
                     }
-                    let (durable, written) = DurableAck::new();
-                    emit(
-                        events,
-                        cancel,
-                        TurnEvent::ToolStarted {
-                            call_id: call.id.clone(),
-                            tool: call.name.clone(),
-                            arguments,
-                            durable,
-                        },
-                    )
-                    .await?;
-                    // The pre-spawn barrier: nothing runs until the actor has
-                    // synced `tool.started`.
-                    tokio::select! {
-                        _ = cancel.cancelled() => return Err(CoreError::Cancelled),
-                        acked = written => acked.map_err(|_| {
-                            CoreError::Provider("the session stopped before the tool call was logged".to_string())
-                        })?,
-                    }
+                    self.log_start(call, arguments, events, cancel).await?;
                     plans.push(plan);
                     plan_slots.push(index);
                 }
@@ -757,6 +804,41 @@ impl AgentLoop {
 
             for (slot, result) in plan_slots.into_iter().zip(outcome.results) {
                 outputs[slot] = Some((status_of(&result), result.output));
+            }
+        }
+
+        if let Some(external) = &self.external
+            && !external_calls.is_empty()
+        {
+            let mut running = tokio::task::JoinSet::new();
+            for (slot, name, arguments) in external_calls {
+                let future = external.call(&name, arguments);
+                running.spawn(async move {
+                    let result = tokio::time::timeout(EXTERNAL_CALL_TIMEOUT, future).await;
+                    (slot, result)
+                });
+            }
+            loop {
+                let next = tokio::select! {
+                    _ = cancel.cancelled() => {
+                        running.abort_all();
+                        return Err(CoreError::Cancelled);
+                    }
+                    next = running.join_next() => next,
+                };
+                let Some(joined) = next else { break };
+                let Ok((slot, result)) = joined else { continue };
+                outputs[slot] = Some(match result {
+                    Ok(Ok(text)) => (ToolStatus::Completed, text),
+                    Ok(Err(text)) => (ToolStatus::Failed, text),
+                    Err(_) => (
+                        ToolStatus::Failed,
+                        format!(
+                            "timed_out: the tool did not answer within {} s.\nRemedy: try a smaller request or another approach.",
+                            EXTERNAL_CALL_TIMEOUT.as_secs()
+                        ),
+                    ),
+                });
             }
         }
 
@@ -815,6 +897,9 @@ impl TurnProvider for AgentLoop {
 
 /// State that lasts one turn: the repeated-call guard and whether the
 /// workspace was already snapshotted.
+/// How long one external (MCP) call may run.
+const EXTERNAL_CALL_TIMEOUT: Duration = Duration::from_secs(120);
+
 #[derive(Debug, Default)]
 struct TurnGuards {
     repeats: RepeatGuard,

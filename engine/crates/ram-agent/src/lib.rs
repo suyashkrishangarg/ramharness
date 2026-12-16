@@ -16,6 +16,7 @@
 pub mod agent_loop;
 pub mod approval;
 pub mod compact;
+pub mod external;
 pub mod guard;
 pub mod model;
 pub mod openai;

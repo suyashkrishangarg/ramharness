@@ -6,6 +6,7 @@ members = [
     "crates/ram-context",
     "crates/ram-core",
     "crates/ram-events",
+    "crates/ram-mcp",
     "crates/ram-policy",
     "crates/ram-protocol",
     "crates/ram-rag",
@@ -169,6 +170,7 @@ ram-checkpoint = { path = "crates/ram-checkpoint" }
 ram-context = { path = "crates/ram-context" }
 ram-core = { path = "crates/ram-core" }
 ram-events = { path = "crates/ram-events" }
+ram-mcp = { path = "crates/ram-mcp" }
 ram-policy = { path = "crates/ram-policy" }
 ram-protocol = { path = "crates/ram-protocol" }
 ram-rag = { path = "crates/ram-rag" }

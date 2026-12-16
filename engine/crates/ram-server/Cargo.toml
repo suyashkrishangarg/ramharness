@@ -20,6 +20,7 @@ ram-agent = { workspace = true }
 ram-checkpoint = { workspace = true }
 ram-core = { workspace = true }
 ram-events = { workspace = true }
+ram-mcp = { workspace = true }
 ram-policy = { workspace = true }
 ram-protocol = { workspace = true }
 ram-sandbox = { workspace = true }

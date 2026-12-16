@@ -345,6 +345,17 @@ impl ProviderSpec {
         if let Some(spec) = &options.routing.escalate {
             agent = agent.with_escalation(ram_agent::route::Escalation::new(spec.chat_client()?));
         }
+        let (servers, skipped) = ram_mcp::discover(
+            &root,
+            home.as_deref(),
+            options.trust == ram_policy::ProjectTrust::Trusted,
+        );
+        for note in skipped {
+            eprintln!("ramharness: MCP server skipped: {note}");
+        }
+        if !servers.is_empty() {
+            agent = agent.with_external_tools(Arc::new(ram_mcp::McpHub::new(servers, &root)));
+        }
         if let Some(base) = &options.checkpoint_root {
             match crate::rewind::open_checkpoints(base, &root) {
                 Ok(store) => agent = agent.with_checkpoints(Arc::new(store)),
