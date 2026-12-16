@@ -47,6 +47,8 @@ struct Job {
     /// Whether the model was told the job ended.
     reported: bool,
     stop: Option<Box<dyn FnOnce() + Send>>,
+    /// The output so far, for a job whose backend streams it.
+    peek: Option<Box<dyn Fn() -> Option<String> + Send>>,
 }
 
 #[derive(Default)]
@@ -97,6 +99,19 @@ impl Jobs {
         work: impl Future<Output = (ToolStatus, String)> + Send + 'static,
         stop: impl FnOnce() + Send + 'static,
     ) -> String {
+        self.start_with_peek(tool, summary, work, stop, None)
+    }
+
+    /// Like [`Self::start`]; `peek` returns the output so far while the job
+    /// runs, which `job_output` shows.
+    pub fn start_with_peek(
+        self: &Arc<Self>,
+        tool: &str,
+        summary: &str,
+        work: impl Future<Output = (ToolStatus, String)> + Send + 'static,
+        stop: impl FnOnce() + Send + 'static,
+        peek: Option<Box<dyn Fn() -> Option<String> + Send>>,
+    ) -> String {
         let id = {
             let mut inner = self.lock();
             inner.next += 1;
@@ -110,6 +125,7 @@ impl Jobs {
                 state: State::Running,
                 reported: false,
                 stop: Some(Box::new(stop)),
+                peek,
             });
             id
         };
@@ -126,6 +142,7 @@ impl Jobs {
                         job.state = State::Done { status, output };
                         job.ended = Some(Instant::now());
                         job.stop = None;
+                        job.peek = None;
                     }
                 }
                 jobs.changed.notify_waiters();
@@ -252,10 +269,21 @@ fn state_word(state: &State) -> &'static str {
 fn render(job: &mut Job) -> String {
     let secs = elapsed(job).as_secs();
     match &job.state {
-        State::Running => format!(
-            "{} ({}: {}) is still running after {secs} s. Wait longer with wait_secs, keep working, or stop it with job_stop.",
-            job.id, job.tool, job.summary
-        ),
+        State::Running => {
+            let mut text = format!(
+                "{} ({}: {}) is still running after {secs} s. Wait longer with wait_secs, keep working, or stop it with job_stop.",
+                job.id, job.tool, job.summary
+            );
+            if let Some(so_far) = job.peek.as_ref().and_then(|peek| peek())
+                && !so_far.trim().is_empty()
+            {
+                text.push_str(&format!(
+                    "\nOutput so far (its last lines):\n{}",
+                    last_lines(&so_far, 40)
+                ));
+            }
+            text
+        }
         State::Stopped => format!("{} was stopped after {secs} s.", job.id),
         State::Done { output, .. } => {
             job.reported = true;
@@ -268,6 +296,13 @@ fn render(job: &mut Job) -> String {
             )
         }
     }
+}
+
+/// The last `count` lines of `text`, dropping a cut first line.
+fn last_lines(text: &str, count: usize) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines.len().saturating_sub(count);
+    lines[start..].join("\n")
 }
 
 fn unknown(id: &str) -> String {
@@ -352,6 +387,24 @@ pub async fn answer(jobs: &Jobs, name: &str, arguments: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_running_job_shows_its_output_so_far() {
+        let jobs = Arc::new(Jobs::default());
+        let id = jobs.start_with_peek(
+            "bash",
+            "server",
+            std::future::pending(),
+            || {},
+            Some(Box::new(|| {
+                Some("booting\nlistening on 8080\n".to_string())
+            })),
+        );
+        let text = jobs.output(Some(&id), Duration::ZERO).await;
+        assert!(text.contains("is still running"), "{text}");
+        assert!(text.contains("Output so far"), "{text}");
+        assert!(text.ends_with("booting\nlistening on 8080"), "{text}");
+    }
 
     #[tokio::test]
     async fn a_job_runs_on_and_its_result_is_read_once_it_ends() {

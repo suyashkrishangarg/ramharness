@@ -359,8 +359,26 @@ fn a_denied_write_returns_a_structured_violation() {
         .unwrap_or_else(|error| panic!("run: {error}"));
     assert!(!outcome.success(), "{}", describe(&outcome));
     assert!(!outcome.denials.is_empty(), "{}", describe(&outcome));
+    assert_eq!(
+        std::fs::read_to_string(&blocked).unwrap_or_default(),
+        "protected\n",
+        "the denied file was changed"
+    );
 
-    let violation = structured_violation(&outcome, "write", &policy);
+    // MXC (as of December 2026) reports a refused write as read denials on
+    // the target's ancestor folders, which the process could not traverse,
+    // rather than as a write on the file. Either names the refused target.
+    let violation = outcome
+        .violations()
+        .into_iter()
+        .find(|violation| {
+            violation.path.as_deref().is_some_and(|path| {
+                is_filesystem_path(path)
+                    && !policy.allows_write(Path::new(path))
+                    && blocked.starts_with(Path::new(path.trim_end_matches('\\')))
+            })
+        })
+        .unwrap_or_else(|| structured_violation(&outcome, "write", &policy));
     let path = violation
         .path
         .as_deref()

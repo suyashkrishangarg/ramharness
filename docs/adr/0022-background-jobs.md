@@ -9,8 +9,8 @@
 
 Claude Code lets the model start a slow command or subagent in the background (`run_in_background`)
 and keep working. Two things are needed here. Background work must not escape the sandbox, the
-policy or the log. And the sandbox backends only run a command to completion and return its
-output at the end: there is no streaming process API.
+policy or the log. And the sandbox backends ran a command to completion and returned its output
+at the end: there was no streaming process API (see "Output so far").
 
 ## Decision
 
@@ -42,8 +42,14 @@ output at the end: there is no streaming process API.
 - **One reminder per turn.** If the model gives a final answer while jobs run, it gets one
   logged `context.note` before the answer is accepted: `[jobs] Still running: …`. This event is
   the generalized ADR 0021 `hook.feedback`, with `source` `jobs` or a hook name.
-- **Output arrives at the end.** A job's output is read once it ends. A long-lived server whose
-  log is watched while it runs needs a streaming process API in the sandbox backends (not done).
+- **Output so far** (added 17 December 2026).
+  - A background shell call runs with a `CancelToken` that carries an output tap: a buffer that
+    keeps the last 16 KiB of output.
+  - The local backend copies stdout and stderr into the tap as they arrive.
+  - `job_output` on a running job shows the tap's last 40 lines under "Output so far", so the
+    model can watch a server's log or a long build.
+  - The full result is still read once the job ends.
+  - The AppContainer and MXC backends do not stream yet: their jobs show output only at the end.
 
 ## Evidence
 
@@ -75,3 +81,10 @@ output at the end: there is no streaming process API.
   - A client-side job list in `serve`.
 - A one-shot `run` or `exec` that ends with jobs still running stops them; the reminder makes
   the model choose explicitly.
+
+Streaming evidence (17 December 2026): `a_tap_keeps_the_last_bytes_and_is_shared` (ram-sandbox),
+`a_running_job_shows_its_output_so_far` (jobs.rs), and the integration test
+`a_running_command_shows_its_output_so_far`. That test runs a real shell through the local backend:
+the command prints a line and then sleeps for 20 s, and `job_output` shows the line while the
+command is still running.
+

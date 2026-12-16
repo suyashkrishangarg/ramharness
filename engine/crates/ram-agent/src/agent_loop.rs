@@ -989,8 +989,11 @@ impl AgentLoop {
                         self.log_start(call, arguments, events, cancel).await?;
                         let dispatcher = self.dispatcher.clone();
                         let options = self.schedule;
-                        let token = CancelToken::new();
+                        // The tap lets job_output show a streaming backend's
+                        // output before the command ends.
+                        let token = CancelToken::with_output_tap();
                         let stop = token.clone();
+                        let tap = token.clone();
                         let work = async move {
                             let run = tokio::task::spawn_blocking(move || {
                                 scheduler::run(dispatcher.as_ref(), vec![plan], options, &token)
@@ -1004,9 +1007,13 @@ impl AgentLoop {
                                 None => (ToolStatus::Failed, "the job did not run.".to_string()),
                             }
                         };
-                        let id = self
-                            .jobs
-                            .start(&call.name, &summary, work, move || stop.cancel());
+                        let id = self.jobs.start_with_peek(
+                            &call.name,
+                            &summary,
+                            work,
+                            move || stop.cancel(),
+                            Some(Box::new(move || tap.tapped())),
+                        );
                         outputs[index] = Some((ToolStatus::Completed, job_started(&id)));
                         continue;
                     }

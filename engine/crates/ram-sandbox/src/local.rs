@@ -105,8 +105,9 @@ impl LocalBackend {
         };
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
-        let stdout_reader = stdout.map(spawn_reader);
-        let stderr_reader = stderr.map(spawn_reader);
+        let tap = cancel.filter(|token| token.has_tap()).cloned();
+        let stdout_reader = stdout.map(|stream| spawn_reader(stream, tap.clone()));
+        let stderr_reader = stderr.map(|stream| spawn_reader(stream, tap.clone()));
 
         let deadline = started + spec.timeout();
         let status = loop {
@@ -157,13 +158,30 @@ enum WaitEnd {
     Cancelled,
 }
 
+/// Reads a stream to its end; with a tap, each chunk is also copied there as
+/// it arrives, so a background job's output can be read while it runs.
 fn spawn_reader(
     mut stream: impl Read + Send + 'static,
+    tap: Option<CancelToken>,
 ) -> std::thread::JoinHandle<std::io::Result<Vec<u8>>> {
     std::thread::spawn(move || {
         let mut buffer = Vec::new();
-        stream.read_to_end(&mut buffer)?;
-        Ok(buffer)
+        let Some(tap) = tap else {
+            stream.read_to_end(&mut buffer)?;
+            return Ok(buffer);
+        };
+        let mut chunk = [0u8; 8192];
+        loop {
+            match stream.read(&mut chunk) {
+                Ok(0) => return Ok(buffer),
+                Ok(read) => {
+                    buffer.extend_from_slice(&chunk[..read]);
+                    tap.tap(&chunk[..read]);
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(err) => return Err(err),
+            }
+        }
     })
 }
 

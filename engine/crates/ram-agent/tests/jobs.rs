@@ -213,3 +213,43 @@ async fn finishing_with_a_running_job_gets_one_reminder() {
         Some("job-1 stopped.")
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_command_shows_its_output_so_far() {
+    // Prints at once, then keeps running: the line must be readable before
+    // the command ends.
+    let profile = Profile::build(
+        ProfileKind::Standard,
+        std::path::Path::new("."),
+        &ShellInventory::discover(),
+    );
+    let (shell, command) = if profile.allows("pwsh") {
+        (
+            "pwsh",
+            "Write-Output early-line-77; Start-Sleep -Seconds 20; Write-Output late".to_string(),
+        )
+    } else {
+        (
+            "bash",
+            "echo early-line-77; sleep 20; echo late".to_string(),
+        )
+    };
+    let start = json!({"command": command, "run_in_background": true}).to_string();
+    let (requests, _) = turn(vec![
+        tools(vec![call("b1", shell, &start)]),
+        tools(vec![call(
+            "o1",
+            "job_output",
+            r#"{"id":"job-1","wait_secs":4}"#,
+        )]),
+        tools(vec![call("s1", "job_stop", r#"{"id":"job-1"}"#)]),
+        text_reply("stopped"),
+    ])
+    .await;
+    let read = last_tool_result(&requests[2]);
+    assert!(read.contains("is still running"), "{read}");
+    assert!(read.contains("Output so far"), "{read}");
+    let so_far = read.split("Output so far").nth(1).unwrap_or_default();
+    assert!(so_far.contains("early-line-77"), "{read}");
+    assert!(!so_far.contains("\nlate"), "{read}");
+}
