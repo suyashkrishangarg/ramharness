@@ -612,3 +612,31 @@ fn a_killed_shell_with_a_cancelled_token_is_reported_as_cancelled() {
         ToolErrorCode::Cancelled
     );
 }
+
+#[test]
+fn read_only_shell_commands_overlap_but_writing_ones_do_not() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let tools = dispatcher(&temp);
+    let Some(shell) = ["pwsh", "bash"]
+        .into_iter()
+        .find(|name| tools.shells().shell_for(name).is_some())
+    else {
+        return; // no shell on this host
+    };
+    let prepare = |id: &str, command: &str| {
+        tools
+            .prepare(&ToolCall::new(id, shell, json!({ "command": command })))
+            .expect("prepare shell")
+    };
+    let status = prepare("call-0", "git status --short");
+    let listing = prepare("call-1", "ls src");
+    let read = tools
+        .prepare(&ToolCall::new("call-2", "read", json!({ "path": "a.txt" })))
+        .expect("prepare read");
+    let tests = prepare("call-3", "python test.py");
+    assert_eq!(status.class, ToolClass::Exec, "policy still sees a command");
+    assert!(scheduler::conflicts(&status.resources, &listing.resources).is_none());
+    assert!(scheduler::conflicts(&status.resources, &read.resources).is_none());
+    assert!(scheduler::conflicts(&tests.resources, &listing.resources).is_some());
+    assert!(scheduler::conflicts(&tests.resources, &read.resources).is_some());
+}

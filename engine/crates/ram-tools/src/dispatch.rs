@@ -587,15 +587,19 @@ impl ToolDispatcher {
             Some(path) => self.resolve(path, ResourceAccess::Execute)?,
             None => self.workspace.root().to_path_buf(),
         };
+        // A command that only reads claims a read of its folder, so the
+        // scheduler can overlap it with other reads; policy still sees a
+        // command (ToolClass::Exec).
+        let resource = if crate::readonly::is_read_only_command(&args.command, shell.kind) {
+            Resource::path(cwd.clone(), ResourceAccess::Read)
+        } else {
+            Resource::shell("workspace", cwd.clone(), ResourceAccess::Execute)
+        };
         Ok(ToolPlan {
             call_id: call.id.clone(),
             tool: call.name.clone(),
             class: ToolClass::Exec,
-            resources: vec![Resource::shell(
-                "workspace",
-                cwd.clone(),
-                ResourceAccess::Execute,
-            )],
+            resources: vec![resource],
             action: ToolAction::Shell(ShellRequest {
                 tool: call.name.clone(),
                 shell: shell.clone(),

@@ -228,6 +228,18 @@ faults, both fixed:
 when the session starts, so a shell cannot read the user's secrets; a `.env*` file the model
 creates during the turn is not covered (task 0045 passed that way), and holds no user secret.
 
+### Read-only shell commands in parallel (16 December 2026)
+
+The conflict-aware scheduler has run each step's calls since the first increment, but every
+shell call claimed the whole workspace exclusively, so commands never overlapped. A command
+that only reads now claims a read of its folder instead (`ram-tools/src/readonly.rs`): one
+simple command (no `;`, `|`, `&`, redirection, substitution or script block) from a list of
+read-only programs (`ls`, `cat`, `rg`, `Get-Content`, `git status/log/diff/show`, ...), without
+flags that write or run programs (`find -delete/-exec`, `rg --pre`, `git -c`, `--output`).
+Policy still classes it as a command and the sandbox is unchanged; only scheduling differs.
+Live on Qwen 4: three `pwsh` reads in one step ran 892, 893 and 983 ms and finished together in
+1,061 ms.
+
 ## Open
 
 - Summaries by a separate, stronger model (H1 routing).

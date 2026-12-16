@@ -28,6 +28,7 @@ pub mod patch;
 pub mod path;
 pub mod policy;
 pub mod read;
+pub mod readonly;
 pub mod reduce;
 pub mod scheduler;
 pub mod shell;

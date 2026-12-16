@@ -3,7 +3,7 @@
 **Last updated:** 16 December 2026
 **Current phase:** Phase 3 in progress — Native platform GA and security
 **Current checkpoint:** C3.6 — Audit and encryption — done
-**Next action:** H1 continues (routing shipped: fallbacks, summarizer, escalation, ADR 0017): wire the parallel tool scheduler into the loop, then the per-model token meter, a routing config file and a per-turn router tuned on Lab data. C3.7 runs as a parallel track (Phases.md §3.1a).
+**Next action:** H1 continues (routing shipped: fallbacks, summarizer, escalation, ADR 0017): the per-model token meter, a routing config file and a per-turn router tuned on Lab data. C3.7 runs as a parallel track (Phases.md §3.1a).
 **Do not start:** any UI, TUI, desktop, web or IDE work before engine GA.
 
 ---
