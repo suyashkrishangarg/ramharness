@@ -147,4 +147,4 @@ thresholds. So a change the loop proposes can be a small, typed document, not a 
 
   That is neutral within single-run noise. The 2B, which needs them most, is the test to run
   next, with `--rounds 3`.
-- Give the proposer the system prompt's size, so cost-mode candidates stop only adding rules.
+- Done (17 December 2026): the brief states the fixed prompt cost (median first-call input tokens) and what 100 tokens of rules cost per run, so cost-mode candidates weigh removing text too.

@@ -398,6 +398,32 @@ fn failure_brief(train_dir: &Path, score: &Score) -> String {
             run.duration_ms as f64 / 1000.0
         ));
     }
+    let mut first_calls: Vec<u64> = runs
+        .iter()
+        .filter_map(|run| first_call_input(Path::new(&run.trace_path)))
+        .collect();
+    if !first_calls.is_empty() {
+        first_calls.sort_unstable();
+        let median = first_calls[first_calls.len() / 2];
+        let steps: Vec<usize> = runs
+            .iter()
+            .map(|run| {
+                last_steps(Path::new(&run.trace_path), usize::MAX)
+                    .iter()
+                    .filter(|step| step.starts_with("model step"))
+                    .count()
+            })
+            .collect();
+        let mean_steps = steps.iter().sum::<usize>() as f64 / steps.len().max(1) as f64;
+        text.push_str(&format!(
+            "\nFixed cost: the first model call of a run reads a median of {median} input tokens \
+             (system prompt, rules, lessons, tool schemas and the task), and every later call \
+             reads them again. Runs average {mean_steps:.1} model steps, so each 100 tokens of \
+             rules or descriptions costs about {:.0} tokens per run. Removing or shortening text \
+             saves as much as adding it costs.\n",
+            100.0 * mean_steps
+        ));
+    }
     if runs.iter().all(|run| run.passed) {
         text.push_str(
             "\nEvery run passed. The goal now is cost: the same passes with fewer tokens and \
@@ -439,6 +465,20 @@ fn failure_brief(train_dir: &Path, score: &Score) -> String {
         }
     }
     text
+}
+
+/// Input tokens of the first `model.call` in a trace: the fixed prompt cost.
+fn first_call_input(trace: &Path) -> Option<u64> {
+    let text = std::fs::read_to_string(trace).ok()?;
+    text.lines().find_map(|line| {
+        let value: Value = serde_json::from_str(line).ok()?;
+        let data = value.get("data")?;
+        if data.get("kind").and_then(Value::as_str) != Some("model.call") {
+            return None;
+        }
+        data.pointer("/payload/usage/input_tokens")
+            .and_then(Value::as_u64)
+    })
 }
 
 fn collect_summaries(dir: &Path, out: &mut Vec<(String, PathBuf)>) {
@@ -699,6 +739,24 @@ mod tests {
             tokens,
             ..Score::default()
         }
+    }
+
+    #[test]
+    fn the_first_call_input_is_the_fixed_cost() {
+        let path =
+            std::env::temp_dir().join(format!("ram-evolve-first-{}.jsonl", std::process::id()));
+        std::fs::write(
+            &path,
+            [
+                r#"{"kind":"harness_event","data":{"kind":"turn.started","payload":{}}}"#,
+                r#"{"kind":"harness_event","data":{"kind":"model.call","payload":{"usage":{"input_tokens":2600}}}}"#,
+                r#"{"kind":"harness_event","data":{"kind":"model.call","payload":{"usage":{"input_tokens":5100}}}}"#,
+            ]
+            .join("\n"),
+        )
+        .expect("write");
+        assert_eq!(first_call_input(&path), Some(2600));
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
