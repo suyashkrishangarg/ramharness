@@ -573,9 +573,11 @@ fn record_stream(
         // Streaming deltas repeat the text the completed item carries. Leave
         // them out so a long reply cannot push the turn's end and its usage
         // past the event cap.
+        // `exec --json` wraps session events: {"type":"event","event":{...}}.
         if parsed
             .as_ref()
-            .and_then(|value| value.get("kind"))
+            .map(|value| value.get("event").unwrap_or(value))
+            .and_then(|event| event.get("kind"))
             .and_then(Value::as_str)
             == Some("item.delta")
         {
@@ -1077,6 +1079,35 @@ mod tests {
         assert_eq!(usage.by_model["nim:x"].calls, 1);
         assert_eq!(usage.by_model["nim:x"].total_tokens, 10);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn deltas_do_not_push_the_turn_end_past_the_cap() {
+        let path =
+            std::env::temp_dir().join(format!("ram-harness-deltas-{}.jsonl", std::process::id()));
+        let mut trace = TraceWriter::create(&path, Redactor::default()).expect("trace");
+        let delta = serde_json::json!({"type": "event", "event": {"kind": "item.delta",
+            "payload": {"delta": "x"}}})
+        .to_string();
+        let mut stdout = vec![delta; 3_000];
+        stdout.push(
+            serde_json::json!({"type": "event", "event": {"kind": "model.call",
+                "payload": {"model": "nim:x", "usage": {"total_tokens": 5}}}})
+            .to_string(),
+        );
+        stdout.push(
+            serde_json::json!({"type": "result", "status": "completed", "message": "ok",
+                "usage": {"input_tokens": 4, "output_tokens": 1, "total_tokens": 5}})
+            .to_string(),
+        );
+        let usage = record_stream(&mut trace, Harness::ramharness, &stdout.join("\n"), "", "x")
+            .expect("record");
+        drop(trace);
+        let text = std::fs::read_to_string(&path).expect("read");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(usage.by_model["nim:x"].total_tokens, 5);
+        assert_eq!(usage.input_tokens, 4);
+        assert!(!text.contains("item.delta"), "deltas were written");
     }
 
     #[test]

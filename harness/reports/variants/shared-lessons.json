@@ -1,0 +1,11 @@
+{
+  "schema": "ramharness.variant.v1",
+  "name": "shared-lessons",
+  "rationale": "The four lessons the evolve proposer wrote, unprompted, for more than one target model (ADR 0024). Tested as a variant before any is promoted to the standard profile.",
+  "lessons": [
+    "The read tool prefixes every line with its line number and a tab. They are display, not file content: never copy them into an edit, and parse only the text after the tab.",
+    "In Windows PowerShell 5.1, '>' and Out-File write UTF-16, which other tools then reject as binary; pass -Encoding utf8. The pipeline binds only to the last expression before it, and you cannot pipe into a cast like '| [int]'.",
+    "Do not retype file content into a write or edit. Transform the source with a command or an exact edit, so the result cannot drift from it.",
+    "When the prompt gives the exact path, read it directly; do not glob or list to find it."
+  ]
+}
