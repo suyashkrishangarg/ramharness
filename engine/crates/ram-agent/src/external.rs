@@ -6,6 +6,9 @@
 
 use std::future::Future;
 use std::pin::Pin;
+use std::time::Duration;
+
+use ram_tools::ToolClass;
 
 use serde_json::Value;
 
@@ -25,4 +28,15 @@ pub trait ExternalTools: Send + Sync {
 
     /// Runs one call; `Err` is a failed call whose text the model reads.
     fn call(&self, name: &str, arguments: Value) -> ExternalCallFuture;
+
+    /// The policy class of a call; `None` skips the policy and the
+    /// checkpoint, for tools whose own calls are checked (subagents).
+    fn policy_class(&self, _name: &str) -> Option<ToolClass> {
+        Some(ToolClass::Mcp)
+    }
+
+    /// How long one call may run.
+    fn timeout(&self, _name: &str) -> Duration {
+        Duration::from_secs(120)
+    }
 }

@@ -698,6 +698,10 @@ impl Server {
             permission_mode: self.config.permission_mode,
             trust: self.config.trust,
             routing: self.config.routing.clone(),
+            subagents: Some(crate::provider::SubagentHome {
+                root: self.config.root.clone(),
+                parent: session_id.to_string(),
+            }),
             approver: match &self.config.approver {
                 Some(handle) => Some(handle.0.clone()),
                 None if self.config.client_approvals => {

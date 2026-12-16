@@ -1,0 +1,162 @@
+//! Subagents: the `task` tool runs a self-contained job in a child session.
+//!
+//! A child is a full session of its own: its own event log under the same
+//! root (`<parent>-task-<n>`), the parent's provider, routing, policy,
+//! approver and checkpoints, and a fresh context holding only the task's
+//! prompt. The parent's model sees the child's final answer, which the
+//! parent's log records as the tool result; the child's own log records
+//! everything it did, so nothing it did is invisible to an audit.
+//!
+//! Children cannot start subagents. Several `task` calls in one step run in
+//! parallel.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use ram_agent::external::ExternalCallFuture;
+use ram_agent::external::ExternalSchemasFuture;
+use ram_agent::external::ExternalTools;
+use ram_agent::model::ToolSchema;
+use ram_core::SessionActor;
+use ram_core::SessionConfig;
+use ram_core::TurnStatus;
+use ram_tools::ToolClass;
+use serde_json::Value;
+use serde_json::json;
+
+use crate::provider::AgentOptions;
+use crate::provider::ProviderSpec;
+
+/// The tool name.
+pub const TASK_TOOL: &str = "task";
+
+/// Opens every child's prompt. Small models otherwise end with "found it"
+/// and leave the finding out, and the parent then guesses (ADR 0020).
+pub const BRIEF: &str = "You are a subagent. Your final reply is the only thing the agent that \
+                         started you will see, so put every finding it needs in that reply, \
+                         quoting exact values, names and paths.\n\nTask:\n";
+
+/// How long one subagent may run.
+pub const SUBAGENT_TIMEOUT: Duration = Duration::from_secs(900);
+
+/// Starts child sessions for `task` calls.
+pub struct Subagents {
+    spec: ProviderSpec,
+    workspace: PathBuf,
+    /// The child's options: the parent's, with subagents off.
+    options: AgentOptions,
+    root: PathBuf,
+    parent: String,
+    next: Arc<AtomicU32>,
+}
+
+impl Subagents {
+    pub fn new(
+        spec: ProviderSpec,
+        workspace: PathBuf,
+        parent_options: &AgentOptions,
+        root: PathBuf,
+        parent: String,
+    ) -> Self {
+        let mut options = parent_options.clone();
+        options.subagents = None;
+        Self {
+            spec,
+            workspace,
+            options,
+            root,
+            parent,
+            next: Arc::new(AtomicU32::new(1)),
+        }
+    }
+}
+
+fn schema() -> ToolSchema {
+    ToolSchema {
+        name: TASK_TOOL.to_string(),
+        description: "Hand a self-contained task to a subagent: a fresh agent with the same \
+                      tools and workspace but none of this conversation. It returns only its \
+                      final answer, so use it for work whose details you do not need to see, \
+                      such as a broad search or an independent change. Put everything the \
+                      subagent needs in `prompt`. Several task calls in one step run in \
+                      parallel; give them work that does not touch the same files."
+            .to_string(),
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "description": {"type": "string", "description": "A few words naming the task."},
+                "prompt": {"type": "string", "description": "The complete task for the subagent."}
+            },
+            "required": ["prompt"],
+            "additionalProperties": false
+        }),
+    }
+}
+
+impl ExternalTools for Subagents {
+    fn schemas(&self) -> ExternalSchemasFuture<'_> {
+        Box::pin(async { vec![schema()] })
+    }
+
+    fn handles(&self, name: &str) -> bool {
+        name == TASK_TOOL
+    }
+
+    /// The child's own calls go through the policy; the delegation itself
+    /// changes nothing.
+    fn policy_class(&self, _name: &str) -> Option<ToolClass> {
+        None
+    }
+
+    fn timeout(&self, _name: &str) -> Duration {
+        SUBAGENT_TIMEOUT
+    }
+
+    fn call(&self, _name: &str, arguments: Value) -> ExternalCallFuture {
+        let prompt = arguments
+            .get("prompt")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string();
+        // A resumed parent starts counting again: skip ids already on disk.
+        let session_id = loop {
+            let number = self.next.fetch_add(1, Ordering::Relaxed);
+            let id = format!("{}-task-{number}", self.parent);
+            if !self.root.join(&id).exists() {
+                break id;
+            }
+        };
+        let built = self.spec.build_for(&self.workspace, &self.options);
+        let root = self.root.clone();
+        Box::pin(async move {
+            if prompt.is_empty() {
+                return Err("invalid_arguments: `prompt` is required.".to_string());
+            }
+            let provider = built.map_err(|err| format!("subagent_failed: {err}"))?;
+            let session = SessionActor::spawn(
+                SessionConfig::new(&root, provider)
+                    .with_session_id(session_id.clone())
+                    .with_agent_id("subagent"),
+            )
+            .map_err(|err| format!("subagent_failed: {err}"))?;
+            let outcome = match session.prompt(format!("{BRIEF}{prompt}")).await {
+                Ok(turn) => turn.wait().await,
+                Err(err) => Err(err),
+            };
+            let _ = session.shutdown().await;
+            let summary = outcome.map_err(|err| format!("subagent_failed: {err}"))?;
+            let footer = format!("\n\n[subagent session {session_id}]");
+            match summary.status {
+                TurnStatus::Completed => Ok(format!("{}{footer}", summary.message)),
+                status => Err(format!(
+                    "subagent_failed: the subagent's turn ended as {status:?}: {}{footer}",
+                    summary.message
+                )),
+            }
+        })
+    }
+}

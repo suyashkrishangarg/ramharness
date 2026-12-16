@@ -30,6 +30,7 @@ pub mod provider;
 pub mod registry;
 pub mod rewind;
 pub mod server;
+pub mod subagent;
 pub mod transport;
 
 pub use error::ProviderError;
@@ -40,6 +41,7 @@ pub use provider::EchoProvider;
 pub use provider::OpenAiCompatibleProvider;
 pub use provider::ProviderSpec;
 pub use provider::Routing;
+pub use provider::SubagentHome;
 pub use registry::Registry;
 pub use server::Notifier;
 pub use server::NotifyFuture;

@@ -356,6 +356,15 @@ impl ProviderSpec {
         if !servers.is_empty() {
             agent = agent.with_external_tools(Arc::new(ram_mcp::McpHub::new(servers, &root)));
         }
+        if let Some(home) = &options.subagents {
+            agent = agent.with_external_tools(Arc::new(crate::subagent::Subagents::new(
+                self.clone(),
+                workspace.to_path_buf(),
+                options,
+                home.root.clone(),
+                home.parent.clone(),
+            )));
+        }
         if let Some(base) = &options.checkpoint_root {
             match crate::rewind::open_checkpoints(base, &root) {
                 Ok(store) => agent = agent.with_checkpoints(Arc::new(store)),
@@ -394,6 +403,18 @@ pub struct AgentOptions {
     pub trust: ram_policy::ProjectTrust,
     pub approver: Option<Arc<dyn Approver>>,
     pub routing: Routing,
+    /// Where child sessions are written and the parent's id; both set
+    /// enables the `task` tool (ADR 0020).
+    pub subagents: Option<SubagentHome>,
+}
+
+/// Where a session's subagents live.
+#[derive(Debug, Clone)]
+pub struct SubagentHome {
+    /// The sessions root.
+    pub root: PathBuf,
+    /// The parent session's id; children are `<parent>-task-<n>`.
+    pub parent: String,
 }
 
 /// Model routing for a session (H1).

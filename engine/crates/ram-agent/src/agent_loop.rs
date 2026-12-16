@@ -1,7 +1,6 @@
 //! The tool loop, as a [`TurnProvider`].
 
 use std::sync::Arc;
-use std::time::Duration;
 use std::time::Instant;
 
 use ram_checkpoint::CheckpointStore;
@@ -60,7 +59,7 @@ pub struct AgentLoop {
     /// Auto-routing: the stronger model a troubled turn moves to.
     escalation: Option<crate::route::Escalation>,
     /// Tools served outside the dispatcher (MCP servers).
-    external: Option<Arc<dyn crate::external::ExternalTools>>,
+    external: Vec<Arc<dyn crate::external::ExternalTools>>,
 }
 
 impl std::fmt::Debug for AgentLoop {
@@ -90,13 +89,13 @@ impl AgentLoop {
             approver: None,
             summarizer: None,
             escalation: None,
-            external: None,
+            external: Vec::new(),
         }
     }
 
     /// Offers tools served outside the dispatcher, such as MCP servers.
     pub fn with_external_tools(mut self, tools: Arc<dyn crate::external::ExternalTools>) -> Self {
-        self.external = Some(tools);
+        self.external.push(tools);
         self
     }
 
@@ -183,7 +182,7 @@ impl AgentLoop {
         let started = Instant::now();
         let mut messages = self.initial_messages(&request.history, &request.prompt);
         let mut tools = self.profile.tools.clone();
-        if let Some(external) = &self.external {
+        for external in &self.external {
             tools.extend(external.schemas().await);
         }
         let mut total = TokenUsage::default();
@@ -692,7 +691,7 @@ impl AgentLoop {
         let mut outputs: Vec<Option<(ToolStatus, String)>> = vec![None; calls.len()];
         let mut plans = Vec::new();
         let mut plan_slots = Vec::new();
-        let mut external_calls: Vec<(usize, String, Value)> = Vec::new();
+        let mut external_calls: Vec<(usize, usize, String, Value)> = Vec::new();
 
         for (index, call) in calls.iter().enumerate() {
             if let Some(Some(text)) = internal.get(index) {
@@ -709,24 +708,27 @@ impl AgentLoop {
                     continue;
                 }
             };
-            if let Some(external) = &self.external
-                && external.handles(&call.name)
+            if let Some(source) = self
+                .external
+                .iter()
+                .position(|external| external.handles(&call.name))
             {
-                let request =
-                    PolicyRequest::new(call.id.clone(), call.name.clone(), ToolClass::Mcp)
+                if let Some(class) = self.external[source].policy_class(&call.name) {
+                    let request = PolicyRequest::new(call.id.clone(), call.name.clone(), class)
                         .with_arguments(arguments.clone());
-                if let Some(denial) = self.check_policy(call, request, events, cancel).await? {
-                    outputs[index] = Some((ToolStatus::Denied, denial));
-                    continue;
-                }
-                // An external tool can change anything: snapshot first.
-                if !guards.checkpointed {
-                    guards.checkpointed = true;
-                    self.checkpoint(events, cancel).await?;
+                    if let Some(denial) = self.check_policy(call, request, events, cancel).await? {
+                        outputs[index] = Some((ToolStatus::Denied, denial));
+                        continue;
+                    }
+                    // An external tool can change anything: snapshot first.
+                    if !guards.checkpointed {
+                        guards.checkpointed = true;
+                        self.checkpoint(events, cancel).await?;
+                    }
                 }
                 self.log_start(call, arguments.clone(), events, cancel)
                     .await?;
-                external_calls.push((index, call.name.clone(), arguments));
+                external_calls.push((index, source, call.name.clone(), arguments));
                 continue;
             }
             if !self.profile.allows(&call.name) {
@@ -807,15 +809,15 @@ impl AgentLoop {
             }
         }
 
-        if let Some(external) = &self.external
-            && !external_calls.is_empty()
-        {
+        if !external_calls.is_empty() {
             let mut running = tokio::task::JoinSet::new();
-            for (slot, name, arguments) in external_calls {
+            for (slot, source, name, arguments) in external_calls {
+                let external = &self.external[source];
+                let limit = external.timeout(&name);
                 let future = external.call(&name, arguments);
                 running.spawn(async move {
-                    let result = tokio::time::timeout(EXTERNAL_CALL_TIMEOUT, future).await;
-                    (slot, result)
+                    let result = tokio::time::timeout(limit, future).await;
+                    (slot, result.map_err(|_| limit))
                 });
             }
             loop {
@@ -831,11 +833,11 @@ impl AgentLoop {
                 outputs[slot] = Some(match result {
                     Ok(Ok(text)) => (ToolStatus::Completed, text),
                     Ok(Err(text)) => (ToolStatus::Failed, text),
-                    Err(_) => (
+                    Err(limit) => (
                         ToolStatus::Failed,
                         format!(
                             "timed_out: the tool did not answer within {} s.\nRemedy: try a smaller request or another approach.",
-                            EXTERNAL_CALL_TIMEOUT.as_secs()
+                            limit.as_secs()
                         ),
                     ),
                 });
@@ -897,9 +899,6 @@ impl TurnProvider for AgentLoop {
 
 /// State that lasts one turn: the repeated-call guard and whether the
 /// workspace was already snapshotted.
-/// How long one external (MCP) call may run.
-const EXTERNAL_CALL_TIMEOUT: Duration = Duration::from_secs(120);
-
 #[derive(Debug, Default)]
 struct TurnGuards {
     repeats: RepeatGuard,
