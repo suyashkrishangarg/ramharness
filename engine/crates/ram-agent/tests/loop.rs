@@ -80,6 +80,7 @@ fn call(id: &str, name: &str, arguments: &str) -> ModelToolCall {
         id: id.to_string(),
         name: name.to_string(),
         arguments: arguments.to_string(),
+        extra: None,
     }
 }
 
@@ -665,8 +666,12 @@ async fn a_context_overflow_is_summarized_retried_and_replayed_identically() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn forget_clears_older_outputs_and_replays_identically() {
+    // r0 carries provider data (a Gemini-style thought signature): replay must
+    // send it back too.
+    let mut signed = read_big("r0");
+    signed.tool_calls[0].extra = Some(serde_json::json!({"google": {"thought_signature": "SIG"}}));
     let replies = vec![
-        read_big("r0"),
+        signed,
         read_big("r1"),
         tools_reply(vec![call("f1", "forget", "{\"keep_last\":0}")]),
         text_reply("done"),

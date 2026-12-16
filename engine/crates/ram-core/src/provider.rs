@@ -62,6 +62,10 @@ pub struct TurnToolCall {
     pub name: String,
     /// Raw JSON text of the arguments.
     pub arguments: String,
+    /// Provider data to send back unchanged with this call, such as the
+    /// `extra_content` Gemini uses for thought signatures. Gemini rejects a
+    /// follow-up request that drops it (HTTP 400, 2026-12-16).
+    pub extra: Option<serde_json::Value>,
 }
 
 /// One prior message a provider needs to answer the current prompt.

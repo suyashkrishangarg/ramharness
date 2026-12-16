@@ -204,6 +204,7 @@ mod tests {
                     id: id.to_string(),
                     name: "read".to_string(),
                     arguments: "{}".to_string(),
+                    extra: None,
                 }],
             ),
             ChatMessage::tool(id, format!("output of {id}")),

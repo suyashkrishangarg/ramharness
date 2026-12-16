@@ -309,11 +309,15 @@ fn message_json(message: &ChatMessage) -> Value {
                 .tool_calls
                 .iter()
                 .map(|call| {
-                    json!({
+                    let mut wire = json!({
                         "id": call.id,
                         "type": "function",
                         "function": { "name": call.name, "arguments": call.arguments },
-                    })
+                    });
+                    if let Some(extra) = &call.extra {
+                        wire["extra_content"] = extra.clone();
+                    }
+                    wire
                 })
                 .collect();
             let content = if message.content.is_empty() {
@@ -391,7 +395,13 @@ impl Accumulator {
                     id: String::new(),
                     name: String::new(),
                     arguments: String::new(),
+                    extra: None,
                 });
+                if let Some(extra) = call.get("extra_content")
+                    && !extra.is_null()
+                {
+                    entry.extra = Some(extra.clone());
+                }
                 if let Some(id) = call.get("id").and_then(Value::as_str)
                     && !id.is_empty()
                 {
@@ -575,6 +585,31 @@ mod tests {
     }
 
     #[test]
+    fn a_gemini_thought_signature_is_kept_and_sent_back() {
+        let mut acc = Accumulator::default();
+        acc.apply(&json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"g1","type":"function","extra_content":{"google":{"thought_signature":"SIG"}},"function":{"name":"glob","arguments":"{}"}}]}}]}));
+        let reply = acc.finish();
+        let extra = reply.tool_calls[0].extra.clone().expect("kept");
+        assert_eq!(extra["google"]["thought_signature"], "SIG");
+        let wire = message_json(&ChatMessage::assistant("", reply.tool_calls));
+        assert_eq!(
+            wire["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
+            "SIG"
+        );
+        // Calls without it stay in the plain OpenAI shape.
+        let plain = message_json(&ChatMessage::assistant(
+            "",
+            vec![ModelToolCall {
+                id: "c".into(),
+                name: "glob".into(),
+                arguments: "{}".into(),
+                extra: None,
+            }],
+        ));
+        assert!(plain["tool_calls"][0].get("extra_content").is_none());
+    }
+
+    #[test]
     fn text_and_reasoning_are_kept_apart() {
         let mut acc = Accumulator::default();
         assert_eq!(
@@ -602,6 +637,7 @@ mod tests {
                         id: "c1".into(),
                         name: "read".into(),
                         arguments: "{}".into(),
+                        extra: None,
                     }],
                 ),
                 ChatMessage::tool("c1", "out"),

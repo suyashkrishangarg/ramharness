@@ -130,6 +130,7 @@ impl AgentLoop {
                             id: call.id.clone(),
                             name: call.name.clone(),
                             arguments: call.arguments.clone(),
+                            extra: call.extra.clone(),
                         })
                         .collect(),
                 ),
@@ -246,6 +247,7 @@ impl AgentLoop {
                             id: call.id.clone(),
                             name: call.name.clone(),
                             arguments: call.arguments.clone(),
+                            extra: call.extra.clone(),
                         })
                         .collect(),
                 },
@@ -951,6 +953,7 @@ mod tests {
             id: id.to_string(),
             name: "read".to_string(),
             arguments: "{}".to_string(),
+            extra: None,
         }
     }
 

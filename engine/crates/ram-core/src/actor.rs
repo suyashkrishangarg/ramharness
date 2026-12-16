@@ -1176,7 +1176,14 @@ fn record_turn_event(
         } => {
             let calls: Vec<Value> = tool_calls
                 .iter()
-                .map(|call| json!({"id": call.id, "name": call.name, "arguments": call.arguments}))
+                .map(|call| {
+                    let mut logged =
+                        json!({"id": call.id, "name": call.name, "arguments": call.arguments});
+                    if let Some(extra) = &call.extra {
+                        logged["extra_content"] = extra.clone();
+                    }
+                    logged
+                })
                 .collect();
             let payload = json!({
                 "turn_id": turn_id,

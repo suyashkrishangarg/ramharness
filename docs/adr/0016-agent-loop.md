@@ -161,6 +161,15 @@ Observations:
   2B model: it chose `Get-Content -Tail` and never filled the window. One task, one run each;
   a Harness Lab question, not a conclusion.
 
+### Provider data on tool calls (16 December 2026)
+
+One cloud smoke run on Google AI Studio's OpenAI-compatible endpoint (`gemini-3.5-flash-lite`)
+failed on its second call: HTTP 400, "Function call is missing a thought_signature". Gemini
+attaches `extra_content` (thought signatures) to each tool call and requires it back. Tool calls
+now keep that field (`ModelToolCall::extra`, `TurnToolCall::extra`), log it in `model.call`,
+replay it, and send it back unchanged; other providers see the plain OpenAI shape. Unit and
+replay tests cover it; a live rerun on Gemini is pending the owner's permission.
+
 ## Open
 
 - Cloud runs of the third increment (rewind, read-only, compaction) once a free cloud model is

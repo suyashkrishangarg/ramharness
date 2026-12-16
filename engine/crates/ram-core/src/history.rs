@@ -160,6 +160,7 @@ impl TranscriptBuilder {
                                     .and_then(Value::as_str)
                                     .unwrap_or("{}")
                                     .to_string(),
+                                extra: call.get("extra_content").cloned(),
                             })
                             .collect()
                     })
