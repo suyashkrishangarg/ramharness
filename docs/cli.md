@@ -115,6 +115,13 @@ Like `run`, they treat the workspace as trusted.
 
 `RAMHARNESS_USER_HOME` changes which home folder is read.
 
+`ramharness mcp add NAME -- COMMAND ARGS...` (with `--env KEY=value`) adds a stdio server, and
+`ramharness mcp add NAME --url URL` (with `--header "Name: value"`) adds a Streamable HTTP
+server. Write secrets as `${ENV_VAR}`, so they are read from the environment and never stored.
+`ramharness mcp remove NAME` removes one. Both edit only `~/.ramharness/mcp.json`. An entry is
+checked the same way a session checks it before it is written, so plain `http://` to another
+host is refused.
+
 ### `ramharness index build|status|search ...`
 
 Builds, inspects and queries the local retrieval index described in

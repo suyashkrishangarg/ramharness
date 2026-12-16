@@ -53,7 +53,7 @@ No server process was left running after either session.
 
 - OAuth for HTTP servers. Streamable HTTP servers with static headers were added on 17 December
   2026 (see "Addendum: HTTP servers").
-- Resources and prompts; `ramharness mcp add/remove` (`ramharness mcp` lists); per-server tool allow-lists.
+- Resources and prompts; per-server tool allow-lists. (`ramharness mcp` lists the servers, and `mcp add`/`mcp remove` edit `~/.ramharness/mcp.json`; both added 17 December 2026.)
 - A deferred tool list when servers offer many tools (search, then load), as Claude Code does.
 
 ## Addendum: HTTP servers (17 December 2026)

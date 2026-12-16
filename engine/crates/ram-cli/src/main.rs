@@ -123,10 +123,42 @@ enum Command {
 
     /// List the MCP servers a session in this workspace starts, and the
     /// entries it skips.
-    Mcp(ListArgs),
+    Mcp(McpArgs),
 
     /// List the hooks a session in this workspace runs.
     Hooks(ListArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct McpArgs {
+    #[command(subcommand)]
+    action: Option<McpAction>,
+    #[command(flatten)]
+    list: ListArgs,
+}
+
+#[derive(Debug, clap::Subcommand)]
+enum McpAction {
+    /// Add a server to ~/.ramharness/mcp.json: a stdio command after `--`,
+    /// or `--url` for a Streamable HTTP server.
+    Add {
+        /// Server name: letters, digits, `-` and `_`.
+        name: String,
+        /// Streamable HTTP endpoint (https, or http://localhost).
+        #[arg(long, conflicts_with = "command")]
+        url: Option<String>,
+        /// HTTP header `Name: value`; write secrets as `${ENV_VAR}`. Repeatable.
+        #[arg(long = "header", requires = "url")]
+        headers: Vec<String>,
+        /// Environment variable `KEY=value` for a stdio server. Repeatable.
+        #[arg(long = "env", conflicts_with = "url")]
+        env: Vec<String>,
+        /// The stdio command and its arguments, after `--`.
+        #[arg(last = true)]
+        command: Vec<String>,
+    },
+    /// Remove a server from ~/.ramharness/mcp.json.
+    Remove { name: String },
 }
 
 #[derive(Debug, clap::Args)]
@@ -564,7 +596,10 @@ fn main() -> std::process::ExitCode {
                 println!("{}", serde_json::to_string_pretty(&variant)?);
             }
             Command::Skills(args) => list_skills(&args)?,
-            Command::Mcp(args) => list_mcp(&args)?,
+            Command::Mcp(args) => match args.action {
+                None => list_mcp(&args.list)?,
+                Some(action) => edit_mcp(action)?,
+            },
             Command::Hooks(args) => list_hooks(&args)?,
         }
         Ok(())
@@ -876,6 +911,116 @@ fn list_mcp(args: &ListArgs) -> anyhow::Result<()> {
         println!("skipped: {note}");
     }
     Ok(())
+}
+
+/// Adds or removes a server in the user's `~/.ramharness/mcp.json`, keeping
+/// the file's other entries and fields. Workspace files are never written:
+/// they are the project's to edit.
+fn edit_mcp(action: McpAction) -> anyhow::Result<()> {
+    let home = ram_server::provider::user_home()
+        .ok_or_else(|| anyhow::anyhow!("no home folder (set RAMHARNESS_USER_HOME)"))?;
+    let path = home.join(".ramharness").join("mcp.json");
+    let mut config: Value = match std::fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str(&text)
+            .map_err(|err| anyhow::anyhow!("{} is not valid JSON: {err}", path.display()))?,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => json!({}),
+        Err(err) => return Err(anyhow::anyhow!("cannot read {}: {err}", path.display())),
+    };
+    if !config.is_object() {
+        anyhow::bail!("{} must hold a JSON object", path.display());
+    }
+    if !config["mcpServers"].is_object() {
+        config["mcpServers"] = json!({});
+    }
+    let message = match action {
+        McpAction::Add {
+            name,
+            url,
+            headers,
+            env,
+            command,
+        } => {
+            let entry = match url {
+                Some(url) => {
+                    let mut map = serde_json::Map::new();
+                    for header in headers {
+                        let (key, value) = header.split_once(':').ok_or_else(|| {
+                            anyhow::anyhow!("--header {header:?}: write it as `Name: value`")
+                        })?;
+                        map.insert(key.trim().to_string(), json!(value.trim()));
+                    }
+                    json!({"type": "http", "url": url, "headers": map})
+                }
+                None => {
+                    let Some((program, args)) = command.split_first() else {
+                        anyhow::bail!("give the server's command after `--`, or --url");
+                    };
+                    let mut map = serde_json::Map::new();
+                    for pair in env {
+                        let (key, value) = pair.split_once('=').ok_or_else(|| {
+                            anyhow::anyhow!("--env {pair:?}: write it as KEY=value")
+                        })?;
+                        map.insert(key.to_string(), json!(value));
+                    }
+                    json!({"command": program, "args": args, "env": map})
+                }
+            };
+            // The same checks discovery applies, before anything is written.
+            let check = json!({"mcpServers": {name.clone(): &entry}});
+            let probe = tempfile_dir()?;
+            std::fs::create_dir_all(probe.join(".ramharness"))?;
+            std::fs::write(
+                probe.join(".ramharness").join("mcp.json"),
+                check.to_string(),
+            )?;
+            let (_, skipped) = ram_mcp::discover(&probe.join("none"), Some(&probe), false);
+            let _ = std::fs::remove_dir_all(&probe);
+            if let Some(reason) = skipped.first() {
+                // A variable can be set later, in the shell that runs ramharness.
+                if reason.contains("which is not set") {
+                    eprintln!("ramharness: note: {reason}; set it before a session starts");
+                } else {
+                    anyhow::bail!("not added: {reason}");
+                }
+            }
+            let replaced = config["mcpServers"].get(&name).is_some();
+            config["mcpServers"][&name] = entry;
+            if replaced {
+                format!("replaced MCP server {name} in {}", path.display())
+            } else {
+                format!("added MCP server {name} to {}", path.display())
+            }
+        }
+        McpAction::Remove { name } => {
+            let servers = config["mcpServers"]
+                .as_object_mut()
+                .ok_or_else(|| anyhow::anyhow!("mcpServers is not an object"))?;
+            if servers.remove(&name).is_none() {
+                anyhow::bail!("no MCP server {name} in {}", path.display());
+            }
+            format!("removed MCP server {name} from {}", path.display())
+        }
+    };
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&path, serde_json::to_string_pretty(&config)? + "\n")?;
+    println!("{message}");
+    Ok(())
+}
+
+/// A fresh scratch folder under the system temp folder.
+fn tempfile_dir() -> anyhow::Result<PathBuf> {
+    let dir = std::env::temp_dir().join(format!(
+        "ramharness-mcp-check-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|time| time.as_nanos())
+            .unwrap_or_default()
+    ));
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
 }
 
 fn list_hooks(args: &ListArgs) -> anyhow::Result<()> {

@@ -561,3 +561,57 @@ fn list_commands_show_what_a_run_would_load_without_secrets() {
     assert_eq!(hooks["hooks"][0]["matcher"], "shell");
     assert_eq!(hooks["hooks"][0]["timeout_secs"], 5);
 }
+
+#[test]
+fn mcp_add_and_remove_edit_the_home_file_only() {
+    let home = tempfile::tempdir().expect("home");
+    let workspace = tempfile::tempdir().expect("workspace");
+    let run = |args: &[&str]| {
+        ramharness()
+            .env("RAMHARNESS_USER_HOME", home.path())
+            .current_dir(workspace.path())
+            .args(args)
+            .output()
+            .expect("run")
+    };
+    let added = run(&[
+        "mcp", "add", "notes", "--env", "K=v", "--", "python", "s.py",
+    ]);
+    assert!(added.status.success(), "{added:?}");
+    let remote = run(&[
+        "mcp",
+        "add",
+        "docs",
+        "--url",
+        "https://example.test/mcp",
+        "--header",
+        "Authorization: Bearer ${RAM_CLI_TEST_UNSET_TOKEN}",
+    ]);
+    assert!(remote.status.success(), "{remote:?}");
+    let refused = run(&["mcp", "add", "plain", "--url", "http://example.test/mcp"]);
+    assert!(
+        !refused.status.success(),
+        "plain http to another host must be refused"
+    );
+
+    let file = home.path().join(".ramharness/mcp.json");
+    let config: Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).expect("file")).expect("json");
+    assert_eq!(config["mcpServers"]["notes"]["command"], "python");
+    assert_eq!(config["mcpServers"]["notes"]["args"], json!(["s.py"]));
+    assert_eq!(config["mcpServers"]["notes"]["env"]["K"], "v");
+    assert_eq!(config["mcpServers"]["docs"]["type"], "http");
+    assert_eq!(
+        config["mcpServers"]["docs"]["headers"]["Authorization"],
+        "Bearer ${RAM_CLI_TEST_UNSET_TOKEN}"
+    );
+    assert!(config["mcpServers"].get("plain").is_none());
+    assert!(!workspace.path().join(".mcp.json").exists());
+
+    assert!(run(&["mcp", "remove", "notes"]).status.success());
+    assert!(!run(&["mcp", "remove", "notes"]).status.success());
+    let config: Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).expect("file")).expect("json");
+    assert!(config["mcpServers"].get("notes").is_none());
+    assert!(config["mcpServers"].get("docs").is_some());
+}
