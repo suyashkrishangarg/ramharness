@@ -77,6 +77,8 @@ pub struct TurnMessage {
     pub tool_calls: Vec<TurnToolCall>,
     /// The call a tool message answers.
     pub tool_call_id: Option<String>,
+    /// Images a user message carries, as `data:` URLs.
+    pub images: Vec<String>,
 }
 
 impl TurnMessage {
@@ -86,6 +88,7 @@ impl TurnMessage {
             text: text.into(),
             tool_calls: Vec::new(),
             tool_call_id: None,
+            images: Vec::new(),
         }
     }
 
@@ -174,8 +177,14 @@ pub enum TurnEvent {
         reason: String,
     },
     /// The harness added text the model will read next, as a user message.
-    /// `source` names what added it: a hook event or `jobs`.
-    Note { source: String, message: String },
+    /// `source` names what added it: a hook event, `jobs` or `view_image`.
+    /// `images` are `data:` URLs sent with the text; the log keeps them (as
+    /// blobs when large) so replay sends the same pictures.
+    Note {
+        source: String,
+        message: String,
+        images: Vec<String>,
+    },
 }
 
 /// Why the loop changed what the model will see. Logged as

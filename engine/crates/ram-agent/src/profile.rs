@@ -222,6 +222,15 @@ impl Profile {
         self
     }
 
+    /// Offers `view_image` (standard profile only), for models that take
+    /// images.
+    pub fn with_vision(mut self, on: bool) -> Self {
+        if on && self.kind == ProfileKind::Standard && !self.allows(crate::image::IMAGE_TOOL) {
+            self.tools.push(crate::image::schema());
+        }
+        self
+    }
+
     /// The byte cap for one tool output, at about four bytes a token.
     pub fn max_output_bytes(&self) -> usize {
         let tokens = (self.context_window as f64 * self.max_output_share) as usize;

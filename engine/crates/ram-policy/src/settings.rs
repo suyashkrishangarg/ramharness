@@ -8,8 +8,8 @@
 //!
 //! An entry is a tool name, optionally with an argument in parentheses.
 //! Claude Code's names map to the ramharness tools that do the same thing
-//! (`Bash` is `bash` and `pwsh`, `Read` is `read`, `glob`, `grep` and
-//! `list_dir`, `Edit` and `Write` are `edit` and `apply_patch`, `WebFetch` is
+//! (`Bash` is `bash` and `pwsh`, `Read` is `read`, `glob`, `grep`,
+//! `list_dir` and `view_image`, `Edit` and `Write` are `edit` and `apply_patch`, `WebFetch` is
 //! `web_fetch`, `Task` is `task`); ramharness names and `mcp__server__tool`
 //! are taken as written. For shell tools the argument is a command: `cmd:*`
 //! matches `cmd` and anything after it, a plain command matches exactly. For
@@ -26,7 +26,7 @@ use crate::rule::Rule;
 use crate::rule::RuleSource;
 
 const SHELL_TOOLS: &[&str] = &["bash", "pwsh"];
-const READ_TOOLS: &[&str] = &["read", "glob", "grep", "list_dir"];
+const READ_TOOLS: &[&str] = &["read", "glob", "grep", "list_dir", "view_image"];
 const EDIT_TOOLS: &[&str] = &["edit", "apply_patch"];
 
 /// The rules in one settings object, and notes on entries that were skipped.
@@ -206,7 +206,7 @@ mod tests {
                 .iter()
                 .map(|rule| (rule.tool.clone().unwrap_or_default(), rule.path.clone()))
                 .collect::<Vec<_>>(),
-            ["read", "glob", "grep", "list_dir"]
+            ["read", "glob", "grep", "list_dir", "view_image"]
                 .iter()
                 .map(|tool| (tool.to_string(), Some(".env".to_string())))
                 .collect::<Vec<_>>()
@@ -279,7 +279,7 @@ mod tests {
             RuleSource::Project,
             None,
         );
-        assert_eq!(rules.len(), 4);
+        assert_eq!(rules.len(), 5);
         assert!(rules.iter().all(|rule| rule.source == RuleSource::Project));
         assert_eq!(notes.len(), 4, "{notes:?}");
         assert!(notes[0].contains("WebFetch"), "{notes:?}");

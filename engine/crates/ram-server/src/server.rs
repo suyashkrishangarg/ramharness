@@ -126,6 +126,8 @@ pub struct ServerConfig {
     pub client_approvals: bool,
     /// Sandboxed commands and `web_fetch` may use the network.
     pub allow_network: bool,
+    /// Offer `view_image` whatever the model's name says.
+    pub vision: bool,
 }
 
 impl ServerConfig {
@@ -147,7 +149,15 @@ impl ServerConfig {
             checkpoints: true,
             client_approvals: false,
             allow_network: false,
+            vision: false,
         }
+    }
+
+    /// Offers `view_image` to any model, not only those whose name says
+    /// they take images.
+    pub fn with_vision(mut self, on: bool) -> Self {
+        self.vision = on;
+        self
     }
 
     /// Lets sandboxed commands and `web_fetch` use the network.
@@ -728,6 +738,7 @@ impl Server {
             routing: self.config.routing.clone(),
             variant: self.config.variant.clone(),
             allow_network: self.config.allow_network,
+            vision: self.config.vision,
             subagents: Some(crate::provider::SubagentHome {
                 root: self.config.root.clone(),
                 parent: session_id.to_string(),

@@ -115,6 +115,13 @@ pub fn render(messages: &[ChatMessage], plan: &Plan, budget: usize) -> String {
                 } else {
                     text.push_str("## user\n");
                     text.push_str(cap(&message.content, MESSAGE_BYTES));
+                    if !message.images.is_empty() {
+                        // The summarizer gets no pictures: say they were there.
+                        text.push_str(&format!(
+                            "\n[{} image(s) were shown here]",
+                            message.images.len()
+                        ));
+                    }
                 }
             }
             ChatRole::Assistant => {

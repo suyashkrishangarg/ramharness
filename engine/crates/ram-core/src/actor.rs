@@ -1167,12 +1167,19 @@ fn record_turn_event(
                 true,
             )?;
         }
-        TurnEvent::Note { source, message } => {
-            let payload = json!({
+        TurnEvent::Note {
+            source,
+            message,
+            images,
+        } => {
+            let mut payload = json!({
                 "turn_id": turn_id,
                 "source": source,
                 "message": message,
             });
+            if !images.is_empty() {
+                payload["images"] = json!(images);
+            }
             // Durable: the text is part of the model-visible conversation.
             record(log, bus, kinds::CONTEXT_NOTE, payload.clone(), true)?;
             transcript.apply(kinds::CONTEXT_NOTE, &payload, steps);

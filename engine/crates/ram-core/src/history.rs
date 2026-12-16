@@ -188,7 +188,19 @@ impl TranscriptBuilder {
             }
             kinds::CONTEXT_NOTE => {
                 if let Some(message) = text("message") {
-                    out.push(TurnMessage::user(message));
+                    let mut note = TurnMessage::user(message);
+                    note.images = payload
+                        .get("images")
+                        .and_then(Value::as_array)
+                        .map(|images| {
+                            images
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    out.push(note);
                 }
             }
             kinds::SYSTEM_NOTICE => {

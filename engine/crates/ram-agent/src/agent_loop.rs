@@ -114,6 +114,45 @@ impl AgentLoop {
         self
     }
 
+    /// Resolves, checks and reads the image a `view_image` call names. The
+    /// inner error is the model-visible answer.
+    async fn view_image(
+        &self,
+        call: &ModelToolCall,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<Result<(String, crate::image::LoadedImage), String>, CoreError> {
+        let raw = match crate::image::path_argument(&call.arguments) {
+            Ok(raw) => raw,
+            Err(message) => return Ok(Err(message)),
+        };
+        let workspace = self.dispatcher.workspace();
+        let path = match workspace.resolve_existing(&raw) {
+            Ok(path) => path,
+            Err(failure) if failure.outside => {
+                return Ok(Err(format!(
+                    "denied: {raw} is outside the workspace; only workspace images can be shown."
+                )));
+            }
+            Err(failure) => return Ok(Err(format!("not_found: {}", failure.message))),
+        };
+        let request = PolicyRequest::new(call.id.clone(), call.name.clone(), ToolClass::ReadOnly)
+            .with_resources(vec![ram_tools::Resource::path(
+                path.clone(),
+                ram_tools::ResourceAccess::Read,
+            )])
+            .with_arguments(serde_json::json!({ "path": raw }));
+        if let Some(denial) = self.check_policy(call, request, events, cancel).await? {
+            return Ok(Err(denial));
+        }
+        let shown = path
+            .strip_prefix(workspace.root())
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        Ok(crate::image::load(&path).map(|image| (shown, image)))
+    }
+
     fn hooks_for(&self, event: HookEvent, tool: Option<&str>) -> Option<&Hooks> {
         self.hooks.as_deref().filter(|hooks| hooks.has(event, tool))
     }
@@ -184,7 +223,10 @@ impl AgentLoop {
         messages.push(ChatMessage::system(self.profile.system_prompt.clone()));
         for message in history {
             messages.push(match message.role {
-                TurnRole::User => ChatMessage::user(message.text.clone()),
+                TurnRole::User => ChatMessage {
+                    images: message.images.clone(),
+                    ..ChatMessage::user(message.text.clone())
+                },
                 TurnRole::Assistant => ChatMessage::assistant(
                     message.text.clone(),
                     message
@@ -498,6 +540,8 @@ impl AgentLoop {
             // through the same logged change as automatic clearing.
             let mut forget_ids: Vec<String> = Vec::new();
             let mut internal: Vec<Option<String>> = Vec::with_capacity(reply.tool_calls.len());
+            // Pictures `view_image` shows after this step's results.
+            let mut images: Vec<(String, String)> = Vec::new();
             for call in &reply.tool_calls {
                 if (call.name == crate::jobs::JOB_OUTPUT_TOOL
                     || call.name == crate::jobs::JOB_STOP_TOOL)
@@ -508,6 +552,22 @@ impl AgentLoop {
                     internal.push(Some(
                         crate::jobs::answer(&self.jobs, &call.name, &arguments).await,
                     ));
+                    continue;
+                }
+                if call.name == crate::image::IMAGE_TOOL && self.profile.allows(&call.name) {
+                    let answer = match self.view_image(call, &events, &cancel).await? {
+                        Ok((shown, image)) => {
+                            let text = format!(
+                                "Showing {shown} ({}, {} KB); the picture follows.",
+                                image.mime,
+                                image.bytes.div_ceil(1024)
+                            );
+                            images.push((shown, image.data_url));
+                            text
+                        }
+                        Err(message) => message,
+                    };
+                    internal.push(Some(answer));
                     continue;
                 }
                 if call.name == crate::todo::TODO_TOOL && self.profile.allows(&call.name) {
@@ -568,6 +628,18 @@ impl AgentLoop {
                 .await?;
             for (call_id, output) in results {
                 messages.push(ChatMessage::tool(call_id, output));
+            }
+            if !images.is_empty() {
+                let (names, urls): (Vec<String>, Vec<String>) = images.into_iter().unzip();
+                note_with_images(
+                    crate::image::IMAGE_TOOL,
+                    format!("[view_image] {}", names.join(", ")),
+                    urls,
+                    &mut messages,
+                    &events,
+                    &cancel,
+                )
+                .await?;
             }
             if !forget_ids.is_empty() {
                 emit(
@@ -1468,16 +1540,33 @@ async fn note(
     events: &TurnEventSender,
     cancel: &CancellationToken,
 ) -> Result<(), CoreError> {
+    note_with_images(source, message, Vec::new(), messages, events, cancel).await
+}
+
+/// Logs text (and images) the model reads next, then adds it as a user
+/// message: model-visible iff logged.
+async fn note_with_images(
+    source: &str,
+    message: String,
+    images: Vec<String>,
+    messages: &mut Vec<ChatMessage>,
+    events: &TurnEventSender,
+    cancel: &CancellationToken,
+) -> Result<(), CoreError> {
     emit(
         events,
         cancel,
         TurnEvent::Note {
             source: source.to_string(),
             message: message.clone(),
+            images: images.clone(),
         },
     )
     .await?;
-    messages.push(ChatMessage::user(message));
+    messages.push(ChatMessage {
+        images,
+        ..ChatMessage::user(message)
+    });
     Ok(())
 }
 

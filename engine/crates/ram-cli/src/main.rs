@@ -224,6 +224,11 @@ struct RunArgs {
     #[arg(long)]
     allow_network: bool,
 
+    /// Offer the `view_image` tool even when the model's name does not say
+    /// it takes images.
+    #[arg(long)]
+    vision: bool,
+
     /// Model id override for the provider.
     #[arg(long)]
     model: Option<String>,
@@ -420,6 +425,11 @@ struct ServeArgs {
     /// Let sandboxed commands and `web_fetch` use the network (off by default).
     #[arg(long)]
     allow_network: bool,
+
+    /// Offer the `view_image` tool even when the model's name does not say
+    /// it takes images.
+    #[arg(long)]
+    vision: bool,
 
     /// Model id override for the provider.
     #[arg(long)]
@@ -766,7 +776,8 @@ async fn run_turn(args: RunArgs) -> anyhow::Result<Value> {
             .with_routing(routing)
             .with_variant(variant)
             .with_checkpoints(!args.no_checkpoints)
-            .with_network(args.allow_network),
+            .with_network(args.allow_network)
+            .with_vision(args.vision),
     )?;
     let printer = Printer::new(args.json);
 
@@ -1226,7 +1237,8 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         .with_routing(routing)
         .with_variant(variant)
         .with_checkpoints(!args.no_checkpoints)
-        .with_network(args.allow_network);
+        .with_network(args.allow_network)
+        .with_vision(args.vision);
     let auth_token = args
         .auth_token
         .or_else(|| std::env::var("RAMHARNESS_AUTH_TOKEN").ok());

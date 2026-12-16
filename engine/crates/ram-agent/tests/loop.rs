@@ -561,6 +561,7 @@ async fn run_and_replay(
         "line of text\n".repeat(80),
     )
     .expect("seed");
+    std::fs::write(workspace.path().join("pixel.png"), PIXEL).expect("seed image");
     let shells = ShellInventory::discover();
     let new_dispatcher = || {
         let mut policy = workspace_policy(workspace.path(), &shells);
@@ -707,6 +708,49 @@ async fn the_todo_list_survives_a_summary_and_replays_identically() {
         last[1].content
     );
     assert!(last.iter().all(|m| m.tool_call_id.as_deref() != Some("t0")));
+    assert_eq!(&rebuilt[..last.len()], &last[..]);
+}
+
+/// A 1×1 PNG.
+const PIXEL: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_viewed_image_reaches_the_model_and_replays_identically() {
+    let replies = vec![
+        tools_reply(vec![
+            call("v1", "view_image", r#"{"path":"pixel.png"}"#),
+            call("v2", "view_image", r#"{"path":"../outside.png"}"#),
+        ]),
+        text_reply("a single pixel"),
+    ];
+    let (requests, rebuilt, _sessions) =
+        run_and_replay("image", "what is in pixel.png?", replies, |profile| {
+            *profile = profile.clone().with_vision(true);
+        })
+        .await;
+
+    assert!(
+        requests[0]
+            .tools
+            .iter()
+            .any(|tool| tool.name == "view_image")
+    );
+    let last = &requests[1].messages;
+    let result = |id: &str| {
+        last.iter()
+            .find(|m| m.tool_call_id.as_deref() == Some(id))
+            .map(|m| m.content.clone())
+            .expect("result")
+    };
+    assert_eq!(
+        result("v1"),
+        "Showing pixel.png (image/png, 1 KB); the picture follows."
+    );
+    assert!(result("v2").starts_with("denied: ../outside.png is outside the workspace"));
+    let shown = last.last().expect("image note");
+    assert_eq!(shown.content, "[view_image] pixel.png");
+    assert_eq!(shown.images.len(), 1);
+    assert!(shown.images[0].starts_with("data:image/png;base64,iVBORw0KGgo"));
     assert_eq!(&rebuilt[..last.len()], &last[..]);
 }
 

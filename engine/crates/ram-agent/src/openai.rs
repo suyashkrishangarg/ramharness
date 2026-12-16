@@ -379,6 +379,16 @@ fn message_json(message: &ChatMessage) -> Value {
             "tool_call_id": message.tool_call_id.clone().unwrap_or_default(),
             "content": message.content,
         }),
+        ChatRole::User if !message.images.is_empty() => {
+            let mut parts = vec![json!({ "type": "text", "text": message.content })];
+            parts.extend(
+                message
+                    .images
+                    .iter()
+                    .map(|url| json!({ "type": "image_url", "image_url": { "url": url } })),
+            );
+            json!({ "role": "user", "content": parts })
+        }
         role => json!({ "role": role.as_str(), "content": message.content }),
     }
 }
@@ -745,6 +755,25 @@ mod tests {
         let reply = acc.finish();
         assert_eq!(reply.text, "hi");
         assert_eq!(reply.reasoning, "think");
+    }
+
+    #[test]
+    fn a_user_message_with_images_is_sent_as_content_parts() {
+        let client = OpenAiChatClient::new("raminfer", "http://127.0.0.1:8080/v1/", "m", None);
+        let body = client.body(&ModelRequest {
+            messages: vec![ChatMessage {
+                images: vec!["data:image/png;base64,AAAA".to_string()],
+                ..ChatMessage::user("[view_image] a.png")
+            }],
+            tools: Vec::new(),
+        });
+        assert_eq!(
+            body["messages"][0],
+            json!({"role": "user", "content": [
+                {"type": "text", "text": "[view_image] a.png"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+            ]})
+        );
     }
 
     #[test]

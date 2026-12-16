@@ -20,6 +20,7 @@ pub mod compact;
 pub mod external;
 pub mod guard;
 pub mod hooks;
+pub mod image;
 pub mod jobs;
 pub mod model;
 pub mod openai;

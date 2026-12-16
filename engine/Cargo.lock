@@ -10157,6 +10157,7 @@ dependencies = [
 name = "ram-agent"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "eventsource-stream",
  "futures",
  "pretty_assertions",

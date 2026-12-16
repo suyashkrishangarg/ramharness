@@ -360,9 +360,11 @@ impl ProviderSpec {
         // by the host user's own skills (the Lab found a host skill steering
         // every run, 2026-12-17).
         let home = user_home();
+        let vision = options.vision || ram_agent::image::sees_images(client.model());
         let mut profile = Profile::build(kind, &root, &shells)
             .with_project_memory(&root)
-            .with_skills(ram_agent::skills::Skills::discover(&root, home.as_deref()));
+            .with_skills(ram_agent::skills::Skills::discover(&root, home.as_deref()))
+            .with_vision(vision);
         if let Some(window) = context_window {
             profile = profile.with_context_window(window);
         }
@@ -532,6 +534,8 @@ pub struct AgentOptions {
     pub is_subagent: bool,
     /// Profile changes as data (ADR 0024); subagents inherit it.
     pub variant: Option<Arc<ram_agent::variant::Variant>>,
+    /// Offer `view_image` whatever the model's name says (`--vision`).
+    pub vision: bool,
     /// Sandboxed commands and `web_fetch` may use the network.
     pub allow_network: bool,
 }

@@ -236,6 +236,11 @@ class `browser`, so `read-only` and `workspace-write` ask before each fetch, and
 `danger-full-access` or an allow rule lets it through. Without either flag the
 tool answers `network_off`. See ADR 0026.
 
+Images (`run`, `serve`): models whose name says they take images (`vl`, `vision`, `omni`,
+Gemini, GPT-4o and similar) get a `view_image` tool. It shows them a PNG, JPEG, GIF or WebP file
+from the workspace, up to 5 MB, and is checked by the policy as a read of that file. `--vision`
+offers it to any model. See ADR 0028.
+
 Routing flags (`run`, `exec`, `serve`; a route is `provider` or `provider:model`):
 
 | Flag | Meaning |

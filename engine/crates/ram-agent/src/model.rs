@@ -52,6 +52,8 @@ pub struct ChatMessage {
     pub tool_calls: Vec<ModelToolCall>,
     /// The call a tool message answers.
     pub tool_call_id: Option<String>,
+    /// Images sent with a user message, as `data:` URLs.
+    pub images: Vec<String>,
 }
 
 impl ChatMessage {
@@ -61,6 +63,7 @@ impl ChatMessage {
             content: content.into(),
             tool_calls: Vec::new(),
             tool_call_id: None,
+            images: Vec::new(),
         }
     }
 
@@ -78,6 +81,7 @@ impl ChatMessage {
             content: content.into(),
             tool_calls,
             tool_call_id: None,
+            images: Vec::new(),
         }
     }
 
@@ -87,6 +91,7 @@ impl ChatMessage {
             content: content.into(),
             tool_calls: Vec::new(),
             tool_call_id: Some(call_id.into()),
+            images: Vec::new(),
         }
     }
 }

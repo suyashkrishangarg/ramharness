@@ -104,6 +104,7 @@ pub(crate) async fn run(cli: ExecCli) -> anyhow::Result<()> {
         worktree: cli.worktree.then(String::new),
         variant: cli.variant.clone(),
         allow_network: cli.allow_network,
+        vision: false,
         default_provider: Some("raminfer"),
     };
     let result = run_turn(args).await;
