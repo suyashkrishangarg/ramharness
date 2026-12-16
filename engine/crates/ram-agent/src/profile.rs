@@ -71,7 +71,20 @@ impl Profile {
     pub fn build(kind: ProfileKind, workspace: &Path, shells: &ShellInventory) -> Self {
         let shell_tools = available_shells(shells);
         let os = std::env::consts::OS;
-        let shell_names = shell_tools.join(", ");
+        let old_powershell = shells
+            .shell_for("pwsh")
+            .is_some_and(ram_tools::shell::Shell::is_windows_powershell);
+        let shell_names = shell_tools
+            .iter()
+            .map(|tool| {
+                if *tool == "pwsh" && old_powershell {
+                    "pwsh (Windows PowerShell 5.1)".to_string()
+                } else {
+                    (*tool).to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
         let runtime = format!(
             "You are running inside ramharness on {os}. Your working directory is {} and it \
              is the only place you can write. Commands run inside a sandbox with your user's \
@@ -114,7 +127,13 @@ impl Profile {
         let tools = names
             .iter()
             .filter_map(|name| specs.iter().find(|spec| spec.name == *name))
-            .map(schema)
+            .map(|spec| {
+                let mut tool = schema(spec);
+                if tool.name == "pwsh" && old_powershell {
+                    tool.description = WINDOWS_POWERSHELL.to_string();
+                }
+                tool
+            })
             .collect();
         Self {
             kind,
@@ -168,6 +187,14 @@ impl Profile {
         self.tools.iter().any(|schema| schema.name == tool)
     }
 }
+
+/// The `pwsh` tool's description when only Windows PowerShell 5.1 is
+/// installed. Models write PowerShell 7 syntax by default; a 2B model looped
+/// 35 times on `cd x && python ...` before this was said (2026-12-16).
+const WINDOWS_POWERSHELL: &str = "Run a command in Windows PowerShell 5.1 inside the sandbox. \
+This is not PowerShell 7: `&&` and `||` are parse errors. Chain commands with `;`, or with \
+`cmd1; if ($?) { cmd2 }` when the second must run only after the first succeeds. Commands \
+already start in the workspace, so `cd` is rarely needed.";
 
 /// Shell tools this host can run, preferred one first.
 fn available_shells(shells: &ShellInventory) -> Vec<&'static str> {
@@ -236,6 +263,49 @@ mod tests {
         single.tools.truncate(1);
         let only = single.tools[0].name.clone();
         assert_eq!(single.without_tool(&only).tools.len(), 1);
+    }
+
+    #[test]
+    fn windows_powershell_is_named_and_its_syntax_is_stated() {
+        use ram_tools::shell::Shell;
+        use ram_tools::shell::ShellKind;
+        let shell = |program: &str| Shell {
+            kind: ShellKind::PowerShell,
+            program: program.into(),
+        };
+        let old = ShellInventory {
+            bash: None,
+            pwsh: Some(shell(
+                r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+            )),
+            cmd: None,
+        };
+        let profile = Profile::build(ProfileKind::Minimal, Path::new("."), &old);
+        let pwsh = profile
+            .tools
+            .iter()
+            .find(|tool| tool.name == "pwsh")
+            .unwrap();
+        assert!(pwsh.description.contains("`&&` and `||` are parse errors"));
+        assert!(
+            profile
+                .system_prompt
+                .contains("pwsh (Windows PowerShell 5.1)")
+        );
+
+        let new = ShellInventory {
+            bash: None,
+            pwsh: Some(shell(r"C:\Program Files\PowerShell\7\pwsh.exe")),
+            cmd: None,
+        };
+        let profile = Profile::build(ProfileKind::Minimal, Path::new("."), &new);
+        let pwsh = profile
+            .tools
+            .iter()
+            .find(|tool| tool.name == "pwsh")
+            .unwrap();
+        assert!(!pwsh.description.contains("5.1"));
+        assert!(!profile.system_prompt.contains("5.1"));
     }
 
     #[test]

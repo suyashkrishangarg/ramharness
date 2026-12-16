@@ -39,6 +39,16 @@ pub struct Shell {
 }
 
 impl Shell {
+    /// True for Windows PowerShell 5.1 (`powershell.exe`). It lacks the `&&`
+    /// and `||` operators of PowerShell 7 (`pwsh`), which models assume.
+    pub fn is_windows_powershell(&self) -> bool {
+        self.kind == ShellKind::PowerShell
+            && self
+                .program
+                .file_stem()
+                .is_some_and(|stem| stem.eq_ignore_ascii_case("powershell"))
+    }
+
     /// The argv for running `script` non-interactively.
     pub fn argv(&self, script: &str) -> Vec<String> {
         let flags: &[&str] = match self.kind {

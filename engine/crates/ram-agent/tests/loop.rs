@@ -453,3 +453,76 @@ async fn cleared_tool_outputs_are_logged_and_replayed_identically() {
     // `last` is system + prompt + 5 steps; `rebuilt` adds the final reply and the new prompt.
     assert_eq!(contents(&rebuilt[..last.len()]), contents(last));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_failing_call_is_flagged_then_the_turn_stops() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    let shells = ShellInventory::discover();
+    let mut policy = workspace_policy(workspace.path(), &shells);
+    policy.allow_unconfined = true;
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+            .expect("dispatcher"),
+    );
+    // Seven identical calls are scripted; the guard must stop after five.
+    let replies = (1..=7)
+        .map(|n| {
+            tools_reply(vec![call(
+                &format!("m{n}"),
+                "read",
+                "{\"path\":\"missing.txt\"}",
+            )])
+        })
+        .collect::<Vec<_>>();
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(replies)),
+        requests: requests.clone(),
+    };
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile);
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("repeat"),
+    )
+    .expect("spawn");
+    let summary = session
+        .prompt("read it")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    session.shutdown().await.expect("shutdown");
+
+    assert!(
+        summary
+            .message
+            .starts_with("Stopped: the model sent the same failing `read` call 5 times without"),
+        "{}",
+        summary.message
+    );
+    assert_eq!(
+        requests
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len(),
+        5
+    );
+    let replay = replay_session(sessions.path().join("repeat"), false).expect("replay");
+    let outputs: Vec<String> = replay
+        .events
+        .iter()
+        .filter(|event| event.kind == kinds::TOOL_FAILED)
+        .map(|event| {
+            event.payload["output"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(outputs.len(), 5);
+    assert!(!outputs[1].contains("[ramharness] This exact"));
+    assert!(outputs[2].contains("has now failed 3 times."));
+    assert!(outputs[4].contains("has now failed 5 times."));
+}

@@ -834,6 +834,8 @@ fn shell_result(
             ))
         } else if let Some(limitation) = msys2_container_limitation(tool, outcome) {
             Some(limitation)
+        } else if let Some(hint) = windows_powershell_chaining(tool, outcome) {
+            Some(hint)
         } else if outcome.outcome == ExitOutcome::TimedOut {
             Some(ToolFailure::new(
                 ToolErrorCode::Timeout,
@@ -922,6 +924,24 @@ fn msys2_container_limitation(tool: &str, outcome: &CommandOutcome) -> Option<To
     ))
 }
 
+/// Windows PowerShell 5.1 rejects `&&` and `||`, which models write by habit.
+/// The generic "fix the command" remedy did not help a 2B model, which sent
+/// `cd <dir> && python ...` 35 times (2026-12-16); this one says what to do.
+fn windows_powershell_chaining(tool: &str, outcome: &CommandOutcome) -> Option<ToolFailure> {
+    if tool != "pwsh" {
+        return None;
+    }
+    let stderr = outcome.stderr_lossy();
+    if !stderr.contains("is not a valid statement separator") {
+        return None;
+    }
+    Some(ToolFailure::new(
+        ToolErrorCode::CommandFailed,
+        "Windows PowerShell 5.1 does not support `&&` or `||`, so the command did not run at all.",
+        "Chain with `;` instead, or `cmd1; if ($?) { cmd2 }` when cmd2 must wait for cmd1 to succeed. Commands already start in the workspace, so drop any `cd <dir> &&` prefix: for example send `python test.py`, not `cd <dir> && python test.py`.",
+    ))
+}
+
 fn backend_failure(error: SandboxError) -> ToolFailure {
     ToolFailure::new(
         ToolErrorCode::Backend,
@@ -990,6 +1010,16 @@ mod tests {
         assert!(msys2_container_limitation("bash", &outcome("ordinary failure", 1)).is_none());
         let msys = "NtCreateDirectoryObject(\\BaseNamedObjects\\msys-2.0S5-abc): 0xC0000022";
         assert!(msys2_container_limitation("pwsh", &outcome(msys, 1)).is_none());
+    }
+
+    #[test]
+    fn a_powershell_51_chaining_error_gets_a_specific_remedy() {
+        let stderr = "At line:1 char:20\r\n+ cd x && python t.py\r\nThe token '&&' is not a valid statement separator in this version.";
+        let failure = windows_powershell_chaining("pwsh", &outcome(stderr, 1)).expect("mapped");
+        assert!(failure.remedy.contains("Chain with `;`"));
+        assert!(failure.remedy.contains("drop any `cd <dir> &&` prefix"));
+        assert!(windows_powershell_chaining("pwsh", &outcome("ordinary failure", 1)).is_none());
+        assert!(windows_powershell_chaining("bash", &outcome(stderr, 1)).is_none());
     }
 
     #[test]

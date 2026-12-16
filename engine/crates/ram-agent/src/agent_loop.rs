@@ -28,6 +28,7 @@ use ram_tools::scheduler::ScheduleOptions;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+use crate::guard::RepeatGuard;
 use crate::model::ChatMessage;
 use crate::model::ChatRole;
 use crate::model::ModelClient;
@@ -123,6 +124,7 @@ impl AgentLoop {
         let mut messages = self.initial_messages(&request.history, &request.prompt);
         let mut total = TokenUsage::default();
         let mut last_text = String::new();
+        let mut repeats = RepeatGuard::default();
 
         for step in 1..=self.profile.max_steps {
             let item_id = format!("msg-{step}");
@@ -195,10 +197,24 @@ impl AgentLoop {
                 )
             });
             let results = self
-                .run_tools(&reply.tool_calls, meter.as_deref(), &events, &cancel)
+                .run_tools(
+                    &reply.tool_calls,
+                    meter.as_deref(),
+                    &mut repeats,
+                    &events,
+                    &cancel,
+                )
                 .await?;
             for (call_id, output) in results {
                 messages.push(ChatMessage::tool(call_id, output));
+            }
+            if let Some((tool, count)) = repeats.stopped() {
+                return Ok(TurnOutcome {
+                    message: format!(
+                        "Stopped: the model sent the same failing `{tool}` call {count} times without any call succeeding. The last error is in the tool output above; rephrase the task or try a stronger model."
+                    ),
+                    usage: total,
+                });
             }
             self.maybe_clear_tool_outputs(
                 &mut messages,
@@ -281,6 +297,7 @@ impl AgentLoop {
         &self,
         calls: &[ModelToolCall],
         meter: Option<&str>,
+        repeats: &mut RepeatGuard,
         events: &TurnEventSender,
         cancel: &CancellationToken,
     ) -> Result<Vec<(String, String)>, CoreError> {
@@ -384,6 +401,11 @@ impl AgentLoop {
         let mut results = Vec::with_capacity(count);
         for (index, (call, output)) in calls.iter().zip(outputs).enumerate() {
             let (status, mut text) = output.unwrap_or((ToolStatus::Failed, String::new()));
+            if let Some(note) =
+                repeats.observe(&call.name, &call.arguments, status != ToolStatus::Completed)
+            {
+                text.push_str(&note);
+            }
             if index + 1 == count
                 && let Some(meter) = meter
             {

@@ -14,6 +14,7 @@
 //! [`ram_tools::ToolDispatcher`] (policy and sandbox).
 
 pub mod agent_loop;
+pub mod guard;
 pub mod model;
 pub mod openai;
 pub mod profile;

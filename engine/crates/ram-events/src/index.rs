@@ -147,11 +147,43 @@ pub struct SessionIndex {
     pool: SqlitePool,
 }
 
+/// True for SQLite's "database is locked" (`SQLITE_BUSY`, code 5, with any
+/// extended code).
+fn is_busy(err: &EventLogError) -> bool {
+    match err {
+        EventLogError::Index(sqlx::Error::Database(db)) => db
+            .code()
+            .and_then(|code| code.parse::<i32>().ok())
+            .is_some_and(|code| code & 0xff == 5),
+        _ => false,
+    }
+}
+
 impl SessionIndex {
     /// Opens (creating if needed) the index under `root`.
+    ///
+    /// Several processes may open one root at once. Creating the file and
+    /// switching it to WAL can return `SQLITE_BUSY` without waiting for the
+    /// busy timeout, so opening is retried with a short backoff for up to
+    /// about ten seconds.
     pub async fn open(root: impl AsRef<Path>) -> Result<Self, EventLogError> {
         let root = root.as_ref().to_path_buf();
         std::fs::create_dir_all(&root)?;
+        let mut attempt: u32 = 0;
+        loop {
+            match Self::open_once(&root).await {
+                Err(err) if is_busy(&err) && attempt < 100 => {
+                    attempt += 1;
+                    let jitter = u64::from(std::process::id() % 7 + attempt % 5);
+                    tokio::time::sleep(Duration::from_millis(50 + jitter * 10)).await;
+                }
+                result => return result,
+            }
+        }
+    }
+
+    async fn open_once(root: &Path) -> Result<Self, EventLogError> {
+        let root = root.to_path_buf();
         let options = SqliteConnectOptions::new()
             .filename(root.join(INDEX_FILE_NAME))
             .create_if_missing(true)
@@ -439,6 +471,42 @@ fn run_index_thread(
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+
+    /// Several `ramharness` processes may share one session root (two
+    /// terminals, or parallel Harness Lab runs). A live run of three at once
+    /// on a fresh root failed with "database is locked" (2026-12-16).
+    #[test]
+    fn concurrent_opens_and_writes_on_a_fresh_root_succeed() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let threads: Vec<_> = (0..6)
+            .map(|n| {
+                let root = dir.path().to_path_buf();
+                std::thread::spawn(move || {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .expect("runtime");
+                    runtime.block_on(async move {
+                        let index = SessionIndex::open(&root).await?;
+                        for step in 0..20 {
+                            let id = format!("thread-{n}");
+                            let mut record = SessionRecord::started(&id, "ramharness", "dir");
+                            record.event_count = step;
+                            index.upsert(&record).await?;
+                            index
+                                .finish(&id, SessionStatus::Open, Some(step), step)
+                                .await?;
+                        }
+                        index.close().await;
+                        Ok::<(), EventLogError>(())
+                    })
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().expect("thread").expect("open and write");
+        }
+    }
 
     #[tokio::test]
     async fn upsert_get_finish_and_list() {

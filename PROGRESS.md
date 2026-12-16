@@ -3,7 +3,7 @@
 **Last updated:** 16 December 2026
 **Current phase:** Phase 3 in progress — Native platform GA and security
 **Current checkpoint:** C3.6 — Audit and encryption — done
-**Next action:** R2 continues: carry tool calls in history across turns, drive context/compaction, checkpoints and approvals from the agent loop; then H1 providers and meter. C3.7 runs as a parallel track (Phases.md §3.1a).
+**Next action:** R2 continues: recover from context overflow, summary compaction and model-editable context, checkpoints and approvals from the agent loop; then H1 providers and meter. C3.7 runs as a parallel track (Phases.md §3.1a).
 **Do not start:** any UI, TUI, desktop, web or IDE work before engine GA.
 
 ---
@@ -2332,6 +2332,14 @@ profiles. Evidence and open items: docs/adr/0016-agent-loop.md. Baseline note: t
 `ram-sandbox` MXC test `a_denied_write_returns_a_structured_violation` fails on this host
 (denials of parent-folder reads come back instead of the write); not caused by this change and
 not yet investigated.
+
+Second increment (same day): tool calls and results now survive turns and `--resume` (logged
+`model.call` text and calls, replayed by one `TranscriptBuilder`); the standard profile clears
+old tool outputs near `--context-window` and logs it as `context.reduced`; `CLAUDE.md` joins the
+memory chain; loop guards stop repeating replies and repeated failing calls; Windows PowerShell
+5.1 is named as such to the model; the session index survives concurrent processes. Verified on
+the cloud model and on a local 2B model through raminfer, all scenarios in parallel; table in
+ADR 0016.
 
 ## 21. Open owner decisions
 
