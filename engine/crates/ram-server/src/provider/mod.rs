@@ -253,6 +253,7 @@ impl ProviderSpec {
         &self,
         workspace: &Path,
         profile: &str,
+        context_window: Option<u64>,
     ) -> Result<Arc<dyn TurnProvider>, ProviderError> {
         if matches!(self, Self::Echo) || profile == "chat" {
             return self.build();
@@ -276,7 +277,11 @@ impl ProviderSpec {
                 provider: name.to_string(),
                 reason,
             })?;
-        let mut profile = Profile::build(kind, dispatcher.workspace().root(), &shells);
+        let root = dispatcher.workspace().root().to_path_buf();
+        let mut profile = Profile::build(kind, &root, &shells).with_project_memory(&root);
+        if let Some(window) = context_window {
+            profile = profile.with_context_window(window);
+        }
         if cfg!(windows) && dispatcher.backend_name() == "mxc" {
             // Git Bash cannot start inside an MXC ProcessContainer (ADR 0007).
             profile = profile.without_tool("bash");

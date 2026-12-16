@@ -189,9 +189,9 @@ async fn a_turn_reads_edits_and_answers_with_every_call_logged_before_it_runs() 
         .collect();
     let expected: Vec<(String, String)> = [
         (kinds::TOOL_STARTED, "c1"),
+        (kinds::TOOL_COMPLETED, "c1"),
         (kinds::TOOL_FAILED, "c2"),
         (kinds::TOOL_FAILED, "c3"),
-        (kinds::TOOL_COMPLETED, "c1"),
         (kinds::TOOL_STARTED, "c4"),
         (kinds::TOOL_COMPLETED, "c4"),
     ]
@@ -267,4 +267,189 @@ async fn a_path_outside_the_workspace_is_denied_without_running() {
             .iter()
             .any(|event| event.kind == kinds::TOOL_DENIED || event.kind == kinds::TOOL_FAILED)
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_next_turn_and_a_resume_see_earlier_tool_steps() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    std::fs::write(workspace.path().join("note.txt"), "remember 42\n").expect("seed");
+    let path = workspace.path().join("note.txt");
+    let path_json = serde_json::to_string(&path.to_string_lossy()).expect("path");
+
+    let shells = ShellInventory::discover();
+    let mut policy = workspace_policy(workspace.path(), &shells);
+    policy.allow_unconfined = true;
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+            .expect("dispatcher"),
+    );
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(vec![
+            tools_reply(vec![call(
+                "r1",
+                "read",
+                &format!("{{\"path\":{path_json}}}"),
+            )]),
+            ModelReply {
+                text: "It says 42.".to_string(),
+                ..ModelReply::default()
+            },
+            ModelReply {
+                text: "Still 42.".to_string(),
+                ..ModelReply::default()
+            },
+        ])),
+        requests: requests.clone(),
+    };
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile.clone());
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("history"),
+    )
+    .expect("spawn");
+    for prompt in ["read the note", "what was in it?"] {
+        let summary = session
+            .prompt(prompt)
+            .await
+            .expect("prompt")
+            .wait()
+            .await
+            .expect("turn");
+        assert_eq!(summary.status, TurnStatus::Completed);
+    }
+    session.shutdown().await.expect("shutdown");
+
+    // The second turn's request carries the first turn's call and result.
+    let requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let second_turn = &requests[2].messages;
+    let roles: Vec<&str> = second_turn.iter().map(|m| m.role.as_str()).collect();
+    assert_eq!(
+        roles,
+        vec!["system", "user", "assistant", "tool", "assistant", "user"]
+    );
+    assert_eq!(second_turn[2].tool_calls[0].name, "read");
+    assert!(second_turn[3].content.contains("remember 42"));
+    assert_eq!(second_turn[4].content, "It says 42.");
+
+    // A resumed session rebuilds the same conversation from the log.
+    let history = ram_core::history_from_log(sessions.path(), "history").expect("history");
+    let agent = AgentLoop::new(
+        Arc::new(ScriptedModel {
+            replies: Mutex::new(VecDeque::new()),
+            requests: Arc::new(Mutex::new(Vec::new())),
+        }),
+        Arc::new(
+            ToolDispatcher::new(
+                workspace.path(),
+                {
+                    let mut p = workspace_policy(workspace.path(), &shells);
+                    p.allow_unconfined = true;
+                    p
+                },
+                Arc::new(LocalBackend::new()),
+            )
+            .expect("dispatcher"),
+        ),
+        profile,
+    );
+    let rebuilt = agent.initial_messages(&history.messages, "what was in it?");
+    let live_first_turn: Vec<_> = second_turn.clone();
+    assert_eq!(rebuilt[..5], live_first_turn[..5]);
+    assert_eq!(history.turns, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cleared_tool_outputs_are_logged_and_replayed_identically() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    let big = "line of text\n".repeat(80);
+    std::fs::write(workspace.path().join("big.txt"), &big).expect("seed");
+    let path = workspace.path().join("big.txt");
+    let path_json = serde_json::to_string(&path.to_string_lossy()).expect("path");
+    let read = format!("{{\"path\":{path_json}}}");
+
+    let shells = ShellInventory::discover();
+    let new_dispatcher = || {
+        let mut policy = workspace_policy(workspace.path(), &shells);
+        policy.allow_unconfined = true;
+        Arc::new(
+            ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+                .expect("dispatcher"),
+        )
+    };
+    let mut replies: Vec<ModelReply> = (0..5)
+        .map(|step| {
+            let mut reply = tools_reply(vec![call(&format!("r{step}"), "read", &read)]);
+            reply.usage.input_tokens = 900; // over 60% of a 1024-token window
+            reply
+        })
+        .collect();
+    replies.push(ModelReply {
+        text: "done".to_string(),
+        ..ModelReply::default()
+    });
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(replies)),
+        requests: requests.clone(),
+    };
+    let profile =
+        Profile::build(ProfileKind::Standard, workspace.path(), &shells).with_context_window(1024);
+    let agent = AgentLoop::new(Arc::new(model), new_dispatcher(), profile.clone());
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("clear"),
+    )
+    .expect("spawn");
+    let summary = session
+        .prompt("read it five times")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    assert_eq!(summary.status, TurnStatus::Completed);
+    session.shutdown().await.expect("shutdown");
+
+    let requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let last = &requests.last().expect("request").messages;
+    let cleared: Vec<&str> = last
+        .iter()
+        .filter(|m| m.content.starts_with("[output cleared"))
+        .filter_map(|m| m.tool_call_id.as_deref())
+        .collect();
+    assert_eq!(cleared, vec!["r0", "r1"], "the 3 most recent steps stay");
+
+    let replay = replay_session(sessions.path().join("clear"), false).expect("replay");
+    assert!(
+        replay
+            .events
+            .iter()
+            .any(|e| e.kind == kinds::CONTEXT_REDUCED)
+    );
+
+    // Replay rebuilds exactly what the last model call saw (minus the final reply).
+    let history = ram_core::history_from_log(sessions.path(), "clear").expect("history");
+    let agent = AgentLoop::new(
+        Arc::new(ScriptedModel {
+            replies: Mutex::new(VecDeque::new()),
+            requests: Arc::new(Mutex::new(Vec::new())),
+        }),
+        new_dispatcher(),
+        profile,
+    );
+    let rebuilt = agent.initial_messages(&history.messages, "next");
+    let contents = |messages: &[ram_agent::ChatMessage]| -> Vec<String> {
+        messages
+            .iter()
+            .map(|m| m.content.lines().next().unwrap_or_default().to_string())
+            .collect()
+    };
+    // `last` is system + prompt + 5 steps; `rebuilt` adds the final reply and the new prompt.
+    assert_eq!(contents(&rebuilt[..last.len()]), contents(last));
 }

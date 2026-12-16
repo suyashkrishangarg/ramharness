@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use ram_core::ContextChange;
 use ram_core::CoreError;
 use ram_core::DurableAck;
 use ram_core::ProviderFuture;
@@ -15,6 +16,8 @@ use ram_core::TurnOutcome;
 use ram_core::TurnProvider;
 use ram_core::TurnRequest;
 use ram_core::TurnRole;
+use ram_core::TurnToolCall;
+use ram_core::cleared_stub;
 use ram_sandbox::CancelToken;
 use ram_tools::ToolCall;
 use ram_tools::ToolDispatcher;
@@ -26,6 +29,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::model::ChatMessage;
+use crate::model::ChatRole;
 use crate::model::ModelClient;
 use crate::model::ModelRequest;
 use crate::model::ModelToolCall;
@@ -84,14 +88,29 @@ impl AgentLoop {
         for message in history {
             messages.push(match message.role {
                 TurnRole::User => ChatMessage::user(message.text.clone()),
-                TurnRole::Assistant => ChatMessage::assistant(message.text.clone(), Vec::new()),
+                TurnRole::Assistant => ChatMessage::assistant(
+                    message.text.clone(),
+                    message
+                        .tool_calls
+                        .iter()
+                        .map(|call| ModelToolCall {
+                            id: call.id.clone(),
+                            name: call.name.clone(),
+                            arguments: call.arguments.clone(),
+                        })
+                        .collect(),
+                ),
+                TurnRole::Tool => ChatMessage::tool(
+                    message.tool_call_id.clone().unwrap_or_default(),
+                    message.text.clone(),
+                ),
                 TurnRole::System => {
                     ChatMessage::user(format!("[ramharness notice] {}", message.text))
                 }
             });
         }
         messages.push(ChatMessage::user(prompt.to_string()));
-        messages
+        close_open_calls(messages)
     }
 
     async fn run(
@@ -129,7 +148,16 @@ impl AgentLoop {
                     step,
                     usage: reply.usage,
                     cached_input_tokens: reply.cached_input_tokens,
-                    tool_calls: u32::try_from(reply.tool_calls.len()).unwrap_or(u32::MAX),
+                    text: reply.text.clone(),
+                    tool_calls: reply
+                        .tool_calls
+                        .iter()
+                        .map(|call| TurnToolCall {
+                            id: call.id.clone(),
+                            name: call.name.clone(),
+                            arguments: call.arguments.clone(),
+                        })
+                        .collect(),
                 },
             )
             .await?;
@@ -156,21 +184,29 @@ impl AgentLoop {
                 });
             }
 
-            let results = self.run_tools(&reply.tool_calls, &events, &cancel).await?;
-            let count = results.len();
-            for (index, (call_id, mut output)) in results.into_iter().enumerate() {
-                if self.profile.meter && index + 1 == count {
-                    output.push_str(&format!(
-                        "\n[meter] step {step}/{} | context {} tokens ({} cached) | output so far {} tokens | {}s elapsed",
-                        self.profile.max_steps,
-                        reply.usage.input_tokens,
-                        reply.cached_input_tokens,
-                        total.output_tokens,
-                        started.elapsed().as_secs()
-                    ));
-                }
+            let meter = self.profile.meter.then(|| {
+                format!(
+                    "\n[meter] step {step}/{} | context {} tokens ({} cached) | output so far {} tokens | {}s elapsed",
+                    self.profile.max_steps,
+                    reply.usage.input_tokens,
+                    reply.cached_input_tokens,
+                    total.output_tokens,
+                    started.elapsed().as_secs()
+                )
+            });
+            let results = self
+                .run_tools(&reply.tool_calls, meter.as_deref(), &events, &cancel)
+                .await?;
+            for (call_id, output) in results {
                 messages.push(ChatMessage::tool(call_id, output));
             }
+            self.maybe_clear_tool_outputs(
+                &mut messages,
+                reply.usage.input_tokens,
+                &events,
+                &cancel,
+            )
+            .await?;
         }
 
         let message = if last_text.is_empty() {
@@ -187,16 +223,68 @@ impl AgentLoop {
         })
     }
 
+    /// Tool-output clearing: once a call's input passes the profile's share of
+    /// the window, tool outputs older than the most recent steps become a
+    /// short stub. The change is logged first, so replay sees the same thing.
+    async fn maybe_clear_tool_outputs(
+        &self,
+        messages: &mut [ChatMessage],
+        input_tokens: u64,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<(), CoreError> {
+        let Some(share) = self.profile.clear_tool_outputs_at else {
+            return Ok(());
+        };
+        // The new tool results are not in `input_tokens` yet; estimate them.
+        let pending: u64 = messages
+            .iter()
+            .rev()
+            .take_while(|message| message.role == ChatRole::Tool)
+            .map(|message| message.content.len() as u64 / 4)
+            .sum();
+        let threshold = (self.profile.context_window as f64 * share) as u64;
+        if input_tokens + pending <= threshold {
+            return Ok(());
+        }
+        let ids = clearable_tool_outputs(messages, self.profile.keep_recent_steps);
+        if ids.is_empty() {
+            return Ok(());
+        }
+        emit(
+            events,
+            cancel,
+            TurnEvent::ContextReduced(ContextChange::ToolOutputsCleared {
+                call_ids: ids.clone(),
+                input_tokens: input_tokens + pending,
+                window_tokens: self.profile.context_window,
+            }),
+        )
+        .await?;
+        for message in messages.iter_mut() {
+            if message.role == ChatRole::Tool
+                && message
+                    .tool_call_id
+                    .as_ref()
+                    .is_some_and(|id| ids.contains(id))
+            {
+                message.content = cleared_stub(message.content.len());
+            }
+        }
+        Ok(())
+    }
+
     /// Prepares every call, records the runnable ones durably, runs them with
     /// the conflict-aware scheduler and returns `(call_id, model text)` in
     /// call order.
     async fn run_tools(
         &self,
         calls: &[ModelToolCall],
+        meter: Option<&str>,
         events: &TurnEventSender,
         cancel: &CancellationToken,
     ) -> Result<Vec<(String, String)>, CoreError> {
-        let mut outputs: Vec<Option<String>> = vec![None; calls.len()];
+        let mut outputs: Vec<Option<(ToolStatus, String)>> = vec![None; calls.len()];
         let mut plans = Vec::new();
         let mut plan_slots = Vec::new();
 
@@ -207,8 +295,7 @@ impl AgentLoop {
                     let text = format!(
                         "invalid_arguments: the arguments are not valid JSON ({err}).\nRemedy: send one JSON object that matches the tool's schema."
                     );
-                    finish(events, cancel, call, ToolStatus::Failed, &text).await?;
-                    outputs[index] = Some(text);
+                    outputs[index] = Some((ToolStatus::Failed, text));
                     continue;
                 }
             };
@@ -224,8 +311,7 @@ impl AgentLoop {
                     call.name,
                     known.join(", ")
                 );
-                finish(events, cancel, call, ToolStatus::Failed, &text).await?;
-                outputs[index] = Some(text);
+                outputs[index] = Some((ToolStatus::Failed, text));
                 continue;
             }
             match self.dispatcher.prepare(&ToolCall::new(
@@ -263,9 +349,7 @@ impl AgentLoop {
                     } else {
                         ToolStatus::Failed
                     };
-                    let text = failure.render();
-                    finish(events, cancel, call, status, &text).await?;
-                    outputs[index] = Some(text);
+                    outputs[index] = Some((status, failure.render()));
                 }
             }
         }
@@ -290,20 +374,28 @@ impl AgentLoop {
             watcher.abort();
 
             for (slot, result) in plan_slots.into_iter().zip(outcome.results) {
-                let status = status_of(&result);
-                finish(events, cancel, &calls[slot], status, &result.output).await?;
-                outputs[slot] = Some(result.output);
-            }
-            if cancel.is_cancelled() {
-                return Err(CoreError::Cancelled);
+                outputs[slot] = Some((status_of(&result), result.output));
             }
         }
 
-        Ok(calls
-            .iter()
-            .zip(outputs)
-            .map(|(call, output)| (call.id.clone(), output.unwrap_or_default()))
-            .collect())
+        // Results are logged in call order, after the batch, with the meter
+        // on the last one: the log then holds exactly what the model reads.
+        let count = calls.len();
+        let mut results = Vec::with_capacity(count);
+        for (index, (call, output)) in calls.iter().zip(outputs).enumerate() {
+            let (status, mut text) = output.unwrap_or((ToolStatus::Failed, String::new()));
+            if index + 1 == count
+                && let Some(meter) = meter
+            {
+                text.push_str(meter);
+            }
+            finish(events, cancel, call, status, &text).await?;
+            results.push((call.id.clone(), text));
+        }
+        if cancel.is_cancelled() {
+            return Err(CoreError::Cancelled);
+        }
+        Ok(results)
     }
 }
 
@@ -321,6 +413,73 @@ impl TurnProvider for AgentLoop {
         let this = self.clone();
         Box::pin(async move { this.run(request, events, cancel).await })
     }
+}
+
+/// Every assistant tool call must be answered before the next user or
+/// assistant message, or providers reject the request. A call whose result
+/// never reached the log (a crash, a cancel) gets a placeholder result.
+pub fn close_open_calls(messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
+    let mut out: Vec<ChatMessage> = Vec::with_capacity(messages.len());
+    let mut open: Vec<String> = Vec::new();
+    for message in messages {
+        match message.role {
+            ChatRole::Tool => {
+                let id = message.tool_call_id.clone().unwrap_or_default();
+                if let Some(position) = open.iter().position(|call| *call == id) {
+                    open.remove(position);
+                    out.push(message);
+                }
+                // A result with no matching call is dropped.
+            }
+            _ => {
+                for id in open.drain(..) {
+                    out.push(ChatMessage::tool(
+                        id,
+                        "[no result: the turn ended before this call finished]",
+                    ));
+                }
+                if message.role == ChatRole::Assistant {
+                    open.extend(message.tool_calls.iter().map(|call| call.id.clone()));
+                }
+                out.push(message);
+            }
+        }
+    }
+    for id in open {
+        out.push(ChatMessage::tool(
+            id,
+            "[no result: the turn ended before this call finished]",
+        ));
+    }
+    out
+}
+
+/// Tool results worth clearing: older than the last `keep_recent` assistant
+/// steps that made calls, longer than a stub, and not cleared already.
+pub fn clearable_tool_outputs(messages: &[ChatMessage], keep_recent: usize) -> Vec<String> {
+    let step_starts: Vec<usize> = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, message)| {
+            message.role == ChatRole::Assistant && !message.tool_calls.is_empty()
+        })
+        .map(|(index, _)| index)
+        .collect();
+    if step_starts.len() <= keep_recent {
+        return Vec::new();
+    }
+    let boundary = step_starts[step_starts.len() - keep_recent];
+    let stub = cleared_stub(0);
+    let prefix = &stub[..stub.find('(').unwrap_or(stub.len())];
+    messages[..boundary]
+        .iter()
+        .filter(|message| {
+            message.role == ChatRole::Tool
+                && message.content.len() > 300
+                && !message.content.starts_with(prefix)
+        })
+        .filter_map(|message| message.tool_call_id.clone())
+        .collect()
 }
 
 fn status_of(result: &ToolResult) -> ToolStatus {
@@ -361,5 +520,67 @@ async fn emit(
     tokio::select! {
         _ = cancel.cancelled() => Err(CoreError::Cancelled),
         sent = events.send(event) => sent.map_err(|_| CoreError::Provider("turn event channel closed".to_string())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+
+    fn call(id: &str) -> ModelToolCall {
+        ModelToolCall {
+            id: id.to_string(),
+            name: "read".to_string(),
+            arguments: "{}".to_string(),
+        }
+    }
+
+    #[test]
+    fn unanswered_calls_get_a_placeholder_and_stray_results_are_dropped() {
+        let messages = vec![
+            ChatMessage::user("go"),
+            ChatMessage::assistant("", vec![call("a"), call("b")]),
+            ChatMessage::tool("a", "ok"),
+            ChatMessage::tool("zzz", "stray"),
+            ChatMessage::user("next"),
+        ];
+        let closed = close_open_calls(messages);
+        let shape: Vec<(String, Option<String>)> = closed
+            .iter()
+            .map(|m| (m.role.as_str().to_string(), m.tool_call_id.clone()))
+            .collect();
+        assert_eq!(
+            shape,
+            vec![
+                ("user".to_string(), None),
+                ("assistant".to_string(), None),
+                ("tool".to_string(), Some("a".to_string())),
+                ("tool".to_string(), Some("b".to_string())),
+                ("user".to_string(), None),
+            ]
+        );
+        assert!(closed[3].content.starts_with("[no result"));
+    }
+
+    #[test]
+    fn only_long_outputs_older_than_the_recent_steps_are_cleared() {
+        let long = "x".repeat(1000);
+        let mut messages = vec![ChatMessage::user("go")];
+        for step in 0..5 {
+            let id = format!("c{step}");
+            messages.push(ChatMessage::assistant("", vec![call(&id)]));
+            messages.push(ChatMessage::tool(id, long.clone()));
+        }
+        messages.push(ChatMessage::tool("short", "ok"));
+        let ids = clearable_tool_outputs(&messages, 3);
+        assert_eq!(ids, vec!["c0".to_string(), "c1".to_string()]);
+
+        for message in messages.iter_mut() {
+            if message.tool_call_id.as_deref() == Some("c0") {
+                message.content = cleared_stub(message.content.len());
+            }
+        }
+        assert_eq!(clearable_tool_outputs(&messages, 3), vec!["c1".to_string()]);
     }
 }

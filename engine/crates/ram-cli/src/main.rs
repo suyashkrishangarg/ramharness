@@ -131,6 +131,11 @@ struct RunArgs {
     #[arg(long, default_value = "standard")]
     profile: String,
 
+    /// The model's context window in tokens (default 128000); older tool
+    /// outputs are cleared as the context approaches it.
+    #[arg(long)]
+    context_window: Option<u64>,
+
     /// Model id override for the provider.
     #[arg(long)]
     model: Option<String>,
@@ -161,6 +166,11 @@ struct ServeArgs {
     /// Agent profile: standard (file tools), minimal (one shell tool) or chat (no tools).
     #[arg(long, default_value = "standard")]
     profile: String,
+
+    /// The model's context window in tokens (default 128000); older tool
+    /// outputs are cleared as the context approaches it.
+    #[arg(long)]
+    context_window: Option<u64>,
 
     /// Model id override for the provider.
     #[arg(long)]
@@ -421,7 +431,8 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     let server = Server::new(
         ServerConfig::new(root, workspace)
             .with_provider(provider)
-            .with_profile(args.profile.clone()),
+            .with_profile(args.profile.clone())
+            .with_context_window(args.context_window),
     )?;
     let printer = Printer::new(args.json);
 
@@ -497,7 +508,8 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         ProviderSpec::parse(&args.provider, args.model.as_deref()).map_err(ServerError::from)?;
     let mut config = ServerConfig::new(root, workspace)
         .with_provider(provider)
-        .with_profile(args.profile.clone());
+        .with_profile(args.profile.clone())
+        .with_context_window(args.context_window);
     let auth_token = args
         .auth_token
         .or_else(|| std::env::var("RAMHARNESS_AUTH_TOKEN").ok());

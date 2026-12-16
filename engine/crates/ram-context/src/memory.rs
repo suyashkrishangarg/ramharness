@@ -21,6 +21,10 @@ use crate::error::ContextError;
 /// The per-directory project instruction file.
 pub const AGENTS_FILE: &str = "AGENTS.md";
 
+/// Claude Code's instruction file, read after `AGENTS.md` in the same folder
+/// so projects set up for Claude Code work unchanged.
+pub const CLAUDE_FILE: &str = "CLAUDE.md";
+
 /// The workspace memory file, relative to the workspace root.
 pub const MEMORY_FILE: &str = ".ramharness/memory.md";
 
@@ -31,6 +35,7 @@ pub const MAX_MEMORY_BYTES: usize = 32 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemorySource {
     Agents,
+    Claude,
     Workspace,
 }
 
@@ -38,6 +43,7 @@ impl MemorySource {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Agents => "agents",
+            Self::Claude => "claude",
             Self::Workspace => "workspace",
         }
     }
@@ -90,6 +96,10 @@ impl MemoryChain {
             let path = directory.join(AGENTS_FILE);
             if path.is_file() {
                 files.push(read_memory(&workspace, &path, MemorySource::Agents)?);
+            }
+            let claude = directory.join(CLAUDE_FILE);
+            if claude.is_file() {
+                files.push(read_memory(&workspace, &claude, MemorySource::Claude)?);
             }
         }
 
@@ -242,6 +252,17 @@ mod tests {
             std::fs::create_dir_all(parent).expect("parent");
         }
         std::fs::write(path, text).expect("write");
+    }
+
+    #[test]
+    fn claude_md_is_read_after_agents_md_in_the_same_folder() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        std::fs::write(temp.path().join(AGENTS_FILE), "agents rule").expect("agents");
+        std::fs::write(temp.path().join(CLAUDE_FILE), "claude rule").expect("claude");
+        let chain = MemoryChain::discover(temp.path(), temp.path()).expect("chain");
+        let sources: Vec<MemorySource> = chain.files().iter().map(|file| file.source).collect();
+        assert_eq!(sources, vec![MemorySource::Agents, MemorySource::Claude]);
+        assert!(chain.render().contains("claude rule"));
     }
 
     #[test]

@@ -18,6 +18,8 @@ use ram_events::segment::replay_session;
 
 use crate::error::CoreError;
 use crate::provider::TurnMessage;
+use crate::provider::TurnToolCall;
+use serde_json::Value;
 
 /// The notice recorded and shown when a session resumes after an unclean end.
 ///
@@ -63,6 +65,121 @@ impl SessionHistory {
     }
 }
 
+/// What a cleared tool output becomes. Shared by the loop and replay.
+pub fn cleared_stub(original_bytes: usize) -> String {
+    format!("{CLEARED_PREFIX} ({original_bytes} bytes); run the tool again if you need it]")
+}
+
+const CLEARED_PREFIX: &str = "[output cleared to save context";
+
+/// Turns logged events into conversation messages.
+///
+/// The same builder rebuilds a session from its log on resume and extends the
+/// live actor's history as events are recorded, so a resumed session and a
+/// running one see the same conversation:
+///
+/// - `turn.started` adds the prompt;
+/// - `model.call` adds an assistant step with its text and tool calls;
+/// - `tool.completed` / `tool.failed` / `tool.denied` add the tool result;
+/// - `turn.completed` adds the final reply only for a turn that logged no
+///   `model.call` (text-only providers);
+/// - `system.notice` adds a system message.
+#[derive(Debug, Default, Clone)]
+pub struct TranscriptBuilder {
+    turn_has_steps: bool,
+}
+
+impl TranscriptBuilder {
+    /// Whether the current turn logged a `model.call`.
+    pub fn has_steps(&self) -> bool {
+        self.turn_has_steps
+    }
+
+    pub fn apply(&mut self, kind: &str, payload: &Value, out: &mut Vec<TurnMessage>) {
+        let text = |key: &str| payload.get(key).and_then(Value::as_str);
+        match kind {
+            kinds::TURN_STARTED => {
+                self.turn_has_steps = false;
+                if let Some(prompt) = text("prompt") {
+                    out.push(TurnMessage::user(prompt));
+                }
+            }
+            kinds::MODEL_CALL => {
+                self.turn_has_steps = true;
+                let calls: Vec<TurnToolCall> = payload
+                    .get("tool_calls")
+                    .and_then(Value::as_array)
+                    .map(|calls| {
+                        calls
+                            .iter()
+                            .map(|call| TurnToolCall {
+                                id: call
+                                    .get("id")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_string(),
+                                name: call
+                                    .get("name")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_string(),
+                                arguments: call
+                                    .get("arguments")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("{}")
+                                    .to_string(),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let step_text = text("text").unwrap_or_default();
+                if !step_text.is_empty() || !calls.is_empty() {
+                    out.push(TurnMessage::assistant_with_tools(step_text, calls));
+                }
+            }
+            kinds::TOOL_COMPLETED | kinds::TOOL_FAILED | kinds::TOOL_DENIED => {
+                if let Some(call_id) = text("call_id") {
+                    out.push(TurnMessage::tool(
+                        call_id,
+                        text("output").unwrap_or_default(),
+                    ));
+                }
+            }
+            kinds::TURN_COMPLETED => {
+                if !self.turn_has_steps
+                    && let Some(message) = text("message")
+                {
+                    out.push(TurnMessage::assistant(message));
+                }
+            }
+            kinds::SYSTEM_NOTICE => {
+                if let Some(message) = text("message") {
+                    out.push(TurnMessage::system(message));
+                }
+            }
+            kinds::CONTEXT_REDUCED if text("reduction") == Some("tool_outputs_cleared") => {
+                let ids: Vec<&str> = payload
+                    .get("cleared_call_ids")
+                    .and_then(Value::as_array)
+                    .map(|ids| ids.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                for message in out.iter_mut() {
+                    if message.role == crate::provider::TurnRole::Tool
+                        && message
+                            .tool_call_id
+                            .as_deref()
+                            .is_some_and(|id| ids.contains(&id))
+                        && !message.text.starts_with(CLEARED_PREFIX)
+                    {
+                        message.text = cleared_stub(message.text.len());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Reads `root/session_id` and rebuilds its conversation.
 ///
 /// A missing session directory is not an error at this layer: it produces an
@@ -82,34 +199,12 @@ pub fn history_from_log(
         last_seq: replay.events.last().map(|event| event.seq),
         ..SessionHistory::default()
     };
+    let mut builder = TranscriptBuilder::default();
     for event in &replay.events {
-        match event.kind.as_str() {
-            kinds::TURN_STARTED => {
-                if let Some(prompt) = event.payload.get("prompt").and_then(|value| value.as_str()) {
-                    history.messages.push(TurnMessage::user(prompt));
-                    history.turns = history.turns.saturating_add(1);
-                }
-            }
-            kinds::TURN_COMPLETED => {
-                if let Some(message) = event
-                    .payload
-                    .get("message")
-                    .and_then(|value| value.as_str())
-                {
-                    history.messages.push(TurnMessage::assistant(message));
-                }
-            }
-            kinds::SYSTEM_NOTICE => {
-                if let Some(message) = event
-                    .payload
-                    .get("message")
-                    .and_then(|value| value.as_str())
-                {
-                    history.messages.push(TurnMessage::system(message));
-                }
-            }
-            _ => {}
+        if event.kind == kinds::TURN_STARTED && event.payload.get("prompt").is_some() {
+            history.turns = history.turns.saturating_add(1);
         }
+        builder.apply(&event.kind, &event.payload, &mut history.messages);
     }
     if let Some(notice) = history_notice(&replay.interrupted_turns, &replay.interrupted_tools) {
         history.messages.push(TurnMessage::system(notice));

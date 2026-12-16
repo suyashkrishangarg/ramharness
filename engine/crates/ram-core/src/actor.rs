@@ -26,6 +26,7 @@ use crate::bus::EventBus;
 use crate::bus::EventStream;
 use crate::error::CoreError;
 use crate::history::crash_notice;
+use crate::provider::ContextChange;
 use crate::provider::TokenUsage;
 use crate::provider::ToolStatus;
 use crate::provider::TurnEvent;
@@ -220,6 +221,11 @@ struct RunningTurn {
     grace_deadline: Option<Instant>,
     cancel_grace: Duration,
     cancel_requested: bool,
+    /// Builds this turn's tool steps into the history as they are recorded.
+    transcript: crate::history::TranscriptBuilder,
+    steps: Vec<TurnMessage>,
+    /// `context.reduced` payloads, applied to the whole history at close.
+    reductions: Vec<Value>,
 }
 
 /// Handle to one running session. Dropping it cancels the session and joins
@@ -661,6 +667,7 @@ async fn run_event_loop(
                         close_turn(
                             log,
                             bus,
+                            &mut history,
                             &mut turn,
                             TurnStatus::Cancelled,
                             if shutdown { "shutdown" } else { "cancel" },
@@ -678,6 +685,7 @@ async fn run_event_loop(
                                 close_turn(
                                     log,
                                     bus,
+                                    &mut history,
                                     &mut turn,
                                     TurnStatus::Completed,
                                     "",
@@ -685,13 +693,13 @@ async fn run_event_loop(
                                     outcome.usage,
                                 )
                                 .await?;
-                                history.push(TurnMessage::assistant(outcome.message));
                                 upsert_index(index, config, log, SessionStatus::Open);
                             }
                             Err(CoreError::Cancelled) => {
                                 close_turn(
                                     log,
                                     bus,
+                                    &mut history,
                                     &mut turn,
                                     TurnStatus::Cancelled,
                                     "provider",
@@ -705,6 +713,7 @@ async fn run_event_loop(
                                 close_turn(
                                     log,
                                     bus,
+                                    &mut history,
                                     &mut turn,
                                     TurnStatus::Failed,
                                     "error",
@@ -719,7 +728,15 @@ async fn run_event_loop(
                 }
                 maybe_event = turn.events.recv() => {
                     if let Some(event) = maybe_event {
-                        record_turn_event(log, bus, &turn.turn_id, event)?;
+                        record_turn_event(
+                            log,
+                            bus,
+                            &turn.turn_id,
+                            event,
+                            &mut turn.transcript,
+                            &mut turn.steps,
+                            &mut turn.reductions,
+                        )?;
                     }
                     running = Some(turn);
                 }
@@ -745,6 +762,7 @@ async fn run_event_loop(
                             close_turn(
                                 log,
                                 bus,
+                                &mut history,
                                 &mut turn,
                                 TurnStatus::Cancelled,
                                 "shutdown",
@@ -759,6 +777,7 @@ async fn run_event_loop(
                             close_turn(
                                 log,
                                 bus,
+                                &mut history,
                                 &mut turn,
                                 TurnStatus::Cancelled,
                                 "channel closed",
@@ -775,6 +794,7 @@ async fn run_event_loop(
                     close_turn(
                         log,
                         bus,
+                        &mut history,
                         &mut turn,
                         TurnStatus::Cancelled,
                         "shutdown",
@@ -791,6 +811,7 @@ async fn run_event_loop(
                         close_turn(
                             log,
                             bus,
+                            &mut history,
                             &mut turn,
                             TurnStatus::Cancelled,
                             "cancel",
@@ -803,6 +824,7 @@ async fn run_event_loop(
                         close_turn(
                             log,
                             bus,
+                            &mut history,
                             &mut turn,
                             TurnStatus::Failed,
                             "timeout",
@@ -962,6 +984,9 @@ fn start_turn(
             grace_deadline: None,
             cancel_grace: config.cancel_grace,
             cancel_requested: false,
+            transcript: crate::history::TranscriptBuilder::default(),
+            steps: Vec::new(),
+            reductions: Vec::new(),
         },
     ))
 }
@@ -971,6 +996,9 @@ fn record_turn_event(
     bus: &EventBus,
     turn_id: &str,
     event: TurnEvent,
+    transcript: &mut crate::history::TranscriptBuilder,
+    steps: &mut Vec<TurnMessage>,
+    reductions: &mut Vec<Value>,
 ) -> Result<(), CoreError> {
     match event {
         TurnEvent::ItemStarted { item_id, item_type } => {
@@ -1057,34 +1085,61 @@ fn record_turn_event(
                 }),
                 true,
             )?;
+            transcript.apply(
+                kind,
+                &json!({ "call_id": call_id, "output": output }),
+                steps,
+            );
+        }
+        TurnEvent::ContextReduced(ContextChange::ToolOutputsCleared {
+            call_ids,
+            input_tokens,
+            window_tokens,
+        }) => {
+            let payload = json!({
+                "turn_id": turn_id,
+                "reduction": "tool_outputs_cleared",
+                "cleared_call_ids": call_ids,
+                "input_tokens": input_tokens,
+                "window_tokens": window_tokens,
+            });
+            record(log, bus, kinds::CONTEXT_REDUCED, payload.clone(), true)?;
+            reductions.push(payload);
         }
         TurnEvent::ModelCall {
             step,
             usage,
             cached_input_tokens,
+            text,
             tool_calls,
         } => {
-            record(
-                log,
-                bus,
-                kinds::MODEL_CALL,
-                json!({
-                    "turn_id": turn_id,
-                    "step": step,
-                    "usage": usage_json(usage),
-                    "cached_input_tokens": cached_input_tokens,
-                    "tool_calls": tool_calls,
-                }),
-                false,
-            )?;
+            let calls: Vec<Value> = tool_calls
+                .iter()
+                .map(|call| json!({"id": call.id, "name": call.name, "arguments": call.arguments}))
+                .collect();
+            let payload = json!({
+                "turn_id": turn_id,
+                "step": step,
+                "usage": usage_json(usage),
+                "cached_input_tokens": cached_input_tokens,
+                "text": text,
+                "tool_calls": calls,
+            });
+            // Durable: the step is part of the model-visible conversation.
+            record(log, bus, kinds::MODEL_CALL, payload.clone(), true)?;
+            transcript.apply(kinds::MODEL_CALL, &payload, steps);
         }
     }
     Ok(())
 }
 
+// The terminal record needs the log, the fan-out, the history and the turn
+// result; grouping them would only move the same fields into a one-use struct.
+#[allow(clippy::too_many_arguments)]
 async fn close_turn(
     log: &mut SessionLog,
     bus: &EventBus,
+    history: &mut Vec<TurnMessage>,
     turn: &mut RunningTurn,
     status: TurnStatus,
     reason: &str,
@@ -1107,7 +1162,15 @@ async fn close_turn(
     // sit in the channel. Drain them before the terminal event so no output
     // that preceded the result is lost from the transcript.
     while let Ok(event) = turn.events.try_recv() {
-        record_turn_event(log, bus, &turn.turn_id, event)?;
+        record_turn_event(
+            log,
+            bus,
+            &turn.turn_id,
+            event,
+            &mut turn.transcript,
+            &mut turn.steps,
+            &mut turn.reductions,
+        )?;
     }
 
     match status {
@@ -1149,6 +1212,17 @@ async fn close_turn(
                 true,
             )?;
         }
+    }
+    // The turn's tool steps join the history whatever the outcome, as they do
+    // when the log is replayed; a text-only turn adds its reply.
+    let steps_logged = !turn.steps.is_empty() || turn.transcript.has_steps();
+    history.append(&mut turn.steps);
+    for payload in turn.reductions.drain(..) {
+        turn.transcript
+            .apply(kinds::CONTEXT_REDUCED, &payload, history);
+    }
+    if status == TurnStatus::Completed && !steps_logged {
+        history.push(TurnMessage::assistant(message));
     }
     Ok(())
 }

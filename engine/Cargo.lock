@@ -10160,6 +10160,7 @@ dependencies = [
  "eventsource-stream",
  "futures",
  "pretty_assertions",
+ "ram-context",
  "ram-core",
  "ram-events",
  "ram-sandbox",

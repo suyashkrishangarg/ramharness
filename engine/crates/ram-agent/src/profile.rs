@@ -18,6 +18,10 @@ use ram_tools::catalog;
 use ram_tools::shell::ShellInventory;
 
 use crate::model::ToolSchema;
+use ram_context::MemoryChain;
+
+/// Context window assumed when the provider does not say.
+pub const DEFAULT_CONTEXT_WINDOW: u64 = 128_000;
 
 /// Built-in profiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +57,13 @@ pub struct Profile {
     pub max_steps: u32,
     /// Append a one-line meter (step, context, cache, time) after each step.
     pub meter: bool,
+    /// The model's context window in tokens.
+    pub context_window: u64,
+    /// Clear older tool outputs once a call's input passes this share of the
+    /// window. `None` leaves the context alone (Freehand style).
+    pub clear_tool_outputs_at: Option<f64>,
+    /// Tool outputs of this many most recent steps are never cleared.
+    pub keep_recent_steps: usize,
 }
 
 impl Profile {
@@ -111,7 +122,34 @@ impl Profile {
             tools,
             max_steps: 60,
             meter: true,
+            context_window: DEFAULT_CONTEXT_WINDOW,
+            clear_tool_outputs_at: match kind {
+                // The minimal profile leaves context management to the model.
+                ProfileKind::Minimal => None,
+                ProfileKind::Standard => Some(0.6),
+            },
+            keep_recent_steps: 3,
         }
+    }
+
+    /// Sets the model's context window.
+    pub fn with_context_window(mut self, tokens: u64) -> Self {
+        self.context_window = tokens.max(1024);
+        self
+    }
+
+    /// Appends the project's instruction files (`AGENTS.md`, `CLAUDE.md`,
+    /// `.ramharness/memory.md`) to the system prompt.
+    pub fn with_project_memory(mut self, workspace: &Path) -> Self {
+        if let Ok(chain) = MemoryChain::discover(workspace, workspace)
+            && !chain.is_empty()
+        {
+            self.system_prompt.push_str(
+                "\n\nProject instructions from the workspace (follow them unless the user says otherwise):\n\n",
+            );
+            self.system_prompt.push_str(&chain.render());
+        }
+        self
     }
 
     /// Removes a tool, for example `bash` when the sandbox cannot start it.

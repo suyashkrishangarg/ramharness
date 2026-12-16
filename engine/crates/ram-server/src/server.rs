@@ -103,6 +103,8 @@ pub struct ServerConfig {
     pub auth_token: Option<String>,
     /// Agent profile: `minimal`, `standard` (default) or `chat` (no tools).
     pub profile: String,
+    /// The model's context window in tokens, when known.
+    pub context_window: Option<u64>,
 }
 
 impl ServerConfig {
@@ -115,7 +117,14 @@ impl ServerConfig {
             model: None,
             auth_token: None,
             profile: "standard".to_string(),
+            context_window: None,
         }
+    }
+
+    /// Sets the model's context window.
+    pub fn with_context_window(mut self, tokens: Option<u64>) -> Self {
+        self.context_window = tokens;
+        self
     }
 
     /// Sets the agent profile sessions run with.
@@ -617,7 +626,11 @@ impl Server {
             }
             _ => self.config.provider.clone(),
         };
-        Ok(spec.build_for(&self.config.workspace, &self.config.profile)?)
+        Ok(spec.build_for(
+            &self.config.workspace,
+            &self.config.profile,
+            self.config.context_window,
+        )?)
     }
 
     fn spawn_session(

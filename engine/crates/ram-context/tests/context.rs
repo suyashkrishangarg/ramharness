@@ -276,7 +276,11 @@ fn the_memory_chain_runs_root_to_cwd_then_memory() {
         .collect();
     assert_eq!(
         paths,
-        vec!["AGENTS.md", "crates/engine/AGENTS.md", ".ramharness/memory.md"]
+        vec![
+            "AGENTS.md",
+            "crates/engine/AGENTS.md",
+            ".ramharness/memory.md"
+        ]
     );
     let rendered = chain.render();
     assert!(rendered.find("root") < rendered.find("nested"));

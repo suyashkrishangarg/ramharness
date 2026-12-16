@@ -40,6 +40,8 @@ pub enum TurnRole {
     System,
     User,
     Assistant,
+    /// The result of one tool call, answering `tool_call_id`.
+    Tool,
 }
 
 impl TurnRole {
@@ -48,8 +50,18 @@ impl TurnRole {
             Self::System => "system",
             Self::User => "user",
             Self::Assistant => "assistant",
+            Self::Tool => "tool",
         }
     }
+}
+
+/// A tool call an assistant message made, as the model wrote it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnToolCall {
+    pub id: String,
+    pub name: String,
+    /// Raw JSON text of the arguments.
+    pub arguments: String,
 }
 
 /// One prior message a provider needs to answer the current prompt.
@@ -57,27 +69,47 @@ impl TurnRole {
 pub struct TurnMessage {
     pub role: TurnRole,
     pub text: String,
+    /// Calls made by an assistant message.
+    pub tool_calls: Vec<TurnToolCall>,
+    /// The call a tool message answers.
+    pub tool_call_id: Option<String>,
 }
 
 impl TurnMessage {
-    pub fn system(text: impl Into<String>) -> Self {
+    fn plain(role: TurnRole, text: impl Into<String>) -> Self {
         Self {
-            role: TurnRole::System,
+            role,
             text: text.into(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
         }
+    }
+
+    pub fn system(text: impl Into<String>) -> Self {
+        Self::plain(TurnRole::System, text)
     }
 
     pub fn user(text: impl Into<String>) -> Self {
-        Self {
-            role: TurnRole::User,
-            text: text.into(),
-        }
+        Self::plain(TurnRole::User, text)
     }
 
     pub fn assistant(text: impl Into<String>) -> Self {
+        Self::plain(TurnRole::Assistant, text)
+    }
+
+    /// An assistant step that made tool calls.
+    pub fn assistant_with_tools(text: impl Into<String>, tool_calls: Vec<TurnToolCall>) -> Self {
         Self {
-            role: TurnRole::Assistant,
-            text: text.into(),
+            tool_calls,
+            ..Self::plain(TurnRole::Assistant, text)
+        }
+    }
+
+    /// The result of one tool call.
+    pub fn tool(call_id: impl Into<String>, output: impl Into<String>) -> Self {
+        Self {
+            tool_call_id: Some(call_id.into()),
+            ..Self::plain(TurnRole::Tool, output)
         }
     }
 }
@@ -107,12 +139,30 @@ pub enum TurnEvent {
         status: ToolStatus,
         output: String,
     },
+    /// The loop reduced the context the model sees.
+    ContextReduced(ContextChange),
     /// One model call inside a turn finished. A turn with tools makes several.
+    /// The text and calls are logged so the conversation, tool steps included,
+    /// can be rebuilt from the log alone.
     ModelCall {
         step: u32,
         usage: TokenUsage,
         cached_input_tokens: u64,
-        tool_calls: u32,
+        text: String,
+        tool_calls: Vec<TurnToolCall>,
+    },
+}
+
+/// Why the loop changed what the model will see. Logged as
+/// `context.reduced` so replay rebuilds the same conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContextChange {
+    /// Older tool outputs were replaced with a short stub.
+    ToolOutputsCleared {
+        call_ids: Vec<String>,
+        /// Input tokens of the call that triggered the change.
+        input_tokens: u64,
+        window_tokens: u64,
     },
 }
 
