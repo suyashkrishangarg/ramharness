@@ -3,7 +3,7 @@
 **Last updated:** 16 December 2026
 **Current phase:** Phase 3 in progress — Native platform GA and security
 **Current checkpoint:** C3.6 — Audit and encryption — done
-**Next action:** cloud runs of the R2 scenarios on NIM (Qwen 4, Nemotron 3.5 Super VL); rerun the Phase 2 benchmark on the actor path now that `exec` uses it; then H1 providers, routing (including a summarizer model) and the meter. C3.7 runs as a parallel track (Phases.md §3.1a).
+**Next action:** rerun the Phase 2 benchmark on the actor path now that `exec` uses it; then H1 providers, routing (including a summarizer model) and the meter. C3.7 runs as a parallel track (Phases.md §3.1a).
 **Do not start:** any UI, TUI, desktop, web or IDE work before engine GA.
 
 ---

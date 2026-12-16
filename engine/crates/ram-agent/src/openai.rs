@@ -299,7 +299,7 @@ impl ModelClient for OpenAiChatClient {
                     Err(Attempt::RateLimited(_, wait))
                         if attempt < client.max_attempts.max(RATE_LIMIT_ATTEMPTS) =>
                     {
-                        let delay = wait.unwrap_or_else(|| backoff(attempt));
+                        let delay = wait.unwrap_or_else(|| rate_limit_backoff(attempt));
                         attempt += 1;
                         eprintln!(
                             "ramharness: provider {:?} rate-limited; attempt {attempt} in {} s",
@@ -537,6 +537,13 @@ fn backoff(attempt: u32) -> Duration {
     Duration::from_secs((1u64 << attempt.saturating_sub(1).min(5)).min(30))
 }
 
+/// A 429 without a wait hint: 4, 8, 16, then 30 s. Five waits add up to
+/// 88 s, longer than the per-minute window most providers count in (NVIDIA
+/// NIM sends no `Retry-After`; 1+2+4+8+16 s gave up inside the window).
+fn rate_limit_backoff(attempt: u32) -> Duration {
+    backoff(attempt + 2)
+}
+
 /// The wait a provider puts in the body: Gemini's `"retryDelay": "17s"`,
 /// or OpenRouter's `X-RateLimit-Reset` (epoch milliseconds) in metadata.
 fn retry_delay_in_body(body: &str) -> Option<Duration> {
@@ -705,6 +712,11 @@ mod tests {
         assert_eq!(backoff(1), Duration::from_secs(1));
         assert_eq!(backoff(3), Duration::from_secs(4));
         assert_eq!(backoff(9), Duration::from_secs(30));
+        let waits: u64 = (1..RATE_LIMIT_ATTEMPTS)
+            .map(|attempt| rate_limit_backoff(attempt).as_secs())
+            .sum();
+        assert_eq!(rate_limit_backoff(1), Duration::from_secs(4));
+        assert!(waits > 60, "rate-limit waits must outlast a one-minute window");
     }
 
     #[test]

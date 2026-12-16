@@ -190,10 +190,26 @@ prints a note. Live on NVIDIA NIM, `exec` fixed a planted bug in `calc.py` with 
 actor schema. The Phase 2 benchmark must be rerun on this path before its numbers are cited
 for the actor.
 
+### Cloud runs on NVIDIA NIM (16 December 2026)
+
+Every R2 scenario ran on NIM with `qwen/qwen4-35b-a3b` and
+`nvidia/nemotron-3.5-super-vl-120b-a12b`, both models and all scenarios in parallel:
+
+| Scenario | Qwen 4 35B-A3B | Nemotron 3.5 Super VL |
+| --- | --- | --- |
+| fix a failing test, standard profile | tests pass, 10.7 s | tests pass, 8.6 s |
+| same, minimal profile | tests pass, 6.9 s | tests pass, 31.1 s |
+| resume: recall a number from the earlier turn's tool output | correct | correct |
+| edit, `rewind`, resume | file restored; model reports the revert | same |
+| read-only permission mode | file unchanged | file unchanged |
+| five 34 KB files in an 8k window (compaction) | all five last words, ~3 summaries, 94 s | same, 50.5 s |
+
+The first Qwen batch lost three runs to NIM itself: HTTP 429 without `Retry-After` and one 502.
+Rate-limit retries without a hint now wait 4, 8, 16, 30, 30 s (88 s, longer than a per-minute
+window); the rerun passed every scenario, riding out a 429 that lasted four attempts.
+
 ## Open
 
-- Cloud runs of the third increment (rewind, read-only, compaction) once a free cloud model is
-  available again.
 - Summaries by a separate, stronger model (H1 routing).
 - Approved calls do not yet honour arguments edited by a client.
 - Rerun the Phase 2 benchmark on the actor path (`exec` no longer uses the fork loop).
