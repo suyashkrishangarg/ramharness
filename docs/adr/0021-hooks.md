@@ -1,0 +1,102 @@
+# ADR 0021 — Hooks
+
+**Version:** 1.0
+**Date:** 16 December 2026
+**Status:** Accepted (owner direction: Claude Code features, hooks)
+**Owner:** Suyash
+
+## Context
+
+Claude Code users rely on hooks to enforce what a prompt can only ask for: refuse writes to
+secrets, run a formatter after an edit, or refuse to stop until the tests pass. A hook is a user
+command run at a fixed point of the turn. The command's exit code and output decide what
+happens.
+
+## Decision
+
+- **Settings.** The shape is Claude Code's:
+
+  ```json
+  {"hooks": {"<Event>": [{"matcher": "regex", "hooks": [{"type": "command", "command": "...", "timeout": 60}]}]}}
+  ```
+
+  - **Where it is read:** `.ramharness/settings.json` and `.ramharness/settings.local.json`, in
+    the home folder and then the workspace. Workspace files are read only for a trusted
+    workspace, as with MCP (ADR 0019); otherwise a note says they were skipped.
+  - **Matchers:** a regex over the whole tool name (`^(?:matcher)$`); an empty matcher or `*`
+    matches every tool.
+  - **What is not read:** Claude Code's own `.claude/settings.json` hooks. They are written for
+    Claude Code's tool names (`Bash`, `Write`) and inputs. Running them here would fire the
+    user's Claude Code hooks, such as session-start indexers, in a different tool.
+- **Events** (`ram-agent::hooks`, run by the loop):
+
+  | Event | Runs | A block does |
+  | --- | --- | --- |
+  | `PreToolUse` | before a call's policy check | the call is denied; logged as `policy.decision` `deny` with reason `PreToolUse hook: …`; the model reads the reason |
+  | `PostToolUse` | after a call completed | `[PostToolUse hook] reason` is added to the result before it is logged |
+  | `UserPromptSubmit` | before the first model call | the turn ends with the reason and no model call. Plain stdout, or `hookSpecificOutput.additionalContext`, is added as context |
+  | `Stop` | when the model gives a final answer | the reason goes back to the model, which continues. At most 3 times per turn (`MAX_STOP_HOOK_CONTINUES`); `stop_hook_active` tells the hook it already sent the model back |
+
+- **The protocol:**
+  - The command gets one JSON object on stdin: `hook_event_name`, `cwd`, plus `tool_name`,
+    `tool_input`, `tool_use_id` and `tool_response`, or `prompt`, or `stop_hook_active` and
+    `last_assistant_message`, depending on the event.
+  - Exit 2 blocks, with stderr as the reason.
+  - Exit 0 may print JSON:
+    - `decision: "block"` with `reason`;
+    - `continue: false` with `stopReason`;
+    - for `PreToolUse`, `hookSpecificOutput.permissionDecision: "deny"` with
+      `permissionDecisionReason`.
+  - Any other exit is reported on stderr and ignored.
+  - Commands run through `cmd /D /S /C` (with the raw command line, so quotes survive) or
+    `sh -c`, in the workspace. `RAMHARNESS_PROJECT_DIR` and `CLAUDE_PROJECT_DIR` are set.
+  - Default timeout 60 s. Hooks for one event run in order, and the first block wins.
+- **Model-visible iff logged.** Text a hook adds to the conversation (prompt context, the Stop
+  reason) is a new durable event, `hook.feedback {hook, message}`. Replay turns it into a user
+  message: many local chat templates refuse a system message after the first. The message reads
+  `[<Event> hook] …` in the log and in the live request. PreToolUse and PostToolUse text is part
+  of the logged tool result.
+- **Subagents run only the tool hooks** (`Hooks::for_subagent`). A child's prompt and answer
+  belong to the parent's turn, so its parent's `UserPromptSubmit` and `Stop` cover them.
+- **Stop hooks do not run when a guard or the step budget ends the turn.** Only a final answer
+  is checked.
+
+## Evidence
+
+- **Unit tests** (`ram-agent/src/hooks.rs`): whole-name matchers, the `*` and missing matcher,
+  notes for unsupported events, bad regexes and non-command hooks, each JSON block form, and real
+  commands for exit 2 with stderr and for stdout context.
+- **Integration** (`ram-agent/tests/hooks.rs`, scripted model, real actor, dispatcher and log): all
+  four events in one turn.
+  - The prompt context is added.
+  - The write is refused, the file does not exist and a `policy.decision` is logged.
+  - The read result carries the PostToolUse note.
+  - The Stop hook sends the model back once.
+  - Two `hook.feedback` events are logged, and a resumed session rebuilds exactly the messages
+    of the last live request.
+- **Live (16 December 2026).** Workspace hooks in Python: PreToolUse refuses anything naming
+  `.env`; Stop blocks until `notes.txt` has a line `reviewed`. Prompt: create `.env` with KEY=1
+  and `notes.txt` with hello.
+  - **Matcher `write|edit` only:**
+    - Both models created `.env` with PowerShell, which the matcher does not cover.
+    - The 2B model's earlier `edit` of `.env` was denied by the hook.
+    - The Stop hook sent both models back. Qwen 4 added `reviewed` and finished in 11 s.
+  - **Matcher with the shell tools as well (`write|edit|pwsh|powershell|bash|shell`):**
+    - Qwen 4: `.env` was refused, `notes.txt` was written, the Stop hook sent it back once, and
+      it added `reviewed`. Correct, 11 s.
+    - The 2B model was refused, then lost its way: repeated `list_dir` and a malformed
+      `apply_patch`. A guard ended the turn without a final answer, so no Stop hook ran.
+
+  The lesson for users: a hook that guards files must match the shell tools too, or the model
+  goes around it. That is the same as with Claude Code's `Write|Edit` matchers.
+
+## Consequences
+
+- Not done yet:
+  - Events `SessionStart`, `SubagentStop`, `PreCompact` and `Notification`.
+  - Prompt-type hooks (a model judges).
+  - `permissionDecision: "allow"` skipping the policy (deliberately not done: a hook may refuse,
+    never widen).
+  - A `ramharness hooks list` command.
+- Hook commands run outside the sandbox with the user's rights, as in Claude Code. They come only
+  from the user's own home settings or a trusted workspace.

@@ -35,6 +35,8 @@ use tokio_util::sync::CancellationToken;
 use crate::approval::Approver;
 use crate::compact;
 use crate::guard::RepeatGuard;
+use crate::hooks::HookEvent;
+use crate::hooks::Hooks;
 use crate::model::ChatMessage;
 use crate::model::ChatRole;
 use crate::model::ModelClient;
@@ -60,7 +62,12 @@ pub struct AgentLoop {
     escalation: Option<crate::route::Escalation>,
     /// Tools served outside the dispatcher (MCP servers).
     external: Vec<Arc<dyn crate::external::ExternalTools>>,
+    /// User commands run at fixed points of the turn (ADR 0021).
+    hooks: Option<Arc<Hooks>>,
 }
+
+/// How many times Stop hooks may send one turn back to work.
+pub const MAX_STOP_HOOK_CONTINUES: u32 = 3;
 
 impl std::fmt::Debug for AgentLoop {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -90,7 +97,41 @@ impl AgentLoop {
             summarizer: None,
             escalation: None,
             external: Vec::new(),
+            hooks: None,
         }
+    }
+
+    /// Runs the user's hooks; an empty set is dropped.
+    pub fn with_hooks(mut self, hooks: Hooks) -> Self {
+        self.hooks = (!hooks.is_empty()).then(|| Arc::new(hooks));
+        self
+    }
+
+    fn hooks_for(&self, event: HookEvent, tool: Option<&str>) -> Option<&Hooks> {
+        self.hooks.as_deref().filter(|hooks| hooks.has(event, tool))
+    }
+
+    /// Logs a hook's text and adds it to the conversation as a user message.
+    async fn hook_feedback(
+        &self,
+        event: HookEvent,
+        text: &str,
+        messages: &mut Vec<ChatMessage>,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<(), CoreError> {
+        let message = format!("[{} hook] {text}", event.name());
+        emit(
+            events,
+            cancel,
+            TurnEvent::HookFeedback {
+                hook: event.name().to_string(),
+                message: message.clone(),
+            },
+        )
+        .await?;
+        messages.push(ChatMessage::user(message));
+        Ok(())
     }
 
     /// Offers tools served outside the dispatcher, such as MCP servers.
@@ -192,6 +233,33 @@ impl AgentLoop {
         let mut bytes_at_call: usize = 0;
         let mut compacted_at_bytes: Option<usize> = None;
         let mut compactions: u32 = 0;
+
+        if let Some(hooks) = self.hooks_for(HookEvent::UserPromptSubmit, None) {
+            let outcome = hooks
+                .run(
+                    HookEvent::UserPromptSubmit,
+                    None,
+                    serde_json::json!({ "prompt": request.prompt }),
+                )
+                .await;
+            if let Some(reason) = outcome.blocked {
+                return Ok(TurnOutcome {
+                    message: format!("A UserPromptSubmit hook blocked this prompt: {reason}"),
+                    usage: TokenUsage::default(),
+                });
+            }
+            for context in outcome.context {
+                self.hook_feedback(
+                    HookEvent::UserPromptSubmit,
+                    &context,
+                    &mut messages,
+                    &events,
+                    &cancel,
+                )
+                .await?;
+            }
+        }
+        let mut stop_continues: u32 = 0;
 
         let mut client = self.client.clone();
         let mut escalated = false;
@@ -318,6 +386,32 @@ impl AgentLoop {
                 reply.tool_calls.clone(),
             ));
             if reply.tool_calls.is_empty() {
+                if stop_continues < MAX_STOP_HOOK_CONTINUES
+                    && let Some(hooks) = self.hooks_for(HookEvent::Stop, None)
+                {
+                    let outcome = hooks
+                        .run(
+                            HookEvent::Stop,
+                            None,
+                            serde_json::json!({
+                                "stop_hook_active": stop_continues > 0,
+                                "last_assistant_message": reply.text,
+                            }),
+                        )
+                        .await;
+                    if let Some(reason) = outcome.blocked {
+                        stop_continues += 1;
+                        self.hook_feedback(
+                            HookEvent::Stop,
+                            &reason,
+                            &mut messages,
+                            &events,
+                            &cancel,
+                        )
+                        .await?;
+                        continue;
+                    }
+                }
                 return Ok(TurnOutcome {
                     message: reply.text,
                     usage: total,
@@ -708,6 +802,39 @@ impl AgentLoop {
                     continue;
                 }
             };
+            if let Some(hooks) = self.hooks_for(HookEvent::PreToolUse, Some(&call.name)) {
+                let outcome = hooks
+                    .run(
+                        HookEvent::PreToolUse,
+                        Some(&call.name),
+                        serde_json::json!({
+                            "tool_name": call.name,
+                            "tool_input": arguments,
+                            "tool_use_id": call.id,
+                        }),
+                    )
+                    .await;
+                if let Some(reason) = outcome.blocked {
+                    emit(
+                        events,
+                        cancel,
+                        TurnEvent::PolicyDecided {
+                            call_id: call.id.clone(),
+                            tool: call.name.clone(),
+                            decision: "deny".to_string(),
+                            reason: format!("PreToolUse hook: {reason}"),
+                        },
+                    )
+                    .await?;
+                    outputs[index] = Some((
+                        ToolStatus::Denied,
+                        format!(
+                            "denied: a PreToolUse hook blocked this call: {reason}\nRemedy: follow the hook's reason, or take another approach."
+                        ),
+                    ));
+                    continue;
+                }
+            }
             if let Some(source) = self
                 .external
                 .iter()
@@ -850,7 +977,30 @@ impl AgentLoop {
         let mut results = Vec::with_capacity(count);
         for (index, (call, output)) in calls.iter().zip(outputs).enumerate() {
             let (status, text) = output.unwrap_or((ToolStatus::Failed, String::new()));
+            let post = match self.hooks_for(HookEvent::PostToolUse, Some(&call.name)) {
+                Some(hooks) if status == ToolStatus::Completed => {
+                    let arguments =
+                        serde_json::from_str::<Value>(&call.arguments).unwrap_or(Value::Null);
+                    hooks
+                        .run(
+                            HookEvent::PostToolUse,
+                            Some(&call.name),
+                            serde_json::json!({
+                                "tool_name": call.name,
+                                "tool_input": arguments,
+                                "tool_response": text,
+                                "tool_use_id": call.id,
+                            }),
+                        )
+                        .await
+                        .blocked
+                }
+                _ => None,
+            };
             let mut text = fit_output(text, self.profile.max_output_bytes());
+            if let Some(reason) = post {
+                text.push_str(&format!("\n\n[PostToolUse hook] {reason}"));
+            }
             if status != ToolStatus::Completed {
                 guards.failures += 1;
             }

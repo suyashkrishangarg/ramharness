@@ -18,6 +18,7 @@ pub mod approval;
 pub mod compact;
 pub mod external;
 pub mod guard;
+pub mod hooks;
 pub mod model;
 pub mod openai;
 pub mod profile;

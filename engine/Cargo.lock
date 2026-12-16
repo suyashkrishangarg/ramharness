@@ -10167,6 +10167,7 @@ dependencies = [
  "ram-policy",
  "ram-sandbox",
  "ram-tools",
+ "regex-lite",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

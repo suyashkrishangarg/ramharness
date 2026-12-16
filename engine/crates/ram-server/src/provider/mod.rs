@@ -356,6 +356,16 @@ impl ProviderSpec {
         if !servers.is_empty() {
             agent = agent.with_external_tools(Arc::new(ram_mcp::McpHub::new(servers, &root)));
         }
+        let trusted = options.trust == ram_policy::ProjectTrust::Trusted;
+        let (hooks, notes) = ram_agent::hooks::Hooks::discover(&root, home.as_deref(), trusted);
+        for note in notes {
+            eprintln!("ramharness: hooks: {note}");
+        }
+        agent = agent.with_hooks(if options.is_subagent {
+            hooks.for_subagent()
+        } else {
+            hooks
+        });
         if let Some(home) = &options.subagents {
             agent = agent.with_external_tools(Arc::new(crate::subagent::Subagents::new(
                 self.clone(),
@@ -406,6 +416,8 @@ pub struct AgentOptions {
     /// Where child sessions are written and the parent's id; both set
     /// enables the `task` tool (ADR 0020).
     pub subagents: Option<SubagentHome>,
+    /// This session is a subagent: only tool hooks run.
+    pub is_subagent: bool,
 }
 
 /// Where a session's subagents live.

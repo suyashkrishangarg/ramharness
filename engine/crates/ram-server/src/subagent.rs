@@ -63,6 +63,7 @@ impl Subagents {
     ) -> Self {
         let mut options = parent_options.clone();
         options.subagents = None;
+        options.is_subagent = true;
         Self {
             spec,
             workspace,

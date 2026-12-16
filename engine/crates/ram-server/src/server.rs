@@ -702,6 +702,7 @@ impl Server {
                 root: self.config.root.clone(),
                 parent: session_id.to_string(),
             }),
+            is_subagent: false,
             approver: match &self.config.approver {
                 Some(handle) => Some(handle.0.clone()),
                 None if self.config.client_approvals => {

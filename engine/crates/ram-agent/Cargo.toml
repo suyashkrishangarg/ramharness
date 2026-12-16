@@ -15,10 +15,11 @@ ram-core = { workspace = true }
 ram-policy = { workspace = true }
 ram-sandbox = { workspace = true }
 ram-tools = { workspace = true }
+regex-lite = { workspace = true }
 reqwest = { workspace = true, features = ["json", "stream"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 tokio-util = { workspace = true }
 
 [dev-dependencies]
