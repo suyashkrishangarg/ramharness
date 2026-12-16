@@ -327,6 +327,12 @@ impl AgentLoop {
             let mut forget_ids: Vec<String> = Vec::new();
             let mut internal: Vec<Option<String>> = Vec::with_capacity(reply.tool_calls.len());
             for call in &reply.tool_calls {
+                if call.name == crate::skills::SKILL_TOOL && self.profile.allows(&call.name) {
+                    let arguments =
+                        serde_json::from_str::<Value>(&call.arguments).unwrap_or(Value::Null);
+                    internal.push(Some(self.profile.skills.answer(&arguments)));
+                    continue;
+                }
                 if call.name != FORGET_TOOL {
                     internal.push(None);
                     continue;

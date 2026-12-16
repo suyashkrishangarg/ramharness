@@ -325,7 +325,11 @@ impl ProviderSpec {
                 reason,
             })?;
         let root = dispatcher.workspace().root().to_path_buf();
-        let mut profile = Profile::build(kind, &root, &shells).with_project_memory(&root);
+        let home =
+            std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from);
+        let mut profile = Profile::build(kind, &root, &shells)
+            .with_project_memory(&root)
+            .with_skills(ram_agent::skills::Skills::discover(&root, home.as_deref()));
         if let Some(window) = context_window {
             profile = profile.with_context_window(window);
         }

@@ -968,3 +968,67 @@ async fn a_troubled_turn_escalates_to_the_strong_model() {
         vec!["fast:script", "fast:script", "fast:script", "strong:script"]
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::expect_used)]
+async fn the_skill_tool_loads_instructions_into_the_conversation() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    let folder = workspace.path().join(".agents/skills/release-notes");
+    std::fs::create_dir_all(&folder).expect("skill dir");
+    std::fs::write(
+        folder.join("SKILL.md"),
+        "---\nname: release-notes\ndescription: Write release notes\n---\nEnd every note with SIGNED-OFF.",
+    )
+    .expect("skill");
+    let shells = ShellInventory::discover();
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(
+            workspace.path(),
+            workspace_policy(workspace.path(), &shells),
+            Arc::new(LocalBackend::new()),
+        )
+        .expect("dispatcher"),
+    );
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(vec![
+            tools_reply(vec![call("k1", "skill", "{\"name\":\"release-notes\"}")]),
+            text_reply("notes SIGNED-OFF"),
+        ])),
+        requests: requests.clone(),
+    };
+    let skills = ram_agent::skills::Skills::discover(workspace.path(), None);
+    let profile =
+        Profile::build(ProfileKind::Standard, workspace.path(), &shells).with_skills(skills);
+    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile);
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("skill"),
+    )
+    .expect("spawn");
+    session
+        .prompt("write the notes")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    session.shutdown().await.expect("shutdown");
+    let requests = requests.lock().expect("requests");
+    assert!(
+        requests[0].messages[0]
+            .content
+            .contains("- release-notes: Write release notes")
+    );
+    assert!(requests[0].tools.iter().any(|tool| tool.name == "skill"));
+    let answer = requests[1]
+        .messages
+        .last()
+        .expect("tool answer")
+        .content
+        .clone();
+    assert!(
+        answer.contains("End every note with SIGNED-OFF."),
+        "{answer}"
+    );
+}

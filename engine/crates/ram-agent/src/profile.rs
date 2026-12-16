@@ -76,6 +76,8 @@ pub struct Profile {
     /// not fit the window and summarizing again only burns calls; overflow
     /// recovery still runs.
     pub max_compactions_per_turn: u32,
+    /// Skills the model can load with the `skill` tool.
+    pub skills: crate::skills::Skills,
 }
 
 /// The tool the model uses to clear its own older tool outputs.
@@ -191,7 +193,21 @@ impl Profile {
             keep_steps_on_compact: 2,
             max_output_share: 0.25,
             max_compactions_per_turn: 4,
+            skills: crate::skills::Skills::default(),
         }
+    }
+
+    /// Lists `skills` in the prompt and adds the `skill` tool; no change
+    /// when there are none.
+    pub fn with_skills(mut self, skills: crate::skills::Skills) -> Self {
+        if skills.is_empty() {
+            return self;
+        }
+        self.system_prompt.push_str("\n\n");
+        self.system_prompt.push_str(&skills.index());
+        self.tools.push(crate::skills::skill_schema());
+        self.skills = skills;
+        self
     }
 
     /// The byte cap for one tool output, at about four bytes a token.
