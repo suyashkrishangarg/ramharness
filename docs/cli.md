@@ -231,6 +231,10 @@ Every line is one JSON object with a `type` field.
 - `result` is always the last line and repeats the terminal summary:
   `status` is `completed`, `failed` or `cancelled`; `message` is the final
   reply; `reason` and `error` explain a failure; `usage` carries token counts.
+  With a model provider, `usage_by_model` splits the tokens by
+  `provider:model` (`{"nim:...": {"calls": 8, "total_tokens": 41230}}`), so a
+  routed turn shows what each model cost. Without `--json`, a turn that used
+  more than one model prints the same split on stderr as a `[tokens]` line.
 
 A script can consume the stream without knowing the event vocabulary: read
 `type` and stop at `result`.

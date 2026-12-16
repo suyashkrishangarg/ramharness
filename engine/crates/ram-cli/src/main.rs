@@ -1211,6 +1211,8 @@ struct Printer {
     json: bool,
     out: Mutex<Box<dyn Write + Send>>,
     streamed: AtomicBool,
+    /// Calls and tokens per `provider:model`, from the `model.call` events.
+    models: Mutex<std::collections::BTreeMap<String, (u64, u64)>>,
 }
 
 impl Printer {
@@ -1219,6 +1221,7 @@ impl Printer {
             json,
             out: Mutex::new(Box::new(std::io::stdout())),
             streamed: AtomicBool::new(false),
+            models: Mutex::default(),
         }
     }
 
@@ -1247,10 +1250,39 @@ impl Printer {
         self.write_line(&line);
     }
 
+    fn count_model_call(&self, payload: &Value) {
+        let model = payload["model"].as_str().unwrap_or("unknown").to_string();
+        let tokens = payload["usage"]["total_tokens"].as_u64().unwrap_or(0);
+        let mut models = self
+            .models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let entry = models.entry(model).or_default();
+        entry.0 += 1;
+        entry.1 += tokens;
+    }
+
     fn finish(&self, result: &Value) {
+        let models = self
+            .models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         if self.json {
             let mut line = result.clone();
             line["type"] = json!("result");
+            if !models.is_empty() {
+                line["usage_by_model"] = models
+                    .iter()
+                    .map(|(model, (calls, tokens))| {
+                        (
+                            model.clone(),
+                            json!({"calls": calls, "total_tokens": tokens}),
+                        )
+                    })
+                    .collect::<serde_json::Map<_, _>>()
+                    .into();
+            }
             self.write_line(&line);
             return;
         }
@@ -1258,6 +1290,15 @@ impl Printer {
             println!();
         } else if let Some(message) = result["message"].as_str() {
             println!("{message}");
+        }
+        // With routing (fallback, escalation) a turn can use several models;
+        // say how the tokens split.
+        if models.len() > 1 {
+            let parts: Vec<String> = models
+                .iter()
+                .map(|(model, (calls, tokens))| format!("{model} {tokens} tokens in {calls} calls"))
+                .collect();
+            eprintln!("[tokens] {}", parts.join("; "));
         }
     }
 }
@@ -1276,6 +1317,9 @@ impl Notifier for Printer {
         }
         let session_id = params["session_id"].clone();
         let event = params["event"].clone();
+        if event["kind"] == ram_events::kinds::MODEL_CALL {
+            self.count_model_call(&event["payload"]);
+        }
         if self.json {
             self.write_line(&json!({
                 "type": "event",
@@ -1468,6 +1512,52 @@ mod tests {
     use clap::CommandFactory;
     use pretty_assertions::assert_eq;
     use std::path::Path;
+
+    #[derive(Clone, Default)]
+    struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_result_line_splits_tokens_by_model() {
+        let captured = Captured::default();
+        let printer = Printer {
+            json: true,
+            out: std::sync::Mutex::new(Box::new(captured.clone())),
+            streamed: AtomicBool::new(false),
+            models: std::sync::Mutex::default(),
+        };
+        for (model, tokens) in [("nim:fast", 100), ("nim:strong", 40), ("nim:fast", 20)] {
+            let event = json!({"session_id": "s", "event": {"kind": "model.call",
+                "payload": {"model": model, "usage": {"total_tokens": tokens}}}});
+            // The count is taken when the event arrives; the future is a no-op.
+            drop(printer.notify("event", event));
+        }
+        printer.finish(&json!({"status": "completed", "message": "ok"}));
+        let text = String::from_utf8(captured.0.lock().expect("lock").clone()).expect("utf8");
+        let result: Value =
+            serde_json::from_str(text.lines().last().expect("result line")).expect("json");
+        assert_eq!(
+            result["usage_by_model"]["nim:fast"],
+            json!({"calls": 2, "total_tokens": 120})
+        );
+        assert_eq!(
+            result["usage_by_model"]["nim:strong"],
+            json!({"calls": 1, "total_tokens": 40})
+        );
+    }
 
     #[test]
     fn parses_the_exec_subcommand() {
