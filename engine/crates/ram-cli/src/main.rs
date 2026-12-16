@@ -166,6 +166,18 @@ struct RunArgs {
     /// Workspace recorded in diagnostics.
     #[arg(long)]
     workspace: Option<PathBuf>,
+
+    /// Work in a new git worktree made from HEAD, on branch
+    /// `ramharness/<NAME>` (default: the session id). An unchanged worktree is
+    /// removed at the end; a changed one is kept and reported.
+    #[arg(
+        long,
+        value_name = "NAME",
+        num_args = 0..=1,
+        default_missing_value = "",
+        conflicts_with = "resume"
+    )]
+    worktree: Option<String>,
 }
 
 /// Model routing flags shared by `run` and `exec`. A route is `provider`
@@ -522,6 +534,40 @@ async fn run_turn(args: RunArgs) -> anyhow::Result<Value> {
         Some(workspace) => workspace,
         None => std::env::current_dir()?,
     };
+    let worktree = match &args.worktree {
+        Some(name) => {
+            let name = if name.is_empty() {
+                args.session_id.clone().unwrap_or_else(|| {
+                    let millis = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|elapsed| elapsed.as_millis())
+                        .unwrap_or_default();
+                    format!("run-{millis}")
+                })
+            } else {
+                name.clone()
+            };
+            if name.is_empty()
+                || !name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            {
+                anyhow::bail!("--worktree NAME may hold only letters, digits, '-' and '_'");
+            }
+            let tree = ram_server::worktree::create(&workspace, &root.join("worktrees"), &name)
+                .map_err(|err| anyhow::anyhow!("--worktree: {err}"))?;
+            eprintln!(
+                "ramharness: working in worktree {} (branch {})",
+                tree.path.display(),
+                tree.branch
+            );
+            Some(tree)
+        }
+        None => None,
+    };
+    let workspace = worktree
+        .as_ref()
+        .map_or(workspace, |tree| tree.workspace.clone());
     let provider =
         ProviderSpec::parse(&args.provider, args.model.as_deref()).map_err(ServerError::from)?;
     let mode = permission_mode(args.permission_mode.as_deref())?;
@@ -587,7 +633,14 @@ async fn run_turn(args: RunArgs) -> anyhow::Result<Value> {
         )
         .await;
     server.shutdown().await;
-    let result = outcome?;
+    let mut result = outcome?;
+    if let Some(tree) = worktree {
+        let note = tree.finish();
+        eprintln!("ramharness: {note}");
+        if let Some(object) = result.as_object_mut() {
+            object.insert("worktree".to_string(), json!(note));
+        }
+    }
     if end.is_err() {
         // The turn already finished; a failed end only means the actor stopped
         // on its own, which the log records.

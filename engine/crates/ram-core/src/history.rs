@@ -115,7 +115,7 @@ pub fn apply_summary(out: &mut Vec<TurnMessage>, summary: &str, keep_from_call: 
 /// - `tool.completed` / `tool.failed` / `tool.denied` add the tool result;
 /// - `turn.completed` adds the final reply only for a turn that logged no
 ///   `model.call` (text-only providers);
-/// - `hook.feedback` adds a user message;
+/// - `context.note` adds a user message;
 /// - `system.notice` adds a system message.
 #[derive(Debug, Default, Clone)]
 pub struct TranscriptBuilder {
@@ -186,7 +186,7 @@ impl TranscriptBuilder {
                     out.push(TurnMessage::assistant(message));
                 }
             }
-            kinds::HOOK_FEEDBACK => {
+            kinds::CONTEXT_NOTE => {
                 if let Some(message) = text("message") {
                     out.push(TurnMessage::user(message));
                 }

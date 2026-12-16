@@ -169,9 +169,20 @@ impl Profile {
                 if tool.name == "pwsh" && old_powershell {
                     tool.description = WINDOWS_POWERSHELL.to_string();
                 }
+                // Background jobs are offered by the standard profile only:
+                // the minimal one decides as little as possible (ADR 0022).
+                if kind == ProfileKind::Standard && spec.class == ram_tools::ToolClass::Exec {
+                    tool = crate::jobs::with_background(tool, "command");
+                }
                 tool
             })
             .chain(std::iter::once(forget_schema()))
+            .chain(
+                (kind == ProfileKind::Standard)
+                    .then(crate::jobs::job_tools)
+                    .into_iter()
+                    .flatten(),
+            )
             .collect();
         Self {
             kind,

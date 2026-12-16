@@ -48,15 +48,31 @@ pub struct EditOutcome {
     pub strategy: MatchKind,
     pub first_line: usize,
     pub bytes_written: usize,
+    /// The file did not exist: an empty `old_string` created it.
+    pub created: bool,
 }
 
 /// Applies one edit to a file.
 pub fn edit(request: &EditRequest, max_bytes: usize) -> Result<EditOutcome, ToolFailure> {
     if request.old_string.is_empty() {
-        return Err(ToolFailure::invalid(
-            "old_string is empty",
-            "Pass the exact text to replace; an empty string would match everywhere.",
-        ));
+        // An empty old_string on a missing file creates it: small models
+        // reach for `edit` to make files and rarely get the patch format
+        // right (ADR 0023).
+        if request.path.exists() {
+            return Err(ToolFailure::invalid(
+                "old_string is empty and the file already exists",
+                "Pass the exact text to replace. An empty old_string only creates a file that does not exist yet.",
+            ));
+        }
+        let bytes = request.new_string.as_bytes();
+        write_atomic(&request.path, bytes)?;
+        return Ok(EditOutcome {
+            replacements: 0,
+            strategy: MatchKind::Exact,
+            first_line: 1,
+            bytes_written: bytes.len(),
+            created: true,
+        });
     }
     if request.old_string == request.new_string {
         return Err(ToolFailure::invalid(
@@ -82,6 +98,7 @@ pub fn edit(request: &EditRequest, max_bytes: usize) -> Result<EditOutcome, Tool
         strategy,
         first_line,
         bytes_written: bytes.len(),
+        created: false,
     })
 }
 

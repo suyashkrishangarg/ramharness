@@ -32,6 +32,7 @@ pub mod rewind;
 pub mod server;
 pub mod subagent;
 pub mod transport;
+pub mod worktree;
 
 pub use error::ProviderError;
 pub use error::ServerError;

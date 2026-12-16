@@ -200,7 +200,7 @@ async fn every_hook_point_acts_and_replays_identically() {
         replay
             .events
             .iter()
-            .filter(|event| event.kind == kinds::HOOK_FEEDBACK)
+            .filter(|event| event.kind == kinds::CONTEXT_NOTE)
             .count(),
         2
     );

@@ -1,0 +1,215 @@
+//! Background jobs through the real session actor, dispatcher and shell.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::Mutex;
+
+use ram_agent::AgentLoop;
+use ram_agent::ModelClient;
+use ram_agent::ModelReply;
+use ram_agent::ModelRequest;
+use ram_agent::ModelToolCall;
+use ram_agent::Profile;
+use ram_agent::ProfileKind;
+use ram_agent::model::ModelFuture;
+use ram_agent::model::StreamTarget;
+use ram_core::SessionActor;
+use ram_core::SessionConfig;
+use ram_core::TurnStatus;
+use ram_sandbox::LocalBackend;
+use ram_tools::ToolDispatcher;
+use ram_tools::policy::workspace_policy;
+use ram_tools::shell::ShellInventory;
+use serde_json::json;
+use tokio_util::sync::CancellationToken;
+
+struct ScriptedModel {
+    replies: Mutex<VecDeque<ModelReply>>,
+    requests: Arc<Mutex<Vec<ModelRequest>>>,
+}
+
+impl ModelClient for ScriptedModel {
+    fn name(&self) -> &str {
+        "scripted"
+    }
+
+    fn model(&self) -> &str {
+        "script"
+    }
+
+    fn complete(
+        &self,
+        request: ModelRequest,
+        _stream: StreamTarget,
+        _cancel: CancellationToken,
+    ) -> ModelFuture {
+        self.requests
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(request);
+        let reply = self
+            .replies
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .pop_front();
+        Box::pin(async move {
+            reply.ok_or_else(|| ram_core::CoreError::Provider("script ran out".to_string()))
+        })
+    }
+}
+
+fn call(id: &str, name: &str, arguments: &str) -> ModelToolCall {
+    ModelToolCall {
+        id: id.to_string(),
+        name: name.to_string(),
+        arguments: arguments.to_string(),
+        extra: None,
+    }
+}
+
+fn text_reply(text: &str) -> ModelReply {
+    ModelReply {
+        text: text.to_string(),
+        ..ModelReply::default()
+    }
+}
+
+fn tools(calls: Vec<ModelToolCall>) -> ModelReply {
+    ModelReply {
+        tool_calls: calls,
+        ..ModelReply::default()
+    }
+}
+
+/// Runs one turn with `replies`; returns the requests the model got.
+async fn turn(replies: Vec<ModelReply>) -> (Vec<ModelRequest>, String) {
+    let workspace = tempfile::tempdir().unwrap_or_else(|err| panic!("workspace: {err}"));
+    let sessions = tempfile::tempdir().unwrap_or_else(|err| panic!("sessions: {err}"));
+    let shells = ShellInventory::discover();
+    let mut policy = workspace_policy(workspace.path(), &shells);
+    policy.allow_unconfined = true;
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+            .unwrap_or_else(|err| panic!("dispatcher: {}", err.render())),
+    );
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(replies)),
+        requests: requests.clone(),
+    };
+    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile);
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("jobs"),
+    )
+    .unwrap_or_else(|err| panic!("spawn: {err}"));
+    let summary = session
+        .prompt("run it in the background")
+        .await
+        .unwrap_or_else(|err| panic!("prompt: {err}"))
+        .wait()
+        .await
+        .unwrap_or_else(|err| panic!("turn: {err}"));
+    session
+        .shutdown()
+        .await
+        .unwrap_or_else(|err| panic!("shutdown: {err}"));
+    assert_eq!(summary.status, TurnStatus::Completed, "{}", summary.message);
+    let requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    (requests, summary.message)
+}
+
+/// The shell tool of this host and a command that sleeps, then prints.
+fn slow(millis: u64, word: &str) -> (&'static str, String) {
+    let profile = Profile::build(
+        ProfileKind::Standard,
+        std::path::Path::new("."),
+        &ShellInventory::discover(),
+    );
+    if profile.allows("pwsh") {
+        (
+            "pwsh",
+            format!("Start-Sleep -Milliseconds {millis}; Write-Output {word}"),
+        )
+    } else {
+        (
+            "bash",
+            format!("sleep {}; echo {word}", millis as f64 / 1000.0),
+        )
+    }
+}
+
+fn last_tool_result(request: &ModelRequest) -> String {
+    request
+        .messages
+        .iter()
+        .rev()
+        .find(|message| message.tool_call_id.is_some())
+        .map(|message| message.content.clone())
+        .unwrap_or_default()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_background_command_returns_at_once_and_its_result_is_read_later() {
+    let (shell, command) = slow(800, "job-out-55");
+    let start = json!({"command": command, "run_in_background": true}).to_string();
+    let (requests, message) = turn(vec![
+        tools(vec![call("b1", shell, &start)]),
+        tools(vec![call(
+            "o1",
+            "job_output",
+            r#"{"id":"job-1","wait_secs":60}"#,
+        )]),
+        text_reply("the job printed job-out-55"),
+    ])
+    .await;
+    assert_eq!(message, "the job printed job-out-55");
+    // The background flag is offered on the shell tool, with the job tools.
+    let offered = &requests[0].tools;
+    assert!(offered.iter().any(|tool| {
+        tool.name == shell
+            && tool
+                .parameters
+                .pointer("/properties/run_in_background")
+                .is_some()
+    }));
+    assert!(offered.iter().any(|tool| tool.name == "job_output"));
+    let started = last_tool_result(&requests[1]);
+    assert!(
+        started.starts_with("Started in the background as job-1"),
+        "{started}"
+    );
+    let read = last_tool_result(&requests[2]);
+    assert!(
+        read.contains("job-1") && read.contains("completed"),
+        "{read}"
+    );
+    assert!(read.contains("job-out-55"), "{read:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn finishing_with_a_running_job_gets_one_reminder() {
+    let (shell, command) = slow(20_000, "never-read");
+    let start = json!({"command": command, "run_in_background": true}).to_string();
+    let (requests, message) = turn(vec![
+        tools(vec![call("b1", shell, &start)]),
+        text_reply("done"),
+        tools(vec![call("s1", "job_stop", r#"{"id":"job-1"}"#)]),
+        text_reply("stopped the job"),
+    ])
+    .await;
+    assert_eq!(message, "stopped the job");
+    let reminder = requests[2].messages.last().expect("reminder");
+    assert!(
+        reminder.content.starts_with("[jobs] Still running: job-1."),
+        "{}",
+        reminder.content
+    );
+    assert_eq!(
+        last_tool_result(&requests[3]).lines().next(),
+        Some("job-1 stopped.")
+    );
+}

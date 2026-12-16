@@ -64,6 +64,9 @@ pub struct AgentLoop {
     external: Vec<Arc<dyn crate::external::ExternalTools>>,
     /// User commands run at fixed points of the turn (ADR 0021).
     hooks: Option<Arc<Hooks>>,
+    /// Background jobs; shared by the clones that run each turn, so they
+    /// belong to the session (ADR 0022).
+    jobs: Arc<crate::jobs::Jobs>,
 }
 
 /// How many times Stop hooks may send one turn back to work.
@@ -98,6 +101,7 @@ impl AgentLoop {
             escalation: None,
             external: Vec::new(),
             hooks: None,
+            jobs: Arc::new(crate::jobs::Jobs::default()),
         }
     }
 
@@ -121,17 +125,7 @@ impl AgentLoop {
         cancel: &CancellationToken,
     ) -> Result<(), CoreError> {
         let message = format!("[{} hook] {text}", event.name());
-        emit(
-            events,
-            cancel,
-            TurnEvent::HookFeedback {
-                hook: event.name().to_string(),
-                message: message.clone(),
-            },
-        )
-        .await?;
-        messages.push(ChatMessage::user(message));
-        Ok(())
+        note(event.name(), message, messages, events, cancel).await
     }
 
     /// Offers tools served outside the dispatcher, such as MCP servers.
@@ -228,7 +222,14 @@ impl AgentLoop {
         }
         let mut total = TokenUsage::default();
         let mut last_text = String::new();
-        let mut guards = TurnGuards::default();
+        let mut guards = TurnGuards {
+            background: tools
+                .iter()
+                .filter(|tool| crate::jobs::offers_background(tool))
+                .map(|tool| tool.name.clone())
+                .collect(),
+            ..TurnGuards::default()
+        };
         let mut last_input: u64 = 0;
         let mut bytes_at_call: usize = 0;
         let mut compacted_at_bytes: Option<usize> = None;
@@ -386,6 +387,16 @@ impl AgentLoop {
                 reply.tool_calls.clone(),
             ));
             if reply.tool_calls.is_empty() {
+                let running = self.jobs.running();
+                if !running.is_empty() && !guards.jobs_reminded {
+                    guards.jobs_reminded = true;
+                    let message = format!(
+                        "[jobs] Still running: {}. Wait for them with job_output (wait_secs), stop them with job_stop, or say in your reply that they are still running.",
+                        running.join(", ")
+                    );
+                    note("jobs", message, &mut messages, &events, &cancel).await?;
+                    continue;
+                }
                 if stop_continues < MAX_STOP_HOOK_CONTINUES
                     && let Some(hooks) = self.hooks_for(HookEvent::Stop, None)
                 {
@@ -433,6 +444,17 @@ impl AgentLoop {
             let mut forget_ids: Vec<String> = Vec::new();
             let mut internal: Vec<Option<String>> = Vec::with_capacity(reply.tool_calls.len());
             for call in &reply.tool_calls {
+                if (call.name == crate::jobs::JOB_OUTPUT_TOOL
+                    || call.name == crate::jobs::JOB_STOP_TOOL)
+                    && self.profile.allows(&call.name)
+                {
+                    let arguments =
+                        serde_json::from_str::<Value>(&call.arguments).unwrap_or(Value::Null);
+                    internal.push(Some(
+                        crate::jobs::answer(&self.jobs, &call.name, &arguments).await,
+                    ));
+                    continue;
+                }
                 if call.name == crate::skills::SKILL_TOOL && self.profile.allows(&call.name) {
                     let arguments =
                         serde_json::from_str::<Value>(&call.arguments).unwrap_or(Value::Null);
@@ -835,6 +857,24 @@ impl AgentLoop {
                     continue;
                 }
             }
+            let mut arguments = arguments;
+            let background = guards.background.contains(&call.name)
+                && arguments
+                    .as_object_mut()
+                    .and_then(|object| object.remove(crate::jobs::BACKGROUND_ARG))
+                    .and_then(|flag| flag.as_bool())
+                    == Some(true);
+            if background
+                && arguments.get("timeout_ms").is_none()
+                && self.profile.tools.iter().any(|tool| {
+                    tool.name == call.name
+                        && tool.parameters.pointer("/properties/timeout_ms").is_some()
+                })
+                && let Some(object) = arguments.as_object_mut()
+            {
+                // A job may use the longest timeout the tool allows.
+                object.insert("timeout_ms".to_string(), Value::from(BACKGROUND_TIMEOUT_MS));
+            }
             if let Some(source) = self
                 .external
                 .iter()
@@ -855,6 +895,30 @@ impl AgentLoop {
                 }
                 self.log_start(call, arguments.clone(), events, cancel)
                     .await?;
+                if background {
+                    let external = self.external[source].clone();
+                    let limit = external.timeout(&call.name);
+                    let summary = job_summary(&arguments);
+                    let future = external.call(&call.name, arguments);
+                    let handle = tokio::spawn(tokio::time::timeout(limit, future));
+                    let abort = handle.abort_handle();
+                    let work = async move {
+                        match handle.await {
+                            Ok(Ok(Ok(text))) => (ToolStatus::Completed, text),
+                            Ok(Ok(Err(text))) => (ToolStatus::Failed, text),
+                            Ok(Err(_)) => (
+                                ToolStatus::Failed,
+                                format!("timed_out: no answer within {} s.", limit.as_secs()),
+                            ),
+                            Err(_) => (ToolStatus::Failed, "the job was stopped.".to_string()),
+                        }
+                    };
+                    let id = self
+                        .jobs
+                        .start(&call.name, &summary, work, move || abort.abort());
+                    outputs[index] = Some((ToolStatus::Completed, job_started(&id)));
+                    continue;
+                }
                 external_calls.push((index, source, call.name.clone(), arguments));
                 continue;
             }
@@ -896,6 +960,32 @@ impl AgentLoop {
                     {
                         guards.checkpointed = true;
                         self.checkpoint(events, cancel).await?;
+                    }
+                    if background {
+                        let summary = job_summary(&arguments);
+                        self.log_start(call, arguments, events, cancel).await?;
+                        let dispatcher = self.dispatcher.clone();
+                        let options = self.schedule;
+                        let token = CancelToken::new();
+                        let stop = token.clone();
+                        let work = async move {
+                            let run = tokio::task::spawn_blocking(move || {
+                                scheduler::run(dispatcher.as_ref(), vec![plan], options, &token)
+                            })
+                            .await;
+                            match run
+                                .ok()
+                                .and_then(|outcome| outcome.results.into_iter().next())
+                            {
+                                Some(result) => (status_of(&result), result.output),
+                                None => (ToolStatus::Failed, "the job did not run.".to_string()),
+                            }
+                        };
+                        let id = self
+                            .jobs
+                            .start(&call.name, &summary, work, move || stop.cancel());
+                        outputs[index] = Some((ToolStatus::Completed, job_started(&id)));
+                        continue;
                     }
                     self.log_start(call, arguments, events, cancel).await?;
                     plans.push(plan);
@@ -1016,10 +1106,14 @@ impl AgentLoop {
             if let Some(note) = note {
                 text.push_str(&note);
             }
-            if index + 1 == count
-                && let Some(meter) = meter
-            {
-                text.push_str(meter);
+            if index + 1 == count {
+                for ending in self.jobs.take_endings() {
+                    text.push_str("\n[jobs] ");
+                    text.push_str(&ending);
+                }
+                if let Some(meter) = meter {
+                    text.push_str(meter);
+                }
             }
             finish(events, cancel, call, status, &text).await?;
             results.push((call.id.clone(), text));
@@ -1055,6 +1149,10 @@ struct TurnGuards {
     checkpointed: bool,
     /// Tool calls in the turn that did not complete (escalation signal).
     failures: u32,
+    /// Tools that take `run_in_background`.
+    background: Vec<String>,
+    /// Whether the model was reminded of running jobs before finishing.
+    jobs_reminded: bool,
 }
 
 /// Cuts an output longer than `cap` bytes to its head and tail with a note,
@@ -1213,6 +1311,47 @@ async fn finish(
         },
     )
     .await
+}
+
+/// The timeout a background shell job gets when the model sets none.
+pub const BACKGROUND_TIMEOUT_MS: u64 = 600_000;
+
+fn job_summary(arguments: &Value) -> String {
+    ["description", "command", "prompt"]
+        .iter()
+        .find_map(|key| arguments.get(*key).and_then(Value::as_str))
+        .unwrap_or_default()
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn job_started(id: &str) -> String {
+    format!(
+        "Started in the background as {id}. Keep working; read its result with job_output {{\"id\": \"{id}\"}}, which can wait for the end with wait_secs."
+    )
+}
+
+/// Logs `message` and adds it to the conversation as a user message.
+async fn note(
+    source: &str,
+    message: String,
+    messages: &mut Vec<ChatMessage>,
+    events: &TurnEventSender,
+    cancel: &CancellationToken,
+) -> Result<(), CoreError> {
+    emit(
+        events,
+        cancel,
+        TurnEvent::Note {
+            source: source.to_string(),
+            message: message.clone(),
+        },
+    )
+    .await?;
+    messages.push(ChatMessage::user(message));
+    Ok(())
 }
 
 async fn emit(

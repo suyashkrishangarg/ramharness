@@ -201,7 +201,7 @@ fn an_edit_through_a_symlink_updates_the_target_and_keeps_the_link() {
 }
 
 #[test]
-fn an_empty_old_string_is_rejected_before_execution() {
+fn an_empty_old_string_on_an_existing_file_is_refused_and_it_is_untouched() {
     let temp = tempfile::tempdir().expect("tempdir");
     write(&temp, "a.txt", b"one\n");
     let tools = dispatcher(&temp);
@@ -209,7 +209,22 @@ fn an_empty_old_string_is_rejected_before_execution() {
     assert!(!result.ok);
     let failure = result.failure.expect("failure");
     assert_eq!(failure.code, ToolErrorCode::InvalidArguments);
-    assert!(failure.message.contains("old_string is empty"));
+    assert!(
+        failure
+            .message
+            .contains("old_string is empty and the file already exists")
+    );
+    assert_eq!(read(&temp, "a.txt"), b"one\n");
+}
+
+#[test]
+fn an_empty_old_string_creates_a_missing_file_with_its_folders() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let tools = dispatcher(&temp);
+    let result = tools.run(&edit_call("notes/new.txt", "", "feature on\n"));
+    assert!(result.ok, "{}", result.output);
+    assert!(result.output.starts_with("created "), "{}", result.output);
+    assert_eq!(read(&temp, "notes/new.txt"), b"feature on\n");
 }
 
 #[test]

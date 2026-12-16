@@ -173,8 +173,9 @@ pub enum TurnEvent {
         decision: String,
         reason: String,
     },
-    /// A hook added text the model will read next, as a user message.
-    HookFeedback { hook: String, message: String },
+    /// The harness added text the model will read next, as a user message.
+    /// `source` names what added it: a hook event or `jobs`.
+    Note { source: String, message: String },
 }
 
 /// Why the loop changed what the model will see. Logged as

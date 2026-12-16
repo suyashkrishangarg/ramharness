@@ -151,9 +151,9 @@ pub mod kinds {
     /// A message from the engine to the model and the client, such as the
     /// notice recorded when a session resumes after an unclean shutdown.
     pub const SYSTEM_NOTICE: &str = "system.notice";
-    /// A hook's text added to the conversation as a user message: prompt
-    /// context, or the reason a Stop hook sent the model back to work.
-    pub const HOOK_FEEDBACK: &str = "hook.feedback";
+    /// Text the harness adds to the conversation as a user message, from a
+    /// hook (prompt context, a Stop reason) or the job list (ADR 0022).
+    pub const CONTEXT_NOTE: &str = "context.note";
     /// Emitted when compaction reduces context, so replay can reconstruct why
     /// the visible history is shorter than the transcript (C2 compaction).
     pub const CONTEXT_REDUCED: &str = "context.reduced";

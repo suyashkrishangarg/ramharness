@@ -423,12 +423,6 @@ impl ToolDispatcher {
 
     fn prepare_edit(&self, call: &ToolCall) -> Result<ToolPlan, ToolFailure> {
         let args: EditArgs = parse_args(call, "path, old_string, new_string, replace_all")?;
-        if args.old_string.is_empty() {
-            return Err(ToolFailure::invalid(
-                "old_string is empty",
-                "Pass the exact text to replace; an empty string would match everywhere.",
-            ));
-        }
         if args.old_string == args.new_string {
             return Err(ToolFailure::invalid(
                 "old_string and new_string are identical",
@@ -614,11 +608,20 @@ impl ToolDispatcher {
         match self.workspace.resolve(raw) {
             Ok(path) => {
                 if self.protected.is_protected(&path) {
-                    return Err(self.denied(
-                        &path,
-                        access,
-                        "the path is protected by engine policy",
-                    ));
+                    // Explained here, not from the sandbox policy: `.git/config`
+                    // is read-only to the shell (git needs it) but still off
+                    // limits to the file tools.
+                    let workspace = self.workspace.root().display();
+                    return Err(ToolFailure::denied(ram_sandbox::DenialExplanation {
+                        message: format!(
+                            "{} access to {} was denied: the path is protected by engine policy.",
+                            access_name(access),
+                            path.display()
+                        ),
+                        remedy: format!(
+                            "Choose a different path. Protected paths (git internals, environment files, secrets) are never readable or writable by the file tools. Work inside {workspace} instead."
+                        ),
+                    }));
                 }
                 let allowed = match access {
                     ResourceAccess::Read => self.policy.allows_read(&path),
@@ -694,13 +697,21 @@ impl ToolDispatcher {
             ToolAction::Edit(request) => crate::edit::edit(&request, self.limits.max_file_bytes)
                 .map(|outcome| {
                     (
-                        format!(
-                            "edited {}: {} replacement(s) using {} match; first match at line {}\n",
-                            request.path.display(),
-                            outcome.replacements,
-                            outcome.strategy.as_str(),
-                            outcome.first_line
-                        ),
+                        if outcome.created {
+                            format!(
+                                "created {} ({} bytes)\n",
+                                request.path.display(),
+                                outcome.bytes_written
+                            )
+                        } else {
+                            format!(
+                                "edited {}: {} replacement(s) using {} match; first match at line {}\n",
+                                request.path.display(),
+                                outcome.replacements,
+                                outcome.strategy.as_str(),
+                                outcome.first_line
+                            )
+                        },
                         false,
                         None,
                         None,

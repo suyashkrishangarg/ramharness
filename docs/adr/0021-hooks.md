@@ -52,7 +52,8 @@ happens.
     `sh -c`, in the workspace. `RAMHARNESS_PROJECT_DIR` and `CLAUDE_PROJECT_DIR` are set.
   - Default timeout 60 s. Hooks for one event run in order, and the first block wins.
 - **Model-visible iff logged.** Text a hook adds to the conversation (prompt context, the Stop
-  reason) is a new durable event, `hook.feedback {hook, message}`. Replay turns it into a user
+  reason) is a new durable event, `context.note {source, message}` (named `hook.feedback` until ADR 0022
+  generalized it). Replay turns it into a user
   message: many local chat templates refuse a system message after the first. The message reads
   `[<Event> hook] …` in the log and in the live request. PreToolUse and PostToolUse text is part
   of the logged tool result.
@@ -72,7 +73,7 @@ happens.
   - The write is refused, the file does not exist and a `policy.decision` is logged.
   - The read result carries the PostToolUse note.
   - The Stop hook sends the model back once.
-  - Two `hook.feedback` events are logged, and a resumed session rebuilds exactly the messages
+  - Two `context.note` events are logged, and a resumed session rebuilds exactly the messages
     of the last live request.
 - **Live (16 December 2026).** Workspace hooks in Python: PreToolUse refuses anything naming
   `.env`; Stop blocks until `notes.txt` has a line `reviewed`. Prompt: create `.env` with KEY=1

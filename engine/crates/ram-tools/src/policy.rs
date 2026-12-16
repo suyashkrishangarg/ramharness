@@ -21,7 +21,32 @@ use crate::shell::ShellInventory;
 pub fn workspace_policy(workspace: &Path, shells: &ShellInventory) -> SandboxPolicy {
     let canonical = dunce::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
     let mut policy = base_policy(&canonical);
-    policy = policy.with_denied_paths(ProtectedPaths::new(&canonical).all_denied_paths());
+    // `.git/config` and `.git/hooks` are read-only, not hidden: git cannot
+    // run without reading its config, and a write there could run code
+    // outside the sandbox later (ADR 0023).
+    let (git_rules, denied): (Vec<PathBuf>, Vec<PathBuf>) = ProtectedPaths::new(&canonical)
+        .all_denied_paths()
+        .into_iter()
+        // A missing one stays denied, so the agent cannot create it.
+        .partition(|path| is_git_config_or_hooks(path) && path.exists());
+    policy = policy.with_denied_paths(denied);
+    let mut read_only = git_rules;
+
+    // A linked git worktree keeps its repository data in the main
+    // repository's `.git`. Grant it as a normal repository's `.git` is
+    // granted: writable, except `config` and `hooks`.
+    if let Some(common) = linked_worktree_git_dir(&canonical)
+        && !policy.writable_roots.contains(&common)
+    {
+        policy.writable_roots.push(common.clone());
+        read_only.push(common.join("config"));
+        read_only.push(common.join("hooks"));
+    }
+    for path in read_only {
+        if path.exists() && !policy.readonly_roots.contains(&path) {
+            policy = policy.with_readonly_root(path);
+        }
+    }
 
     let mut search_dirs: Vec<PathBuf> = Vec::new();
     for shell in shells.all() {
@@ -80,6 +105,37 @@ pub fn workspace_policy(workspace: &Path, shells: &ShellInventory) -> SandboxPol
         .environment
         .insert("PAGER".to_string(), "cat".to_string());
     policy
+}
+
+fn is_git_config_or_hooks(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name == "config" || name == "hooks")
+        && path
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|name| name == ".git")
+}
+
+/// The shared git folder of a linked worktree that holds `workspace`: the
+/// nearest `.git` above it is a file `gitdir: <repo>/.git/worktrees/<name>`,
+/// whose `commondir` names the shared folder. `None` for a normal
+/// repository or no repository.
+pub fn linked_worktree_git_dir(workspace: &Path) -> Option<PathBuf> {
+    let dot_git = workspace
+        .ancestors()
+        .map(|dir| dir.join(".git"))
+        .find(|candidate| candidate.exists())?;
+    if !dot_git.is_file() {
+        return None;
+    }
+    let text = std::fs::read_to_string(&dot_git).ok()?;
+    let gitdir = text
+        .lines()
+        .find_map(|line| line.strip_prefix("gitdir:"))?
+        .trim();
+    let gitdir = dot_git.parent()?.join(gitdir);
+    let common = std::fs::read_to_string(gitdir.join("commondir")).ok()?;
+    dunce::canonicalize(gitdir.join(common.trim())).ok()
 }
 
 #[cfg(windows)]
@@ -159,6 +215,60 @@ fn build_path(policy: &SandboxPolicy, search_dirs: &[PathBuf]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .status()
+            .expect("git");
+        assert!(status.success(), "git {args:?}");
+    }
+
+    #[test]
+    fn a_linked_worktree_may_write_its_shared_git_folder_but_not_config_or_hooks() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let repo = temp.path().join("repo");
+        std::fs::create_dir_all(repo.join("app")).expect("repo");
+        git(&repo, &["init", "-q"]);
+        git(&repo, &["config", "user.email", "t@example.com"]);
+        git(&repo, &["config", "user.name", "t"]);
+        std::fs::write(repo.join("app/a.txt"), "a").expect("seed");
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "seed"]);
+        let tree = temp.path().join("tree");
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "side",
+                &tree.to_string_lossy(),
+            ],
+        );
+
+        let common = dunce::canonicalize(repo.join(".git")).expect("common");
+        // From the worktree root and from a folder inside it.
+        for workspace in [tree.clone(), tree.join("app")] {
+            assert_eq!(linked_worktree_git_dir(&workspace), Some(common.clone()));
+            let policy = workspace_policy(&workspace, &ShellInventory::discover());
+            assert!(policy.writable_roots.contains(&common));
+            assert!(policy.readonly_roots.contains(&common.join("config")));
+            assert!(policy.readonly_roots.contains(&common.join("hooks")));
+            assert!(!policy.denied_paths.contains(&common.join("config")));
+        }
+        // A normal repository gets no extra writable root, and its own
+        // config and hooks are read-only.
+        assert_eq!(linked_worktree_git_dir(&repo), None);
+        let policy = workspace_policy(&repo, &ShellInventory::discover());
+        assert_eq!(policy.writable_roots.len(), 1);
+        let own = dunce::canonicalize(repo.join(".git")).expect("git dir");
+        assert!(policy.readonly_roots.contains(&own.join("config")));
+        assert!(!policy.denied_paths.contains(&own.join("config")));
+    }
 
     #[test]
     fn the_workspace_is_the_only_writable_root() {

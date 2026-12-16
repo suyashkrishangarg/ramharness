@@ -76,25 +76,28 @@ impl Subagents {
 }
 
 fn schema() -> ToolSchema {
-    ToolSchema {
+    let schema = ToolSchema {
         name: TASK_TOOL.to_string(),
         description: "Hand a self-contained task to a subagent: a fresh agent with the same \
                       tools and workspace but none of this conversation. It returns only its \
                       final answer, so use it for work whose details you do not need to see, \
                       such as a broad search or an independent change. Put everything the \
                       subagent needs in `prompt`. Several task calls in one step run in \
-                      parallel; give them work that does not touch the same files."
+                      parallel; give them work that does not touch the same files, or use \
+                      isolation \"worktree\" so each works on its own copy of the repository."
             .to_string(),
         parameters: json!({
             "type": "object",
             "properties": {
                 "description": {"type": "string", "description": "A few words naming the task."},
-                "prompt": {"type": "string", "description": "The complete task for the subagent."}
+                "prompt": {"type": "string", "description": "The complete task for the subagent."},
+                "isolation": {"type": "string", "enum": ["worktree"], "description": "worktree: the subagent works in a new git worktree made from the last commit (uncommitted changes are not in it). A worktree with changes is kept and its path and branch are returned; an unchanged one is removed."}
             },
             "required": ["prompt"],
             "additionalProperties": false
         }),
-    }
+    };
+    ram_agent::jobs::with_background(schema, "subagent")
 }
 
 impl ExternalTools for Subagents {
@@ -131,13 +134,47 @@ impl ExternalTools for Subagents {
                 break id;
             }
         };
-        let built = self.spec.build_for(&self.workspace, &self.options);
+        let isolation = arguments
+            .get("isolation")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let spec = self.spec.clone();
+        let options = self.options.clone();
+        let workspace = self.workspace.clone();
         let root = self.root.clone();
         Box::pin(async move {
             if prompt.is_empty() {
                 return Err("invalid_arguments: `prompt` is required.".to_string());
             }
-            let provider = built.map_err(|err| format!("subagent_failed: {err}"))?;
+            let worktree = match isolation.as_deref() {
+                None => None,
+                Some("worktree") => {
+                    let (workspace, parent, name) = (
+                        workspace.clone(),
+                        root.join("worktrees"),
+                        session_id.clone(),
+                    );
+                    let made = tokio::task::spawn_blocking(move || {
+                        crate::worktree::create(&workspace, &parent, &name)
+                    })
+                    .await
+                    .map_err(|err| format!("subagent_failed: {err}"))?;
+                    Some(made.map_err(|err| {
+                        format!("worktree_failed: {err}.\nRemedy: run the task without isolation.")
+                    })?)
+                }
+                Some(other) => {
+                    return Err(format!(
+                        "invalid_arguments: unknown isolation {other:?}; use \"worktree\"."
+                    ));
+                }
+            };
+            let child_workspace = worktree
+                .as_ref()
+                .map_or(workspace, |tree| tree.workspace.clone());
+            let provider = spec
+                .build_for(&child_workspace, &options)
+                .map_err(|err| format!("subagent_failed: {err}"))?;
             let session = SessionActor::spawn(
                 SessionConfig::new(&root, provider)
                     .with_session_id(session_id.clone())
@@ -149,8 +186,15 @@ impl ExternalTools for Subagents {
                 Err(err) => Err(err),
             };
             let _ = session.shutdown().await;
-            let summary = outcome.map_err(|err| format!("subagent_failed: {err}"))?;
-            let footer = format!("\n\n[subagent session {session_id}]");
+            let tree_note = match worktree {
+                Some(tree) => tokio::task::spawn_blocking(move || tree.finish())
+                    .await
+                    .map(|note| format!("; {note}"))
+                    .unwrap_or_default(),
+                None => String::new(),
+            };
+            let summary = outcome.map_err(|err| format!("subagent_failed: {err}{tree_note}"))?;
+            let footer = format!("\n\n[subagent session {session_id}{tree_note}]");
             match summary.status {
                 TurnStatus::Completed => Ok(format!("{}{footer}", summary.message)),
                 status => Err(format!(

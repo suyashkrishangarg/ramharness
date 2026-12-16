@@ -1167,15 +1167,15 @@ fn record_turn_event(
                 true,
             )?;
         }
-        TurnEvent::HookFeedback { hook, message } => {
+        TurnEvent::Note { source, message } => {
             let payload = json!({
                 "turn_id": turn_id,
-                "hook": hook,
+                "source": source,
                 "message": message,
             });
             // Durable: the text is part of the model-visible conversation.
-            record(log, bus, kinds::HOOK_FEEDBACK, payload.clone(), true)?;
-            transcript.apply(kinds::HOOK_FEEDBACK, &payload, steps);
+            record(log, bus, kinds::CONTEXT_NOTE, payload.clone(), true)?;
+            transcript.apply(kinds::CONTEXT_NOTE, &payload, steps);
         }
         TurnEvent::ModelCall {
             step,

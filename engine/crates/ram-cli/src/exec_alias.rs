@@ -4,7 +4,7 @@
 //! runs its turn through `ram-core`, like `run`. The fork's exec loop stays
 //! behind `--legacy` for historical comparison, and for the few options only
 //! it implements (resume/fork/review subcommands, images, output schemas,
-//! worktrees, extra directories, config profiles); those print a note on
+//! extra directories, config profiles); those print a note on
 //! stderr naming the option, so the engine that ran is never hidden.
 
 use super::RunArgs;
@@ -60,7 +60,6 @@ fn legacy_only_option(cli: &ExecCli) -> Option<&'static str> {
     [
         (!cli.images.is_empty(), "--image"),
         (cli.output_schema.is_some(), "--output-schema"),
-        (cli.worktree, "--worktree"),
         (!cli.add_dir.is_empty(), "--add-dir"),
         (cli.config_profile_v2.is_some(), "--profile"),
         (cli.auto_review, "--approve-for-me"),
@@ -72,6 +71,9 @@ fn legacy_only_option(cli: &ExecCli) -> Option<&'static str> {
 
 /// Runs the invocation on the session actor.
 pub(crate) async fn run(cli: ExecCli) -> anyhow::Result<()> {
+    if cli.worktree && cli.ephemeral {
+        anyhow::bail!("--worktree cannot be combined with --ephemeral");
+    }
     let prompt = prompt(cli.prompt.as_deref())?;
     let ephemeral = cli.ephemeral.then(ephemeral_root).transpose()?;
     let args = RunArgs {
@@ -95,6 +97,7 @@ pub(crate) async fn run(cli: ExecCli) -> anyhow::Result<()> {
         },
         root: ephemeral.clone(),
         workspace: cli.cwd.clone(),
+        worktree: cli.worktree.then(String::new),
     };
     let result = run_turn(args).await;
     if let Some(root) = &ephemeral {

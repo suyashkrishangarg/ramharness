@@ -135,6 +135,14 @@ the session actor:
 | `--json` | the NDJSON schema below (not the fork's thread events) |
 | `-o, --output-last-message FILE` | writes the turn's final message |
 | `--ephemeral` | a temporary session root, removed after the turn; no checkpoints |
+| `--worktree` | as `run --worktree` (not with `--ephemeral`) |
+
+`run --worktree [NAME]` (and `exec --worktree`) runs the turn in a new git
+worktree made from `HEAD` on branch `ramharness/NAME` (default: the session id,
+else `run-<millis>`), under `<root>/worktrees/`. Uncommitted changes in the
+workspace are not in it. At the end an unchanged worktree is removed with its
+branch; a changed one is kept, and its path and branch are printed and added to
+the `--json` result as `worktree` (ADR 0023).
 
 Routing flags (`run`, `exec`, `serve`; a route is `provider` or `provider:model`):
 
@@ -146,7 +154,7 @@ Routing flags (`run`, `exec`, `serve`; a route is `provider` or `provider:model`
 
 `--legacy` runs the fork's exec loop instead; it is kept for historical
 comparison and is never the engine under test. Options only the fork implements
-(`resume`, `fork`, `review`, `--image`, `--output-schema`, `--worktree`,
+(`resume`, `fork`, `review`, `--image`, `--output-schema`,
 `--add-dir`, `--profile`, `--approve-for-me`, `--cyber-access-program`) run it
 too and print a note saying so; combined with an actor-only flag they are
 refused.
