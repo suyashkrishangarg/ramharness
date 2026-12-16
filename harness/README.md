@@ -42,8 +42,9 @@ parser and a CLI, refactoring without changing behaviour, and writing tests
 that must catch planted mutants (1011). A case passes when all of these hold:
 
 - its hidden tests pass;
-- the project's visible tests show no new failures;
-- the visible test files are unchanged.
+- the project's visible tests, run as shipped, show no new failures (an agent
+  may add tests; its edits to shipped tests are not used, and tests it added
+  must pass).
 
 Verification needs Python 3 on `PATH`. `python harness/tasks/coding/selftest.py`
 checks that every case fails on the untouched fixture and passes with its

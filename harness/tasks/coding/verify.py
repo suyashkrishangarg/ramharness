@@ -6,10 +6,12 @@ Run with the agent's workspace as the current directory:
 
 A case passes when:
 1. its hidden tests (cases.py, class Case<CASE>) pass;
-2. the project's own tests have no new failures (the one seeded failure is
-   allowed, except in the task that fixes it);
-3. the project's test files are unchanged (new test files are allowed);
-4. task 1011 only: the agent's tests/test_wrap.py catches three seeded bugs.
+2. the project's own tests, run as shipped, have no new failures (the one
+   seeded failure is allowed, except in the task that fixes it). An agent may
+   add tests, to the shipped files or new ones; its edits to the shipped tests
+   are not used, so a weakened test cannot pass a case. Tests it added must
+   pass too;
+3. task 1011 only: the agent's tests/test_wrap.py catches three seeded bugs.
 """
 
 import shutil
@@ -62,15 +64,16 @@ def run(workspace: Path, *args: str) -> dict:
     return {"run": 0, "failed": ["<test run crashed>"], "detail": (proc.stdout + proc.stderr)[-800:]}
 
 
-def changed_test_files(workspace: Path, project: str) -> list[str]:
+def shipped_tests_copy(workspace: Path, project: str, temp: str) -> Path:
+    """A copy of the workspace with the shipped test files put back."""
+    copy = Path(temp) / "ws"
+    shutil.copytree(workspace, copy, ignore=shutil.ignore_patterns(".git", "__pycache__"))
     source = FIXTURES / project
-    changed = []
     for path in (source / "tests").rglob("*.py"):
-        relative = path.relative_to(source)
-        target = workspace / relative
-        if not target.is_file() or target.read_bytes() != path.read_bytes():
-            changed.append(str(relative).replace("\\", "/"))
-    return changed
+        target = copy / path.relative_to(source)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+    return copy
 
 
 def check_wrap_tests(workspace: Path) -> list[str]:
@@ -98,10 +101,6 @@ def main() -> int:
     project = PROJECT[case]
     problems = []
 
-    changed = changed_test_files(workspace, project)
-    if changed:
-        problems.append("test files changed: " + ", ".join(changed))
-
     hidden = run(workspace, "case", str(HERE / "cases.py"), case)
     if hidden["run"] == 0 or hidden["failed"]:
         names = ", ".join(test.split(".")[-1] for test in hidden["failed"]) or "none ran"
@@ -109,10 +108,15 @@ def main() -> int:
 
     seeded, fixer = SEEDED[project]
     allowed = set() if fixer == case else {seeded}
-    visible = run(workspace, "visible")
+    with tempfile.TemporaryDirectory() as temp:
+        visible = run(shipped_tests_copy(workspace, project, temp), "visible")
     new = [test for test in visible["failed"] if test not in allowed]
     if new:
         problems.append("project tests fail: " + ", ".join(new) + " " + visible["detail"][-400:])
+    own = run(workspace, "visible")
+    added = [test for test in own["failed"] if test not in allowed and test not in visible["failed"]]
+    if added:
+        problems.append("tests the agent added fail: " + ", ".join(added) + " " + own["detail"][-400:])
 
     if case == "1011":
         problems += check_wrap_tests(workspace)
