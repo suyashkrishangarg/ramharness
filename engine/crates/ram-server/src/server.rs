@@ -111,6 +111,10 @@ pub struct ServerConfig {
     pub permission_mode: Option<ram_policy::PermissionMode>,
     /// Who answers the policy's "ask"; `None` denies those calls.
     pub approver: Option<crate::provider::ApproverHandle>,
+    /// The workspace's trust decision. `Unknown` (the default) refuses shell
+    /// and extension calls under a permission mode; `run` and `exec` trust
+    /// the folder they are started in, as `claude -p` and `codex exec` do.
+    pub trust: ram_policy::ProjectTrust,
     /// Snapshot the workspace before each turn's first change.
     pub checkpoints: bool,
     /// Without an approver, ask the session's connected clients
@@ -131,9 +135,16 @@ impl ServerConfig {
             context_window: None,
             permission_mode: None,
             approver: None,
+            trust: ram_policy::ProjectTrust::Unknown,
             checkpoints: true,
             client_approvals: false,
         }
+    }
+
+    /// Records the workspace's trust decision.
+    pub fn with_trust(mut self, trust: ram_policy::ProjectTrust) -> Self {
+        self.trust = trust;
+        self
     }
 
     /// Sets the model's context window.
@@ -676,6 +687,7 @@ impl Server {
                 .checkpoints
                 .then(|| self.config.root.join("checkpoints")),
             permission_mode: self.config.permission_mode,
+            trust: self.config.trust,
             approver: match &self.config.approver {
                 Some(handle) => Some(handle.0.clone()),
                 None if self.config.client_approvals => {

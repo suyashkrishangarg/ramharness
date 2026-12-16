@@ -814,3 +814,69 @@ async fn read_only_mode_asks_and_a_refusal_blocks_the_edit() {
         .expect("decision logged");
     assert_eq!(decision.1["decision"], "approved");
 }
+
+/// One shell call under danger-full-access with the given trust decision;
+/// returns the logged event kinds.
+#[allow(clippy::expect_used)] // a test helper: a failed setup should panic
+async fn shell_turn(id: &str, trust: ram_policy::ProjectTrust) -> Vec<String> {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    let shells = ShellInventory::discover();
+    let mut policy = workspace_policy(workspace.path(), &shells);
+    policy.allow_unconfined = true;
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+            .expect("dispatcher"),
+    );
+    let (tool, command) = if cfg!(windows) {
+        ("pwsh", "Write-Output trusted")
+    } else {
+        ("bash", "echo trusted")
+    };
+    let arguments = serde_json::json!({ "command": command }).to_string();
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(vec![
+            tools_reply(vec![call("s1", tool, &arguments)]),
+            text_reply("finished"),
+        ])),
+        requests: Arc::new(Mutex::new(Vec::new())),
+    };
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let engine = ram_policy::PolicyEngine::new(
+        ram_policy::PolicyConfig::new(
+            workspace.path(),
+            ram_policy::PermissionMode::DangerFullAccess,
+        )
+        .with_full_access(true)
+        .with_trust(trust),
+    )
+    .expect("policy");
+    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile)
+        .with_policy(Arc::new(engine), None);
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id(id),
+    )
+    .expect("spawn");
+    session
+        .prompt("run it")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    session.shutdown().await.expect("shutdown");
+    replay_session(sessions.path().join(id), false)
+        .expect("replay")
+        .events
+        .iter()
+        .map(|event| event.kind.clone())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn shell_runs_only_in_a_trusted_workspace() {
+    let trusted = shell_turn("trusted", ram_policy::ProjectTrust::Trusted).await;
+    assert!(trusted.iter().any(|kind| kind == kinds::TOOL_COMPLETED), "{trusted:?}");
+    let unknown = shell_turn("unknown", ram_policy::ProjectTrust::Unknown).await;
+    assert!(unknown.iter().any(|kind| kind == kinds::TOOL_DENIED), "{unknown:?}");
+}

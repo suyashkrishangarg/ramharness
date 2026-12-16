@@ -303,7 +303,8 @@ impl ProviderSpec {
         if let Some(mode) = options.permission_mode {
             let config = PolicyConfig::new(&root, mode)
                 .with_sandboxed(sandboxed)
-                .with_full_access(mode == PermissionMode::DangerFullAccess);
+                .with_full_access(mode == PermissionMode::DangerFullAccess)
+                .with_trust(options.trust);
             let policy = PolicyEngine::new(config).map_err(|err| ProviderError::Setup {
                 provider: name.to_string(),
                 reason: format!("permission policy: {err}"),
@@ -326,6 +327,9 @@ pub struct AgentOptions {
     /// Adds the permission policy; `None` leaves the sandbox as the only
     /// boundary.
     pub permission_mode: Option<PermissionMode>,
+    /// The workspace's trust decision; `Unknown` refuses shell calls under a
+    /// permission mode.
+    pub trust: ram_policy::ProjectTrust,
     pub approver: Option<Arc<dyn Approver>>,
 }
 

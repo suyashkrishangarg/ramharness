@@ -313,8 +313,11 @@ fn build_command(
             let sandbox = sandbox_mode(options.unsandboxed);
             write_codex_config(codex_home, &options.model, "nim", None, sandbox)?;
             let mut command = Command::new(&options.codex_exe);
+            // `exec` runs on the session actor; the provider and model are
+            // passed explicitly because the actor does not read config.toml.
             command
                 .args(["exec", "--json", "--skip-git-repo-check"])
+                .args(["--provider", "nim", "--model", &options.model])
                 .arg("-C")
                 .arg(workdir)
                 .arg("--sandbox")
@@ -649,6 +652,38 @@ fn record_codex_event(
                 .event("turn_completed", value.clone())
                 .map_err(|error| format!("trace write failed: {error}"))?;
         }
+        // The session actor's NDJSON (`ramharness exec` and `run`).
+        "event" => {
+            let event = value.get("event").cloned().unwrap_or(Value::Null);
+            let event_kind = match event.get("kind").and_then(Value::as_str) {
+                Some("tool.started") => "tool_call",
+                Some("tool.completed" | "tool.failed" | "tool.denied") => "tool_result",
+                Some("turn.completed") => "turn_completed",
+                Some("turn.failed") => "harness_error",
+                _ => "harness_event",
+            };
+            trace
+                .event(event_kind, event)
+                .map_err(|error| format!("trace write failed: {error}"))?;
+        }
+        "result" => {
+            if let Some(counts) = value.get("usage") {
+                let count = |key: &str| counts.get(key).and_then(Value::as_u64);
+                usage.input_tokens = count("input_tokens").unwrap_or(usage.input_tokens);
+                usage.output_tokens = count("output_tokens").unwrap_or(usage.output_tokens);
+                usage.reasoning_tokens =
+                    count("reasoning_tokens").unwrap_or(usage.reasoning_tokens);
+                usage.total_tokens = count("total_tokens").unwrap_or(usage.total_tokens);
+            }
+            let kind = if value.get("status").and_then(Value::as_str) == Some("completed") {
+                "message"
+            } else {
+                "harness_error"
+            };
+            trace
+                .event(kind, value.clone())
+                .map_err(|error| format!("trace write failed: {error}"))?;
+        }
         "turn.failed" | "error" => {
             trace
                 .event("harness_error", value.clone())
@@ -934,4 +969,37 @@ pub fn write_report(out_dir: &Path, markdown_path: &Path) -> Result<usize, Strin
     std::fs::write(markdown_path, markdown)
         .map_err(|error| format!("could not write {}: {error}", markdown_path.display()))?;
     Ok(summaries.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn actor_ndjson_yields_usage_and_trace_kinds() {
+        let path = std::env::temp_dir().join(format!(
+            "ram-harness-actor-{}.jsonl",
+            std::process::id()
+        ));
+        let mut trace = TraceWriter::create(&path, Redactor::default()).expect("trace");
+        let mut usage = UsageReport::default();
+        let lines = [
+            json!({"type": "session", "session_id": "s"}),
+            json!({"type": "event", "event": {"kind": "tool.started", "payload": {}}}),
+            json!({"type": "result", "status": "completed", "message": "ok",
+                   "usage": {"input_tokens": 120, "output_tokens": 30, "total_tokens": 150}}),
+        ];
+        for line in &lines {
+            record_codex_event(&mut trace, line, &mut usage).expect("record");
+        }
+        trace.finish().expect("finish");
+        let text = std::fs::read_to_string(&path).expect("read trace");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            (usage.input_tokens, usage.output_tokens, usage.total_tokens),
+            (120, 30, 150)
+        );
+        assert!(text.contains("\"tool_call\""), "{text}");
+        assert!(text.contains("\"message\""), "{text}");
+    }
 }

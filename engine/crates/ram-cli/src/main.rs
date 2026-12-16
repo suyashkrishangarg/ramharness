@@ -501,6 +501,8 @@ async fn run_turn(args: RunArgs) -> anyhow::Result<Value> {
             .with_profile(args.profile.clone())
             .with_context_window(args.context_window)
             .with_permissions(mode, approver)
+            // Starting `run` in a folder is the trust decision (see ServerConfig::trust).
+            .with_trust(ram_policy::ProjectTrust::Trusted)
             .with_checkpoints(!args.no_checkpoints),
     )?;
     let printer = Printer::new(args.json);
