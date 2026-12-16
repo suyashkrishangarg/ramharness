@@ -280,3 +280,46 @@ fn appcontainer_limits_job_resources() {
     let stdout = String::from_utf8_lossy(&outcome.stdout);
     assert!(stdout.contains("limits ok"));
 }
+
+#[test]
+fn appcontainer_output_reaches_the_tap_while_the_command_runs() {
+    let workspace = tempdir().expect("tempdir workspace");
+    let ws_path = workspace.path().to_path_buf();
+    let backend = test_backend("tap");
+    let policy = SandboxPolicy::windows_process_container(&ws_path);
+    let spec = CommandSpec::new(
+        vec![
+            "powershell.exe".into(),
+            "-NoProfile".into(),
+            "-NonInteractive".into(),
+            "-Command".into(),
+            "Write-Output tap-early-31; [Console]::Out.Flush(); Start-Sleep -Seconds 6; Write-Output tap-late".into(),
+        ],
+        &ws_path,
+        Duration::from_secs(30),
+    )
+    .expect("command spec");
+    let token = CancelToken::with_output_tap();
+    let watcher = token.clone();
+    let seen_early = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            let text = watcher.tapped().unwrap_or_default();
+            if text.contains("tap-early-31") {
+                return Some(text.contains("tap-late"));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        None
+    });
+    let outcome = backend
+        .execute_cancellable(&spec, &policy, &token)
+        .expect("execute");
+    assert!(outcome.outcome.is_success(), "{:?}", outcome.outcome);
+    assert_eq!(
+        seen_early.join().expect("watcher"),
+        Some(false),
+        "the first line should be in the tap before the command ends"
+    );
+    assert!(token.tapped().unwrap_or_default().contains("tap-late"));
+}

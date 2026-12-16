@@ -45,11 +45,12 @@ at the end: there was no streaming process API (see "Output so far").
 - **Output so far** (added 17 December 2026).
   - A background shell call runs with a `CancelToken` that carries an output tap: a buffer that
     keeps the last 16 KiB of output.
-  - The local backend copies stdout and stderr into the tap as they arrive.
+  - The local and AppContainer backends copy stdout and stderr into the tap as they arrive.
   - `job_output` on a running job shows the tap's last 40 lines under "Output so far", so the
     model can watch a server's log or a long build.
   - The full result is still read once the job ends.
-  - The AppContainer and MXC backends do not stream yet: their jobs show output only at the end.
+  - The MXC backend does not stream: its API returns output when the process ends, so jobs
+    under MXC show their output only at the end.
 
 ## Evidence
 
@@ -86,5 +87,5 @@ Streaming evidence (17 December 2026): `a_tap_keeps_the_last_bytes_and_is_shared
 `a_running_job_shows_its_output_so_far` (jobs.rs), and the integration test
 `a_running_command_shows_its_output_so_far`. That test runs a real shell through the local backend:
 the command prints a line and then sleeps for 20 s, and `job_output` shows the line while the
-command is still running.
-
+command is still running. `appcontainer_output_reaches_the_tap_while_the_command_runs` checks the same for AppContainer:
+a watcher thread sees the first line in the tap while the command is still sleeping.

@@ -796,8 +796,12 @@ impl AppContainerBackend {
         let stdout_handle = PipeHandle(stdout_read);
         let stderr_handle = PipeHandle(stderr_read);
 
-        let stdout_thread = thread::spawn(move || stdout_handle.read_to_end());
-        let stderr_thread = thread::spawn(move || stderr_handle.read_to_end());
+        // With an output tap, chunks are copied there as they arrive, so a
+        // background job's output can be read while it runs.
+        let tap = cancel.filter(|token| token.has_tap()).cloned();
+        let stderr_tap = tap.clone();
+        let stdout_thread = thread::spawn(move || stdout_handle.read_to_end(tap.as_ref()));
+        let stderr_thread = thread::spawn(move || stderr_handle.read_to_end(stderr_tap.as_ref()));
 
         // 10. Wait loop with cancellation and timeout polling
         let timeout = spec.timeout();
@@ -873,7 +877,7 @@ struct PipeHandle(HANDLE);
 unsafe impl Send for PipeHandle {}
 
 impl PipeHandle {
-    fn read_to_end(self) -> Vec<u8> {
+    fn read_to_end(self, tap: Option<&CancelToken>) -> Vec<u8> {
         let mut buffer = Vec::new();
         let mut chunk = [0u8; 8192];
         let mut bytes_read: u32 = 0;
@@ -892,6 +896,9 @@ impl PipeHandle {
                 break;
             }
             buffer.extend_from_slice(&chunk[..bytes_read as usize]);
+            if let Some(tap) = tap {
+                tap.tap(&chunk[..bytes_read as usize]);
+            }
         }
 
         unsafe { CloseHandle(self.0) };
