@@ -72,6 +72,27 @@ All 13 crates in the ramharness workspace pass all unit, integration, property, 
 - `ram-harness`: 24 harness test suite cases covering gateway, translations, redactions, and manifest validation.
 - Branding audit: `engine/scripts/branding-audit.ps1` returns PASS (0 leaked brand tokens in public engine surfaces).
 
+## 5a. Rerun on the session-actor path (16 December 2026)
+
+The benchmark above ran on the legacy fork loop. After `ramharness exec` moved onto the
+`ram-core` actor (ADR 0016), the same 50 tasks were rerun on the actor with
+`ram-harness run-all --jobs 2 --retries 3`, three NIM models in parallel, danger-full-access:
+
+| Model | Passed | Median | Tokens | Report |
+| --- | --- | --- | --- | --- |
+| `qwen/qwen4-35b-a3b` | **50/50** | 4.5 s | 355,456 | `harness/reports/actor-qwen4.md` |
+| `nvidia/nemotron-3.5-super-vl-120b-a12b` | **50/50** | 10.3 s | 631,344 | `harness/reports/actor-supervl.md` |
+| `nvidia/nemotron-3.5-lightning-30b-a3b` (the gate's model) | **45/50** | 98.6 s | 629,236 | `harness/reports/actor-lightning.md` |
+
+Lightning's five failures: three runs that NIM never answered (HTTP 429, zero tokens) and two
+wrong outputs by the model (0035, 0041). Its median is NIM rate-limit waiting, not harness time.
+Tasks interrupted by the host sleeping (about two hours mid-run) or by the network drop after it
+were rerun with `ram-harness run`; the report keeps the latest run per task.
+
+The rerun found and fixed two engine faults (ADR 0016): under any permission mode the shell
+was always refused (no trust decision was ever set), and the standard prompt never said what
+the shell is for, so models with only file tools declared directories undeletable.
+
 ## 5. Next Steps (Phase 3 Entry)
 
 Per owner directive ("compelete the phase 2 and then stop because phase 3 will need discussion"):

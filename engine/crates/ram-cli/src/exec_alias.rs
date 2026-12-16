@@ -32,10 +32,16 @@ pub(crate) fn plan(cli: &ExecCli) -> anyhow::Result<Route> {
     let Some(option) = legacy_only_option(cli) else {
         return Ok(Route::Actor);
     };
-    if cli.provider.is_some() || cli.agent_profile.is_some() || cli.context_window.is_some() {
+    let actor_only = cli.provider.is_some()
+        || cli.agent_profile.is_some()
+        || cli.context_window.is_some()
+        || !cli.fallback.is_empty()
+        || cli.summarizer.is_some()
+        || cli.escalate_to.is_some();
+    if actor_only {
         anyhow::bail!(
             "{option} runs only on the legacy exec loop, which ignores --provider, \
-             --agent-profile and --context-window; drop one or the other"
+             --agent-profile, --context-window and routing flags; drop one or the other"
         );
     }
     eprintln!("ramharness: {option} needs the legacy exec loop; running it");
@@ -82,6 +88,11 @@ pub(crate) async fn run(cli: ExecCli) -> anyhow::Result<()> {
         permission_mode: permission_mode(&cli).map(str::to_string),
         no_checkpoints: cli.ephemeral,
         model: cli.model.clone(),
+        routing: super::RoutingArgs {
+            fallback: cli.fallback.clone(),
+            summarizer: cli.summarizer.clone(),
+            escalate_to: cli.escalate_to.clone(),
+        },
         root: ephemeral.clone(),
         workspace: cli.cwd.clone(),
     };
@@ -196,12 +207,18 @@ mod tests {
 
     #[test]
     fn legacy_is_opt_in_and_legacy_only_options_fall_back() {
-        assert_eq!(plan(&parse(&["--legacy", "x"])).expect("plan"), Route::Legacy);
+        assert_eq!(
+            plan(&parse(&["--legacy", "x"])).expect("plan"),
+            Route::Legacy
+        );
         assert_eq!(
             plan(&parse(&["--output-schema", "s.json", "x"])).expect("plan"),
             Route::Legacy
         );
-        assert_eq!(plan(&parse(&["resume", "--last"])).expect("plan"), Route::Legacy);
+        assert_eq!(
+            plan(&parse(&["resume", "--last"])).expect("plan"),
+            Route::Legacy
+        );
     }
 
     #[test]
@@ -212,7 +229,10 @@ mod tests {
 
     #[test]
     fn sandbox_names_map_to_permission_modes() {
-        assert_eq!(permission_mode(&parse(&["-s", "read-only", "x"])), Some("read-only"));
+        assert_eq!(
+            permission_mode(&parse(&["-s", "read-only", "x"])),
+            Some("read-only")
+        );
         assert_eq!(
             permission_mode(&parse(&["--yolo", "x"])),
             Some("danger-full-access")
@@ -224,7 +244,10 @@ mod tests {
     fn provider_flags_win_over_the_default() {
         assert_eq!(provider(&parse(&["--provider", "nim", "x"])), "nim");
         assert_eq!(provider(&parse(&["--oss", "x"])), "raminfer");
-        assert_eq!(provider(&parse(&["--local-provider", "ollama", "x"])), "ollama");
+        assert_eq!(
+            provider(&parse(&["--local-provider", "ollama", "x"])),
+            "ollama"
+        );
     }
 
     #[test]

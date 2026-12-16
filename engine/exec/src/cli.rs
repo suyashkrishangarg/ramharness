@@ -74,6 +74,20 @@ pub struct Cli {
     #[arg(long = "context-window", value_name = "TOKENS")]
     pub context_window: Option<u64>,
 
+    /// Actor path: model to try when the one before it fails (repeatable).
+    /// A route is `provider` or `provider:model`.
+    #[arg(long = "fallback", value_name = "ROUTE")]
+    pub fallback: Vec<String>,
+
+    /// Actor path: model that writes compaction summaries.
+    #[arg(long = "summarizer", value_name = "ROUTE")]
+    pub summarizer: Option<String>,
+
+    /// Actor path: stronger model a turn moves to after 3 failed tool calls
+    /// or 12 steps.
+    #[arg(long = "escalate-to", value_name = "ROUTE")]
+    pub escalate_to: Option<String>,
+
     /// Specifies color settings for use in the output.
     #[arg(long = "color", value_enum, default_value_t = Color::Auto)]
     pub color: Color,

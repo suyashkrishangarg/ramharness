@@ -146,7 +146,9 @@ impl Profile {
                          the workspace, then reply to the user without a tool call when the task \
                          is done.\n\nWorking rules:\n- Read a file before you edit it; use `edit` \
                          for small changes and `apply_patch` for multi-file changes.\n- Use \
-                         `grep` and `glob` instead of shell commands to search.\n- Calls that do \
+                         `grep` and `glob` instead of shell commands to search.\n- Use the shell \
+                         for what the file tools do not cover: running programs and tests, \
+                         deleting, moving or copying files and directories, and git.\n- Calls that do \
                          not depend on each other can be made together in one step.\n- Check your \
                          work (run the build or tests) before you say it is done, and say plainly \
                          if something could not be checked.\n- Keep the final reply short: what \

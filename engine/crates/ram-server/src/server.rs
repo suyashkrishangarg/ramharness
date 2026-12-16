@@ -115,6 +115,8 @@ pub struct ServerConfig {
     /// and extension calls under a permission mode; `run` and `exec` trust
     /// the folder they are started in, as `claude -p` and `codex exec` do.
     pub trust: ram_policy::ProjectTrust,
+    /// Fallbacks, summarizer and escalation models.
+    pub routing: crate::provider::Routing,
     /// Snapshot the workspace before each turn's first change.
     pub checkpoints: bool,
     /// Without an approver, ask the session's connected clients
@@ -136,9 +138,16 @@ impl ServerConfig {
             permission_mode: None,
             approver: None,
             trust: ram_policy::ProjectTrust::Unknown,
+            routing: crate::provider::Routing::default(),
             checkpoints: true,
             client_approvals: false,
         }
+    }
+
+    /// Sets the session's model routing.
+    pub fn with_routing(mut self, routing: crate::provider::Routing) -> Self {
+        self.routing = routing;
+        self
     }
 
     /// Records the workspace's trust decision.
@@ -688,6 +697,7 @@ impl Server {
                 .then(|| self.config.root.join("checkpoints")),
             permission_mode: self.config.permission_mode,
             trust: self.config.trust,
+            routing: self.config.routing.clone(),
             approver: match &self.config.approver {
                 Some(handle) => Some(handle.0.clone()),
                 None if self.config.client_approvals => {

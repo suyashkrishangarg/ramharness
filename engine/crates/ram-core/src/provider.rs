@@ -150,6 +150,8 @@ pub enum TurnEvent {
     /// can be rebuilt from the log alone.
     ModelCall {
         step: u32,
+        /// `provider:model` that served the call, when routing chose it.
+        model: Option<String>,
         usage: TokenUsage,
         cached_input_tokens: u64,
         text: String,

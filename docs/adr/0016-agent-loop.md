@@ -208,9 +208,28 @@ The first Qwen batch lost three runs to NIM itself: HTTP 429 without `Retry-Afte
 Rate-limit retries without a hint now wait 4, 8, 16, 30, 30 s (88 s, longer than a per-minute
 window); the rerun passed every scenario, riding out a 429 that lasted four attempts.
 
+### Benchmark rerun on the actor (16 December 2026)
+
+The Phase 2 benchmark's 50 tasks, rerun through `exec` on the actor (`docs/phase2-gate.md`
+§5a): Qwen 4 50/50, Nemotron 3.5 Super VL 50/50, Nemotron 3.5 Lightning 45/50. It found two
+faults, both fixed:
+
+- **Trust.** The server never set a project-trust decision, and `Unknown` fails closed, so
+  under any permission mode every shell call was refused. `run` and `exec` now trust the
+  folder they start in, as `claude -p` and `codex exec` do; `serve` keeps `Unknown`. Loop test
+  `shell_runs_only_in_a_trusted_workspace`.
+- **The shell's purpose.** With no shell, models said directories could not be deleted; with a
+  shell some still refused ("I can't delete files"). The standard prompt now says to use the
+  shell for what the file tools do not cover: running programs and tests, deleting, moving or
+  copying files and directories, and git. Task 0044 (delete a directory) then passed on all
+  three models.
+
+`.env*` files stay protected for the file tools. The sandbox denies `.env*` files that exist
+when the session starts, so a shell cannot read the user's secrets; a `.env*` file the model
+creates during the turn is not covered (task 0045 passed that way), and holds no user secret.
+
 ## Open
 
 - Summaries by a separate, stronger model (H1 routing).
 - Approved calls do not yet honour arguments edited by a client.
-- Rerun the Phase 2 benchmark on the actor path (`exec` no longer uses the fork loop).
 - A Harness Lab suite on local and cloud models is needed before any profile is called better.

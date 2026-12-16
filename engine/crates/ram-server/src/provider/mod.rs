@@ -233,6 +233,36 @@ impl ProviderSpec {
         }
     }
 
+    /// A model client for routing (fallbacks, summarizer, escalation).
+    pub fn chat_client(&self) -> Result<Arc<dyn ram_agent::ModelClient>, ProviderError> {
+        match self {
+            Self::Echo => Err(ProviderError::Setup {
+                provider: "echo".to_string(),
+                reason: "echo cannot be a routed model".to_string(),
+            }),
+            Self::Chat {
+                name,
+                base_url,
+                model,
+                ..
+            } => Ok(Arc::new(OpenAiChatClient::new(
+                *name,
+                base_url.clone(),
+                model.clone(),
+                self.key()?,
+            ))),
+        }
+    }
+
+    /// Parses `provider` or `provider:model` (the model may contain `:`,
+    /// as Ollama tags do).
+    pub fn parse_route(text: &str) -> Result<Self, ProviderError> {
+        match text.split_once(':') {
+            Some((name, model)) if !model.is_empty() => Self::parse(name, Some(model)),
+            _ => Self::parse(text.trim_end_matches(':'), None),
+        }
+    }
+
     /// Builds a text-only provider (no tools): the C1.5 behaviour, kept for
     /// the `chat` profile and for tests.
     pub fn build(&self) -> Result<Arc<dyn TurnProvider>, ProviderError> {
@@ -277,7 +307,18 @@ impl ProviderSpec {
             provider: name.to_string(),
             reason: format!("unknown profile {profile:?}; use minimal, standard or chat"),
         })?;
-        let client = OpenAiChatClient::new(*name, base_url.clone(), model.clone(), self.key()?);
+        let primary = OpenAiChatClient::new(*name, base_url.clone(), model.clone(), self.key()?);
+        let client: Arc<dyn ram_agent::ModelClient> = if options.routing.fallbacks.is_empty() {
+            Arc::new(primary)
+        } else {
+            // Give up on a rate limit after one retry: the fallback answers.
+            let mut chain: Vec<Arc<dyn ram_agent::ModelClient>> =
+                vec![Arc::new(primary.with_rate_limit_attempts(2))];
+            for spec in &options.routing.fallbacks {
+                chain.push(spec.chat_client()?);
+            }
+            Arc::new(ram_agent::route::FallbackClient::new(chain))
+        };
         let (dispatcher, shells) =
             agent_dispatcher(workspace).map_err(|reason| ProviderError::Setup {
                 provider: name.to_string(),
@@ -293,7 +334,13 @@ impl ProviderSpec {
             profile = profile.without_tool("bash");
         }
         let sandboxed = dispatcher.backend_name() == "mxc";
-        let mut agent = AgentLoop::new(Arc::new(client), Arc::new(dispatcher), profile);
+        let mut agent = AgentLoop::new(client, Arc::new(dispatcher), profile);
+        if let Some(spec) = &options.routing.summarizer {
+            agent = agent.with_summarizer(spec.chat_client()?);
+        }
+        if let Some(spec) = &options.routing.escalate {
+            agent = agent.with_escalation(ram_agent::route::Escalation::new(spec.chat_client()?));
+        }
         if let Some(base) = &options.checkpoint_root {
             match crate::rewind::open_checkpoints(base, &root) {
                 Ok(store) => agent = agent.with_checkpoints(Arc::new(store)),
@@ -331,6 +378,18 @@ pub struct AgentOptions {
     /// permission mode.
     pub trust: ram_policy::ProjectTrust,
     pub approver: Option<Arc<dyn Approver>>,
+    pub routing: Routing,
+}
+
+/// Model routing for a session (H1).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Routing {
+    /// Tried in order when the primary model fails.
+    pub fallbacks: Vec<ProviderSpec>,
+    /// Writes compaction summaries.
+    pub summarizer: Option<ProviderSpec>,
+    /// The stronger model a troubled turn moves to (auto-routing cascade).
+    pub escalate: Option<ProviderSpec>,
 }
 
 /// An approver that can sit in a `Debug` + `Clone` config.

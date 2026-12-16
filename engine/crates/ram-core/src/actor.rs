@@ -1169,6 +1169,7 @@ fn record_turn_event(
         }
         TurnEvent::ModelCall {
             step,
+            model,
             usage,
             cached_input_tokens,
             text,
@@ -1185,7 +1186,7 @@ fn record_turn_event(
                     logged
                 })
                 .collect();
-            let payload = json!({
+            let mut payload = json!({
                 "turn_id": turn_id,
                 "step": step,
                 "usage": usage_json(usage),
@@ -1193,6 +1194,9 @@ fn record_turn_event(
                 "text": text,
                 "tool_calls": calls,
             });
+            if let Some(model) = model {
+                payload["model"] = json!(model);
+            }
             // Durable: the step is part of the model-visible conversation.
             record(log, bus, kinds::MODEL_CALL, payload.clone(), true)?;
             transcript.apply(kinds::MODEL_CALL, &payload, steps);

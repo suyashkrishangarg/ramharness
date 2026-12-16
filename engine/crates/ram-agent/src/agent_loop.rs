@@ -55,6 +55,10 @@ pub struct AgentLoop {
     checkpoints: Option<Arc<CheckpointStore>>,
     policy: Option<Arc<PolicyEngine>>,
     approver: Option<Arc<dyn Approver>>,
+    /// Writes compaction summaries; the main client when `None`.
+    summarizer: Option<Arc<dyn ModelClient>>,
+    /// Auto-routing: the stronger model a troubled turn moves to.
+    escalation: Option<crate::route::Escalation>,
 }
 
 impl std::fmt::Debug for AgentLoop {
@@ -82,7 +86,21 @@ impl AgentLoop {
             checkpoints: None,
             policy: None,
             approver: None,
+            summarizer: None,
+            escalation: None,
         }
+    }
+
+    /// Writes compaction summaries with `client` instead of the main model.
+    pub fn with_summarizer(mut self, client: Arc<dyn ModelClient>) -> Self {
+        self.summarizer = Some(client);
+        self
+    }
+
+    /// Moves a turn to a stronger model when it shows trouble.
+    pub fn with_escalation(mut self, escalation: crate::route::Escalation) -> Self {
+        self.escalation = Some(escalation);
+        self
     }
 
     /// Snapshots the workspace before each turn's first change.
@@ -163,7 +181,20 @@ impl AgentLoop {
         let mut compacted_at_bytes: Option<usize> = None;
         let mut compactions: u32 = 0;
 
+        let mut client = self.client.clone();
+        let mut escalated = false;
         for step in 1..=self.profile.max_steps {
+            if !escalated
+                && let Some(escalation) = &self.escalation
+                && let Some(reason) = escalation.reason(guards.failures, step)
+            {
+                escalated = true;
+                eprintln!(
+                    "ramharness: escalating to {} ({reason})",
+                    crate::route::label(escalation.client.as_ref())
+                );
+                client = escalation.client.clone();
+            }
             if let Some(share) = self.profile.compact_at {
                 let bytes = message_bytes(&messages);
                 let estimate = estimate_tokens(bytes, last_input, bytes_at_call);
@@ -192,8 +223,7 @@ impl AgentLoop {
             let mut overflow_retried = false;
             let reply = loop {
                 bytes_at_call = message_bytes(&messages);
-                let result = self
-                    .client
+                let result = client
                     .complete(
                         ModelRequest {
                             messages: messages.clone(),
@@ -237,6 +267,12 @@ impl AgentLoop {
                 &cancel,
                 TurnEvent::ModelCall {
                     step,
+                    model: Some(
+                        reply
+                            .model
+                            .clone()
+                            .unwrap_or_else(|| crate::route::label(client.as_ref())),
+                    ),
                     usage: reply.usage,
                     cached_input_tokens: reply.cached_input_tokens,
                     text: reply.text.clone(),
@@ -553,7 +589,9 @@ impl AgentLoop {
         let (sink, mut drain) = tokio::sync::mpsc::channel(64);
         let drainer = tokio::spawn(async move { while drain.recv().await.is_some() {} });
         let reply = self
-            .client
+            .summarizer
+            .as_ref()
+            .unwrap_or(&self.client)
             .complete(
                 ModelRequest {
                     messages: vec![
@@ -723,6 +761,9 @@ impl AgentLoop {
         for (index, (call, output)) in calls.iter().zip(outputs).enumerate() {
             let (status, text) = output.unwrap_or((ToolStatus::Failed, String::new()));
             let mut text = fit_output(text, self.profile.max_output_bytes());
+            if status != ToolStatus::Completed {
+                guards.failures += 1;
+            }
             // Denials add up over the turn whatever the arguments: a model
             // told "no" retries the same action in new words.
             let note = if status == ToolStatus::Denied {
@@ -772,6 +813,8 @@ impl TurnProvider for AgentLoop {
 struct TurnGuards {
     repeats: RepeatGuard,
     checkpointed: bool,
+    /// Tool calls in the turn that did not complete (escalation signal).
+    failures: u32,
 }
 
 /// Cuts an output longer than `cap` bytes to its head and tail with a note,

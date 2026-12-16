@@ -39,6 +39,7 @@ pub use provider::AgentOptions;
 pub use provider::EchoProvider;
 pub use provider::OpenAiCompatibleProvider;
 pub use provider::ProviderSpec;
+pub use provider::Routing;
 pub use registry::Registry;
 pub use server::Notifier;
 pub use server::NotifyFuture;

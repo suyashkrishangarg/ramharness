@@ -156,6 +156,9 @@ struct RunArgs {
     #[arg(long)]
     model: Option<String>,
 
+    #[command(flatten)]
+    routing: RoutingArgs,
+
     /// Session root; defaults to RAMHARNESS_HOME/ram-events.
     #[arg(long)]
     root: Option<PathBuf>,
@@ -163,6 +166,34 @@ struct RunArgs {
     /// Workspace recorded in diagnostics.
     #[arg(long)]
     workspace: Option<PathBuf>,
+}
+
+/// Model routing flags shared by `run` and `exec`. A route is `provider`
+/// or `provider:model`, such as `openrouter:z-ai/glm-5.3:free`.
+#[derive(Debug, Clone, Default, clap::Args)]
+pub(crate) struct RoutingArgs {
+    /// Model to try when the one before it fails (repeatable, in order).
+    #[arg(long = "fallback", value_name = "ROUTE")]
+    pub(crate) fallback: Vec<String>,
+
+    /// Model that writes compaction summaries.
+    #[arg(long, value_name = "ROUTE")]
+    pub(crate) summarizer: Option<String>,
+
+    /// Stronger model a turn moves to after 3 failed tool calls or 12 steps.
+    #[arg(long = "escalate-to", value_name = "ROUTE")]
+    pub(crate) escalate_to: Option<String>,
+}
+
+impl RoutingArgs {
+    fn resolve(&self) -> anyhow::Result<ram_server::Routing> {
+        let parse = |text: &String| ProviderSpec::parse_route(text).map_err(ServerError::from);
+        Ok(ram_server::Routing {
+            fallbacks: self.fallback.iter().map(parse).collect::<Result<_, _>>()?,
+            summarizer: self.summarizer.as_ref().map(parse).transpose()?,
+            escalate: self.escalate_to.as_ref().map(parse).transpose()?,
+        })
+    }
 }
 
 #[derive(Debug, clap::Args)]
@@ -226,6 +257,9 @@ struct ServeArgs {
     /// Model id override for the provider.
     #[arg(long)]
     model: Option<String>,
+
+    #[command(flatten)]
+    routing: RoutingArgs,
 
     /// Session root; defaults to RAMHARNESS_HOME/ram-events.
     #[arg(long)]
@@ -503,6 +537,7 @@ async fn run_turn(args: RunArgs) -> anyhow::Result<Value> {
             .with_permissions(mode, approver)
             // Starting `run` in a folder is the trust decision (see ServerConfig::trust).
             .with_trust(ram_policy::ProjectTrust::Trusted)
+            .with_routing(args.routing.resolve()?)
             .with_checkpoints(!args.no_checkpoints),
     )?;
     let printer = Printer::new(args.json);
@@ -627,6 +662,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         .with_context_window(args.context_window)
         .with_permissions(permission_mode(args.permission_mode.as_deref())?, None)
         .with_client_approvals(true)
+        .with_routing(args.routing.resolve()?)
         .with_checkpoints(!args.no_checkpoints);
     let auth_token = args
         .auth_token

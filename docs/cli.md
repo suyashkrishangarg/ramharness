@@ -136,6 +136,14 @@ the session actor:
 | `-o, --output-last-message FILE` | writes the turn's final message |
 | `--ephemeral` | a temporary session root, removed after the turn; no checkpoints |
 
+Routing flags (`run`, `exec`, `serve`; a route is `provider` or `provider:model`):
+
+| Flag | Meaning |
+| --- | --- |
+| `--fallback ROUTE` | model to try when the one before it fails; repeatable, in order (ADR 0017) |
+| `--summarizer ROUTE` | model that writes compaction summaries |
+| `--escalate-to ROUTE` | stronger model a turn moves to after 3 failed tool calls or 12 steps |
+
 `--legacy` runs the fork's exec loop instead; it is kept for historical
 comparison and is never the engine under test. Options only the fork implements
 (`resume`, `fork`, `review`, `--image`, `--output-schema`, `--worktree`,

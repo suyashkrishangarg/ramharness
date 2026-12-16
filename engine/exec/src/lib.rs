@@ -292,6 +292,9 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         provider: _,
         agent_profile: _,
         context_window: _,
+        fallback: _,
+        summarizer: _,
+        escalate_to: _,
     } = cli;
     if cyber_access_program.is_some() {
         match command.as_ref() {

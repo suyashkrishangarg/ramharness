@@ -851,8 +851,8 @@ async fn shell_turn(id: &str, trust: ram_policy::ProjectTrust) -> Vec<String> {
         .with_trust(trust),
     )
     .expect("policy");
-    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile)
-        .with_policy(Arc::new(engine), None);
+    let agent =
+        AgentLoop::new(Arc::new(model), dispatcher, profile).with_policy(Arc::new(engine), None);
     let session = SessionActor::spawn(
         SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id(id),
     )
@@ -876,7 +876,95 @@ async fn shell_turn(id: &str, trust: ram_policy::ProjectTrust) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread")]
 async fn shell_runs_only_in_a_trusted_workspace() {
     let trusted = shell_turn("trusted", ram_policy::ProjectTrust::Trusted).await;
-    assert!(trusted.iter().any(|kind| kind == kinds::TOOL_COMPLETED), "{trusted:?}");
+    assert!(
+        trusted.iter().any(|kind| kind == kinds::TOOL_COMPLETED),
+        "{trusted:?}"
+    );
     let unknown = shell_turn("unknown", ram_policy::ProjectTrust::Unknown).await;
-    assert!(unknown.iter().any(|kind| kind == kinds::TOOL_DENIED), "{unknown:?}");
+    assert!(
+        unknown.iter().any(|kind| kind == kinds::TOOL_DENIED),
+        "{unknown:?}"
+    );
+}
+
+/// A scripted model under another provider name, to tell routed models apart.
+struct Named(&'static str, ScriptedModel);
+
+impl ModelClient for Named {
+    fn name(&self) -> &str {
+        self.0
+    }
+
+    fn model(&self) -> &str {
+        self.1.model()
+    }
+
+    fn complete(
+        &self,
+        request: ModelRequest,
+        stream: StreamTarget,
+        cancel: CancellationToken,
+    ) -> ModelFuture {
+        self.1.complete(request, stream, cancel)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[allow(clippy::expect_used)]
+async fn a_troubled_turn_escalates_to_the_strong_model() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    let shells = ShellInventory::discover();
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(
+            workspace.path(),
+            workspace_policy(workspace.path(), &shells),
+            Arc::new(LocalBackend::new()),
+        )
+        .expect("dispatcher"),
+    );
+    let scripted = |replies: Vec<ModelReply>| ScriptedModel {
+        replies: Mutex::new(VecDeque::from(replies)),
+        requests: Arc::new(Mutex::new(Vec::new())),
+    };
+    // Three steps of calls to a tool that does not exist: three failures.
+    let fast = scripted(
+        (1..=3)
+            .map(|index| tools_reply(vec![call(&format!("c{index}"), "nope", "{}")]))
+            .collect(),
+    );
+    let strong = scripted(vec![text_reply("strong done")]);
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let agent = AgentLoop::new(Arc::new(Named("fast", fast)), dispatcher, profile).with_escalation(
+        ram_agent::route::Escalation::new(Arc::new(Named("strong", strong))),
+    );
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("esc"),
+    )
+    .expect("spawn");
+    let summary = session
+        .prompt("do it")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(summary.status, TurnStatus::Completed);
+    let models: Vec<String> = replay_session(sessions.path().join("esc"), false)
+        .expect("replay")
+        .events
+        .iter()
+        .filter(|event| event.kind == kinds::MODEL_CALL)
+        .map(|event| {
+            event.payload["model"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(
+        models,
+        vec!["fast:script", "fast:script", "fast:script", "strong:script"]
+    );
 }

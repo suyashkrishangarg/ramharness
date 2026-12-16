@@ -20,6 +20,7 @@ pub mod guard;
 pub mod model;
 pub mod openai;
 pub mod profile;
+pub mod route;
 
 pub use agent_loop::AgentLoop;
 pub use approval::Approver;

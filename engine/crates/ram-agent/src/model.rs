@@ -117,6 +117,8 @@ pub struct ModelReply {
     /// Input tokens served from the provider's prompt cache.
     pub cached_input_tokens: u64,
     pub finish_reason: Option<String>,
+    /// `provider:model` that served the call, set by routing.
+    pub model: Option<String>,
 }
 
 /// Where a client streams visible text while a call runs.

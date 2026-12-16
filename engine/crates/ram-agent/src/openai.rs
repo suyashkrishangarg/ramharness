@@ -44,6 +44,8 @@ pub struct OpenAiChatClient {
     client: reqwest::Client,
     idle_timeout: Duration,
     max_attempts: u32,
+    /// Attempts for HTTP 429; fewer when a fallback model can take over.
+    rate_limit_attempts: u32,
     /// Extra body fields, such as `temperature` or `max_tokens`.
     extra: serde_json::Map<String, Value>,
 }
@@ -77,6 +79,7 @@ impl OpenAiChatClient {
             // token; the idle timeout is per chunk, not per call.
             idle_timeout: Duration::from_secs(300),
             max_attempts: 3,
+            rate_limit_attempts: RATE_LIMIT_ATTEMPTS,
             extra: serde_json::Map::new(),
         }
     }
@@ -92,6 +95,13 @@ impl OpenAiChatClient {
     }
 
     /// Adds a body field sent with every request.
+    /// Attempts for a rate-limited call (default six). A client with a
+    /// fallback behind it should give up early and let the fallback answer.
+    pub fn with_rate_limit_attempts(mut self, attempts: u32) -> Self {
+        self.rate_limit_attempts = attempts.max(1);
+        self
+    }
+
     pub fn with_body_field(mut self, key: impl Into<String>, value: Value) -> Self {
         self.extra.insert(key.into(), value);
         self
@@ -296,9 +306,7 @@ impl ModelClient for OpenAiChatClient {
                 match client.stream_once(&request, &stream, &cancel).await {
                     Ok(reply) => return Ok(reply),
                     Err(Attempt::Fatal(err)) => return Err(err),
-                    Err(Attempt::RateLimited(_, wait))
-                        if attempt < client.max_attempts.max(RATE_LIMIT_ATTEMPTS) =>
-                    {
+                    Err(Attempt::RateLimited(_, wait)) if attempt < client.rate_limit_attempts => {
                         let delay = wait.unwrap_or_else(|| rate_limit_backoff(attempt));
                         attempt += 1;
                         eprintln!(
@@ -516,6 +524,7 @@ impl Accumulator {
             usage: self.usage,
             cached_input_tokens: self.cached,
             finish_reason: self.finish_reason,
+            model: None,
         }
     }
 }
@@ -716,7 +725,10 @@ mod tests {
             .map(|attempt| rate_limit_backoff(attempt).as_secs())
             .sum();
         assert_eq!(rate_limit_backoff(1), Duration::from_secs(4));
-        assert!(waits > 60, "rate-limit waits must outlast a one-minute window");
+        assert!(
+            waits > 60,
+            "rate-limit waits must outlast a one-minute window"
+        );
     }
 
     #[test]
