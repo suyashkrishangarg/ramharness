@@ -96,6 +96,10 @@ pub struct Cli {
     #[arg(long = "routing", value_name = "FILE")]
     pub routing: Option<std::path::PathBuf>,
 
+    /// Actor path: let shell commands reach the network and turn on web_fetch.
+    #[arg(long = "allow-network", default_value_t = false)]
+    pub allow_network: bool,
+
     /// Specifies color settings for use in the output.
     #[arg(long = "color", value_enum, default_value_t = Color::Auto)]
     pub color: Color,

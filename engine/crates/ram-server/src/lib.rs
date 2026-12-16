@@ -33,6 +33,7 @@ pub mod routing_config;
 pub mod server;
 pub mod subagent;
 pub mod transport;
+pub mod web;
 pub mod worktree;
 
 pub use error::ProviderError;

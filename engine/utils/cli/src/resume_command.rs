@@ -38,7 +38,10 @@ mod tests {
     fn prefers_name_over_id() {
         let thread_id = ThreadId::from_string("123e4567-e89b-12d3-a456-426614174000").unwrap();
         let command = resume_command(Some("my-thread"), Some(thread_id));
-        assert_eq!(command, Some("ramharness exec resume my-thread".to_string()));
+        assert_eq!(
+            command,
+            Some("ramharness exec resume my-thread".to_string())
+        );
     }
 
     #[test]
@@ -66,7 +69,10 @@ mod tests {
         );
 
         let command = resume_command(Some("two words"), /*thread_id*/ None);
-        assert_eq!(command, Some("ramharness exec resume 'two words'".to_string()));
+        assert_eq!(
+            command,
+            Some("ramharness exec resume 'two words'".to_string())
+        );
 
         let command = resume_command(Some("quote'case"), /*thread_id*/ None);
         assert_eq!(

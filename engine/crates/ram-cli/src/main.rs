@@ -216,6 +216,10 @@ struct RunArgs {
     #[arg(long)]
     no_checkpoints: bool,
 
+    /// Let sandboxed commands and `web_fetch` use the network (off by default).
+    #[arg(long)]
+    allow_network: bool,
+
     /// Model id override for the provider.
     #[arg(long)]
     model: Option<String>,
@@ -408,6 +412,10 @@ struct ServeArgs {
     /// Do not snapshot the workspace before each turn's first change.
     #[arg(long)]
     no_checkpoints: bool,
+
+    /// Let sandboxed commands and `web_fetch` use the network (off by default).
+    #[arg(long)]
+    allow_network: bool,
 
     /// Model id override for the provider.
     #[arg(long)]
@@ -751,7 +759,8 @@ async fn run_turn(args: RunArgs) -> anyhow::Result<Value> {
             .with_trust(ram_policy::ProjectTrust::Trusted)
             .with_routing(routing)
             .with_variant(variant)
-            .with_checkpoints(!args.no_checkpoints),
+            .with_checkpoints(!args.no_checkpoints)
+            .with_network(args.allow_network),
     )?;
     let printer = Printer::new(args.json);
 
@@ -1172,7 +1181,8 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         .with_client_approvals(true)
         .with_routing(routing)
         .with_variant(variant)
-        .with_checkpoints(!args.no_checkpoints);
+        .with_checkpoints(!args.no_checkpoints)
+        .with_network(args.allow_network);
     let auth_token = args
         .auth_token
         .or_else(|| std::env::var("RAMHARNESS_AUTH_TOKEN").ok());

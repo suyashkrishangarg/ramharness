@@ -124,6 +124,8 @@ pub struct ServerConfig {
     /// Without an approver, ask the session's connected clients
     /// (`approval/request`) instead of denying. For `serve`.
     pub client_approvals: bool,
+    /// Sandboxed commands and `web_fetch` may use the network.
+    pub allow_network: bool,
 }
 
 impl ServerConfig {
@@ -144,7 +146,14 @@ impl ServerConfig {
             variant: None,
             checkpoints: true,
             client_approvals: false,
+            allow_network: false,
         }
+    }
+
+    /// Lets sandboxed commands and `web_fetch` use the network.
+    pub fn with_network(mut self, allow: bool) -> Self {
+        self.allow_network = allow;
+        self
     }
 
     /// Sets the session's model routing.
@@ -718,6 +727,7 @@ impl Server {
             trust: self.config.trust,
             routing: self.config.routing.clone(),
             variant: self.config.variant.clone(),
+            allow_network: self.config.allow_network,
             subagents: Some(crate::provider::SubagentHome {
                 root: self.config.root.clone(),
                 parent: session_id.to_string(),

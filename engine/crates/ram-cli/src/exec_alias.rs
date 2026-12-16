@@ -39,11 +39,12 @@ pub(crate) fn plan(cli: &ExecCli) -> anyhow::Result<Route> {
         || cli.summarizer.is_some()
         || cli.escalate_to.is_some()
         || cli.variant.is_some()
-        || cli.routing.is_some();
+        || cli.routing.is_some()
+        || cli.allow_network;
     if actor_only {
         anyhow::bail!(
             "{option} runs only on the legacy exec loop, which ignores --provider, \
-             --agent-profile, --context-window and routing flags; drop one or the other"
+             --agent-profile, --context-window, --allow-network and routing flags; drop one or the other"
         );
     }
     eprintln!("ramharness: {option} needs the legacy exec loop; running it");
@@ -102,6 +103,7 @@ pub(crate) async fn run(cli: ExecCli) -> anyhow::Result<()> {
         workspace: cli.cwd.clone(),
         worktree: cli.worktree.then(String::new),
         variant: cli.variant.clone(),
+        allow_network: cli.allow_network,
         default_provider: Some("raminfer"),
     };
     let result = run_turn(args).await;

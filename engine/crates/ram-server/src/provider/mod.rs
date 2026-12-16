@@ -348,9 +348,11 @@ impl ProviderSpec {
             Arc::new(ram_agent::route::FallbackClient::new(chain))
         };
         let (dispatcher, shells) =
-            agent_dispatcher(workspace).map_err(|reason| ProviderError::Setup {
-                provider: name.to_string(),
-                reason,
+            agent_dispatcher(workspace, options.allow_network).map_err(|reason| {
+                ProviderError::Setup {
+                    provider: name.to_string(),
+                    reason,
+                }
             })?;
         let root = dispatcher.workspace().root().to_path_buf();
         // User-level skills, MCP servers and hooks come from this folder.
@@ -394,6 +396,12 @@ impl ProviderSpec {
         }
         if !servers.is_empty() {
             agent = agent.with_external_tools(Arc::new(ram_mcp::McpHub::new(servers, &root)));
+        }
+        if kind == ProfileKind::Standard {
+            // Network follows the session's switch, or the policy decides
+            // each call when a permission mode is set.
+            let open = options.allow_network || options.permission_mode.is_some();
+            agent = agent.with_external_tools(Arc::new(crate::web::WebFetch::new(open)));
         }
         let trusted = options.trust == ram_policy::ProjectTrust::Trusted;
         let (hooks, notes) = ram_agent::hooks::Hooks::discover(&root, home.as_deref(), trusted);
@@ -459,6 +467,8 @@ pub struct AgentOptions {
     pub is_subagent: bool,
     /// Profile changes as data (ADR 0024); subagents inherit it.
     pub variant: Option<Arc<ram_agent::variant::Variant>>,
+    /// Sandboxed commands and `web_fetch` may use the network.
+    pub allow_network: bool,
 }
 
 /// Where a session's subagents live.
@@ -520,9 +530,15 @@ fn read_key(variable: &str) -> Option<String> {
 /// MXC confines every command when the host supports it. Otherwise commands
 /// run unconfined (file tools stay policy-checked), and the
 /// `RAMHARNESS_REQUIRE_SANDBOX=1` setting refuses to start instead.
-pub fn agent_dispatcher(workspace: &Path) -> Result<(ToolDispatcher, ShellInventory), String> {
+pub fn agent_dispatcher(
+    workspace: &Path,
+    allow_network: bool,
+) -> Result<(ToolDispatcher, ShellInventory), String> {
     let shells = ShellInventory::discover();
     let mut policy = workspace_policy(workspace, &shells);
+    if allow_network {
+        policy = policy.with_network(ram_sandbox::NetworkMode::Allow);
+    }
     let mxc = MxcBackend::new();
     let backend: Arc<dyn SandboxBackend> = if mxc.available() {
         Arc::new(mxc)

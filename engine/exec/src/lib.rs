@@ -269,7 +269,10 @@ fn exec_stderr_env_filter() -> EnvFilter {
 
 pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result<()> {
     if let Err(err) = set_default_originator("ramharness_cli".to_string()) {
-        tracing::warn!(?err, "Failed to set ramharness exec originator override {err:?}");
+        tracing::warn!(
+            ?err,
+            "Failed to set ramharness exec originator override {err:?}"
+        );
     }
 
     let Cli {
@@ -297,6 +300,7 @@ pub async fn run_main(cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Result
         escalate_to: _,
         variant: _,
         routing: _,
+        allow_network: _,
     } = cli;
     if cyber_access_program.is_some() {
         match command.as_ref() {

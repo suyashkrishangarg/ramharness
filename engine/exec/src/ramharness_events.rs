@@ -45,8 +45,9 @@ pub(crate) struct EventTap {
 impl EventTap {
     /// Opens the tap under the configured ramharness home.
     pub(crate) fn start(session_id: &str, metadata: Value) -> anyhow::Result<Self> {
-        let home = find_codex_home()
-            .map_err(|err| anyhow::anyhow!("cannot resolve RAMHARNESS_HOME for the event log: {err}"))?;
+        let home = find_codex_home().map_err(|err| {
+            anyhow::anyhow!("cannot resolve RAMHARNESS_HOME for the event log: {err}")
+        })?;
         Self::start_at(home.as_path().join(EVENTS_DIR), session_id, metadata)
     }
 

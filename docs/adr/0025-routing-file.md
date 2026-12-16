@@ -48,7 +48,7 @@ costs tokens.
 - An existing command line behaves exactly as before: with no file, every flag means what it
   meant.
 - The file only names routes, so keys stay in the environment.
-- The per-turn router (next) can read the same file to learn which models are available.
+- The per-turn router this file was meant to feed was measured and not built (ADR 0027): among cloud models, one strong model beat small-first escalation on both passes and tokens.
 
 ## Verification (17 December 2026)
 

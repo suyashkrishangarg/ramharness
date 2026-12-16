@@ -190,6 +190,19 @@ validates one against this host's standard profile (unknown tool names are
 refused) and prints it normalized. The Harness Lab's `evolve` command writes and
 scores variants.
 
+Network (`run`, `exec`, `serve`): sessions start with the network off.
+`--allow-network` lets shell commands reach the network (the sandbox's network
+mode becomes `allow`) and turns on the `web_fetch` tool. `web_fetch` reads one
+https page (or http on localhost) and returns it as text: scripts and styles are
+dropped, headings, lists, links and tables are kept, and long pages come in
+parts (`offset`, `max_chars`, default 20 000 characters). Redirects are followed
+up to five times, each one checked again. The page is wrapped in
+`<page-content untrusted="true">` so the model treats it as data. A session
+with a permission mode (`--permission-mode`) also gets `web_fetch`: the call is
+class `browser`, so `read-only` and `workspace-write` ask before each fetch, and
+`danger-full-access` or an allow rule lets it through. Without either flag the
+tool answers `network_off`. See ADR 0026.
+
 Routing flags (`run`, `exec`, `serve`; a route is `provider` or `provider:model`):
 
 | Flag | Meaning |

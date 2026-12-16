@@ -94,7 +94,8 @@ mod tests {
             .to_str()
             .expect("missing ramharness home path should be valid utf-8");
 
-        let err = find_ramharness_home(Some(missing_str), None).expect_err("missing RAMHARNESS_HOME");
+        let err =
+            find_ramharness_home(Some(missing_str), None).expect_err("missing RAMHARNESS_HOME");
         assert_eq!(err.kind(), ErrorKind::NotFound);
         assert!(
             err.to_string().contains(RAMHARNESS_HOME_ENV_VAR),
@@ -143,7 +144,8 @@ mod tests {
         let ramharness_str = ramharness_home.path().to_str().expect("ramharness utf-8");
         let legacy_str = legacy_home.path().to_str().expect("legacy utf-8");
 
-        let resolved = find_ramharness_home(Some(ramharness_str), Some(legacy_str)).expect("canonical");
+        let resolved =
+            find_ramharness_home(Some(ramharness_str), Some(legacy_str)).expect("canonical");
         let expected = ramharness_home
             .path()
             .canonicalize()

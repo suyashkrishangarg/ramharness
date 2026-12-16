@@ -26,7 +26,7 @@ fn git(dir: &Path, args: &[&str]) {
 /// Runs one shell command in `workspace` through the session's dispatcher.
 fn shell(workspace: &Path, command: &str) -> (bool, String, bool) {
     let (dispatcher, shells) =
-        agent_dispatcher(workspace).unwrap_or_else(|err| panic!("dispatcher: {err}"));
+        agent_dispatcher(workspace, false).unwrap_or_else(|err| panic!("dispatcher: {err}"));
     let tool = if shells.shell_for("pwsh").is_some() {
         "pwsh"
     } else {

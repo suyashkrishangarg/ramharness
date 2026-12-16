@@ -1,9 +1,9 @@
 # PROGRESS — ramharness
 
-**Last updated:** 16 December 2026
+**Last updated:** 17 December 2026
 **Current phase:** Phase 3 in progress — Native platform GA and security
 **Current checkpoint:** C3.6 — Audit and encryption — done
-**Next action:** routing (ADR 0017), parallel read-only shell commands Agent Skills (ADR 0018), stdio MCP servers (ADR 0019) subagents (ADR 0020), hooks (ADR 0021), background jobs (ADR 0022), worktrees (ADR 0023) and harness variants with the Lab `evolve` loop (ADR 0024) shipped; next the per-model token meter, a routing config file and a per-turn router tuned on Lab data. C3.7 runs as a parallel track (Phases.md §3.1a).
+**Next action:** R2 features shipped through ADR 0027 (routing file, per-model tokens, HTTP MCP, streaming jobs, custom slash commands, `web_fetch` and `--allow-network`). The Lab showed that a per-turn small-first router does not pay among cloud models (ADR 0027), so it is not being built. Next: remaining Claude Code parity (plan/todo tool, more hook events, settings permission rules, image input, MCP resources and prompts), then speed and code optimization. C3.7 runs as a parallel track (Phases.md §3.1a).
 **Do not start:** any UI, TUI, desktop, web or IDE work before engine GA.
 
 ---
@@ -2346,6 +2346,31 @@ an output cap per tool result, the model-callable `forget` tool, per-turn worksp
 with `ramharness rewind`, and `--permission-mode` approvals (terminal in `run`, clients in
 `serve`). Verified live on the local 2B model; cloud runs are pending because OpenRouter
 withdrew the free Muse Ember model and the free daily quota ran out. Details in ADR 0016.
+
+## 20.3 R2 continued (17 December 2026)
+
+Shipped, each with its own tests and an ADR or addendum:
+
+- **Routing file** `ramharness.routing.v1` (ADR 0025).
+- **Coding suite:** a 24-task suite with a verifier that runs the shipped tests as shipped.
+- **Text-tool-call nudge:** a model that writes a tool call as plain text is told to call the
+  tool instead.
+- **HTTP MCP servers:**
+  - `url`, `headers` and `${VAR}` expansion (ADR 0019 addendum);
+  - `skills`, `mcp` and `hooks` list commands;
+  - `mcp add` and `mcp remove`.
+- **Background jobs stream output so far** (ADR 0022), including from AppContainer.
+- **Per-model token counts** in the Lab report, the CLI result line and the evolve brief
+  (fixed cost per 100 tokens of rules).
+- **Custom slash commands** from `.ramharness/commands` and `.claude/commands`.
+- **`--allow-network` and the `web_fetch` tool** (ADR 0026).
+
+Measurements on NIM cloud models (ADR 0027):
+
+- Super VL alone passed 23/24 at a median of 36k tokens per task.
+- Bolt escalating to Super VL passed 20/24 at twice the tokens.
+- Bolt alone passed 14/24.
+- The per-turn small-first router was dropped. Shared lessons for Bolt were not promoted.
 
 ## 21. Open owner decisions
 
