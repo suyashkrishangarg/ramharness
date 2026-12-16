@@ -62,6 +62,10 @@ pub fn repetition_start(text: &str) -> Option<usize> {
 pub struct RepeatGuard {
     failures: HashMap<(String, String), u32>,
     worst: Option<(String, u32)>,
+    /// Policy denials this turn. Successes do not reset them: a 2B model
+    /// alternated a successful read with a denied edit (2026-12-16).
+    denials: u32,
+    last_denied: Option<String>,
 }
 
 impl RepeatGuard {
@@ -89,17 +93,42 @@ impl RepeatGuard {
         }
         (count >= Self::WARN_AT).then(|| {
             format!(
-                "\n[ramharness] This exact `{tool}` call has now failed {count} times. Do not send it again: read the error above and change the command or the approach."
+                "\n[ramharness] This `{tool}` call has now failed {count} times. Do not send it again: read the error above and change the command or the approach."
             )
         })
     }
 
-    /// The repeated tool and its failure count, once the turn should end.
-    pub fn stopped(&self) -> Option<(&str, u32)> {
-        self.worst
+    /// Records a call the permission policy refused and returns a note for
+    /// its result once refusals pile up.
+    pub fn observe_denial(&mut self, tool: &str) -> Option<String> {
+        self.denials += 1;
+        self.last_denied = Some(tool.to_string());
+        (self.denials >= Self::WARN_AT).then(|| {
+            format!(
+                "\n[ramharness] {} calls were refused by the permission policy in this turn. Stop trying to change things the policy blocks: finish with what is allowed, or reply to the user and say what you need.",
+                self.denials
+            )
+        })
+    }
+
+    /// Why the turn should end, once it should.
+    pub fn stopped(&self) -> Option<String> {
+        if let Some((tool, count)) = self
+            .worst
             .as_ref()
             .filter(|(_, count)| *count >= Self::STOP_AT)
-            .map(|(tool, count)| (tool.as_str(), *count))
+        {
+            return Some(format!(
+                "Stopped: the model sent the same failing `{tool}` call {count} times without any call succeeding. The last error is in the tool output above; rephrase the task or try a stronger model."
+            ));
+        }
+        (self.denials >= Self::STOP_AT).then(|| {
+            format!(
+                "Stopped: the permission policy refused {} calls in this turn (last: `{}`). Rerun with a broader --permission-mode, or approve the calls when asked.",
+                self.denials,
+                self.last_denied.as_deref().unwrap_or("?")
+            )
+        })
     }
 }
 
@@ -159,7 +188,32 @@ mod tests {
         assert!(guard.stopped().is_none());
         guard.observe("pwsh", r#"{"command":"x && y"}"#, true);
         guard.observe("pwsh", r#"{"command":"x && y"}"#, true);
-        assert_eq!(guard.stopped(), Some(("pwsh", 5)));
+        assert!(
+            guard
+                .stopped()
+                .is_some_and(|why| why.contains("`pwsh` call 5 times"))
+        );
+    }
+
+    #[test]
+    fn denials_add_up_even_between_successes() {
+        let mut guard = RepeatGuard::default();
+        for _ in 0..4 {
+            guard.observe_denial("edit");
+            guard.observe("read", "{}", false);
+        }
+        assert!(guard.stopped().is_none());
+        assert!(
+            guard
+                .observe_denial("pwsh")
+                .unwrap()
+                .contains("5 calls were refused")
+        );
+        assert!(
+            guard
+                .stopped()
+                .is_some_and(|why| why.contains("refused 5 calls"))
+        );
     }
 
     #[test]
@@ -171,7 +225,7 @@ mod tests {
         }
         assert!(guard.stopped().is_none());
         guard.observe("pwsh", "{\"command\":\"a && b\"}", true);
-        assert_eq!(guard.stopped(), Some(("pwsh", 5)));
+        assert!(guard.stopped().is_some());
     }
 
     #[test]

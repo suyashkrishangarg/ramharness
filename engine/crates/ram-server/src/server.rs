@@ -49,6 +49,7 @@ use crate::params::PromptParams;
 use crate::params::SessionParams;
 use crate::params::StartParams;
 use crate::params::decode;
+use crate::provider::AgentOptions;
 use crate::provider::ProviderSpec;
 use crate::registry::Registry;
 
@@ -105,6 +106,16 @@ pub struct ServerConfig {
     pub profile: String,
     /// The model's context window in tokens, when known.
     pub context_window: Option<u64>,
+    /// Permission mode for tool calls. `None` lets the sandbox be the only
+    /// boundary (every call runs); a mode adds the policy engine.
+    pub permission_mode: Option<ram_policy::PermissionMode>,
+    /// Who answers the policy's "ask"; `None` denies those calls.
+    pub approver: Option<crate::provider::ApproverHandle>,
+    /// Snapshot the workspace before each turn's first change.
+    pub checkpoints: bool,
+    /// Without an approver, ask the session's connected clients
+    /// (`approval/request`) instead of denying. For `serve`.
+    pub client_approvals: bool,
 }
 
 impl ServerConfig {
@@ -118,12 +129,39 @@ impl ServerConfig {
             auth_token: None,
             profile: "standard".to_string(),
             context_window: None,
+            permission_mode: None,
+            approver: None,
+            checkpoints: true,
+            client_approvals: false,
         }
     }
 
     /// Sets the model's context window.
     pub fn with_context_window(mut self, tokens: Option<u64>) -> Self {
         self.context_window = tokens;
+        self
+    }
+
+    /// Sets the permission mode and who answers its questions.
+    pub fn with_permissions(
+        mut self,
+        mode: Option<ram_policy::PermissionMode>,
+        approver: Option<std::sync::Arc<dyn ram_agent::Approver>>,
+    ) -> Self {
+        self.permission_mode = mode;
+        self.approver = approver.map(crate::provider::ApproverHandle);
+        self
+    }
+
+    /// Lets connected clients answer the policy's questions.
+    pub fn with_client_approvals(mut self, enabled: bool) -> Self {
+        self.client_approvals = enabled;
+        self
+    }
+
+    /// Turns workspace checkpoints on or off.
+    pub fn with_checkpoints(mut self, enabled: bool) -> Self {
+        self.checkpoints = enabled;
         self
     }
 
@@ -314,7 +352,7 @@ impl Server {
         if has_segments(&self.config.root.join(&session_id)) {
             return Err(ServerError::SessionExists(session_id));
         }
-        let provider = self.provider_for(params.provider.as_deref())?;
+        let provider = self.provider_for(params.provider.as_deref(), &session_id)?;
         let agent_id = params
             .agent_id
             .unwrap_or_else(|| self.config.agent_id.clone());
@@ -342,7 +380,7 @@ impl Server {
             return Err(ServerError::SessionNotFound(params.session_id));
         }
         let messages = history.messages.len();
-        let provider = self.provider_for(None)?;
+        let provider = self.provider_for(None, &params.session_id)?;
         let handle = self.spawn_session(
             &params.session_id,
             &self.config.agent_id,
@@ -619,18 +657,38 @@ impl Server {
         }
     }
 
-    fn provider_for(&self, name: Option<&str>) -> Result<Arc<dyn TurnProvider>, ServerError> {
+    fn provider_for(
+        &self,
+        name: Option<&str>,
+        session_id: &str,
+    ) -> Result<Arc<dyn TurnProvider>, ServerError> {
         let spec = match name {
             Some(name) if name != self.config.provider.name() => {
                 ProviderSpec::parse(name, self.config.model.as_deref())?
             }
             _ => self.config.provider.clone(),
         };
-        Ok(spec.build_for(
-            &self.config.workspace,
-            &self.config.profile,
-            self.config.context_window,
-        )?)
+        let options = AgentOptions {
+            profile: self.config.profile.clone(),
+            context_window: self.config.context_window,
+            checkpoint_root: self
+                .config
+                .checkpoints
+                .then(|| self.config.root.join("checkpoints")),
+            permission_mode: self.config.permission_mode,
+            approver: match &self.config.approver {
+                Some(handle) => Some(handle.0.clone()),
+                None if self.config.client_approvals => {
+                    Some(Arc::new(crate::approver::ClientApprover {
+                        approvals: self.approvals.clone(),
+                        broadcaster: self.broadcaster.clone(),
+                        session_id: session_id.to_string(),
+                    }) as Arc<dyn ram_agent::Approver>)
+                }
+                None => None,
+            },
+        };
+        Ok(spec.build_for(&self.config.workspace, &options)?)
     }
 
     fn spawn_session(

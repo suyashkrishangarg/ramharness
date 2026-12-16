@@ -56,6 +56,9 @@ enum Command {
     /// Serve the JSON-RPC control plane on stdio or a Unix domain socket.
     Serve(ServeArgs),
 
+    /// Restore the workspace to a checkpoint taken before a turn changed files.
+    Rewind(RewindArgs),
+
     /// Print engine, protocol and server versions.
     Version {
         /// Print one JSON object instead of text.
@@ -136,6 +139,16 @@ struct RunArgs {
     #[arg(long)]
     context_window: Option<u64>,
 
+    /// Permission mode: read-only, workspace-write or danger-full-access.
+    /// Without it the sandbox is the only boundary. Calls the policy marks
+    /// "ask" are asked on the terminal in text mode, otherwise denied.
+    #[arg(long)]
+    permission_mode: Option<String>,
+
+    /// Do not snapshot the workspace before each turn's first change.
+    #[arg(long)]
+    no_checkpoints: bool,
+
     /// Model id override for the provider.
     #[arg(long)]
     model: Option<String>,
@@ -145,6 +158,30 @@ struct RunArgs {
     root: Option<PathBuf>,
 
     /// Workspace recorded in diagnostics.
+    #[arg(long)]
+    workspace: Option<PathBuf>,
+}
+
+#[derive(Debug, clap::Args)]
+struct RewindArgs {
+    /// Session whose checkpoint to restore.
+    #[arg(long)]
+    session_id: String,
+
+    /// Checkpoint id from the session's `checkpoint.created` events; the
+    /// latest when absent.
+    #[arg(long)]
+    checkpoint: Option<u64>,
+
+    /// Apply the rewind. Without it, only the plan is printed.
+    #[arg(long)]
+    yes: bool,
+
+    /// Session root; defaults to RAMHARNESS_HOME/ram-events.
+    #[arg(long)]
+    root: Option<PathBuf>,
+
+    /// Workspace to restore; defaults to the current directory.
     #[arg(long)]
     workspace: Option<PathBuf>,
 }
@@ -171,6 +208,17 @@ struct ServeArgs {
     /// outputs are cleared as the context approaches it.
     #[arg(long)]
     context_window: Option<u64>,
+
+    /// Permission mode: read-only, workspace-write or danger-full-access.
+    /// Without it the sandbox is the only boundary. Calls the policy marks
+    /// "ask" go to connected clients as `approval/request`; unanswered ones
+    /// are denied after two minutes.
+    #[arg(long)]
+    permission_mode: Option<String>,
+
+    /// Do not snapshot the workspace before each turn's first change.
+    #[arg(long)]
+    no_checkpoints: bool,
 
     /// Model id override for the provider.
     #[arg(long)]
@@ -339,6 +387,7 @@ fn main() -> std::process::ExitCode {
                 codex_exec::run_main(*exec_cli, arg0_paths).await?;
             }
             Command::Sessions { limit, json, root } => sessions(limit, json, root).await?,
+            Command::Rewind(args) => rewind(args)?,
             Command::Log {
                 session_id,
                 full,
@@ -428,11 +477,18 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     };
     let provider =
         ProviderSpec::parse(&args.provider, args.model.as_deref()).map_err(ServerError::from)?;
+    let mode = permission_mode(args.permission_mode.as_deref())?;
+    // Ask on the terminal only when someone is there to answer.
+    let approver: Option<std::sync::Arc<dyn ram_agent::Approver>> =
+        (mode.is_some() && !args.json && std::io::IsTerminal::is_terminal(&std::io::stdin()))
+            .then(|| std::sync::Arc::new(ram_agent::approval::TerminalApprover) as _);
     let server = Server::new(
         ServerConfig::new(root, workspace)
             .with_provider(provider)
             .with_profile(args.profile.clone())
-            .with_context_window(args.context_window),
+            .with_context_window(args.context_window)
+            .with_permissions(mode, approver)
+            .with_checkpoints(!args.no_checkpoints),
     )?;
     let printer = Printer::new(args.json);
 
@@ -498,6 +554,46 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
     }
 }
 
+fn permission_mode(value: Option<&str>) -> anyhow::Result<Option<ram_policy::PermissionMode>> {
+    value
+        .map(|value| {
+            ram_policy::PermissionMode::parse(value).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "unknown permission mode {value:?}; use read-only, workspace-write or danger-full-access"
+                )
+            })
+        })
+        .transpose()
+}
+
+fn rewind(args: RewindArgs) -> anyhow::Result<()> {
+    let root = session_root(args.root)?;
+    let workspace = match args.workspace {
+        Some(workspace) => workspace,
+        None => std::env::current_dir()?,
+    };
+    let report = ram_server::rewind::rewind(
+        &root,
+        &workspace,
+        &args.session_id,
+        args.checkpoint,
+        args.yes,
+    )
+    .map_err(|err| anyhow::anyhow!(err))?;
+    println!("checkpoint {}: {}", report.checkpoint_id, report.plan);
+    for warning in &report.warnings {
+        println!("  cannot undo: {warning}");
+    }
+    if report.noop {
+        println!("nothing to restore: the workspace already matches the checkpoint");
+    } else if report.applied {
+        println!("restored; the session will see a note about it on its next turn");
+    } else {
+        println!("not applied; rerun with --yes to restore");
+    }
+    Ok(())
+}
+
 async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     let root = session_root(args.root)?;
     let workspace = match args.workspace {
@@ -509,7 +605,10 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
     let mut config = ServerConfig::new(root, workspace)
         .with_provider(provider)
         .with_profile(args.profile.clone())
-        .with_context_window(args.context_window);
+        .with_context_window(args.context_window)
+        .with_permissions(permission_mode(args.permission_mode.as_deref())?, None)
+        .with_client_approvals(true)
+        .with_checkpoints(!args.no_checkpoints);
     let auth_token = args
         .auth_token
         .or_else(|| std::env::var("RAMHARNESS_AUTH_TOKEN").ok());

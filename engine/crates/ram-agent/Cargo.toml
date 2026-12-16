@@ -9,8 +9,10 @@ publish = false
 [dependencies]
 eventsource-stream = { workspace = true }
 futures = { workspace = true, features = ["std"] }
+ram-checkpoint = { workspace = true }
 ram-context = { workspace = true }
 ram-core = { workspace = true }
+ram-policy = { workspace = true }
 ram-sandbox = { workspace = true }
 ram-tools = { workspace = true }
 reqwest = { workspace = true, features = ["json", "stream"] }

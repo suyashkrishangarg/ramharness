@@ -106,10 +106,66 @@ Observations:
 - The local 2B model is 20–40x slower than the cloud model on these tasks and needs more calls,
   but it finished every task once the shell was described correctly.
 
+### Third increment: compaction, `forget`, checkpoints, approvals (16 December 2026)
+
+What changed:
+
+- **Summary compaction** (`ram-agent/src/compact.rs`). Before a call whose estimated input
+  passes 85% of the window (standard profile), and always after a provider's context-overflow
+  error (any profile, then one retry), the loop asks the model for a summary of everything
+  before the current prompt plus all but the last two steps. The latest step is never
+  summarized away. The conversation continues as `[system, summary, prompt, kept steps]`.
+  Logged as `context.reduced` (reduction `summary`, `keep_from_call`, `trigger`) and rebuilt
+  by `ram_core::apply_summary`; a test checks that replay equals what the retried call saw.
+  The summarizer sees each tool output's head and tail, is told to carry an earlier summary
+  forward, and runs at most four times a turn on the threshold.
+- **Output cap.** One tool output is cut to about a quarter of the window (head and tail, with
+  a note on how to read less); the cut text is what is logged.
+- **`forget` tool** (both profiles): the model clears its own older tool outputs, keeping the
+  last `keep_last` steps. Answered by the loop and logged like automatic clearing.
+- **Checkpoints.** Before a turn's first write or command, the workspace is snapshotted into a
+  shadow git store under `<session root>/checkpoints/<workspace key>` and `checkpoint.created`
+  is logged. `ramharness rewind --session-id S [--checkpoint N] [--yes]` prints the plan and
+  the shell commands it cannot undo, restores with `--yes`, and appends a system notice so the
+  model learns about it on the next turn. `--no-checkpoints` turns it off.
+- **Approvals.** `--permission-mode read-only|workspace-write|danger-full-access` adds the
+  `ram-policy` engine. "ask" goes to the terminal in text mode (`run`), to connected clients as
+  `approval/request` in `serve` (two-minute timeout), and is denied with a remedy otherwise.
+  Decisions other than allow are logged as `policy.decision`. Without the flag, the sandbox
+  stays the only boundary, as before.
+- Policy denials add up over the turn (note at 3, stop at 5), whatever the arguments and even
+  between successful calls.
+
+Live runs, local only: raminfer `Qwen3.5-2B-Q8_0`, `--ctx 8192 --parallel 4`. The cloud runs
+could not happen: OpenRouter withdrew the free Muse Ember model (HTTP 404, paid slug only), and
+the free tier's 50 requests a day were used up; the cloud column is pending (next free model:
+`z-ai/glm-5.3:free`).
+
+| Scenario | Result |
+| --- | --- |
+| Edit `greeting.txt`, `rewind` (plan), `rewind --yes`, resume and ask | Edit made; plan "restore 1"; file back to `hello`; the resumed model read it and said the edit was undone |
+| Edit under `--permission-mode read-only`, JSON mode (no approver), before the turn-wide denial count | 18 calls, edits and commands denied each time between successful reads; file unchanged |
+| Same, after | 3 calls, 61 s; the model told the user it cannot write; file unchanged |
+| Five 34 KB files, last word of each, minimal profile, window 8192 | Correct in 6 calls, 153 s; the model read only the file ends with shell commands, no overflow |
+| Same, standard profile, before the output cap and latest-step rule | First summary swallowed the step that read `a.txt`; the model re-read it in a loop |
+| Same, after both, before head-and-tail summaries | Summaries every step lost the last words; the model kept re-reading; stopped by hand |
+| Same, after all fixes | Not finished in 9 min: four summaries (the cap), then the model cleared its own reads with `forget` and re-read them. Summary calls stayed bounded. A 2B model cannot hold this task in an 8k window with the file tools; the minimal profile solved it |
+
+Observations:
+
+- The 2B model called `forget` on its own in the read-only run.
+- The repetition stop fired live for the first time, inside a summarizing call on filler text.
+- A 2B model is a weak summarizer: it rewrote progress from scratch. Routing summaries to a
+  stronger model is an H1 routing item.
+- On this stress task the minimal profile (Freehand style) beat the standard one with the same
+  2B model: it chose `Get-Content -Tail` and never filled the window. One task, one run each;
+  a Harness Lab question, not a conclusion.
+
 ## Open
 
-- A context-window overflow (HTTP 400) ends the turn; it should clear tool outputs and retry once.
-- Model-editable context (Freehand) and summary compaction are not yet in the loop.
-- Checkpoints (`ram-checkpoint`) and approvals (`ram-policy` ask mode) are not yet driven by it.
+- Cloud runs of the third increment (rewind, read-only, compaction) once a free cloud model is
+  available again.
+- Summaries by a separate, stronger model (H1 routing).
+- Approved calls do not yet honour arguments edited by a client.
 - `ramharness exec` still uses the legacy fork loop.
 - A Harness Lab suite on local and cloud models is needed before any profile is called better.

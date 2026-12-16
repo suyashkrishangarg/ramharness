@@ -17,8 +17,10 @@ codex-arg0 = { workspace = true }
 codex-exec = { workspace = true }
 codex-utils-cli = { workspace = true }
 codex-utils-home-dir = { workspace = true }
+ram-agent = { workspace = true }
 ram-core = { workspace = true }
 ram-events = { workspace = true }
+ram-policy = { workspace = true }
 ram-protocol = { workspace = true }
 ram-rag = { workspace = true }
 ram-server = { workspace = true }

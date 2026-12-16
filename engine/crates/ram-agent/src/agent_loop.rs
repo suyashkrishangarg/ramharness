@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use ram_checkpoint::CheckpointStore;
 use ram_core::ContextChange;
 use ram_core::CoreError;
 use ram_core::DurableAck;
@@ -18,16 +19,22 @@ use ram_core::TurnRequest;
 use ram_core::TurnRole;
 use ram_core::TurnToolCall;
 use ram_core::cleared_stub;
+use ram_policy::PolicyEngine;
+use ram_policy::PolicyRequest;
 use ram_sandbox::CancelToken;
 use ram_tools::ToolCall;
+use ram_tools::ToolClass;
 use ram_tools::ToolDispatcher;
 use ram_tools::ToolErrorCode;
+use ram_tools::ToolPlan;
 use ram_tools::ToolResult;
 use ram_tools::scheduler;
 use ram_tools::scheduler::ScheduleOptions;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+use crate::approval::Approver;
+use crate::compact;
 use crate::guard::RepeatGuard;
 use crate::model::ChatMessage;
 use crate::model::ChatRole;
@@ -35,6 +42,7 @@ use crate::model::ModelClient;
 use crate::model::ModelRequest;
 use crate::model::ModelToolCall;
 use crate::model::StreamTarget;
+use crate::profile::FORGET_TOOL;
 use crate::profile::Profile;
 
 /// A model client, a profile and a dispatcher, run as one turn provider.
@@ -44,6 +52,9 @@ pub struct AgentLoop {
     dispatcher: Arc<ToolDispatcher>,
     profile: Profile,
     schedule: ScheduleOptions,
+    checkpoints: Option<Arc<CheckpointStore>>,
+    policy: Option<Arc<PolicyEngine>>,
+    approver: Option<Arc<dyn Approver>>,
 }
 
 impl std::fmt::Debug for AgentLoop {
@@ -68,7 +79,28 @@ impl AgentLoop {
             dispatcher,
             profile,
             schedule: ScheduleOptions::default(),
+            checkpoints: None,
+            policy: None,
+            approver: None,
         }
+    }
+
+    /// Snapshots the workspace before each turn's first change.
+    pub fn with_checkpoints(mut self, store: Arc<CheckpointStore>) -> Self {
+        self.checkpoints = Some(store);
+        self
+    }
+
+    /// Checks every call against `policy`; calls it marks "ask" go to
+    /// `approver`, or are denied when there is none.
+    pub fn with_policy(
+        mut self,
+        policy: Arc<PolicyEngine>,
+        approver: Option<Arc<dyn Approver>>,
+    ) -> Self {
+        self.policy = Some(policy);
+        self.approver = approver;
+        self
     }
 
     pub fn with_schedule(mut self, schedule: ScheduleOptions) -> Self {
@@ -124,24 +156,80 @@ impl AgentLoop {
         let mut messages = self.initial_messages(&request.history, &request.prompt);
         let mut total = TokenUsage::default();
         let mut last_text = String::new();
-        let mut repeats = RepeatGuard::default();
+        let mut guards = TurnGuards::default();
+        let mut last_input: u64 = 0;
+        let mut bytes_at_call: usize = 0;
+        let mut compacted_at_bytes: Option<usize> = None;
+        let mut compactions: u32 = 0;
 
         for step in 1..=self.profile.max_steps {
+            if let Some(share) = self.profile.compact_at {
+                let bytes = message_bytes(&messages);
+                let estimate = estimate_tokens(bytes, last_input, bytes_at_call);
+                let grown = compacted_at_bytes.is_none_or(|at| bytes > at + at / 4);
+                if grown
+                    && compactions < self.profile.max_compactions_per_turn
+                    && estimate > (self.profile.context_window as f64 * share) as u64
+                {
+                    if self
+                        .compact(
+                            &mut messages,
+                            "threshold",
+                            estimate,
+                            &mut total,
+                            &events,
+                            &cancel,
+                        )
+                        .await?
+                    {
+                        compactions += 1;
+                    }
+                    compacted_at_bytes = Some(message_bytes(&messages));
+                }
+            }
             let item_id = format!("msg-{step}");
-            let reply = self
-                .client
-                .complete(
-                    ModelRequest {
-                        messages: messages.clone(),
-                        tools: self.profile.tools.clone(),
-                    },
-                    StreamTarget {
-                        events: events.clone(),
-                        item_id: item_id.clone(),
-                    },
-                    cancel.clone(),
-                )
-                .await?;
+            let mut overflow_retried = false;
+            let reply = loop {
+                bytes_at_call = message_bytes(&messages);
+                let result = self
+                    .client
+                    .complete(
+                        ModelRequest {
+                            messages: messages.clone(),
+                            tools: self.profile.tools.clone(),
+                        },
+                        StreamTarget {
+                            events: events.clone(),
+                            item_id: item_id.clone(),
+                        },
+                        cancel.clone(),
+                    )
+                    .await;
+                match result {
+                    Err(CoreError::Provider(error))
+                        if !overflow_retried && compact::is_context_overflow(&error) =>
+                    {
+                        overflow_retried = true;
+                        let input = last_input.max(self.profile.context_window);
+                        if !self
+                            .compact(
+                                &mut messages,
+                                "overflow",
+                                input,
+                                &mut total,
+                                &events,
+                                &cancel,
+                            )
+                            .await?
+                        {
+                            return Err(CoreError::Provider(error));
+                        }
+                        compacted_at_bytes = Some(message_bytes(&messages));
+                    }
+                    other => break other?,
+                }
+            };
+            last_input = reply.usage.input_tokens;
             total.add(reply.usage);
             emit(
                 &events,
@@ -196,11 +284,53 @@ impl AgentLoop {
                     started.elapsed().as_secs()
                 )
             });
+            // `forget` is answered by the loop itself: it clears older outputs
+            // through the same logged change as automatic clearing.
+            let mut forget_ids: Vec<String> = Vec::new();
+            let mut internal: Vec<Option<String>> = Vec::with_capacity(reply.tool_calls.len());
+            for call in &reply.tool_calls {
+                if call.name != FORGET_TOOL {
+                    internal.push(None);
+                    continue;
+                }
+                let keep = serde_json::from_str::<Value>(&call.arguments)
+                    .ok()
+                    .and_then(|value| value.get("keep_last").and_then(Value::as_u64))
+                    .unwrap_or(1)
+                    .min(20) as usize;
+                // The current step counts as one of the kept steps.
+                let ids: Vec<String> = clearable_tool_outputs(&messages, keep + 1)
+                    .into_iter()
+                    .filter(|id| !forget_ids.contains(id))
+                    .collect();
+                let bytes: usize = messages
+                    .iter()
+                    .filter(|message| {
+                        message.role == ChatRole::Tool
+                            && message
+                                .tool_call_id
+                                .as_ref()
+                                .is_some_and(|id| ids.contains(id))
+                    })
+                    .map(|message| message.content.len())
+                    .sum();
+                internal.push(Some(if ids.is_empty() {
+                    "Nothing to clear: no long outputs older than the kept steps.".to_string()
+                } else {
+                    format!(
+                        "Cleared {} earlier tool output(s), about {} tokens.",
+                        ids.len(),
+                        bytes / 4
+                    )
+                }));
+                forget_ids.extend(ids);
+            }
             let results = self
                 .run_tools(
                     &reply.tool_calls,
+                    &internal,
                     meter.as_deref(),
-                    &mut repeats,
+                    &mut guards,
                     &events,
                     &cancel,
                 )
@@ -208,11 +338,22 @@ impl AgentLoop {
             for (call_id, output) in results {
                 messages.push(ChatMessage::tool(call_id, output));
             }
-            if let Some((tool, count)) = repeats.stopped() {
+            if !forget_ids.is_empty() {
+                emit(
+                    &events,
+                    &cancel,
+                    TurnEvent::ContextReduced(ContextChange::ToolOutputsCleared {
+                        call_ids: forget_ids.clone(),
+                        input_tokens: reply.usage.input_tokens,
+                        window_tokens: self.profile.context_window,
+                    }),
+                )
+                .await?;
+                clear_outputs(&mut messages, &forget_ids);
+            }
+            if let Some(message) = guards.repeats.stopped() {
                 return Ok(TurnOutcome {
-                    message: format!(
-                        "Stopped: the model sent the same failing `{tool}` call {count} times without any call succeeding. The last error is in the tool output above; rephrase the task or try a stronger model."
-                    ),
+                    message,
                     usage: total,
                 });
             }
@@ -277,17 +418,177 @@ impl AgentLoop {
             }),
         )
         .await?;
-        for message in messages.iter_mut() {
-            if message.role == ChatRole::Tool
-                && message
-                    .tool_call_id
-                    .as_ref()
-                    .is_some_and(|id| ids.contains(id))
-            {
-                message.content = cleared_stub(message.content.len());
+        clear_outputs(messages, &ids);
+        Ok(())
+    }
+
+    /// Applies the permission policy to one prepared call. Returns the text
+    /// of a denial, or `None` when the call may run.
+    async fn check_policy(
+        &self,
+        call: &ModelToolCall,
+        plan: &ToolPlan,
+        arguments: &Value,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<Option<String>, CoreError> {
+        let Some(policy) = &self.policy else {
+            return Ok(None);
+        };
+        let request = PolicyRequest::from_plan(plan, arguments.clone());
+        let decision = policy.evaluate(&request);
+        if decision.is_allowed() {
+            return Ok(None);
+        }
+        let (label, denial) = if decision.requires_approval() {
+            match &self.approver {
+                Some(approver) => {
+                    let approved = tokio::select! {
+                        _ = cancel.cancelled() => return Err(CoreError::Cancelled),
+                        approved = approver.ask(&call.name, &request.summary(), &decision.reason) => approved,
+                    };
+                    if approved {
+                        ("approved", None)
+                    } else {
+                        (
+                            "denied",
+                            Some(format!(
+                                "denied: the user did not approve this call ({}).\nRemedy: do not retry it; say what you wanted to do and ask the user, or choose another approach.",
+                                decision.reason
+                            )),
+                        )
+                    }
+                }
+                None => (
+                    "denied",
+                    Some(format!(
+                        "denied: this call needs approval ({}) and nobody can approve in this session.\nRemedy: do the task without it, or tell the user it needs a broader --permission-mode.",
+                        decision.reason
+                    )),
+                ),
+            }
+        } else {
+            (
+                "deny",
+                Some(format!(
+                    "denied by the permission policy: {}.\nRemedy: choose another approach; the policy will refuse this call again.",
+                    decision.reason
+                )),
+            )
+        };
+        emit(
+            events,
+            cancel,
+            TurnEvent::PolicyDecided {
+                call_id: call.id.clone(),
+                tool: call.name.clone(),
+                decision: label.to_string(),
+                reason: decision.reason.clone(),
+            },
+        )
+        .await?;
+        Ok(denial)
+    }
+
+    /// Snapshots the workspace once per turn, before its first change. A
+    /// failed snapshot is reported and does not stop the turn.
+    async fn checkpoint(
+        &self,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<(), CoreError> {
+        let Some(store) = self.checkpoints.clone() else {
+            return Ok(());
+        };
+        match tokio::task::spawn_blocking(move || store.create("before the turn's first change"))
+            .await
+        {
+            Ok(Ok(checkpoint)) => {
+                emit(
+                    events,
+                    cancel,
+                    TurnEvent::CheckpointCreated {
+                        checkpoint_id: checkpoint.id.get(),
+                        commit: checkpoint.commit,
+                        files: checkpoint.files,
+                        bytes: checkpoint.bytes,
+                    },
+                )
+                .await
+            }
+            Ok(Err(err)) => {
+                eprintln!("ramharness: checkpoint failed, continuing without one: {err}");
+                Ok(())
+            }
+            Err(err) => {
+                eprintln!("ramharness: checkpoint task failed: {err}");
+                Ok(())
             }
         }
-        Ok(())
+    }
+
+    /// Summarizes older context (see [`crate::compact`]). Returns false when
+    /// there was nothing to summarize or the summary came back empty.
+    async fn compact(
+        &self,
+        messages: &mut Vec<ChatMessage>,
+        trigger: &str,
+        input_tokens: u64,
+        total: &mut TokenUsage,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<bool, CoreError> {
+        let Some(plan) = compact::plan(messages, self.profile.keep_steps_on_compact) else {
+            return Ok(false);
+        };
+        // About half the window, at roughly four bytes a token.
+        let budget = usize::try_from(self.profile.context_window)
+            .unwrap_or(usize::MAX / 4)
+            .saturating_mul(2);
+        let input = compact::render(messages, &plan, budget);
+        // The summarizing call streams into a sink: it is not a reply to the
+        // user.
+        let (sink, mut drain) = tokio::sync::mpsc::channel(64);
+        let drainer = tokio::spawn(async move { while drain.recv().await.is_some() {} });
+        let reply = self
+            .client
+            .complete(
+                ModelRequest {
+                    messages: vec![
+                        ChatMessage::system(compact::SUMMARY_PROMPT),
+                        ChatMessage::user(input),
+                    ],
+                    tools: Vec::new(),
+                },
+                StreamTarget {
+                    events: sink,
+                    item_id: "summary".to_string(),
+                },
+                cancel.clone(),
+            )
+            .await;
+        drainer.abort();
+        let reply = reply?;
+        total.add(reply.usage);
+        let summary = reply.text.trim().to_string();
+        if summary.is_empty() {
+            return Ok(false);
+        }
+        emit(
+            events,
+            cancel,
+            TurnEvent::ContextReduced(ContextChange::Summarized {
+                summary: summary.clone(),
+                keep_from_call: plan.keep_from_call.clone(),
+                trigger: trigger.to_string(),
+                input_tokens,
+                window_tokens: self.profile.context_window,
+                usage: reply.usage,
+            }),
+        )
+        .await?;
+        compact::apply(messages, &plan, &summary);
+        Ok(true)
     }
 
     /// Prepares every call, records the runnable ones durably, runs them with
@@ -296,8 +597,9 @@ impl AgentLoop {
     async fn run_tools(
         &self,
         calls: &[ModelToolCall],
+        internal: &[Option<String>],
         meter: Option<&str>,
-        repeats: &mut RepeatGuard,
+        guards: &mut TurnGuards,
         events: &TurnEventSender,
         cancel: &CancellationToken,
     ) -> Result<Vec<(String, String)>, CoreError> {
@@ -306,6 +608,10 @@ impl AgentLoop {
         let mut plan_slots = Vec::new();
 
         for (index, call) in calls.iter().enumerate() {
+            if let Some(Some(text)) = internal.get(index) {
+                outputs[index] = Some((ToolStatus::Completed, text.clone()));
+                continue;
+            }
             let arguments: Value = match serde_json::from_str(&call.arguments) {
                 Ok(value) => value,
                 Err(err) => {
@@ -337,6 +643,19 @@ impl AgentLoop {
                 arguments.clone(),
             )) {
                 Ok(plan) => {
+                    if let Some(denial) = self
+                        .check_policy(call, &plan, &arguments, events, cancel)
+                        .await?
+                    {
+                        outputs[index] = Some((ToolStatus::Denied, denial));
+                        continue;
+                    }
+                    if !guards.checkpointed
+                        && matches!(plan.class, ToolClass::Write | ToolClass::Exec)
+                    {
+                        guards.checkpointed = true;
+                        self.checkpoint(events, cancel).await?;
+                    }
                     let (durable, written) = DurableAck::new();
                     emit(
                         events,
@@ -400,10 +719,18 @@ impl AgentLoop {
         let count = calls.len();
         let mut results = Vec::with_capacity(count);
         for (index, (call, output)) in calls.iter().zip(outputs).enumerate() {
-            let (status, mut text) = output.unwrap_or((ToolStatus::Failed, String::new()));
-            if let Some(note) =
-                repeats.observe(&call.name, &call.arguments, status != ToolStatus::Completed)
-            {
+            let (status, text) = output.unwrap_or((ToolStatus::Failed, String::new()));
+            let mut text = fit_output(text, self.profile.max_output_bytes());
+            // Denials add up over the turn whatever the arguments: a model
+            // told "no" retries the same action in new words.
+            let note = if status == ToolStatus::Denied {
+                guards.repeats.observe_denial(&call.name)
+            } else {
+                guards
+                    .repeats
+                    .observe(&call.name, &call.arguments, status != ToolStatus::Completed)
+            };
+            if let Some(note) = note {
                 text.push_str(&note);
             }
             if index + 1 == count
@@ -435,6 +762,75 @@ impl TurnProvider for AgentLoop {
         let this = self.clone();
         Box::pin(async move { this.run(request, events, cancel).await })
     }
+}
+
+/// State that lasts one turn: the repeated-call guard and whether the
+/// workspace was already snapshotted.
+#[derive(Debug, Default)]
+struct TurnGuards {
+    repeats: RepeatGuard,
+    checkpointed: bool,
+}
+
+/// Cuts an output longer than `cap` bytes to its head and tail with a note,
+/// so one result cannot fill the window by itself. The cut text is what is
+/// logged.
+pub fn fit_output(text: String, cap: usize) -> String {
+    if text.len() <= cap {
+        return text;
+    }
+    let floor = |mut at: usize| {
+        while !text.is_char_boundary(at) {
+            at -= 1;
+        }
+        at
+    };
+    let head = floor(cap * 3 / 5);
+    let tail = floor(text.len() - cap * 2 / 5);
+    format!(
+        "{}\n[... {} bytes cut to fit the context window; use a narrower command, or read a range with offset and limit ...]\n{}",
+        &text[..head],
+        tail - head,
+        &text[tail..]
+    )
+}
+
+/// Replaces the outputs of `ids` with the cleared stub.
+fn clear_outputs(messages: &mut [ChatMessage], ids: &[String]) {
+    for message in messages.iter_mut() {
+        if message.role == ChatRole::Tool
+            && message
+                .tool_call_id
+                .as_ref()
+                .is_some_and(|id| ids.contains(id))
+        {
+            message.content = cleared_stub(message.content.len());
+        }
+    }
+}
+
+/// Bytes of the conversation's text, for scaling the last measured input.
+fn message_bytes(messages: &[ChatMessage]) -> usize {
+    messages
+        .iter()
+        .map(|message| {
+            message.content.len()
+                + message
+                    .tool_calls
+                    .iter()
+                    .map(|call| call.name.len() + call.arguments.len())
+                    .sum::<usize>()
+        })
+        .sum()
+}
+
+/// The next call's input tokens: the last measured input scaled by how the
+/// conversation grew since, or bytes / 4 before the first call.
+fn estimate_tokens(bytes: usize, last_input: u64, bytes_at_call: usize) -> u64 {
+    if last_input == 0 || bytes_at_call == 0 {
+        return bytes as u64 / 4;
+    }
+    (last_input as f64 * bytes as f64 / bytes_at_call as f64) as u64
 }
 
 /// Every assistant tool call must be answered before the next user or
@@ -583,6 +979,17 @@ mod tests {
             ]
         );
         assert!(closed[3].content.starts_with("[no result"));
+    }
+
+    #[test]
+    fn a_long_output_keeps_its_head_and_tail() {
+        let text = format!("HEAD{}TAIL", "x".repeat(10_000));
+        let cut = fit_output(text, 1000);
+        assert!(cut.len() < 1200);
+        assert!(cut.starts_with("HEAD"));
+        assert!(cut.ends_with("TAIL"));
+        assert!(cut.contains("bytes cut to fit the context window"));
+        assert_eq!(fit_output("short".to_string(), 1000), "short");
     }
 
     #[test]

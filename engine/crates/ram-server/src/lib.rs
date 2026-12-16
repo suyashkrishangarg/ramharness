@@ -21,18 +21,21 @@
 //! implements the methods, and [`provider`] holds the echo and Chat Completions
 //! providers.
 
+pub mod approver;
 pub mod doctor;
 pub mod error;
 pub mod hub;
 pub mod params;
 pub mod provider;
 pub mod registry;
+pub mod rewind;
 pub mod server;
 pub mod transport;
 
 pub use error::ProviderError;
 pub use error::ServerError;
 pub use hub::BroadcastHub;
+pub use provider::AgentOptions;
 pub use provider::EchoProvider;
 pub use provider::OpenAiCompatibleProvider;
 pub use provider::ProviderSpec;

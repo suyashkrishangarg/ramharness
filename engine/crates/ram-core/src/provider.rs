@@ -151,6 +151,22 @@ pub enum TurnEvent {
         text: String,
         tool_calls: Vec<TurnToolCall>,
     },
+    /// The workspace was snapshotted before the turn's first change, so it
+    /// can be rewound to this point.
+    CheckpointCreated {
+        checkpoint_id: u64,
+        commit: String,
+        files: usize,
+        bytes: u64,
+    },
+    /// The permission policy decided a tool call: `allow`, `deny`,
+    /// `approved` or `denied` (the last two after asking).
+    PolicyDecided {
+        call_id: String,
+        tool: String,
+        decision: String,
+        reason: String,
+    },
 }
 
 /// Why the loop changed what the model will see. Logged as
@@ -163,6 +179,21 @@ pub enum ContextChange {
         /// Input tokens of the call that triggered the change.
         input_tokens: u64,
         window_tokens: u64,
+    },
+    /// Everything before the current prompt, and the current turn's steps
+    /// before `keep_from_call`, became one summary. The prompt and the steps
+    /// from the one holding `keep_from_call` on stay verbatim.
+    Summarized {
+        summary: String,
+        /// The first tool call id of the first kept step; `None` keeps no
+        /// steps.
+        keep_from_call: Option<String>,
+        /// Why: `threshold` or `overflow` (the provider rejected the call).
+        trigger: String,
+        input_tokens: u64,
+        window_tokens: u64,
+        /// Tokens the summarizing call used.
+        usage: TokenUsage,
     },
 }
 

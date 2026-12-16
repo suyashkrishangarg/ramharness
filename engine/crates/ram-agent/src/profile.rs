@@ -64,6 +64,39 @@ pub struct Profile {
     pub clear_tool_outputs_at: Option<f64>,
     /// Tool outputs of this many most recent steps are never cleared.
     pub keep_recent_steps: usize,
+    /// Summarize older context once the estimated input passes this share of
+    /// the window. A provider's context-overflow error always triggers one
+    /// summary and a retry, whatever this is.
+    pub compact_at: Option<f64>,
+    /// Steps kept verbatim when the context is summarized.
+    pub keep_steps_on_compact: usize,
+    /// Largest share of the window one tool output may take.
+    pub max_output_share: f64,
+    /// Threshold summaries allowed in one turn. More means the task does
+    /// not fit the window and summarizing again only burns calls; overflow
+    /// recovery still runs.
+    pub max_compactions_per_turn: u32,
+}
+
+/// The tool the model uses to clear its own older tool outputs.
+pub const FORGET_TOOL: &str = "forget";
+
+fn forget_schema() -> ToolSchema {
+    ToolSchema {
+        name: FORGET_TOOL.to_string(),
+        description:
+            "Free context by clearing the outputs of your earlier tool calls. Outputs of the \
+most recent `keep_last` steps (default 1) stay; older ones become a short stub. Use it after \
+large outputs you no longer need; run the tool again if you need one back."
+                .to_string(),
+        parameters: serde_json::json!({
+            "type": "object",
+            "properties": {
+                "keep_last": { "type": "integer", "minimum": 0, "maximum": 20, "description": "Earlier steps whose outputs stay. Default 1." }
+            },
+            "additionalProperties": false
+        }),
+    }
 }
 
 impl Profile {
@@ -100,7 +133,7 @@ impl Profile {
                      each step a [meter] line reports the step number, context size, prompt-cache \
                      hits and elapsed time.\n\nNothing else is decided for you. How you approach \
                      the task, which commands you run, how long you let them run and how you use \
-                     your context are yours to manage."
+                     your context are yours to manage; `forget` clears old tool outputs."
                 ),
                 shell_tools.clone(),
             ),
@@ -134,6 +167,7 @@ impl Profile {
                 }
                 tool
             })
+            .chain(std::iter::once(forget_schema()))
             .collect();
         Self {
             kind,
@@ -148,7 +182,20 @@ impl Profile {
                 ProfileKind::Standard => Some(0.6),
             },
             keep_recent_steps: 3,
+            compact_at: match kind {
+                ProfileKind::Minimal => None,
+                ProfileKind::Standard => Some(0.85),
+            },
+            keep_steps_on_compact: 2,
+            max_output_share: 0.25,
+            max_compactions_per_turn: 4,
         }
+    }
+
+    /// The byte cap for one tool output, at about four bytes a token.
+    pub fn max_output_bytes(&self) -> usize {
+        let tokens = (self.context_window as f64 * self.max_output_share) as usize;
+        tokens.saturating_mul(4).max(2048)
     }
 
     /// Sets the model's context window.
@@ -237,7 +284,7 @@ mod tests {
             profile
                 .tools
                 .iter()
-                .all(|tool| tool.name == "bash" || tool.name == "pwsh")
+                .all(|tool| tool.name == "bash" || tool.name == "pwsh" || tool.name == FORGET_TOOL)
         );
         // Freehand's prompt is about 200 words; stay in that range.
         assert!(profile.system_prompt.split_whitespace().count() < 220);

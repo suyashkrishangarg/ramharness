@@ -13,12 +13,17 @@ pub mod echo;
 pub mod openai;
 
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use ram_agent::AgentLoop;
+use ram_agent::Approver;
 use ram_agent::OpenAiChatClient;
 use ram_agent::Profile;
 use ram_agent::ProfileKind;
+use ram_policy::PermissionMode;
+use ram_policy::PolicyConfig;
+use ram_policy::PolicyEngine;
 use ram_sandbox::LocalBackend;
 use ram_sandbox::MxcBackend;
 use ram_sandbox::SandboxBackend;
@@ -247,14 +252,15 @@ impl ProviderSpec {
         }
     }
 
-    /// Builds the provider for a session: the agent loop with `profile`
-    /// over the workspace's tools, or text-only for `chat` and `echo`.
+    /// Builds the provider for a session: the agent loop with the options'
+    /// profile over the workspace's tools, or text-only for `chat` and `echo`.
     pub fn build_for(
         &self,
         workspace: &Path,
-        profile: &str,
-        context_window: Option<u64>,
+        options: &AgentOptions,
     ) -> Result<Arc<dyn TurnProvider>, ProviderError> {
+        let profile = options.profile.as_str();
+        let context_window = options.context_window;
         if matches!(self, Self::Echo) || profile == "chat" {
             return self.build();
         }
@@ -286,12 +292,69 @@ impl ProviderSpec {
             // Git Bash cannot start inside an MXC ProcessContainer (ADR 0007).
             profile = profile.without_tool("bash");
         }
-        Ok(Arc::new(AgentLoop::new(
-            Arc::new(client),
-            Arc::new(dispatcher),
-            profile,
-        )))
+        let sandboxed = dispatcher.backend_name() == "mxc";
+        let mut agent = AgentLoop::new(Arc::new(client), Arc::new(dispatcher), profile);
+        if let Some(base) = &options.checkpoint_root {
+            match crate::rewind::open_checkpoints(base, &root) {
+                Ok(store) => agent = agent.with_checkpoints(Arc::new(store)),
+                Err(err) => eprintln!("ramharness: checkpoints are off for this session: {err}"),
+            }
+        }
+        if let Some(mode) = options.permission_mode {
+            let config = PolicyConfig::new(&root, mode)
+                .with_sandboxed(sandboxed)
+                .with_full_access(mode == PermissionMode::DangerFullAccess);
+            let policy = PolicyEngine::new(config).map_err(|err| ProviderError::Setup {
+                provider: name.to_string(),
+                reason: format!("permission policy: {err}"),
+            })?;
+            agent = agent.with_policy(Arc::new(policy), options.approver.clone());
+        }
+        Ok(Arc::new(agent))
     }
+}
+
+/// What a session's agent loop is built with, besides the provider.
+#[derive(Clone, Default)]
+pub struct AgentOptions {
+    /// `minimal`, `standard` or `chat`.
+    pub profile: String,
+    pub context_window: Option<u64>,
+    /// Folder holding one checkpoint store per workspace; `None` turns
+    /// checkpoints off.
+    pub checkpoint_root: Option<PathBuf>,
+    /// Adds the permission policy; `None` leaves the sandbox as the only
+    /// boundary.
+    pub permission_mode: Option<PermissionMode>,
+    pub approver: Option<Arc<dyn Approver>>,
+}
+
+/// An approver that can sit in a `Debug` + `Clone` config.
+#[derive(Clone)]
+pub struct ApproverHandle(pub Arc<dyn Approver>);
+
+impl std::fmt::Debug for ApproverHandle {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ApproverHandle")
+    }
+}
+
+/// A stable folder name for a workspace's checkpoint store: its last path
+/// part plus an FNV-1a hash of the full path.
+pub fn workspace_key(workspace: &Path) -> String {
+    let text = workspace.to_string_lossy().to_lowercase();
+    let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    let name: String = workspace
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(32)
+        .collect();
+    format!("{name}-{hash:016x}")
 }
 
 fn read_key(variable: &str) -> Option<String> {

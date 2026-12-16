@@ -17,6 +17,7 @@ axum = { workspace = true, default-features = false, features = [
 eventsource-stream = { workspace = true }
 futures = { workspace = true, features = ["std"] }
 ram-agent = { workspace = true }
+ram-checkpoint = { workspace = true }
 ram-core = { workspace = true }
 ram-events = { workspace = true }
 ram-policy = { workspace = true }

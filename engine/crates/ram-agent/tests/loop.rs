@@ -27,6 +27,10 @@ use ram_tools::policy::workspace_policy;
 use ram_tools::shell::ShellInventory;
 use tokio_util::sync::CancellationToken;
 
+/// A scripted reply with this finish reason is returned as a context-overflow
+/// error instead.
+const OVERFLOW: &str = "__overflow";
+
 /// Returns scripted replies in order and records every request.
 struct ScriptedModel {
     replies: Mutex<VecDeque<ModelReply>>,
@@ -58,7 +62,15 @@ impl ModelClient for ScriptedModel {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .pop_front();
         Box::pin(async move {
-            reply.ok_or_else(|| ram_core::CoreError::Provider("script ran out".to_string()))
+            let reply =
+                reply.ok_or_else(|| ram_core::CoreError::Provider("script ran out".to_string()))?;
+            if reply.finish_reason.as_deref() == Some(OVERFLOW) {
+                return Err(ram_core::CoreError::Provider(
+                    "HTTP 400: the conversation (2000 tokens) does not fit the context window of 1024 tokens"
+                        .to_string(),
+                ));
+            }
+            Ok(reply)
         })
     }
 }
@@ -397,8 +409,9 @@ async fn cleared_tool_outputs_are_logged_and_replayed_identically() {
         replies: Mutex::new(VecDeque::from(replies)),
         requests: requests.clone(),
     };
-    let profile =
+    let mut profile =
         Profile::build(ProfileKind::Standard, workspace.path(), &shells).with_context_window(1024);
+    profile.compact_at = None; // this test is about clearing alone
     let agent = AgentLoop::new(Arc::new(model), new_dispatcher(), profile.clone());
     let session = SessionActor::spawn(
         SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("clear"),
@@ -522,7 +535,277 @@ async fn the_same_failing_call_is_flagged_then_the_turn_stops() {
         })
         .collect();
     assert_eq!(outputs.len(), 5);
-    assert!(!outputs[1].contains("[ramharness] This exact"));
+    assert!(!outputs[1].contains("[ramharness] This `read` call"));
     assert!(outputs[2].contains("has now failed 3 times."));
     assert!(outputs[4].contains("has now failed 5 times."));
+}
+
+/// Runs one turn on `replies` and returns every request the model saw, plus
+/// the conversation rebuilt from the log for a following prompt.
+#[allow(clippy::expect_used)] // a test helper: a failed setup should panic
+async fn run_and_replay(
+    id: &str,
+    prompt: &str,
+    replies: Vec<ModelReply>,
+    adjust: impl FnOnce(&mut Profile),
+) -> (
+    Vec<ModelRequest>,
+    Vec<ram_agent::ChatMessage>,
+    tempfile::TempDir,
+) {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    std::fs::write(
+        workspace.path().join("big.txt"),
+        "line of text\n".repeat(80),
+    )
+    .expect("seed");
+    let shells = ShellInventory::discover();
+    let new_dispatcher = || {
+        let mut policy = workspace_policy(workspace.path(), &shells);
+        policy.allow_unconfined = true;
+        Arc::new(
+            ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+                .expect("dispatcher"),
+        )
+    };
+    let mut profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    adjust(&mut profile);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(replies)),
+        requests: requests.clone(),
+    };
+    let agent = AgentLoop::new(Arc::new(model), new_dispatcher(), profile.clone());
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id(id),
+    )
+    .expect("spawn");
+    let summary = session
+        .prompt(prompt)
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    assert_eq!(summary.status, TurnStatus::Completed, "{}", summary.message);
+    session.shutdown().await.expect("shutdown");
+
+    let history = ram_core::history_from_log(sessions.path(), id).expect("history");
+    let agent = AgentLoop::new(
+        Arc::new(ScriptedModel {
+            replies: Mutex::new(VecDeque::new()),
+            requests: Arc::new(Mutex::new(Vec::new())),
+        }),
+        new_dispatcher(),
+        profile,
+    );
+    let rebuilt = agent.initial_messages(&history.messages, "next");
+    let requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    (requests, rebuilt, sessions)
+}
+
+fn read_big(id: &str) -> ModelReply {
+    tools_reply(vec![call(id, "read", "{\"path\":\"big.txt\"}")])
+}
+
+fn text_reply(text: &str) -> ModelReply {
+    ModelReply {
+        text: text.to_string(),
+        ..ModelReply::default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_context_overflow_is_summarized_retried_and_replayed_identically() {
+    let overflow = ModelReply {
+        finish_reason: Some(OVERFLOW.to_string()),
+        ..ModelReply::default()
+    };
+    let replies = vec![
+        read_big("r0"),
+        read_big("r1"),
+        read_big("r2"),
+        overflow,
+        text_reply("SUMMARY: read big.txt three times."),
+        text_reply("done"),
+    ];
+    let (requests, rebuilt, _sessions) =
+        run_and_replay("overflow", "read big.txt", replies, |profile| {
+            profile.clear_tool_outputs_at = None;
+            profile.compact_at = None; // only the overflow path
+        })
+        .await;
+
+    assert_eq!(requests.len(), 6);
+    let summarizer = &requests[4];
+    assert!(summarizer.tools.is_empty());
+    assert_eq!(
+        summarizer.messages[0].content,
+        ram_agent::compact::SUMMARY_PROMPT
+    );
+    let last = &requests[5].messages;
+    let ids: Vec<Option<&str>> = last.iter().map(|m| m.tool_call_id.as_deref()).collect();
+    // system, summary, prompt, then the two kept steps (r1, r2).
+    assert_eq!(last.len(), 7);
+    assert!(
+        last[1]
+            .content
+            .contains("SUMMARY: read big.txt three times.")
+    );
+    assert_eq!(last[2].content, "read big.txt");
+    assert_eq!(ids[4], Some("r1"));
+    assert_eq!(ids[6], Some("r2"));
+    // The log rebuilds exactly what the retried call saw.
+    assert_eq!(&rebuilt[..last.len()], &last[..]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forget_clears_older_outputs_and_replays_identically() {
+    let replies = vec![
+        read_big("r0"),
+        read_big("r1"),
+        tools_reply(vec![call("f1", "forget", "{\"keep_last\":0}")]),
+        text_reply("done"),
+    ];
+    let (requests, rebuilt, _sessions) =
+        run_and_replay("forget", "read then forget", replies, |profile| {
+            profile.clear_tool_outputs_at = None;
+            profile.compact_at = None;
+        })
+        .await;
+
+    let last = &requests.last().expect("request").messages;
+    let cleared: Vec<&str> = last
+        .iter()
+        .filter(|m| m.content.starts_with("[output cleared"))
+        .filter_map(|m| m.tool_call_id.as_deref())
+        .collect();
+    assert_eq!(cleared, vec!["r0", "r1"]);
+    let answer = last
+        .iter()
+        .find(|m| m.tool_call_id.as_deref() == Some("f1"))
+        .expect("forget result");
+    assert!(
+        answer
+            .content
+            .starts_with("Cleared 2 earlier tool output(s)"),
+        "{}",
+        answer.content
+    );
+    assert_eq!(&rebuilt[..last.len()], &last[..]);
+}
+
+/// One edit turn with checkpoints and an optional read-only policy; returns
+/// the file afterwards and the logged event kinds and payloads.
+#[allow(clippy::expect_used)] // a test helper: a failed setup should panic
+async fn edit_turn(id: &str, approve: Option<bool>) -> (String, Vec<(String, serde_json::Value)>) {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    let target = workspace.path().join("note.txt");
+    std::fs::write(&target, "old").expect("seed");
+    let shells = ShellInventory::discover();
+    let mut policy = workspace_policy(workspace.path(), &shells);
+    policy.allow_unconfined = true;
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+            .expect("dispatcher"),
+    );
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(vec![
+            tools_reply(vec![call(
+                "e1",
+                "edit",
+                "{\"path\":\"note.txt\",\"old_string\":\"old\",\"new_string\":\"new\"}",
+            )]),
+            text_reply("finished"),
+        ])),
+        requests: Arc::new(Mutex::new(Vec::new())),
+    };
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let store = ram_checkpoint::CheckpointStore::open(workspace.path(), sessions.path().join("cp"))
+        .expect("checkpoints");
+    let mut agent =
+        AgentLoop::new(Arc::new(model), dispatcher, profile).with_checkpoints(Arc::new(store));
+    if let Some(answer) = approve {
+        let engine = ram_policy::PolicyEngine::new(
+            ram_policy::PolicyConfig::new(workspace.path(), ram_policy::PermissionMode::ReadOnly)
+                .with_sandboxed(true),
+        )
+        .expect("policy");
+        agent = agent.with_policy(
+            Arc::new(engine),
+            Some(Arc::new(ram_agent::approval::FixedApprover(answer))),
+        );
+    }
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id(id),
+    )
+    .expect("spawn");
+    let summary = session
+        .prompt("change the note")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(summary.status, TurnStatus::Completed);
+    let replay = replay_session(sessions.path().join(id), false).expect("replay");
+    let events = replay
+        .events
+        .iter()
+        .map(|event| (event.kind.clone(), event.payload.clone()))
+        .collect();
+    (std::fs::read_to_string(&target).expect("file"), events)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_checkpoint_is_logged_before_the_first_change() {
+    let (file, events) = edit_turn("cp", None).await;
+    assert_eq!(file, "new");
+    let kinds: Vec<&str> = events.iter().map(|(kind, _)| kind.as_str()).collect();
+    let checkpoint = kinds
+        .iter()
+        .position(|kind| *kind == ram_events::kinds::CHECKPOINT_CREATED)
+        .expect("checkpoint logged");
+    let started = kinds
+        .iter()
+        .position(|kind| *kind == kinds::TOOL_STARTED)
+        .expect("tool started");
+    assert!(checkpoint < started);
+    assert_eq!(events[checkpoint].1["files"], 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn read_only_mode_asks_and_a_refusal_blocks_the_edit() {
+    let (file, events) = edit_turn("deny", Some(false)).await;
+    assert_eq!(file, "old");
+    let decision = events
+        .iter()
+        .find(|(kind, _)| kind == kinds::POLICY_DECISION)
+        .expect("decision logged");
+    assert_eq!(decision.1["decision"], "denied");
+    let denied = events
+        .iter()
+        .find(|(kind, _)| kind == kinds::TOOL_DENIED)
+        .expect("tool denied");
+    assert!(
+        denied.1["output"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("did not approve")
+    );
+    assert!(events.iter().all(|(kind, _)| kind != kinds::TOOL_STARTED));
+
+    let (file, events) = edit_turn("allow", Some(true)).await;
+    assert_eq!(file, "new");
+    let decision = events
+        .iter()
+        .find(|(kind, _)| kind == kinds::POLICY_DECISION)
+        .expect("decision logged");
+    assert_eq!(decision.1["decision"], "approved");
 }

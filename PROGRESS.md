@@ -3,7 +3,7 @@
 **Last updated:** 16 December 2026
 **Current phase:** Phase 3 in progress — Native platform GA and security
 **Current checkpoint:** C3.6 — Audit and encryption — done
-**Next action:** R2 continues: recover from context overflow, summary compaction and model-editable context, checkpoints and approvals from the agent loop; then H1 providers and meter. C3.7 runs as a parallel track (Phases.md §3.1a).
+**Next action:** cloud runs of the third R2 increment when a free cloud model is available; converge `ramharness exec` onto the actor; then H1 providers, routing (including a summarizer model) and the meter. C3.7 runs as a parallel track (Phases.md §3.1a).
 **Do not start:** any UI, TUI, desktop, web or IDE work before engine GA.
 
 ---
@@ -2340,6 +2340,12 @@ memory chain; loop guards stop repeating replies and repeated failing calls; Win
 5.1 is named as such to the model; the session index survives concurrent processes. Verified on
 the cloud model and on a local 2B model through raminfer, all scenarios in parallel; table in
 ADR 0016.
+
+Third increment (same day): summary compaction on threshold and on provider context overflow,
+an output cap per tool result, the model-callable `forget` tool, per-turn workspace checkpoints
+with `ramharness rewind`, and `--permission-mode` approvals (terminal in `run`, clients in
+`serve`). Verified live on the local 2B model; cloud runs are pending because OpenRouter
+withdrew the free Muse Ember model and the free daily quota ran out. Details in ADR 0016.
 
 ## 21. Open owner decisions
 

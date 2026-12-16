@@ -72,6 +72,38 @@ pub fn cleared_stub(original_bytes: usize) -> String {
 
 const CLEARED_PREFIX: &str = "[output cleared to save context";
 
+/// The text a summary becomes in the conversation.
+pub fn summary_notice(summary: &str) -> String {
+    format!(
+        "Earlier messages were compacted to save context. Summary of the conversation so far:\n\n{summary}"
+    )
+}
+
+/// Replaces everything before the current prompt (the last user message),
+/// and the steps after it up to the one holding `keep_from_call`, with one
+/// summary message. The agent loop does the same to its live messages.
+pub fn apply_summary(out: &mut Vec<TurnMessage>, summary: &str, keep_from_call: Option<&str>) {
+    let Some(prompt_at) = out
+        .iter()
+        .rposition(|message| message.role == crate::provider::TurnRole::User)
+    else {
+        return;
+    };
+    let keep_at = keep_from_call
+        .and_then(|id| {
+            out.iter()
+                .skip(prompt_at + 1)
+                .position(|message| message.tool_calls.iter().any(|call| call.id == id))
+        })
+        .map_or(out.len(), |offset| prompt_at + 1 + offset);
+    let tail = out.split_off(keep_at);
+    let prompt = out.swap_remove(prompt_at);
+    out.clear();
+    out.push(TurnMessage::system(summary_notice(summary)));
+    out.push(prompt);
+    out.extend(tail);
+}
+
 /// Turns logged events into conversation messages.
 ///
 /// The same builder rebuilds a session from its log on resume and extends the
@@ -156,6 +188,13 @@ impl TranscriptBuilder {
                 if let Some(message) = text("message") {
                     out.push(TurnMessage::system(message));
                 }
+            }
+            kinds::CONTEXT_REDUCED if text("reduction") == Some("summary") => {
+                apply_summary(
+                    out,
+                    text("summary").unwrap_or_default(),
+                    text("keep_from_call"),
+                );
             }
             kinds::CONTEXT_REDUCED if text("reduction") == Some("tool_outputs_cleared") => {
                 let ids: Vec<&str> = payload

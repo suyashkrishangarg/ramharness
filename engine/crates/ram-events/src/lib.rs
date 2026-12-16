@@ -156,6 +156,8 @@ pub mod kinds {
     pub const CONTEXT_REDUCED: &str = "context.reduced";
     /// One model call inside a turn finished, with its usage and cache hits.
     pub const MODEL_CALL: &str = "model.call";
+    /// The workspace was snapshotted before a turn's first change.
+    pub const CHECKPOINT_CREATED: &str = "checkpoint.created";
 }
 
 /// A destination for engine events.

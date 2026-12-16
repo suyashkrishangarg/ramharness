@@ -14,12 +14,15 @@
 //! [`ram_tools::ToolDispatcher`] (policy and sandbox).
 
 pub mod agent_loop;
+pub mod approval;
+pub mod compact;
 pub mod guard;
 pub mod model;
 pub mod openai;
 pub mod profile;
 
 pub use agent_loop::AgentLoop;
+pub use approval::Approver;
 pub use model::ChatMessage;
 pub use model::ChatRole;
 pub use model::ModelClient;

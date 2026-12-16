@@ -1106,6 +1106,67 @@ fn record_turn_event(
             record(log, bus, kinds::CONTEXT_REDUCED, payload.clone(), true)?;
             reductions.push(payload);
         }
+        TurnEvent::ContextReduced(ContextChange::Summarized {
+            summary,
+            keep_from_call,
+            trigger,
+            input_tokens,
+            window_tokens,
+            usage,
+        }) => {
+            let payload = json!({
+                "turn_id": turn_id,
+                "reduction": "summary",
+                "summary": summary,
+                "keep_from_call": keep_from_call,
+                "trigger": trigger,
+                "input_tokens": input_tokens,
+                "window_tokens": window_tokens,
+                "usage": usage_json(usage),
+            });
+            record(log, bus, kinds::CONTEXT_REDUCED, payload.clone(), true)?;
+            reductions.push(payload);
+        }
+        TurnEvent::CheckpointCreated {
+            checkpoint_id,
+            commit,
+            files,
+            bytes,
+        } => {
+            record(
+                log,
+                bus,
+                kinds::CHECKPOINT_CREATED,
+                json!({
+                    "turn_id": turn_id,
+                    "checkpoint_id": checkpoint_id,
+                    "commit": commit,
+                    "files": files,
+                    "bytes": bytes,
+                }),
+                true,
+            )?;
+        }
+        TurnEvent::PolicyDecided {
+            call_id,
+            tool,
+            decision,
+            reason,
+        } => {
+            record(
+                log,
+                bus,
+                kinds::POLICY_DECISION,
+                json!({
+                    "turn_id": turn_id,
+                    "call_id": call_id,
+                    "tool": tool,
+                    "decision": decision,
+                    "reason": reason,
+                }),
+                true,
+            )?;
+        }
         TurnEvent::ModelCall {
             step,
             usage,
