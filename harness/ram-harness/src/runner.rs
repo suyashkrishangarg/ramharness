@@ -640,8 +640,10 @@ fn record_codex_event(
     value: &Value,
     usage: &mut UsageReport,
 ) -> Result<(), String> {
-    if value.get("kind").and_then(Value::as_str) == Some("model.call") {
-        count_model_call(usage, value.get("payload").unwrap_or(&Value::Null));
+    // `exec --json` wraps session events: {"type":"event","event":{...}}.
+    let event = value.get("event").unwrap_or(value);
+    if event.get("kind").and_then(Value::as_str) == Some("model.call") {
+        count_model_call(usage, event.get("payload").unwrap_or(&Value::Null));
     }
     let kind = value
         .get("type")
@@ -1060,6 +1062,21 @@ mod tests {
         assert_eq!(usage.by_model["nim:a"].calls, 2);
         assert_eq!(usage.by_model["nim:a"].total_tokens, 17);
         assert_eq!(usage.by_model["nim:b"].output_tokens, 1);
+    }
+
+    #[test]
+    fn model_calls_are_counted_from_the_exec_stream() {
+        let path =
+            std::env::temp_dir().join(format!("ram-harness-models-{}.jsonl", std::process::id()));
+        let mut trace = TraceWriter::create(&path, Redactor::default()).expect("trace");
+        let line = serde_json::json!({"type": "event", "session_id": "s", "event": {
+            "kind": "model.call", "seq": 3,
+            "payload": {"model": "nim:x", "usage": {"input_tokens": 9, "output_tokens": 1, "total_tokens": 10}}}});
+        let usage = record_stream(&mut trace, Harness::ramharness, &line.to_string(), "", "x")
+            .expect("record");
+        assert_eq!(usage.by_model["nim:x"].calls, 1);
+        assert_eq!(usage.by_model["nim:x"].total_tokens, 10);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
