@@ -34,7 +34,7 @@ use crate::model::ToolSchema;
 pub const TOOL_SEARCH: &str = "tool_search";
 
 /// Built-in tools deferred by default.
-pub const DEFERRED_BUILTINS: &[&str] = &["web_fetch", "todo_write", "forget"];
+pub const DEFERRED_BUILTINS: &[&str] = &["web_fetch", "web_search", "todo_write", "forget"];
 
 /// The first line of a `tool_search` answer that loaded tools.
 const LOADED_PREFIX: &str = "Loaded tools: ";

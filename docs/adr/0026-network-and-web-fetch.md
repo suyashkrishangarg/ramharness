@@ -71,3 +71,27 @@ session had no switch to allow it.
 - Live: `ramharness run --provider nim --model nvidia/nemotron-3.5-super-vl-120b-a12b
   --allow-network "Use web_fetch to read https://example.com …"` called the tool once. The
   model answered from the fetched text in two model calls, 6 781 tokens.
+
+## Addendum: `web_search` (2026-12-18)
+
+The "no web search" decision above is reversed: Claude Code has `WebSearch`, and an
+MCP server is one more thing to install. `web_search` (`ram-server::web_search`) is
+on in the same sessions as `web_fetch` and follows the same rules: class `browser`,
+`network_off` in a closed session, results wrapped as untrusted data.
+
+- **Backends, keyless first.** DuckDuckGo's HTML endpoint by default (the `uddg`
+  redirect is decoded to the real URL; ads are skipped). `BRAVE_SEARCH_API_KEY`
+  selects the Brave Search API; `RAMHARNESS_SEARXNG_URL` a SearXNG instance. A
+  captcha or HTTP error answers `search_failed` and names those two options.
+- **Domain filters** are applied to the results (subdomains match); one allowed
+  domain is also sent as `site:` so the backend fills the page with it.
+- **Deferred.** Claude Code defers `WebSearch`; so does ramharness (ADR 0030).
+- **Tests:** the DuckDuckGo parser on real markup, domain matching, the JSON
+  backends, a closed session, and a local mock server that checks the request and
+  the filtered, untrusted output.
+- **Live (NIM Super VL, `--allow-network`):** asked for the latest stable Rust, the
+  model called `web_search` once, then `web_fetch` on two results, and answered
+  with the version and its source. The same run found a `web_fetch` panic: entity
+  decoding cut a 12-byte window inside a multi-byte character (`’` on
+  doc.rust-lang.org). The window now ends on a character boundary; a regression
+  test covers it, and the page reads correctly.

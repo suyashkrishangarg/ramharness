@@ -10,7 +10,7 @@
 //! Claude Code's names map to the ramharness tools that do the same thing
 //! (`Bash` is `bash` and `pwsh`, `Read` is `read`, `glob`, `grep`,
 //! `list_dir` and `view_image`, `Edit` and `Write` are `edit` and `apply_patch`, `WebFetch` is
-//! `web_fetch`, `Task` is `task`); ramharness names and `mcp__server__tool`
+//! `web_fetch`, `WebSearch` is `web_search`, `Task` is `task`); ramharness names and `mcp__server__tool`
 //! are taken as written. For shell tools the argument is a command: `cmd:*`
 //! matches `cmd` and anything after it, a plain command matches exactly. For
 //! file tools it is a path glob: `./x` and `/x` are relative to the
@@ -149,6 +149,7 @@ fn parse(entry: &str, decision: Decision, home: Option<&Path>) -> Result<Vec<Rul
         "Read" => names(READ_TOOLS),
         "Edit" | "Write" | "MultiEdit" => names(EDIT_TOOLS),
         "WebFetch" => vec!["web_fetch".to_string()],
+        "WebSearch" => vec!["web_search".to_string()],
         "Task" => vec!["task".to_string()],
         "Glob" => vec!["glob".to_string()],
         "Grep" => vec!["grep".to_string()],

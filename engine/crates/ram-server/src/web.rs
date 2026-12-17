@@ -495,7 +495,13 @@ fn decode_entities(text: &str) -> String {
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
         rest = &rest[amp..];
-        let Some(semi) = rest[..rest.len().min(12)].find(';') else {
+        // An entity is short; look for its `;` in the next 12 bytes, cut on
+        // a character boundary (a page's text is not ASCII).
+        let mut window = rest.len().min(12);
+        while !rest.is_char_boundary(window) {
+            window -= 1;
+        }
+        let Some(semi) = rest[..window].find(';') else {
             out.push('&');
             rest = &rest[1..];
             continue;
@@ -539,6 +545,14 @@ fn decode_entities(text: &str) -> String {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn an_ampersand_before_multibyte_text_is_kept() {
+        // Found live on doc.rust-lang.org: `&` then `’` within 12 bytes.
+        assert_eq!(decode_entities("Tom & Jerry’s’ day"), "Tom & Jerry’s’ day");
+        assert_eq!(decode_entities("a &amp; b’"), "a & b’");
+        assert_eq!(decode_entities("&’’’’’"), "&’’’’’");
+    }
 
     #[test]
     fn html_becomes_readable_text() {

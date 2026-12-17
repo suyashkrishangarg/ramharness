@@ -244,7 +244,7 @@ struct RunArgs {
     #[arg(long)]
     no_checkpoints: bool,
 
-    /// Let sandboxed commands and `web_fetch` use the network (off by default).
+    /// Let sandboxed commands, `web_fetch` and `web_search` use the network (off by default).
     #[arg(long)]
     allow_network: bool,
 
@@ -489,7 +489,7 @@ struct ServeArgs {
     #[arg(long)]
     no_checkpoints: bool,
 
-    /// Let sandboxed commands and `web_fetch` use the network (off by default).
+    /// Let sandboxed commands, `web_fetch` and `web_search` use the network (off by default).
     #[arg(long)]
     allow_network: bool,
 

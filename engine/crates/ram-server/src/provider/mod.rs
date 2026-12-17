@@ -410,6 +410,7 @@ impl ProviderSpec {
             // each call when a permission mode is set.
             let open = options.allow_network || options.permission_mode.is_some();
             agent = agent.with_external_tools(Arc::new(crate::web::WebFetch::new(open)));
+            agent = agent.with_external_tools(Arc::new(crate::web_search::WebSearch::new(open)));
         }
         let trusted = options.trust == ram_policy::ProjectTrust::Trusted;
         let (hooks, notes) = ram_agent::hooks::Hooks::discover(&root, home.as_deref(), trusted);

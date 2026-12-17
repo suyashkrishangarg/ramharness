@@ -142,6 +142,7 @@ workspace, take Claude Code's `permissions` block:
   - `Read` → `read`, `glob`, `grep` and `list_dir`
   - `Edit` and `Write` → `edit` and `apply_patch`
   - `WebFetch` → `web_fetch`
+  - `WebSearch` → `web_search`
   - `Task` → `task`
 
   ramharness names and `mcp__server__tool` work as written.
@@ -260,6 +261,15 @@ with a permission mode (`--permission-mode`) also gets `web_fetch`: the call is
 class `browser`, so `read-only` and `workspace-write` ask before each fetch, and
 `danger-full-access` or an allow rule lets it through. Without either flag the
 tool answers `network_off`. See ADR 0026.
+
+Web search: the same sessions get `web_search` (Claude Code's `WebSearch`). It takes a
+`query`, `max_results` (default 8, at most 20) and optional `allowed_domains` /
+`blocked_domains` (a domain also matches its subdomains). Results are a numbered list of
+title, URL and snippet inside `<search-results untrusted="true">`; the model reads a page
+with `web_fetch`. The backend needs no key: DuckDuckGo's HTML page. Set
+`BRAVE_SEARCH_API_KEY` for the Brave Search API, or `RAMHARNESS_SEARXNG_URL` for your own
+SearXNG instance (JSON format on). Like `web_fetch` it is class `browser` and deferred
+behind `tool_search` (ADR 0030). See the ADR 0026 addendum.
 
 File mentions: `@path` in a prompt (at its start or after a space; `@"a b.md"` for spaces)
 brings a workspace file with it. Text up to 100 KB goes in as a note, and an image is shown as a

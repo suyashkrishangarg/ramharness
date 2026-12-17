@@ -34,6 +34,7 @@ pub mod server;
 pub mod subagent;
 pub mod transport;
 pub mod web;
+pub mod web_search;
 pub mod worktree;
 
 pub use error::ProviderError;
