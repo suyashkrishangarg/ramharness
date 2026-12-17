@@ -165,7 +165,7 @@ pub fn discover(workspace: &Path, home: Option<&Path>) -> Vec<OutputStyle> {
         load(&home.join(".claude").join("output-styles"), &[]);
         load(&home.join(".ramharness").join("output-styles"), &[]);
         for plugin in crate::plugins::discover(Some(home)) {
-            let vars = plugin.vars(workspace);
+            let vars = plugin.text_vars(workspace);
             for dir in plugin.output_style_paths() {
                 load(&dir, &vars);
             }

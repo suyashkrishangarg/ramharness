@@ -95,7 +95,7 @@ impl Commands {
         }
         // Plugin commands, named `plugin:command`.
         for plugin in crate::plugins::discover(home) {
-            let vars = plugin.vars(workspace);
+            let vars = plugin.text_vars(workspace);
             let mut found = Vec::new();
             for source in plugin.command_sources() {
                 match source {

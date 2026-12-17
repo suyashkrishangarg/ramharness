@@ -71,7 +71,7 @@ impl Skills {
         }
         // Plugin skills, named `plugin:skill`.
         for plugin in crate::plugins::discover(home) {
-            let vars = plugin.vars(workspace);
+            let vars = plugin.text_vars(workspace);
             let mut found: Vec<Skill> = Vec::new();
             for dir in plugin.skill_dirs() {
                 if dir.join("SKILL.md").is_file() {

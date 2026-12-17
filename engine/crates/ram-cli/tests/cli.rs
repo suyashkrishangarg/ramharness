@@ -845,6 +845,56 @@ fn plugins_from_home_and_plugin_dir_give_every_component() {
 }
 
 #[test]
+fn plugin_options_are_listed_with_sensitive_values_hidden_and_mcp_gets_them() {
+    let home = tempfile::tempdir().expect("home");
+    let workspace = tempfile::tempdir().expect("workspace");
+    let write = |path: std::path::PathBuf, text: &str| {
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+        std::fs::write(path, text).expect("write");
+    };
+    let root = home.path().join(".ramharness/plugins/deployer");
+    write(
+        root.join(".claude-plugin/plugin.json"),
+        &serde_json::json!({"name": "deployer",
+            "userConfig": {
+                "endpoint": {"type": "string", "title": "E", "description": "d", "default": "https://api.test"},
+                "token": {"type": "string", "title": "T", "description": "d", "sensitive": true}
+            },
+            "mcpServers": {"api": {"command": "node", "args": ["s.js", "${user_config.endpoint}"],
+                "env": {"TOKEN": "${user_config.token}"}}}})
+        .to_string(),
+    );
+    write(
+        home.path().join(".ramharness/settings.json"),
+        r#"{"pluginConfigs": {"deployer@local": {"options": {"token": "tok-123"}}}}"#,
+    );
+    let listed = ramharness()
+        .env("RAMHARNESS_USER_HOME", home.path())
+        .args(["plugins", "--json", "--workspace"])
+        .arg(workspace.path())
+        .output()
+        .expect("plugins");
+    let text = stdout(&listed);
+    assert!(listed.status.success(), "{}", stderr(&listed));
+    let value: serde_json::Value = serde_json::from_str(&text).expect("json");
+    assert_eq!(
+        value["plugins"][0]["options"],
+        serde_json::json!({"endpoint": "https://api.test", "token": "(set, sensitive)"})
+    );
+    assert!(!text.contains("tok-123"), "{text}");
+    let mcp = ramharness()
+        .env("RAMHARNESS_USER_HOME", home.path())
+        .args(["mcp", "--json", "--workspace"])
+        .arg(workspace.path())
+        .output()
+        .expect("mcp");
+    let mcp_text = stdout(&mcp);
+    assert!(mcp_text.contains("https://api.test"), "{mcp_text}");
+    assert!(!mcp_text.contains("${user_config"), "{mcp_text}");
+    assert!(!mcp_text.contains("tok-123"), "{mcp_text}");
+}
+
+#[test]
 fn mcp_logout_forgets_tokens_and_login_needs_an_http_server() {
     let home = tempfile::tempdir().expect("home");
     let workspace = tempfile::tempdir().expect("workspace");

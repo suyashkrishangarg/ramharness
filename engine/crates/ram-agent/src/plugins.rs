@@ -31,8 +31,18 @@
 //! `${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}` and
 //! `${CLAUDE_PROJECT_DIR}` are expanded in hook commands, MCP server
 //! configs and skill, command and agent text; hook processes also get them
-//! as environment variables. LSP servers, output styles, monitors and
+//! as environment variables. Monitors and
 //! themes are not loaded.
+//!
+//! `userConfig` in the manifest declares options the user sets. Values come
+//! from `pluginConfigs["name@origin"].options` in `~/.claude/settings.json`
+//! and then `~/.ramharness/settings.json` (the later file wins), else the
+//! option's `default`. `${user_config.KEY}` is expanded in MCP and LSP
+//! configs, and in skill, command, agent and output-style text, where a
+//! `sensitive` value shows as a placeholder instead. Hook processes get
+//! every option as `CLAUDE_PLUGIN_OPTION_<KEY>` (upper-cased). A `required`
+//! option with no value, or a value of the wrong type, skips the plugin
+//! with a note.
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -65,7 +75,19 @@ pub struct Plugin {
     pub root: PathBuf,
     /// `${CLAUDE_PLUGIN_DATA}`: kept across updates.
     pub data: PathBuf,
+    /// `userConfig` options that have a value, in manifest order.
+    pub options: Vec<UserOption>,
     manifest: Value,
+}
+
+/// One `userConfig` option with its value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UserOption {
+    pub key: String,
+    /// The value as text: numbers and booleans written out, lists joined
+    /// with commas.
+    pub value: String,
+    pub sensitive: bool,
 }
 
 /// A command a plugin defines in its manifest's `commands` map.
@@ -241,6 +263,7 @@ impl Plugin {
         let data = home
             .map(|home| home.join(".ramharness").join("plugins-data").join(data_id))
             .unwrap_or_else(|| root.join(".data"));
+        let options = user_options(&manifest, &format!("{name}@{origin}"), home)?;
         Ok(Self {
             version: manifest
                 .get("version")
@@ -255,6 +278,7 @@ impl Plugin {
             origin: origin.to_string(),
             root,
             data,
+            options,
             manifest,
         })
     }
@@ -266,7 +290,19 @@ impl Plugin {
 
     /// The variables plugin text and configs may use, and the values they
     /// stand for. The `${CLAUDE_PLUGIN_DATA}` folder is created here.
+    /// Configs (MCP, LSP) get every option as `${user_config.KEY}`.
     pub fn vars(&self, project: &Path) -> Vec<(String, String)> {
+        let mut vars = self.path_vars(project);
+        vars.extend(
+            self.options
+                .iter()
+                .map(|option| (format!("user_config.{}", option.key), option.value.clone())),
+        );
+        vars
+    }
+
+    /// The three path variables.
+    fn path_vars(&self, project: &Path) -> Vec<(String, String)> {
         let _ = std::fs::create_dir_all(&self.data);
         vec![
             (
@@ -282,6 +318,35 @@ impl Plugin {
                 project.display().to_string(),
             ),
         ]
+    }
+
+    /// [`Self::vars`] for text the model reads: a `sensitive` option shows
+    /// as a placeholder.
+    pub fn text_vars(&self, project: &Path) -> Vec<(String, String)> {
+        let mut vars = self.path_vars(project);
+        vars.extend(self.options.iter().map(|option| {
+            let value = if option.sensitive {
+                format!("[sensitive option {}]", option.key)
+            } else {
+                option.value.clone()
+            };
+            (format!("user_config.{}", option.key), value)
+        }));
+        vars
+    }
+
+    /// The variables for hook commands, which are also their environment:
+    /// the paths and `CLAUDE_PLUGIN_OPTION_<KEY>` for every option.
+    /// `${user_config.*}` is not expanded in a shell command.
+    pub fn hook_vars(&self, project: &Path) -> Vec<(String, String)> {
+        let mut vars = self.path_vars(project);
+        vars.extend(self.options.iter().map(|option| {
+            (
+                format!("CLAUDE_PLUGIN_OPTION_{}", option.key.to_ascii_uppercase()),
+                option.value.clone(),
+            )
+        }));
+        vars
     }
 
     /// A manifest path: `./` first, inside the plugin, existing.
@@ -516,6 +581,117 @@ impl Plugin {
     }
 }
 
+/// The values of a manifest's `userConfig` options for plugin `id`.
+fn user_options(
+    manifest: &Value,
+    id: &str,
+    home: Option<&Path>,
+) -> Result<Vec<UserOption>, String> {
+    let Some(schema) = manifest.get("userConfig") else {
+        return Ok(Vec::new());
+    };
+    let schema = schema
+        .as_object()
+        .ok_or_else(|| "`userConfig` must be an object".to_string())?;
+    let mut set = serde_json::Map::new();
+    if let Some(home) = home {
+        for file in [
+            home.join(".claude").join("settings.json"),
+            home.join(".ramharness").join("settings.json"),
+        ] {
+            if let Some(map) = std::fs::read_to_string(&file)
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .and_then(|settings| {
+                    settings
+                        .get("pluginConfigs")?
+                        .get(id)?
+                        .get("options")?
+                        .as_object()
+                        .cloned()
+                })
+            {
+                set.extend(map);
+            }
+        }
+    }
+    let mut options = Vec::new();
+    for (key, spec) in schema {
+        let valid_key = key.chars().next().is_some_and(|c| !c.is_ascii_digit())
+            && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid_key {
+            return Err(format!(
+                "userConfig key {key:?} must be letters, digits or `_`, not starting with a digit"
+            ));
+        }
+        let kind = spec.get("type").and_then(Value::as_str).unwrap_or("string");
+        let value = match set.get(key).or_else(|| spec.get("default")) {
+            Some(value) => value,
+            None if spec.get("required").and_then(Value::as_bool) == Some(true) => {
+                return Err(format!(
+                    "option {key} is required: set pluginConfigs[\"{id}\"].options.{key} in settings.json"
+                ));
+            }
+            None => continue,
+        };
+        let text = option_text(key, kind, spec, value)?;
+        if text.is_empty() && spec.get("required").and_then(Value::as_bool) == Some(true) {
+            return Err(format!("option {key} is required and is empty"));
+        }
+        options.push(UserOption {
+            key: key.clone(),
+            value: text,
+            sensitive: spec.get("sensitive").and_then(Value::as_bool) == Some(true),
+        });
+    }
+    Ok(options)
+}
+
+/// One option's value as text, checked against its `type`.
+fn option_text(key: &str, kind: &str, spec: &Value, value: &Value) -> Result<String, String> {
+    let wrong = || format!("option {key} must be a {kind}");
+    match kind {
+        "string" | "directory" | "file" => match value {
+            Value::String(text) => {
+                if let Some(choices) = spec.get("options").and_then(Value::as_array)
+                    && !choices.iter().any(|choice| choice.as_str() == Some(text))
+                {
+                    return Err(format!("option {key} must be one of its `options`"));
+                }
+                Ok(text.clone())
+            }
+            Value::Array(items)
+                if kind == "string"
+                    && spec.get("multiple").and_then(Value::as_bool) == Some(true) =>
+            {
+                let texts: Option<Vec<&str>> = items.iter().map(Value::as_str).collect();
+                texts.map(|texts| texts.join(",")).ok_or_else(wrong)
+            }
+            _ => Err(wrong()),
+        },
+        "number" => {
+            let number = value.as_f64().ok_or_else(wrong)?;
+            let below = spec
+                .get("min")
+                .and_then(Value::as_f64)
+                .is_some_and(|min| number < min);
+            let above = spec
+                .get("max")
+                .and_then(Value::as_f64)
+                .is_some_and(|max| number > max);
+            if below || above {
+                return Err(format!("option {key} is outside its `min`/`max`"));
+            }
+            Ok(value.to_string())
+        }
+        "boolean" => value
+            .as_bool()
+            .map(|flag| flag.to_string())
+            .ok_or_else(wrong),
+        other => Err(format!("option {key} has unknown type {other:?}")),
+    }
+}
+
 /// Replaces `${NAME}` for each of `vars` in `text`; other text is kept.
 pub fn expand(text: &str, vars: &[(String, String)]) -> String {
     let mut out = text.to_string();
@@ -732,6 +908,85 @@ mod tests {
         );
         let agents = crate::agents::discover(&workspace, Some(&home));
         assert!(agents.iter().any(|agent| agent.name == "deploy:reviewer"));
+    }
+
+    #[test]
+    fn user_config_values_come_from_settings_then_defaults() {
+        let temp = tempfile::tempdir().unwrap_or_else(|err| panic!("{err}"));
+        let home = temp.path();
+        let root = home.join(".ramharness/plugins/deployer");
+        write(
+            &root.join(MANIFEST),
+            &json!({"name": "deployer", "userConfig": {
+                "api_endpoint": {"type": "string", "title": "API", "description": "d"},
+                "api_token": {"type": "string", "title": "T", "description": "d", "sensitive": true},
+                "retries": {"type": "number", "title": "R", "description": "d", "default": 3, "max": 9},
+                "regions": {"type": "string", "title": "G", "description": "d", "multiple": true},
+                "unset": {"type": "boolean", "title": "U", "description": "d"}
+            }})
+            .to_string(),
+        );
+        write(
+            &home.join(".claude/settings.json"),
+            &json!({"pluginConfigs": {"deployer@local": {"options": {
+                "api_endpoint": "https://old", "api_token": "s3cret", "regions": ["eu", "us"]}}}})
+            .to_string(),
+        );
+        write(
+            &home.join(".ramharness/settings.json"),
+            &json!({"pluginConfigs": {"deployer@local": {"options": {"api_endpoint": "https://api"}}}})
+                .to_string(),
+        );
+        let (plugins, notes) = discover_with_notes(Some(home));
+        assert_eq!(plugins.len(), 1, "{notes:?}");
+        let plugin = &plugins[0];
+        let project = Path::new("/project");
+        let config = expand(
+            "${user_config.api_endpoint} ${user_config.api_token} ${user_config.retries} ${user_config.regions} ${user_config.unset}",
+            &plugin.vars(project),
+        );
+        assert_eq!(config, "https://api s3cret 3 eu,us ${user_config.unset}");
+        let text = expand("${user_config.api_token}", &plugin.text_vars(project));
+        assert_eq!(text, "[sensitive option api_token]");
+        let env = plugin.hook_vars(project);
+        assert!(env.contains(&(
+            "CLAUDE_PLUGIN_OPTION_API_TOKEN".to_string(),
+            "s3cret".to_string()
+        )));
+        assert!(env.contains(&("CLAUDE_PLUGIN_OPTION_RETRIES".to_string(), "3".to_string())));
+        assert!(!env.iter().any(|(key, _)| key.starts_with("user_config.")));
+
+        // A required option without a value, and a value out of range, skip
+        // the plugin with a note naming the option.
+        for (schema, needle) in [
+            (
+                json!({"key": {"type": "string", "title": "K", "description": "d", "required": true}}),
+                "option key is required",
+            ),
+            (
+                json!({"key": {"type": "number", "title": "K", "description": "d", "default": 10, "max": 9}}),
+                "outside",
+            ),
+            (
+                json!({"key": {"type": "boolean", "title": "K", "description": "d", "default": "yes"}}),
+                "must be a boolean",
+            ),
+            (
+                json!({"9key": {"type": "string", "title": "K", "description": "d"}}),
+                "not starting with a digit",
+            ),
+        ] {
+            write(
+                &root.join(MANIFEST),
+                &json!({"name": "deployer", "userConfig": schema}).to_string(),
+            );
+            let (plugins, notes) = discover_with_notes(Some(home));
+            assert!(plugins.is_empty());
+            assert!(
+                notes.iter().any(|note| note.contains(needle)),
+                "{needle}: {notes:?}"
+            );
+        }
     }
 
     #[test]

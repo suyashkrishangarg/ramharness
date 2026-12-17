@@ -1329,6 +1329,7 @@ fn list_plugins(args: &ListArgs) -> anyhow::Result<()> {
                 "agents": agents.iter().filter(|a| a.name.starts_with(&prefix)).map(|a| a.name.clone()).collect::<Vec<_>>(),
                 "hooks": plugin.hook_tables().iter().map(|table| table.as_object().map_or(0, serde_json::Map::len)).sum::<usize>(),
                 "mcp_servers": servers.iter().filter(|s| s.name.starts_with(&server_prefix)).map(|s| s.name.clone()).collect::<Vec<_>>(),
+                "options": plugin.options.iter().map(|o| (o.key.clone(), Value::String(if o.sensitive { "(set, sensitive)".to_string() } else { o.value.clone() }))).collect::<serde_json::Map<_, _>>(),
             })
         })
         .collect();
@@ -1367,6 +1368,15 @@ fn list_plugins(args: &ListArgs) -> anyhow::Result<()> {
         }
         if plugin["hooks"].as_u64().unwrap_or(0) > 0 {
             println!("    hook events: {}", plugin["hooks"]);
+        }
+        if let Some(options) = plugin["options"].as_object()
+            && !options.is_empty()
+        {
+            let pairs: Vec<String> = options
+                .iter()
+                .map(|(key, value)| format!("{key}={}", value.as_str().unwrap_or_default()))
+                .collect();
+            println!("    options: {}", pairs.join(", "));
         }
     }
     for note in &notes {

@@ -74,7 +74,7 @@ pub fn discover(workspace: &Path, home: Option<&Path>) -> Vec<AgentDef> {
     }
     // Plugin agents, named `plugin:agent`.
     for plugin in crate::plugins::discover(home) {
-        let vars = plugin.vars(workspace);
+        let vars = plugin.text_vars(workspace);
         for mut agent in plugin.agent_files().iter().filter_map(|file| load(file)) {
             agent.name = format!("{}:{}", plugin.name, agent.name);
             agent.prompt = crate::plugins::expand(&agent.prompt, &vars);

@@ -55,7 +55,7 @@ So every place that lists or loads them sees plugins too: sessions, subagents, `
   `~/.ramharness/plugins-data/<name>-<origin>`.
 - **Trust:** the user installed plugins in their own home or named them on the command line, so
   plugin hooks and MCP servers run like the user's own settings. A workspace cannot add a plugin.
-- **Not loaded yet:** LSP servers, output styles, monitors, themes, `userConfig`, `bin/` on PATH,
+- **Not loaded yet:** LSP servers, output styles, monitors, themes, `userConfig` and `bin/` on PATH (see the addenda), and
   dependencies. Installing from marketplaces stays with Claude Code (`claude plugin install`);
   ramharness reads what Claude Code installed.
 
@@ -93,3 +93,34 @@ tools.
   - A unit test checks that the folder comes first, is listed once, and is a read-only root.
   - Live, NIM Super VL: a plugin's `bin/greet.cmd` was run as `greet ramya` through `pwsh` in
     the MXC sandbox (`backend=mxc`), and printed `hello from the greeter plugin, ramya`.
+
+## Addendum, 18 December 2026: `userConfig` options
+
+The manifest's `userConfig` declares options the user sets, as in Claude Code.
+- **Where values come from:**
+  - `pluginConfigs["name@origin"].options` in `~/.claude/settings.json`;
+  - then the same key in `~/.ramharness/settings.json`, where the later file wins;
+  - otherwise the option's `default`.
+  - Claude Code keeps `sensitive` values in its credential store. ramharness does not read that
+    store; a sensitive value goes in the user's own `~/.ramharness/settings.json`.
+- **Checks:** a key must be letters, digits or `_`, and must not start with a digit. A value must
+  match its `type` (`string`, `directory`, `file`, `number` or `boolean`), its `options` list,
+  `multiple`, and `min`/`max`. A `required` option with no value, or a value that fails a check,
+  skips the plugin. The note says which option is the problem and which settings key sets it.
+- **Where values are used:**
+  - `${user_config.KEY}` is expanded in MCP and LSP server configs.
+  - It is also expanded in skill, command, agent and output-style text. There a sensitive value
+    shows as `[sensitive option KEY]`.
+  - Hook processes get every option as `CLAUDE_PLUGIN_OPTION_<KEY>`, with the key upper-cased.
+  - `${user_config.*}` is left alone in shell hook commands, which Claude Code also refuses.
+- **CLI:** `ramharness plugins` lists the options and shows a sensitive one as `(set, sensitive)`.
+  `mcp --json` lists env names only, never their values.
+- **Verified:**
+  - Unit test `user_config_values_come_from_settings_then_defaults` checks the precedence, the
+    defaults, the comma-joined lists, the sensitive placeholder and the hook environment. It also
+    checks four failures: missing required, out of range, wrong type and a bad key.
+  - CLI test `plugin_options_are_listed_with_sensitive_values_hidden_and_mcp_gets_them`.
+  - Live, NIM Super VL: with `region` unset, `plugins` skipped the plugin with the note. Once it
+    was set, a `UserPromptSubmit` hook printed the value of `CLAUDE_PLUGIN_OPTION_REGION`, and
+    the model answered `Deploy region: ap-south-1; API token set: True`. The token's value
+    appears nowhere in the session log.

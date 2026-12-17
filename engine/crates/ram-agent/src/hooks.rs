@@ -256,7 +256,7 @@ impl Hooks {
         // Plugin hooks: the plugin's variables expanded in the commands and
         // set in the process's environment.
         for plugin in crate::plugins::discover(home) {
-            let vars = plugin.vars(workspace);
+            let vars = plugin.hook_vars(workspace);
             for table in plugin.hook_tables() {
                 let table = crate::plugins::expand_json(&table, &vars);
                 notes.extend(
