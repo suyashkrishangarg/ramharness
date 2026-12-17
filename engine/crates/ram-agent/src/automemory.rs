@@ -32,6 +32,10 @@ const MAX_INDEX_LINES: usize = 200;
 /// The longest note the tool saves.
 const MAX_NOTE_BYTES: usize = 16 * 1024;
 
+/// How to call the tool, for error remedies and the prompt.
+const USAGE: &str = "call `memory` with `op` (`save`, `read` or `delete`) and `name`; \
+                     `save` also takes `description` (one line) and `content`.";
+
 /// Whether auto memory is on (`RAMHARNESS_AUTO_MEMORY` is not `0`).
 pub fn enabled() -> bool {
     std::env::var("RAMHARNESS_AUTO_MEMORY").map_or(true, |value| value.trim() != "0")
@@ -79,6 +83,9 @@ impl AutoMemory {
              their setup. Update a note rather than adding a near copy; delete one that \
              proves wrong. Read a note before relying on its details.\n",
         );
+        text.push_str("To use it, ");
+        text.push_str(USAGE);
+        text.push('\n');
         if lines.is_empty() {
             text.push_str("No memories yet.");
         } else {
@@ -168,6 +175,15 @@ impl AutoMemory {
 
     /// Answers a `memory` call.
     pub fn answer(&self, arguments: &Value) -> Result<String, String> {
+        if let Some(unknown) = arguments.as_object().and_then(|fields| {
+            fields
+                .keys()
+                .find(|key| !["op", "name", "description", "content"].contains(&key.as_str()))
+        }) {
+            return Err(format!(
+                "invalid_arguments: unknown argument `{unknown}`.\nRemedy: {USAGE}"
+            ));
+        }
         let text = |key: &str| {
             arguments
                 .get(key)
@@ -176,17 +192,16 @@ impl AutoMemory {
         };
         let name = text("name").trim();
         if !valid_name(name) {
-            return Err(
-                "invalid_arguments: `name` must be 1-64 lower-case letters, digits or `-`.\n\
-                 Remedy: name the note like `user-prefers-tabs`."
-                    .to_string(),
-            );
+            return Err(format!(
+                "invalid_arguments: `name` must be 1-64 lower-case letters, digits or `-`, \
+                 such as `user-prefers-tabs`.\nRemedy: {USAGE}"
+            ));
         }
         let result = match text("op") {
             "save" => self.save(name, text("description"), text("content")),
             "read" => self.read(name),
             "delete" => self.delete(name),
-            other => Err(format!("unknown op {other:?}; use save, read or delete")),
+            other => Err(format!("unknown op {other:?}. {USAGE}")),
         };
         result.map_err(|problem| format!("memory_failed: {problem}"))
     }
@@ -314,6 +329,8 @@ mod tests {
                 .answer(&json!({"op": "save", "name": name, "description": "d", "content": "c"}));
             assert!(result.is_err(), "{name:?}");
         }
+        let guessed = memory.answer(&json!({"key": "tabs", "value": "use tabs"}));
+        assert!(guessed.is_err_and(|e| e.contains("`key`") && e.contains("`op`")));
         let missing = memory.answer(&json!({"op": "save", "name": "ok", "content": "c"}));
         assert!(missing.is_err_and(|e| e.contains("description")));
         assert!(!temp.path().join("ok.md").exists());

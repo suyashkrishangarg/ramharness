@@ -34,6 +34,12 @@ kept for itself across sessions.
 
 - Unit tests: save, update, read and delete; index lines; bad names and missing descriptions
   refused; the prompt section with and without memories.
+- Live, NIM Super VL, two sessions on one project:
+  - In the first, the user asked to remember a commit-message rule. The model's first call
+    guessed `{key, value}` without loading the deferred schema. The error's remedy put it right,
+    and the note was saved. Since then, the prompt section and every error give the call shape.
+  - The second session read the note and followed it (an imperative message of 44 characters),
+    and saved a new fact. All six tool calls succeeded.
 - `ram-server/tests/auto_memory.rs`: a scripted model saves a memory in one session. The next
   session's first request carries the index line, and the workspace stays empty.
 
