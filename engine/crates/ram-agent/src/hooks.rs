@@ -7,6 +7,14 @@
 //!                            "hooks": [{"type": "command", "command": "...", "timeout": 30}]}]}}
 //! ```
 //!
+//! A hook is a `command`, or an `http` endpoint that gets the same JSON as
+//! a POST and answers in its body (`headers` may use `$VAR` for the names in
+//! `allowedEnvVars`). Events: PreToolUse, PostToolUse, PostToolUseFailure,
+//! PostToolBatch, PermissionRequest (`hookSpecificOutput.decision.behavior`
+//! `allow` or `deny`, answering in the user's place), UserPromptSubmit,
+//! Stop, SubagentStart, SubagentStop, SessionStart, SessionEnd, PreCompact,
+//! PostCompact and Notification.
+//!
 //! A command gets one JSON object on stdin and answers with its exit code:
 //! 0 is success, 2 blocks (stderr is the reason), anything else is an error
 //! that is reported to the user and otherwise ignored. On exit 0, stdout may
@@ -49,10 +57,23 @@ pub enum HookEvent {
     PreCompact,
     /// When a call waits for the user's approval; runs without waiting.
     Notification,
+    /// After a tool call failed; can add a note to its result.
+    PostToolUseFailure,
+    /// After every call of one model step has a result; can add a note.
+    PostToolBatch,
+    /// When a call needs approval: a hook can allow or deny it in the
+    /// user's place.
+    PermissionRequest,
+    /// When a subagent starts (matcher: its type); can add context.
+    SubagentStart,
+    /// After older context was summarized; cannot change it.
+    PostCompact,
+    /// When the session ends; cannot change anything.
+    SessionEnd,
 }
 
 impl HookEvent {
-    pub const ALL: [HookEvent; 8] = [
+    pub const ALL: [HookEvent; 14] = [
         HookEvent::PreToolUse,
         HookEvent::PostToolUse,
         HookEvent::UserPromptSubmit,
@@ -61,6 +82,12 @@ impl HookEvent {
         HookEvent::SessionStart,
         HookEvent::PreCompact,
         HookEvent::Notification,
+        HookEvent::PostToolUseFailure,
+        HookEvent::PostToolBatch,
+        HookEvent::PermissionRequest,
+        HookEvent::SubagentStart,
+        HookEvent::PostCompact,
+        HookEvent::SessionEnd,
     ];
 
     pub fn name(self) -> &'static str {
@@ -73,20 +100,42 @@ impl HookEvent {
             HookEvent::SessionStart => "SessionStart",
             HookEvent::PreCompact => "PreCompact",
             HookEvent::Notification => "Notification",
+            HookEvent::PostToolUseFailure => "PostToolUseFailure",
+            HookEvent::PostToolBatch => "PostToolBatch",
+            HookEvent::PermissionRequest => "PermissionRequest",
+            HookEvent::SubagentStart => "SubagentStart",
+            HookEvent::PostCompact => "PostCompact",
+            HookEvent::SessionEnd => "SessionEnd",
         }
     }
 
     /// Events whose `matcher` is read: the tool name, the session start's
-    /// source, or the compaction trigger.
+    /// source, the compaction trigger, the subagent type or the end reason.
     fn uses_matcher(self) -> bool {
         matches!(
             self,
             HookEvent::PreToolUse
                 | HookEvent::PostToolUse
+                | HookEvent::PostToolUseFailure
+                | HookEvent::PermissionRequest
                 | HookEvent::SessionStart
+                | HookEvent::SubagentStart
                 | HookEvent::PreCompact
+                | HookEvent::PostCompact
+                | HookEvent::SessionEnd
         )
     }
+}
+
+/// A hook of type `http`: the event's JSON is POSTed to `url`, and the
+/// response body is read like a command's stdout.
+#[derive(Debug, Clone)]
+struct HttpHook {
+    url: String,
+    /// Header values, with `$VAR` and `${VAR}` expanded from the variables
+    /// in `allowed_env` only.
+    headers: Vec<(String, String)>,
+    allowed_env: Vec<String>,
 }
 
 /// One configured command.
@@ -95,10 +144,20 @@ struct HookCommand {
     event: HookEvent,
     /// Matches the whole tool name; `None` matches every tool.
     matcher: Option<regex_lite::Regex>,
+    /// The shell command, or for an `http` hook its URL (for listings).
     command: String,
+    http: Option<HttpHook>,
     timeout: Duration,
     /// Extra environment: a plugin's `CLAUDE_PLUGIN_ROOT` and friends.
     env: Vec<(String, String)>,
+}
+
+/// A `PermissionRequest` hook's answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionVerdict {
+    pub allow: bool,
+    /// For a denial: the reason the model reads.
+    pub message: Option<String>,
 }
 
 /// What the hooks for one event decided.
@@ -108,6 +167,8 @@ pub struct HookOutcome {
     pub blocked: Option<String>,
     /// Text to add to the conversation (`UserPromptSubmit` context).
     pub context: Vec<String>,
+    /// A `PermissionRequest` decision; the first one wins.
+    pub permission: Option<PermissionVerdict>,
 }
 
 /// The hooks of a session.
@@ -119,6 +180,8 @@ pub struct Hooks {
     /// A subagent's hooks: `Stop` commands came from `SubagentStop` and are
     /// told so.
     subagent: bool,
+    /// A subagent's type, for `SubagentStart` (`general-purpose` when none).
+    agent_type: Option<String>,
 }
 
 /// The default time a command may run.
@@ -147,6 +210,7 @@ impl Hooks {
             commands: Vec::new(),
             cwd: workspace.to_path_buf(),
             subagent: false,
+            agent_type: None,
         };
         for file in files {
             let Ok(text) = std::fs::read_to_string(&file) else {
@@ -187,6 +251,7 @@ impl Hooks {
             commands: Vec::new(),
             cwd: workspace.to_path_buf(),
             subagent: false,
+            agent_type: None,
         };
         let notes = hooks.add_settings(settings);
         (hooks, notes)
@@ -238,11 +303,47 @@ impl Hooks {
                         .get("type")
                         .and_then(Value::as_str)
                         .unwrap_or("command");
-                    let command = hook.get("command").and_then(Value::as_str).unwrap_or("");
-                    if kind != "command" || command.trim().is_empty() {
-                        notes.push(format!("{name}: only hooks of type \"command\" are run"));
-                        continue;
-                    }
+                    let text = |key: &str| {
+                        hook.get(key)
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .unwrap_or_default()
+                            .to_string()
+                    };
+                    let (command, http) = match kind {
+                        "command" if !text("command").is_empty() => (text("command"), None),
+                        "http"
+                            if text("url").starts_with("http://")
+                                || text("url").starts_with("https://") =>
+                        {
+                            let http = HttpHook {
+                                url: text("url"),
+                                headers: hook
+                                    .get("headers")
+                                    .and_then(Value::as_object)
+                                    .into_iter()
+                                    .flatten()
+                                    .filter_map(|(key, value)| {
+                                        Some((key.clone(), value.as_str()?.to_string()))
+                                    })
+                                    .collect(),
+                                allowed_env: hook
+                                    .get("allowedEnvVars")
+                                    .and_then(Value::as_array)
+                                    .into_iter()
+                                    .flatten()
+                                    .filter_map(|name| name.as_str().map(str::to_string))
+                                    .collect(),
+                            };
+                            (text("url"), Some(http))
+                        }
+                        _ => {
+                            notes.push(format!(
+                                "{name}: a hook needs type \"command\" with a command or type \"http\" with an http(s) url"
+                            ));
+                            continue;
+                        }
+                    };
                     let timeout = hook
                         .get("timeout")
                         .and_then(Value::as_u64)
@@ -251,7 +352,8 @@ impl Hooks {
                     self.commands.push(HookCommand {
                         event,
                         matcher: matcher.clone(),
-                        command: command.to_string(),
+                        command,
+                        http,
                         timeout,
                         env: env.to_vec(),
                     });
@@ -268,16 +370,40 @@ impl Hooks {
         self.commands.retain_mut(|command| match command.event {
             HookEvent::PreToolUse
             | HookEvent::PostToolUse
+            | HookEvent::PostToolUseFailure
+            | HookEvent::PostToolBatch
+            | HookEvent::PermissionRequest
             | HookEvent::PreCompact
-            | HookEvent::Notification => true,
+            | HookEvent::PostCompact
+            | HookEvent::Notification
+            | HookEvent::SubagentStart => true,
             HookEvent::SubagentStop => {
                 command.event = HookEvent::Stop;
                 true
             }
-            HookEvent::UserPromptSubmit | HookEvent::Stop | HookEvent::SessionStart => false,
+            HookEvent::UserPromptSubmit
+            | HookEvent::Stop
+            | HookEvent::SessionStart
+            | HookEvent::SessionEnd => false,
         });
         self.subagent = true;
         self
+    }
+
+    /// Names the subagent's type, which `SubagentStart` hooks match.
+    pub fn with_agent_type(mut self, agent_type: Option<String>) -> Self {
+        self.agent_type = agent_type;
+        self
+    }
+
+    /// Whether these are a subagent's hooks.
+    pub fn is_subagent(&self) -> bool {
+        self.subagent
+    }
+
+    /// The subagent's type, `general-purpose` when it has none.
+    pub fn agent_type(&self) -> &str {
+        self.agent_type.as_deref().unwrap_or("general-purpose")
     }
 
     /// The name hooks are told for `event`.
@@ -345,7 +471,11 @@ impl Hooks {
         }
         let stdin = input.to_string();
         for command in self.matching(event, tool) {
-            match run_command(command, &self.cwd, &stdin).await {
+            let result = match &command.http {
+                Some(http) => run_http(http, command.timeout, &stdin).await,
+                None => run_command(command, &self.cwd, &stdin).await,
+            };
+            match result {
                 Ok((code, stdout, stderr)) => {
                     if code == Some(2) {
                         outcome.blocked = Some(reason_or(stderr.trim(), event));
@@ -364,6 +494,12 @@ impl Hooks {
                     let stdout = stdout.trim();
                     match serde_json::from_str::<Value>(stdout) {
                         Ok(answer) if answer.is_object() => {
+                            if event == HookEvent::PermissionRequest
+                                && let Some(verdict) = permission_verdict(&answer)
+                            {
+                                outcome.permission = Some(verdict);
+                                return outcome;
+                            }
                             if let Some(reason) = blocked_by(&answer, event) {
                                 outcome.blocked = Some(reason_or(&reason, event));
                                 return outcome;
@@ -395,6 +531,74 @@ impl Hooks {
             }
         }
         outcome
+    }
+}
+
+/// `hookSpecificOutput.decision` of a `PermissionRequest` answer.
+fn permission_verdict(answer: &Value) -> Option<PermissionVerdict> {
+    let decision = answer.pointer("/hookSpecificOutput/decision")?;
+    let allow = match decision.get("behavior").and_then(Value::as_str)? {
+        "allow" => true,
+        "deny" => false,
+        _ => return None,
+    };
+    Some(PermissionVerdict {
+        allow,
+        message: decision
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string),
+    })
+}
+
+/// Expands `$VAR` and `${VAR}` in `value` for the names in `allowed`; other
+/// variables become empty, so a header never leaks an unlisted secret.
+fn expand_allowed(value: &str, allowed: &[String]) -> String {
+    let pattern =
+        regex_lite::Regex::new(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+            .unwrap_or_else(|_| unreachable!("a fixed pattern compiles"));
+    pattern
+        .replace_all(value, |caps: &regex_lite::Captures<'_>| {
+            let name = caps
+                .get(1)
+                .or_else(|| caps.get(2))
+                .map_or("", |name| name.as_str());
+            if allowed.iter().any(|allowed| allowed == name) {
+                std::env::var(name).unwrap_or_default()
+            } else {
+                String::new()
+            }
+        })
+        .into_owned()
+}
+
+/// POSTs the event to an `http` hook. A 2xx answer is exit 0 with the body
+/// as stdout; anything else is a non-blocking error.
+async fn run_http(
+    http: &HttpHook,
+    timeout: Duration,
+    body: &str,
+) -> std::io::Result<(Option<i32>, String, String)> {
+    let client = reqwest::Client::builder()
+        .timeout(timeout)
+        .build()
+        .map_err(std::io::Error::other)?;
+    let mut request = client
+        .post(&http.url)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body.to_string());
+    for (key, value) in &http.headers {
+        request = request.header(key.as_str(), expand_allowed(value, &http.allowed_env));
+    }
+    let response = request.send().await.map_err(std::io::Error::other)?;
+    let status = response.status();
+    let text = response.text().await.unwrap_or_default();
+    if status.is_success() {
+        Ok((Some(0), text, String::new()))
+    } else {
+        Ok((Some(1), String::new(), format!("HTTP {}", status.as_u16())))
     }
 }
 
@@ -484,6 +688,56 @@ async fn run_command(
 mod tests {
     use super::*;
 
+    #[test]
+    fn http_header_variables_expand_only_when_allowed() {
+        let path = std::env::var("PATH").unwrap_or_default();
+        assert!(!path.is_empty());
+        let allowed = vec!["PATH".to_string()];
+        assert_eq!(expand_allowed("a $PATH b", &allowed), format!("a {path} b"));
+        assert_eq!(expand_allowed("${PATH}!", &allowed), format!("{path}!"));
+        assert_eq!(expand_allowed("Bearer $PATH", &[]), "Bearer ");
+        assert_eq!(expand_allowed("no vars", &[]), "no vars");
+    }
+
+    #[test]
+    fn permission_answers_and_hook_types_are_read() {
+        let allow = json!({"hookSpecificOutput": {"decision": {"behavior": "allow"}}});
+        assert_eq!(
+            permission_verdict(&allow),
+            Some(PermissionVerdict {
+                allow: true,
+                message: None
+            })
+        );
+        let deny =
+            json!({"hookSpecificOutput": {"decision": {"behavior": "deny", "message": " no "}}});
+        assert_eq!(
+            permission_verdict(&deny),
+            Some(PermissionVerdict {
+                allow: false,
+                message: Some("no".into())
+            })
+        );
+        assert_eq!(permission_verdict(&json!({"decision": "block"})), None);
+        let (hooks, notes) = Hooks::from_settings(
+            Path::new("."),
+            &json!({"hooks": {
+                "SessionEnd": [{"hooks": [{"type": "http", "url": "https://example.test/h"}]}],
+                "PostToolBatch": [{"hooks": [{"type": "http", "url": "ftp://x"}]}],
+                "SubagentStart": [{"matcher": "reviewer", "hooks": [{"type": "command", "command": "echo hi"}]}]
+            }}),
+        );
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(hooks.has(HookEvent::SessionEnd, Some("other")));
+        assert!(hooks.has(HookEvent::SubagentStart, Some("reviewer")));
+        assert!(!hooks.has(HookEvent::SubagentStart, Some("general-purpose")));
+        let child = hooks
+            .for_subagent()
+            .with_agent_type(Some("reviewer".into()));
+        assert!(child.has(HookEvent::SubagentStart, Some(child.agent_type())));
+        assert!(!child.has(HookEvent::SessionEnd, Some("other")));
+    }
+
     fn hooks(settings: Value) -> Hooks {
         let (hooks, notes) = Hooks::from_settings(Path::new("."), &settings);
         assert!(notes.is_empty(), "{notes:?}");
@@ -565,7 +819,7 @@ mod tests {
         let (hooks, notes) = Hooks::from_settings(
             Path::new("."),
             &json!({"hooks": {
-                "SessionEnd": [{"hooks": [{"command": "x"}]}],
+                "TeammateIdle": [{"hooks": [{"command": "x"}]}],
                 "PreToolUse": [{"matcher": "(", "hooks": [{"command": "x"}]},
                                {"hooks": [{"type": "prompt", "prompt": "p"}]}]
             }}),

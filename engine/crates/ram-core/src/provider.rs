@@ -313,4 +313,14 @@ pub trait TurnProvider: Send + Sync {
         events: TurnEventSender,
         cancel: CancellationToken,
     ) -> ProviderFuture;
+
+    /// Runs once when the session ends (`SessionEnd` hooks), before
+    /// `session.ended` is recorded. `reason` is `prompt_input_exit` for a
+    /// clean close and `other` otherwise.
+    fn session_ended(
+        &self,
+        _reason: &str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+        Box::pin(async {})
+    }
 }

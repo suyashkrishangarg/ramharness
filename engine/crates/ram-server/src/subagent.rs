@@ -308,6 +308,7 @@ impl ExternalTools for Subagents {
                 }
             },
         };
+        options.subagent_type = agent_type.map(str::to_string);
         let mode = self.mode.mode();
         options.plan = mode.plan;
         options.permission_mode = mode.permission;

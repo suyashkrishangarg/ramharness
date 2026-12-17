@@ -117,3 +117,46 @@ happens.
   - A `ramharness hooks list` command.
 - Hook commands run outside the sandbox with the user's rights, as in Claude Code. They come only
   from the user's own home settings or a trusted workspace.
+
+## Addendum, 18 December 2026: six more events and `http` hooks
+
+The current Claude Code reference was read again. These events and the `http` handler type were
+added in Claude Code's shapes:
+
+| Event | When | Matcher | Effect |
+| --- | --- | --- | --- |
+| `PostToolUseFailure` | after a tool call failed (not a denial) | tool | a block reason or `additionalContext` is added to the result; input has `error` |
+| `PostToolBatch` | after every call of one model step has a result | none | the same, added to the step's last result; input has `tool_calls` with each response |
+| `PermissionRequest` | when the policy would ask a person | tool | `hookSpecificOutput.decision.behavior` `allow` or `deny` (with `message`) answers in the user's place, also when nobody could be asked |
+| `SubagentStart` | at a subagent's first turn | the subagent type (`general-purpose` without one) | `additionalContext` or plain stdout is added to the child's context |
+| `PostCompact` | after older context was summarized | `auto` or `manual` | input has `compact_summary`; cannot change it |
+| `SessionEnd` | when the session closes, before `session.ended` is logged; at most 10 s | `reason` (`prompt_input_exit` for a clean close, else `other`) | none |
+
+- `PermissionRequest` never overrides a policy denial or a protected path. It answers only the
+  calls a person would have been asked about, and only from the user's own settings or a
+  trusted workspace. That keeps the earlier rule: `PreToolUse` may refuse, never widen.
+  `updatedInput` and `updatedPermissions` are not applied yet.
+- `PostToolUse` now adds `additionalContext` too, not only a block reason.
+- **`http` hooks:** `{"type": "http", "url": …, "headers": {…}, "allowedEnvVars": [...]}`.
+  - The event's JSON is POSTed to the URL, and a 2xx body is read like a command's stdout.
+    Anything else is a non-blocking error.
+  - A header's `$VAR` or `${VAR}` expands only for the names in `allowedEnvVars`; other
+    variables expand to nothing, so a header cannot leak an unlisted secret.
+- **SessionEnd plumbing:** `TurnProvider::session_ended(reason)` was added to `ram-core`, with a
+  default that does nothing. The actor calls it once before logging `session.ended`.
+- **Verification:**
+  - `ram-agent/tests/hooks.rs` drives the real actor, dispatcher and log:
+    - PostToolUseFailure's note on a failed read;
+    - in read-only mode with no approver, a PermissionRequest hook approving an edit (the file
+      changed) and denying a write (its message reached the model);
+    - an `http` PostToolBatch hook posted to a local listener with all three calls, its context
+      added to the last result, and `$PATH` left out of a header it was not allowed in;
+    - PostCompact receiving the summary, and SessionEnd receiving `prompt_input_exit` on
+      shutdown.
+  - Mutation check: with the allow verdict changed to an unknown behavior, the edit stayed
+    undone and the test failed.
+  - Unit tests: verdict parsing, header expansion, type checks, and subagent filtering with
+    `SubagentStart` matched on the type.
+- Not done: Claude Code's other events (`PreSkillShellCommand`, `UserPromptExpansion`,
+  `PermissionDenied`, `StopFailure`, `Interrupt`, the team, task, worktree, config, file-watch
+  and model-switch events), and the `prompt`, `agent` and `mcp_tool` hook types.

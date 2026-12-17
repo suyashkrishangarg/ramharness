@@ -273,6 +273,8 @@ async fn session_start_pre_compact_and_notification_hooks_run() {
             {"matcher": "resume", "hooks": [command("echo resumed".to_string())]},
         ],
         "PreCompact": [{"matcher": "auto", "hooks": [command(save("pre.json"))]}],
+        "PostCompact": [{"matcher": "auto", "hooks": [command(save("post.json"))]}],
+        "SessionEnd": [{"hooks": [command(save("end.json"))]}],
         "Notification": [{"hooks": [command(save("note.json"))]}],
     }});
     let (hooks, notes) = Hooks::from_settings(workspace.path(), &settings);
@@ -367,6 +369,20 @@ async fn session_start_pre_compact_and_notification_hooks_run() {
     assert_eq!(pre["hook_event_name"], "PreCompact");
     assert_eq!(pre["trigger"], "auto");
     assert_eq!(pre["reason"], "threshold");
+    // PostCompact got the summary; SessionEnd ran when the session closed.
+    let post = std::fs::read_to_string(workspace.path().join("post.json")).expect("post.json");
+    let post: serde_json::Value = serde_json::from_str(post.trim()).expect("json");
+    assert_eq!(post["hook_event_name"], "PostCompact");
+    assert!(
+        post["compact_summary"]
+            .as_str()
+            .is_some_and(|summary| summary.starts_with("SUMMARY: read a.txt.")),
+        "{post}"
+    );
+    let end = std::fs::read_to_string(workspace.path().join("end.json")).expect("end.json");
+    let end: serde_json::Value = serde_json::from_str(end.trim()).expect("json");
+    assert_eq!(end["hook_event_name"], "SessionEnd");
+    assert_eq!(end["reason"], "prompt_input_exit");
 
     // Notification runs in the background; give it a moment.
     let note = workspace.path().join("note.json");
@@ -385,4 +401,199 @@ async fn session_start_pre_compact_and_notification_hooks_run() {
         note["message"],
         "ramharness needs your permission to use edit"
     );
+}
+
+/// Serves one HTTP request: records it and answers `body`.
+fn http_hook_server(body: &'static str) -> (String, std::sync::mpsc::Receiver<String>) {
+    use std::io::Read;
+    use std::io::Write;
+    let listener =
+        std::net::TcpListener::bind("127.0.0.1:0").unwrap_or_else(|err| panic!("bind: {err}"));
+    let address = listener
+        .local_addr()
+        .unwrap_or_else(|err| panic!("addr: {err}"));
+    let url = format!("http://{address}/hook");
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut request = Vec::new();
+        let mut buffer = [0u8; 4096];
+        // Read headers, then the body by Content-Length.
+        loop {
+            let Ok(read) = stream.read(&mut buffer) else {
+                return;
+            };
+            if read == 0 {
+                break;
+            }
+            request.extend_from_slice(&buffer[..read]);
+            let text = String::from_utf8_lossy(&request).to_string();
+            if let Some(end) = text.find("\r\n\r\n") {
+                let length = text
+                    .lines()
+                    .find_map(|line| {
+                        let (key, value) = line.split_once(':')?;
+                        key.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())?
+                    })
+                    .unwrap_or(0);
+                if request.len() >= end + 4 + length {
+                    break;
+                }
+            }
+        }
+        let _ = sender.send(String::from_utf8_lossy(&request).to_string());
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = stream.write_all(response.as_bytes());
+    });
+    (url, receiver)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failure_batch_and_permission_hooks_act_and_http_hooks_are_posted() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    std::fs::write(workspace.path().join("a.txt"), "alpha\n").expect("seed");
+    let echo = |json: &str| {
+        if cfg!(windows) {
+            format!("echo {json}")
+        } else {
+            format!("echo '{json}'")
+        }
+    };
+    let command = |command: String| json!({"type": "command", "command": command});
+    let (url, posted) = http_hook_server(
+        r#"{"hookSpecificOutput":{"hookEventName":"PostToolBatch","additionalContext":"batch looked fine"}}"#,
+    );
+    let settings = json!({"hooks": {
+        "PostToolUseFailure": [{"matcher": "read", "hooks": [command(echo(
+            r#"{"hookSpecificOutput":{"hookEventName":"PostToolUseFailure","additionalContext":"the notes moved to a.txt"}}"#
+        ))]}],
+        "PermissionRequest": [
+            {"matcher": "edit", "hooks": [command(echo(
+                r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#
+            ))]},
+            {"matcher": "write", "hooks": [command(echo(
+                r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"no new files today"}}}"#
+            ))]},
+        ],
+        "PostToolBatch": [{"hooks": [{"type": "http", "url": url,
+            "headers": {"X-Path": "$PATH", "X-Fixed": "yes"}}]}],
+    }});
+    let (hooks, notes) = Hooks::from_settings(workspace.path(), &settings);
+    assert!(notes.is_empty(), "{notes:?}");
+
+    let shells = ShellInventory::discover();
+    let mut policy = workspace_policy(workspace.path(), &shells);
+    policy.allow_unconfined = true;
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+            .expect("dispatcher"),
+    );
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(vec![
+            ModelReply {
+                tool_calls: vec![
+                    call("r1", "read", r#"{"path":"notes.txt"}"#),
+                    call(
+                        "e1",
+                        "edit",
+                        r#"{"path":"a.txt","old_string":"alpha","new_string":"beta"}"#,
+                    ),
+                    call("w1", "write", r#"{"path":"new.txt","content":"x"}"#),
+                ],
+                ..ModelReply::default()
+            },
+            text_reply("done"),
+        ])),
+        requests: requests.clone(),
+    };
+    // Read-only mode with nobody to ask: only the hook can approve.
+    let engine = ram_policy::PolicyEngine::new(
+        ram_policy::PolicyConfig::new(workspace.path(), ram_policy::PermissionMode::ReadOnly)
+            .with_sandboxed(true),
+    )
+    .expect("policy");
+    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile)
+        .with_hooks(hooks)
+        .with_policy(Arc::new(engine), None);
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("newer"),
+    )
+    .expect("spawn");
+    let summary = session
+        .prompt("fix the notes")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(summary.status, TurnStatus::Completed, "{}", summary.message);
+
+    let requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let results: Vec<&str> = requests[1]
+        .messages
+        .iter()
+        .filter(|m| m.tool_call_id.is_some())
+        .map(|m| m.content.as_str())
+        .collect();
+    assert_eq!(results.len(), 3);
+    assert!(
+        results[0].contains("[PostToolUseFailure hook] the notes moved to a.txt"),
+        "{}",
+        results[0]
+    );
+    // The hook approved the edit in read-only mode, and denied the write.
+    assert_eq!(
+        std::fs::read_to_string(workspace.path().join("a.txt")).expect("a.txt"),
+        "beta\n"
+    );
+    assert!(
+        results[2].contains("denied by a PermissionRequest hook: no new files today"),
+        "{}",
+        results[2]
+    );
+    assert!(!workspace.path().join("new.txt").exists());
+    // The batch note is on the last result, from the http hook.
+    assert!(
+        results[2].contains("[PostToolBatch hook] batch looked fine"),
+        "{}",
+        results[2]
+    );
+    let request = posted
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the http hook was posted");
+    assert!(request.starts_with("POST /hook"), "{request}");
+    // Header variables expand only when allowed: $PATH was not.
+    assert!(
+        request.to_ascii_lowercase().contains("x-fixed: yes"),
+        "{request}"
+    );
+    assert!(
+        request
+            .lines()
+            .any(|line| line.to_ascii_lowercase().trim_end() == "x-path:"),
+        "{request}"
+    );
+    let body = request.split("\r\n\r\n").nth(1).expect("body");
+    let body: serde_json::Value = serde_json::from_str(body).expect("json body");
+    assert_eq!(body["hook_event_name"], "PostToolBatch");
+    let names: Vec<&str> = body["tool_calls"]
+        .as_array()
+        .expect("calls")
+        .iter()
+        .filter_map(|call| call["tool_name"].as_str())
+        .collect();
+    assert_eq!(names, ["read", "edit", "write"]);
 }

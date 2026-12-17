@@ -905,6 +905,14 @@ async fn run_event_loop(
         }
     };
 
+    config
+        .provider
+        .session_ended(if end_status == SessionStatus::Closed {
+            "prompt_input_exit"
+        } else {
+            "other"
+        })
+        .await;
     record(
         log,
         bus,

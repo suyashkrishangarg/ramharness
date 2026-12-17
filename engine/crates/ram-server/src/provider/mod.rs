@@ -494,7 +494,9 @@ impl ProviderSpec {
             eprintln!("ramharness: hooks: {note}");
         }
         agent = agent.with_hooks(if options.is_subagent {
-            hooks.for_subagent()
+            hooks
+                .for_subagent()
+                .with_agent_type(options.subagent_type.clone())
         } else {
             hooks
         });
@@ -716,6 +718,8 @@ pub struct AgentOptions {
     pub subagents: Option<SubagentHome>,
     /// This session is a subagent: only tool hooks run.
     pub is_subagent: bool,
+    /// A subagent's type, which its `SubagentStart` hooks match.
+    pub subagent_type: Option<String>,
     /// Profile changes as data (ADR 0024); subagents inherit it.
     pub variant: Option<Arc<ram_agent::variant::Variant>>,
     /// Offer `view_image` whatever the model's name says (`--vision`).

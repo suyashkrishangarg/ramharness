@@ -496,6 +496,33 @@ impl AgentLoop {
             } else {
                 "resume"
             };
+            // A subagent's start runs SubagentStart, matched on its type.
+            let agent_type = self
+                .hooks
+                .as_deref()
+                .filter(|hooks| hooks.is_subagent())
+                .map(|hooks| hooks.agent_type().to_string());
+            if let Some(agent_type) = &agent_type
+                && let Some(hooks) = self.hooks_for(HookEvent::SubagentStart, Some(agent_type))
+            {
+                let outcome = hooks
+                    .run(
+                        HookEvent::SubagentStart,
+                        Some(agent_type),
+                        serde_json::json!({ "agent_type": agent_type }),
+                    )
+                    .await;
+                for context in outcome.context {
+                    self.hook_feedback(
+                        HookEvent::SubagentStart,
+                        &context,
+                        &mut messages,
+                        &events,
+                        &cancel,
+                    )
+                    .await?;
+                }
+            }
             if let Some(hooks) = self.hooks_for(HookEvent::SessionStart, Some(source)) {
                 let outcome = hooks
                     .run(
@@ -1061,7 +1088,40 @@ impl AgentLoop {
         if decision.is_allowed() {
             return Ok(None);
         }
-        let (label, denial) = if decision.requires_approval() {
+        // A PermissionRequest hook answers in the user's place, also when
+        // nobody could be asked.
+        let verdict = if decision.requires_approval()
+            && let Some(hooks) = self.hooks_for(HookEvent::PermissionRequest, Some(&call.name))
+        {
+            let arguments = serde_json::from_str::<Value>(&call.arguments).unwrap_or(Value::Null);
+            hooks
+                .run(
+                    HookEvent::PermissionRequest,
+                    Some(&call.name),
+                    serde_json::json!({
+                        "tool_name": call.name,
+                        "tool_input": arguments,
+                        "permission_suggestions": [],
+                    }),
+                )
+                .await
+                .permission
+        } else {
+            None
+        };
+        let (label, denial) = if let Some(verdict) = verdict {
+            if verdict.allow {
+                ("approved", None)
+            } else {
+                (
+                    "denied",
+                    Some(format!(
+                        "denied by a PermissionRequest hook: {}.\nRemedy: do not retry it; choose another approach.",
+                        verdict.message.as_deref().unwrap_or(&decision.reason)
+                    )),
+                )
+            }
+        } else if decision.requires_approval() {
             match &self.approver {
                 Some(approver) => {
                     // Notification hooks run without holding up the question.
@@ -1259,6 +1319,15 @@ impl AgentLoop {
         )
         .await?;
         compact::apply(messages, &plan, &summary);
+        if let Some(hooks) = self.hooks_for(HookEvent::PostCompact, Some(kind)) {
+            hooks
+                .run(
+                    HookEvent::PostCompact,
+                    Some(kind),
+                    serde_json::json!({ "trigger": kind, "compact_summary": summary }),
+                )
+                .await;
+        }
         Ok(true)
     }
 
@@ -1558,29 +1627,41 @@ impl AgentLoop {
         let mut results = Vec::with_capacity(count);
         for (index, (call, output)) in calls.iter().zip(outputs).enumerate() {
             let (status, text) = output.unwrap_or((ToolStatus::Failed, String::new()));
-            let post = match self.hooks_for(HookEvent::PostToolUse, Some(&call.name)) {
-                Some(hooks) if status == ToolStatus::Completed => {
-                    let arguments =
-                        serde_json::from_str::<Value>(&call.arguments).unwrap_or(Value::Null);
-                    hooks
-                        .run(
-                            HookEvent::PostToolUse,
-                            Some(&call.name),
-                            serde_json::json!({
-                                "tool_name": call.name,
-                                "tool_input": arguments,
-                                "tool_response": text,
-                                "tool_use_id": call.id,
-                            }),
-                        )
-                        .await
-                        .blocked
-                }
+            // PostToolUse after a completed call, PostToolUseFailure after a
+            // failed one (not a denial): a block reason or added context
+            // becomes a note on the result.
+            let post_event = match status {
+                ToolStatus::Completed => Some(HookEvent::PostToolUse),
+                ToolStatus::Failed => Some(HookEvent::PostToolUseFailure),
                 _ => None,
             };
+            let mut notes = Vec::new();
+            if let Some(event) = post_event
+                && let Some(hooks) = self.hooks_for(event, Some(&call.name))
+            {
+                let arguments =
+                    serde_json::from_str::<Value>(&call.arguments).unwrap_or(Value::Null);
+                let mut input = serde_json::json!({
+                    "tool_name": call.name,
+                    "tool_input": arguments,
+                    "tool_use_id": call.id,
+                });
+                input[if event == HookEvent::PostToolUse {
+                    "tool_response"
+                } else {
+                    "error"
+                }] = Value::String(text.clone());
+                let outcome = hooks.run(event, Some(&call.name), input).await;
+                notes.extend(outcome.blocked);
+                notes.extend(outcome.context);
+                for note in &mut notes {
+                    *note = format!("[{} hook] {note}", event.name());
+                }
+            }
             let mut text = fit_output(text, self.profile.max_output_bytes());
-            if let Some(reason) = post {
-                text.push_str(&format!("\n\n[PostToolUse hook] {reason}"));
+            for note in notes {
+                text.push_str("\n\n");
+                text.push_str(&note);
             }
             if status == ToolStatus::Completed
                 && let Some(feedback) = &self.edit_feedback
@@ -1612,6 +1693,41 @@ impl AgentLoop {
                 text.push_str(&note);
             }
             if index + 1 == count {
+                if let Some(hooks) = self.hooks_for(HookEvent::PostToolBatch, None) {
+                    let mut batch: Vec<Value> = results
+                        .iter()
+                        .zip(calls.iter())
+                        .map(
+                            |((_, response), call): (&(String, String), &ModelToolCall)| {
+                                serde_json::json!({
+                                    "tool_name": call.name,
+                                    "tool_input": serde_json::from_str::<Value>(&call.arguments)
+                                        .unwrap_or(Value::Null),
+                                    "tool_use_id": call.id,
+                                    "tool_response": response,
+                                })
+                            },
+                        )
+                        .collect();
+                    batch.push(serde_json::json!({
+                        "tool_name": call.name,
+                        "tool_input": serde_json::from_str::<Value>(&call.arguments)
+                            .unwrap_or(Value::Null),
+                        "tool_use_id": call.id,
+                        "tool_response": text,
+                    }));
+                    let outcome = hooks
+                        .run(
+                            HookEvent::PostToolBatch,
+                            None,
+                            serde_json::json!({ "tool_calls": batch }),
+                        )
+                        .await;
+                    for note in outcome.blocked.into_iter().chain(outcome.context) {
+                        text.push_str("\n\n[PostToolBatch hook] ");
+                        text.push_str(&note);
+                    }
+                }
                 for ending in self.jobs.take_endings() {
                     text.push_str("\n[jobs] ");
                     text.push_str(&ending);
@@ -1649,6 +1765,32 @@ impl TurnProvider for AgentLoop {
             this.mode_note = note.map(|text| (mode, text));
         }
         Box::pin(async move { this.run(request, events, cancel).await })
+    }
+
+    fn session_ended(
+        &self,
+        reason: &str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+        let reason = reason.to_string();
+        Box::pin(async move {
+            // Only a session that ran: a hook should not see a session that
+            // never started.
+            if !self
+                .session_started
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                return;
+            }
+            if let Some(hooks) = self.hooks_for(HookEvent::SessionEnd, Some(&reason)) {
+                let run = hooks.run(
+                    HookEvent::SessionEnd,
+                    Some(&reason),
+                    serde_json::json!({ "reason": reason }),
+                );
+                // A slow hook must not hold up closing for long.
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(10), run).await;
+            }
+        })
     }
 }
 

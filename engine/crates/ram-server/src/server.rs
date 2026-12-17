@@ -955,6 +955,7 @@ impl Server {
                 parent: session_id.to_string(),
             }),
             is_subagent: false,
+            subagent_type: None,
             mode: Some(switch.clone()),
             logged_mode,
             approver: match &self.config.approver {
