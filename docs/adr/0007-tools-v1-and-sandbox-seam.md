@@ -304,3 +304,22 @@ when it begins, so its first call is warm too. Live MXC test: cold call
 - `PROGRESS.md` §16
 - `docs/sandbox-mxc.md` (C3.1)
 - `docs/platform-matrix.md` (C3.1)
+
+## Addendum, 18 December 2026: PowerShell's module cache stays out of the workspace
+
+- **Found:** a live read-only run left `Microsoft/Windows/PowerShell/ModuleAnalysisCache` in the
+  user's workspace.
+- **How it was found:** a process watcher showed that the only PowerShell ramharness started was
+  the warm standby shell. The file appeared 13 s after that shell started.
+- **Cause:** inside the MXC container, `[Environment]::GetFolderPath('LocalApplicationData')` is
+  empty. Windows PowerShell 5.1 builds its module analysis cache path from that folder, so the
+  path became relative to the working directory, which is the workspace. Short runs never showed
+  it because the cache is written after the shell has been idle for a while.
+- **Fix:** the sandbox environment now sets `PSModuleAnalysisCachePath`, PowerShell's documented
+  override (`ram_tools::policy::PS_CACHE_ENV`).
+  - With a sandbox profile (`with_profile`), it is `<profile>/localappdata/PowerShell/ModuleAnalysisCache`.
+  - Without one, it is `nul` (`/dev/null` elsewhere), which turns the file off.
+- **Verified:**
+  - Unit test: the profile's value sits inside the profile, and the base policy's is `nul`.
+  - Live, NIM Super VL, read-only, in the same scenario: the workspace held only the model's
+    file, and the cache was at `root/sandbox/ws-…/localappdata/PowerShell/ModuleAnalysisCache`.

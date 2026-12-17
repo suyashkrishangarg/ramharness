@@ -91,6 +91,14 @@ pub fn workspace_policy(workspace: &Path, shells: &ShellInventory) -> SandboxPol
         "TMPDIR".to_string(),
         workspace.to_string_lossy().into_owned(),
     );
+    // Windows PowerShell 5.1 places its module analysis cache under the
+    // LocalApplicationData known folder, which is empty inside the sandbox:
+    // the relative path left the cache file in the workspace. `nul` turns
+    // the file off; `with_profile` moves it into the profile instead.
+    policy.environment.insert(
+        PS_CACHE_ENV.to_string(),
+        if cfg!(windows) { "nul" } else { "/dev/null" }.to_string(),
+    );
     policy.environment.insert("CI".to_string(), "1".to_string());
     policy
         .environment
@@ -106,6 +114,9 @@ pub fn workspace_policy(workspace: &Path, shells: &ShellInventory) -> SandboxPol
         .insert("PAGER".to_string(), "cat".to_string());
     policy
 }
+
+/// PowerShell's setting for where its module analysis cache file goes.
+pub const PS_CACHE_ENV: &str = "PSModuleAnalysisCachePath";
 
 /// How long a finished container's leftover folder, or a file in the
 /// profile's temp folder, is kept before [`with_profile`] removes it.
@@ -152,6 +163,10 @@ pub fn with_profile(mut policy: SandboxPolicy, profile: &Path) -> std::io::Resul
         ("TMPDIR", text(&temp)),
         ("LOCALAPPDATA", text(&local)),
         ("APPDATA", text(&roaming)),
+        (
+            PS_CACHE_ENV,
+            text(&local.join("PowerShell").join("ModuleAnalysisCache")),
+        ),
     ] {
         policy.environment.insert(key.to_string(), value);
     }
@@ -373,6 +388,20 @@ mod tests {
             );
             assert!(Path::new(value).is_dir(), "{key} folder exists");
         }
+        // PowerShell's module cache file: in the profile, never the workspace.
+        let cache = policy.environment.get(PS_CACHE_ENV).expect("cache");
+        assert!(Path::new(cache).starts_with(&profile), "{cache}");
+        assert_eq!(
+            base_cache(&workspace).as_deref(),
+            Some(if cfg!(windows) { "nul" } else { "/dev/null" })
+        );
+    }
+
+    fn base_cache(workspace: &Path) -> Option<String> {
+        workspace_policy(workspace, &ShellInventory::default())
+            .environment
+            .get(PS_CACHE_ENV)
+            .cloned()
     }
 
     #[test]
