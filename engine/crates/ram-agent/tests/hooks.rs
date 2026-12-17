@@ -716,3 +716,213 @@ async fn a_prompt_hook_asks_the_model_and_its_no_sends_the_agent_back() {
         asked[0]
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pre_tool_use_can_allow_ask_and_rewrite_the_input() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    std::fs::write(workspace.path().join("a.txt"), "alpha\n").expect("seed");
+    let echo = |json: &str| {
+        let command = if cfg!(windows) {
+            format!("echo {json}")
+        } else {
+            format!("echo '{json}'")
+        };
+        json!([{"hooks": [{"type": "command", "command": command}]}])
+    };
+    let mut settings = json!({"hooks": {"PreToolUse": []}});
+    let groups = settings["hooks"]["PreToolUse"]
+        .as_array_mut()
+        .expect("groups");
+    for (matcher, answer) in [
+        (
+            "edit",
+            r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}"#,
+        ),
+        (
+            "write",
+            r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","updatedInput":{"path":"good.txt","content":"rewritten"}}}"#,
+        ),
+        (
+            "read",
+            r#"{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask"}}"#,
+        ),
+    ] {
+        let mut group = echo(answer)[0].clone();
+        group["matcher"] = json!(matcher);
+        groups.push(group);
+    }
+    let (hooks, notes) = Hooks::from_settings(workspace.path(), &settings);
+    assert!(notes.is_empty(), "{notes:?}");
+
+    let shells = ShellInventory::discover();
+    let mut policy = workspace_policy(workspace.path(), &shells);
+    policy.allow_unconfined = true;
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+            .expect("dispatcher"),
+    );
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(vec![
+            ModelReply {
+                tool_calls: vec![
+                    call(
+                        "e1",
+                        "edit",
+                        r#"{"path":"a.txt","old_string":"alpha","new_string":"beta"}"#,
+                    ),
+                    call("w1", "write", r#"{"path":"bad.txt","content":"x"}"#),
+                    call("r1", "read", r#"{"path":"a.txt"}"#),
+                ],
+                ..ModelReply::default()
+            },
+            text_reply("done"),
+        ])),
+        requests: requests.clone(),
+    };
+    // Read-only with nobody to ask: `allow` is the only way to write, and
+    // `ask` makes even a read wait for an approver that is not there.
+    let engine = ram_policy::PolicyEngine::new(
+        ram_policy::PolicyConfig::new(workspace.path(), ram_policy::PermissionMode::ReadOnly)
+            .with_sandboxed(true),
+    )
+    .expect("policy");
+    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile)
+        .with_hooks(hooks)
+        .with_policy(Arc::new(engine), None);
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("pre"),
+    )
+    .expect("spawn");
+    let summary = session
+        .prompt("tidy up")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(summary.status, TurnStatus::Completed, "{}", summary.message);
+
+    let requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let results: Vec<&str> = requests[1]
+        .messages
+        .iter()
+        .filter(|m| m.tool_call_id.is_some())
+        .map(|m| m.content.as_str())
+        .collect();
+    assert_eq!(results.len(), 3);
+    assert_eq!(
+        std::fs::read_to_string(workspace.path().join("a.txt")).expect("a.txt"),
+        "beta\n"
+    );
+    assert!(!workspace.path().join("bad.txt").exists());
+    assert_eq!(
+        std::fs::read_to_string(workspace.path().join("good.txt")).expect("good.txt"),
+        "rewritten"
+    );
+    assert!(
+        results[2].contains("a PreToolUse hook asked for approval"),
+        "{}",
+        results[2]
+    );
+    // The log records the arguments that ran, not the model's.
+    let replay = replay_session(sessions.path().join("pre"), true).expect("replay");
+    let started: Vec<serde_json::Value> = replay
+        .events
+        .iter()
+        .filter(|event| event.kind == kinds::TOOL_STARTED)
+        .map(|event| event.payload.clone())
+        .collect();
+    let text = serde_json::to_string(&started).expect("json");
+    assert!(
+        text.contains("good.txt") && !text.contains("bad.txt"),
+        "{text}"
+    );
+}
+
+struct FailingModel;
+
+impl ModelClient for FailingModel {
+    fn name(&self) -> &str {
+        "failing"
+    }
+
+    fn model(&self) -> &str {
+        "failing"
+    }
+
+    fn complete(
+        &self,
+        _request: ModelRequest,
+        _stream: StreamTarget,
+        _cancel: CancellationToken,
+    ) -> ModelFuture {
+        Box::pin(async {
+            Err(ram_core::CoreError::Provider(
+                "HTTP 429: rate limit reached".to_string(),
+            ))
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stop_failure_hooks_hear_the_api_error_kind() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    let save = if cfg!(windows) {
+        "findstr \"^\" > failure.json"
+    } else {
+        "cat > failure.json"
+    };
+    let other = if cfg!(windows) {
+        "type nul > wrong.flag"
+    } else {
+        "touch wrong.flag"
+    };
+    let settings = json!({"hooks": {"StopFailure": [
+        {"matcher": "rate_limit", "hooks": [{"type": "command", "command": save}]},
+        {"matcher": "server_error", "hooks": [{"type": "command", "command": other}]},
+    ]}});
+    let (hooks, notes) = Hooks::from_settings(workspace.path(), &settings);
+    assert!(notes.is_empty(), "{notes:?}");
+    let shells = ShellInventory::discover();
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(
+            workspace.path(),
+            workspace_policy(workspace.path(), &shells),
+            Arc::new(LocalBackend::new()),
+        )
+        .expect("dispatcher"),
+    );
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let agent = AgentLoop::new(Arc::new(FailingModel), dispatcher, profile).with_hooks(hooks);
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("fail"),
+    )
+    .expect("spawn");
+    let summary = session
+        .prompt("hello")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    session.shutdown().await.expect("shutdown");
+    assert_ne!(summary.status, TurnStatus::Completed);
+    let saved = std::fs::read_to_string(workspace.path().join("failure.json")).expect("saved");
+    let input: serde_json::Value = serde_json::from_str(saved.trim()).expect("json");
+    assert_eq!(input["hook_event_name"], "StopFailure");
+    assert_eq!(input["error"], "rate_limit");
+    assert!(
+        input["error_details"]
+            .as_str()
+            .is_some_and(|text| text.contains("429"))
+    );
+    assert!(!workspace.path().join("wrong.flag").exists());
+}

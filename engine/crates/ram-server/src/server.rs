@@ -597,6 +597,46 @@ impl Server {
         }))
     }
 
+    /// Runs `UserPromptExpansion` hooks on an expanded command: a block
+    /// refuses the prompt, and added context goes after the expanded text,
+    /// in the logged prompt.
+    async fn prompt_expansion_hooks(
+        &self,
+        expansion: ram_agent::commands::Expansion,
+        home: Option<&std::path::Path>,
+    ) -> Result<String, ServerError> {
+        use ram_agent::hooks::HookEvent;
+        let trusted = self.config.trust == ram_policy::ProjectTrust::Trusted;
+        let (hooks, _) = ram_agent::hooks::Hooks::discover(&self.config.workspace, home, trusted);
+        if !hooks.has(HookEvent::UserPromptExpansion, Some(&expansion.name)) {
+            return Ok(expansion.prompt);
+        }
+        let outcome = hooks
+            .run(
+                HookEvent::UserPromptExpansion,
+                Some(&expansion.name),
+                json!({
+                    "expansion_type": "slash_command",
+                    "command_name": expansion.name,
+                    "command_args": expansion.args,
+                    "command_source": expansion.source,
+                    "prompt": expansion.prompt,
+                }),
+            )
+            .await;
+        if let Some(reason) = outcome.blocked {
+            return Err(ServerError::InvalidParams(format!(
+                "a UserPromptExpansion hook blocked /{}: {reason}",
+                expansion.name
+            )));
+        }
+        let mut prompt = expansion.prompt;
+        for context in outcome.context {
+            prompt.push_str(&format!("\n\n[UserPromptExpansion hook] {context}"));
+        }
+        Ok(prompt)
+    }
+
     async fn session_prompt(
         &self,
         params: Option<Value>,
@@ -613,12 +653,17 @@ impl Server {
             .get(&params.session_id)
             .ok_or_else(|| ServerError::SessionNotFound(params.session_id.clone()))?;
         // `/name args` runs a custom command: its template is the prompt.
-        let prompt = ram_agent::commands::Commands::discover(
-            &self.config.workspace,
-            crate::provider::user_home().as_deref(),
-        )
-        .expand(&params.prompt)
-        .unwrap_or(params.prompt);
+        let home = crate::provider::user_home();
+        let prompt =
+            match ram_agent::commands::Commands::discover(&self.config.workspace, home.as_deref())
+                .expansion(&params.prompt)
+            {
+                Some(expansion) => {
+                    self.prompt_expansion_hooks(expansion, home.as_deref())
+                        .await?
+                }
+                None => params.prompt,
+            };
         let mut stream = handle.subscribe_from_current();
         let turn_id = handle.submit(prompt).await?;
 

@@ -167,6 +167,54 @@ added in Claude Code's shapes:
     `[Stop hook] run the tests first`, and the judge saw the Stop event's JSON.
   - Live, NIM Super VL judging its own replies: the rule "end with Over." sent the model back
     once, and with `stop_hook_active` true it then accepted `2 + 2 = 4.Over`.
-- Not done: Claude Code's other events (`PreSkillShellCommand`, `UserPromptExpansion`,
-  `PermissionDenied`, `StopFailure`, `Interrupt`, the team, task, worktree, config, file-watch
-  and model-switch events), and the `agent` and `mcp_tool` hook types.
+
+## Addendum, 18 December 2026: PreToolUse decisions, StopFailure, UserPromptExpansion
+
+- **PreToolUse** now reads all of Claude Code's `hookSpecificOutput`:
+  - `permissionDecision: "allow"` answers the approval question in the user's place. The
+    policy's hard denials still apply: `allow` never runs a call the policy refuses outright.
+    The deprecated top-level `decision: "approve"` means the same.
+  - `"ask"` turns a call the policy allows into a question for the approver. With nobody to ask,
+    the call is denied with the reason "a PreToolUse hook asked for approval". `ask` wins over
+    `allow` across hooks; `deny` (or exit 2) still blocks.
+  - `updatedInput` replaces the call's arguments before the call is prepared, so the policy
+    checks the new arguments and the log records them. Later hooks see the new input, and the
+    last hook's input wins.
+- **StopFailure:** runs when a turn ends on a model API error. `error` is one of `rate_limit`,
+  `authentication_failed`, `model_not_found`, `max_output_tokens`, `invalid_request`,
+  `server_error` or `unknown`, read from the provider's message. It is also the matcher.
+  `error_details` and `last_assistant_message` carry the message. The output is ignored, and the
+  hook has a 30 s cap. Subagents do not run it.
+- **UserPromptExpansion:** runs when a `/command` prompt is expanded, matched on the command's
+  name. Its input is `expansion_type`, `command_name`, `command_args`, `command_source`
+  (`custom` or `builtin`) and `prompt`.
+  - For a slash command it runs in the server, which expands commands. Exit 2 or
+    `decision: "block"` refuses the prompt with an error naming the reason, and the model is not
+    called. `additionalContext` is appended to the expanded prompt, so it is logged with it.
+  - For an MCP prompt (`/mcp__server__prompt`) it runs in the agent loop, with `expansion_type:
+    "mcp_prompt"`. A block ends the turn with the reason; added context joins the logged prompt
+    note.
+  - The server's copy of the hooks has no model, so a `prompt` hook on this event fails without
+    blocking for slash commands.
+- **Verification:**
+  - `pre_tool_use_can_allow_ask_and_rewrite_the_input`, in read-only mode with no approver:
+    - `allow` let an edit run (the file changed);
+    - `updatedInput` turned a write of `bad.txt` into `good.txt`, and the log has only
+      `good.txt`;
+    - `ask` denied a read.
+    - Mutation check: with the `allow` preset disabled, the test failed.
+  - `stop_failure_hooks_hear_the_api_error_kind`: a 429 reached the `rate_limit` hook with its
+    details, and the `server_error` hook did not run.
+  - `ram-server/tests/prompt_expansion.rs`: `/deploy api` reached the model expanded, with the
+    hook's context; `/nuke` was refused with `nuking is off`, and the model was not called.
+  - Live, NIM Super VL: a Python PreToolUse hook rewrote every `write` path into `inbox/`. Asked
+    to create `hello.txt`, the model's write landed in `inbox/hello.txt`, and the model then read
+    it back there.
+  - All 15 ram crates: 75 test binaries, 880 passed, 0 failed. Clippy is clean.
+- Not done:
+  - PermissionRequest's `updatedInput` and `updatedPermissions`;
+  - the events `PreSkillShellCommand`, `PermissionDenied`, `Interrupt`, the team, task,
+    worktree, config, file-watch and model-switch events, `InstructionsLoaded`,
+    `MessageDisplay` and elicitation;
+  - the `agent` and `mcp_tool` hook types;
+  - the handler fields `if`, `async`, `onFailure`, exec-form `args` and `shell`.

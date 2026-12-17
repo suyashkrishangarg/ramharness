@@ -36,6 +36,7 @@ use crate::approval::Approver;
 use crate::compact;
 use crate::guard::RepeatGuard;
 use crate::hooks::HookEvent;
+use crate::hooks::HookPermission;
 use crate::hooks::Hooks;
 use crate::model::ChatMessage;
 use crate::model::ChatRole;
@@ -226,7 +227,10 @@ impl AgentLoop {
             PolicyRequest::new(call.id.clone(), "read", ToolClass::ReadOnly).with_resources(vec![
                 ram_tools::Resource::path(path.clone(), ram_tools::ResourceAccess::Read),
             ]);
-        if let Some(denial) = self.check_policy(&call, request, events, cancel).await? {
+        if let Some(denial) = self
+            .check_policy(&call, request, None, events, cancel)
+            .await?
+        {
             let first = denial.lines().next().unwrap_or("denied");
             return note(
                 "mention",
@@ -291,7 +295,10 @@ impl AgentLoop {
                 ram_tools::ResourceAccess::Read,
             )])
             .with_arguments(serde_json::json!({ "path": raw }));
-        if let Some(denial) = self.check_policy(call, request, events, cancel).await? {
+        if let Some(denial) = self
+            .check_policy(call, request, None, events, cancel)
+            .await?
+        {
             return Ok(Err(denial));
         }
         let shown = path
@@ -592,10 +599,36 @@ impl AgentLoop {
                 .iter()
                 .find_map(|external| external.expand_prompt(name, arguments.trim()))
             {
-                let text = match future.await {
+                let mut text = match future.await {
                     Ok(text) => format!("[MCP prompt {name}]\n{text}"),
                     Err(err) => format!("[MCP prompt {name} could not be loaded: {err}]"),
                 };
+                if let Some(hooks) = self.hooks_for(HookEvent::UserPromptExpansion, Some(name)) {
+                    let outcome = hooks
+                        .run(
+                            HookEvent::UserPromptExpansion,
+                            Some(name),
+                            serde_json::json!({
+                                "expansion_type": "mcp_prompt",
+                                "command_name": name,
+                                "command_args": arguments.trim(),
+                                "command_source": "mcp",
+                                "prompt": text,
+                            }),
+                        )
+                        .await;
+                    if let Some(reason) = outcome.blocked {
+                        return Ok(TurnOutcome {
+                            message: format!(
+                                "A UserPromptExpansion hook blocked /{name}: {reason}"
+                            ),
+                            usage: TokenUsage::default(),
+                        });
+                    }
+                    for context in outcome.context {
+                        text.push_str(&format!("\n\n[UserPromptExpansion hook] {context}"));
+                    }
+                }
                 note("mcp_prompt", text, &mut messages, &events, &cancel).await?;
             }
         }
@@ -1079,19 +1112,31 @@ impl AgentLoop {
         &self,
         call: &ModelToolCall,
         request: PolicyRequest,
+        preset: Option<HookPermission>,
         events: &TurnEventSender,
         cancel: &CancellationToken,
     ) -> Result<Option<String>, CoreError> {
         let Some(policy) = &self.policy else {
             return Ok(None);
         };
-        let decision = policy.evaluate(&request);
-        if decision.is_allowed() {
+        let mut decision = policy.evaluate(&request);
+        // A PreToolUse hook's `ask` turns an allowed call into a question.
+        let forced_ask = preset == Some(HookPermission::Ask) && decision.is_allowed();
+        if decision.is_allowed() && !forced_ask {
             return Ok(None);
         }
+        if forced_ask {
+            decision.reason = "a PreToolUse hook asked for approval".to_string();
+        }
+        let needs_approval = decision.requires_approval() || forced_ask;
         // A PermissionRequest hook answers in the user's place, also when
         // nobody could be asked.
-        let verdict = if decision.requires_approval()
+        let verdict = if needs_approval && preset == Some(HookPermission::Allow) {
+            Some(crate::hooks::PermissionVerdict {
+                allow: true,
+                message: None,
+            })
+        } else if needs_approval
             && let Some(hooks) = self.hooks_for(HookEvent::PermissionRequest, Some(&call.name))
         {
             let arguments = serde_json::from_str::<Value>(&call.arguments).unwrap_or(Value::Null);
@@ -1122,7 +1167,7 @@ impl AgentLoop {
                     )),
                 )
             }
-        } else if decision.requires_approval() {
+        } else if needs_approval {
             match &self.approver {
                 Some(approver) => {
                     // Notification hooks run without holding up the question.
@@ -1364,6 +1409,8 @@ impl AgentLoop {
                     continue;
                 }
             };
+            let mut arguments = arguments;
+            let mut preset = None;
             if let Some(hooks) = self.hooks_for(HookEvent::PreToolUse, Some(&call.name)) {
                 let outcome = hooks
                     .run(
@@ -1396,8 +1443,11 @@ impl AgentLoop {
                     ));
                     continue;
                 }
+                preset = outcome.decision;
+                if let Some(updated) = outcome.updated_input {
+                    arguments = updated;
+                }
             }
-            let mut arguments = arguments;
             let background = guards.background.contains(&call.name)
                 && arguments
                     .as_object_mut()
@@ -1433,7 +1483,10 @@ impl AgentLoop {
                 if let Some(class) = self.external[source].policy_class(&call.name) {
                     let request = PolicyRequest::new(call.id.clone(), call.name.clone(), class)
                         .with_arguments(arguments.clone());
-                    if let Some(denial) = self.check_policy(call, request, events, cancel).await? {
+                    if let Some(denial) = self
+                        .check_policy(call, request, preset, events, cancel)
+                        .await?
+                    {
                         outputs[index] = Some((ToolStatus::Denied, denial));
                         continue;
                     }
@@ -1501,6 +1554,7 @@ impl AgentLoop {
                         .check_policy(
                             call,
                             PolicyRequest::from_plan(&plan, arguments.clone()),
+                            preset,
                             events,
                             cancel,
                         )
@@ -1765,7 +1819,30 @@ impl TurnProvider for AgentLoop {
             this.policy = policy;
             this.mode_note = note.map(|text| (mode, text));
         }
-        Box::pin(async move { this.run(request, events, cancel).await })
+        Box::pin(async move {
+            let hooks = this.hooks.clone();
+            let result = this.run(request, events, cancel).await;
+            if let Err(CoreError::Provider(message)) = &result {
+                let kind = crate::hooks::api_error_kind(message);
+                if let Some(hooks) = hooks
+                    .as_deref()
+                    .filter(|hooks| hooks.has(HookEvent::StopFailure, Some(kind)))
+                {
+                    // Output is ignored; the error stands.
+                    let run = hooks.run(
+                        HookEvent::StopFailure,
+                        Some(kind),
+                        serde_json::json!({
+                            "error": kind,
+                            "error_details": message,
+                            "last_assistant_message": message,
+                        }),
+                    );
+                    let _ = tokio::time::timeout(std::time::Duration::from_secs(30), run).await;
+                }
+            }
+            result
+        })
     }
 
     fn session_ended(

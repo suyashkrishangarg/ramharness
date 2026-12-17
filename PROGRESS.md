@@ -3,7 +3,7 @@
 **Last updated:** 18 December 2026
 **Current phase:** Phase 3 in progress — Native platform GA and security
 **Current checkpoint:** C3.6 — Audit and encryption — done
-**Next action:** Claude Code parity work since ADR 0029: MCP resources, prompts and OAuth, CLI flags, `@path`, `/compact`, `/init`, `/review`, custom agents, plugins (ADR 0032), `write` (0033), `ask_user` (0034), notebooks (0035), auto memory (0036), output styles (0037), language servers with diagnostics after edits (0038), and hooks up to 14 events with `http` and `prompt` types (0021 addendum). plugin `userConfig` (0032 addendum). Next: the remaining Claude Code hook events and plugin monitors, then speed and code optimization. UI work waits for engine GA. C3.7 runs as a parallel track (Phases.md §3.1a).
+**Next action:** Claude Code parity work since ADR 0029: MCP resources, prompts and OAuth, CLI flags, `@path`, `/compact`, `/init`, `/review`, custom agents, plugins (ADR 0032), `write` (0033), `ask_user` (0034), notebooks (0035), auto memory (0036), output styles (0037), language servers with diagnostics after edits (0038), and hooks up to 14 events with `http` and `prompt` types (0021 addendum). plugin `userConfig` (0032 addendum), PreToolUse allow/ask/updatedInput, StopFailure and UserPromptExpansion (0021 addendum). Next: hook handler fields (`if`, `async`, `onFailure`, `args`), the `mcp_tool` hook type, InstructionsLoaded and plugin monitors, then speed and code optimization. UI work waits for engine GA. C3.7 runs as a parallel track (Phases.md §3.1a).
 **Do not start:** any UI, TUI, desktop, web or IDE work before engine GA.
 
 ---

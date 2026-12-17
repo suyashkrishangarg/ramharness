@@ -12,7 +12,7 @@
 //! `allowedEnvVars`). Events: PreToolUse, PostToolUse, PostToolUseFailure,
 //! PostToolBatch, PermissionRequest (`hookSpecificOutput.decision.behavior`
 //! `allow` or `deny`, answering in the user's place), UserPromptSubmit,
-//! Stop, SubagentStart, SubagentStop, SessionStart, SessionEnd, PreCompact,
+//! Stop, StopFailure, UserPromptExpansion, SubagentStart, SubagentStop, SessionStart, SessionEnd, PreCompact,
 //! PostCompact and Notification.
 //!
 //! A command gets one JSON object on stdin and answers with its exit code:
@@ -20,7 +20,9 @@
 //! that is reported to the user and otherwise ignored. On exit 0, stdout may
 //! be a JSON object with `decision: "block"` and `reason`, or for
 //! `PreToolUse` `hookSpecificOutput.permissionDecision: "deny"` with
-//! `permissionDecisionReason`; `UserPromptSubmit` stdout that is not JSON is
+//! `permissionDecisionReason` (`allow` skips the approval question, `ask`
+//! asks even when the policy allows, and `updatedInput` replaces the
+//! call's arguments); `UserPromptSubmit` stdout that is not JSON is
 //! added to the conversation as context.
 //!
 //! Settings are read from `.ramharness/settings.json` and
@@ -70,10 +72,16 @@ pub enum HookEvent {
     PostCompact,
     /// When the session ends; cannot change anything.
     SessionEnd,
+    /// In place of `Stop` when the turn ended on a model API error; its
+    /// output is ignored.
+    StopFailure,
+    /// When a `/command` or MCP prompt is expanded, before the model sees
+    /// it; can block it or add context. Matched on the command's name.
+    UserPromptExpansion,
 }
 
 impl HookEvent {
-    pub const ALL: [HookEvent; 14] = [
+    pub const ALL: [HookEvent; 16] = [
         HookEvent::PreToolUse,
         HookEvent::PostToolUse,
         HookEvent::UserPromptSubmit,
@@ -88,6 +96,8 @@ impl HookEvent {
         HookEvent::SubagentStart,
         HookEvent::PostCompact,
         HookEvent::SessionEnd,
+        HookEvent::StopFailure,
+        HookEvent::UserPromptExpansion,
     ];
 
     pub fn name(self) -> &'static str {
@@ -106,6 +116,8 @@ impl HookEvent {
             HookEvent::SubagentStart => "SubagentStart",
             HookEvent::PostCompact => "PostCompact",
             HookEvent::SessionEnd => "SessionEnd",
+            HookEvent::StopFailure => "StopFailure",
+            HookEvent::UserPromptExpansion => "UserPromptExpansion",
         }
     }
 
@@ -123,6 +135,8 @@ impl HookEvent {
                 | HookEvent::PreCompact
                 | HookEvent::PostCompact
                 | HookEvent::SessionEnd
+                | HookEvent::StopFailure
+                | HookEvent::UserPromptExpansion
         )
     }
 }
@@ -172,6 +186,21 @@ pub struct HookOutcome {
     pub context: Vec<String>,
     /// A `PermissionRequest` decision; the first one wins.
     pub permission: Option<PermissionVerdict>,
+    /// A `PreToolUse` `permissionDecision` of `allow` or `ask`; `ask` wins
+    /// over `allow` (a `deny` blocks instead).
+    pub decision: Option<HookPermission>,
+    /// A `PreToolUse` `updatedInput`: the call's new arguments. Later hooks
+    /// see them, and the last one wins.
+    pub updated_input: Option<Value>,
+}
+
+/// What a `PreToolUse` hook said about asking the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HookPermission {
+    /// Run without asking; the policy's hard denials still apply.
+    Allow,
+    /// Ask the user even when the policy would allow the call.
+    Ask,
 }
 
 /// The hooks of a session.
@@ -420,7 +449,9 @@ impl Hooks {
             HookEvent::UserPromptSubmit
             | HookEvent::Stop
             | HookEvent::SessionStart
-            | HookEvent::SessionEnd => false,
+            | HookEvent::SessionEnd
+            | HookEvent::StopFailure
+            | HookEvent::UserPromptExpansion => false,
         });
         self.subagent = true;
         self
@@ -511,7 +542,7 @@ impl Hooks {
             object.insert("hook_event_name".to_string(), json!(self.event_name(event)));
             object.insert("cwd".to_string(), json!(self.cwd.to_string_lossy()));
         }
-        let stdin = input.to_string();
+        let mut stdin = input.to_string();
         for command in self.matching(event, tool) {
             let result = match (&command.http, &command.prompt) {
                 (Some(http), _) => run_http(http, command.timeout, &stdin).await,
@@ -549,6 +580,34 @@ impl Hooks {
                                 outcome.blocked = Some(reason_or(&reason, event));
                                 return outcome;
                             }
+                            if event == HookEvent::PreToolUse {
+                                let said = answer
+                                    .pointer("/hookSpecificOutput/permissionDecision")
+                                    .and_then(Value::as_str)
+                                    .or_else(|| {
+                                        match answer.get("decision").and_then(Value::as_str) {
+                                            Some("approve") => Some("allow"),
+                                            _ => None,
+                                        }
+                                    });
+                                match said {
+                                    Some("ask") => outcome.decision = Some(HookPermission::Ask),
+                                    Some("allow") if outcome.decision.is_none() => {
+                                        outcome.decision = Some(HookPermission::Allow)
+                                    }
+                                    _ => {}
+                                }
+                                if let Some(updated) = answer
+                                    .pointer("/hookSpecificOutput/updatedInput")
+                                    .filter(|value| value.is_object())
+                                {
+                                    if let Some(object) = input.as_object_mut() {
+                                        object.insert("tool_input".to_string(), updated.clone());
+                                    }
+                                    stdin = input.to_string();
+                                    outcome.updated_input = Some(updated.clone());
+                                }
+                            }
                             if let Some(context) = answer
                                 .pointer("/hookSpecificOutput/additionalContext")
                                 .and_then(Value::as_str)
@@ -576,6 +635,50 @@ impl Hooks {
             }
         }
         outcome
+    }
+}
+
+/// The `error` a `StopFailure` hook is told, read from a provider error.
+pub fn api_error_kind(message: &str) -> &'static str {
+    let lower = message.to_ascii_lowercase();
+    let has = |needles: &[&str]| needles.iter().any(|needle| lower.contains(needle));
+    if has(&[
+        "429",
+        "rate limit",
+        "rate_limit",
+        "too many requests",
+        "quota",
+    ]) {
+        "rate_limit"
+    } else if has(&[
+        "401",
+        "403",
+        "unauthorized",
+        "forbidden",
+        "api key",
+        "authentication",
+    ]) {
+        "authentication_failed"
+    } else if has(&["404", "model not found", "model_not_found", "no such model"]) {
+        "model_not_found"
+    } else if has(&["max_tokens", "max output tokens", "maximum output"]) {
+        "max_output_tokens"
+    } else if has(&["400", "invalid request", "invalid_request", "bad request"]) {
+        "invalid_request"
+    } else if has(&[
+        "500",
+        "502",
+        "503",
+        "504",
+        "server error",
+        "timed out",
+        "no response",
+        "overloaded",
+        "unavailable",
+    ]) {
+        "server_error"
+    } else {
+        "unknown"
     }
 }
 

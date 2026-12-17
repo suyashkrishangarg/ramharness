@@ -167,12 +167,37 @@ impl Commands {
     /// The prompt a `/name args` prompt stands for, or `None` when the
     /// prompt does not start with a known command (it is then sent as is).
     pub fn expand(&self, prompt: &str) -> Option<String> {
+        self.expansion(prompt).map(|expansion| expansion.prompt)
+    }
+
+    /// [`Self::expand`] with the command's name, arguments and source, as a
+    /// `UserPromptExpansion` hook is told them.
+    pub fn expansion(&self, prompt: &str) -> Option<Expansion> {
         let rest = prompt.trim_start().strip_prefix('/')?;
         let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
         let (name, args) = rest.split_at(end);
         let body = self.body(name)?;
-        Some(fill(body, args.trim()))
+        Some(Expansion {
+            name: name.to_string(),
+            args: args.trim().to_string(),
+            source: if self.get(name).is_some() {
+                "custom"
+            } else {
+                "builtin"
+            },
+            prompt: fill(body, args.trim()),
+        })
     }
+}
+
+/// A `/name args` prompt and the prompt it stands for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expansion {
+    pub name: String,
+    pub args: String,
+    /// `custom` (a command file) or `builtin`.
+    pub source: &'static str,
+    pub prompt: String,
 }
 
 /// Puts the arguments into a body.
