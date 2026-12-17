@@ -241,6 +241,9 @@ struct RunArgs {
     #[command(flatten)]
     routing: RoutingArgs,
 
+    #[command(flatten)]
+    tools: ToolArgs,
+
     /// Session root; defaults to RAMHARNESS_HOME/ram-events.
     #[arg(long)]
     root: Option<PathBuf>,
@@ -269,6 +272,41 @@ struct RunArgs {
     /// one (`exec` uses raminfer).
     #[arg(skip)]
     default_provider: Option<&'static str>,
+}
+
+/// Tool, prompt and step flags shared by `run` and `serve`, in Claude
+/// Code's spelling of tool entries (`Bash(git log:*)`, `Read`, `web_fetch`).
+#[derive(Debug, Clone, Default, clap::Args)]
+pub(crate) struct ToolArgs {
+    /// Tools that run without asking: allow rules for this run. Entries are
+    /// separated by commas or spaces; repeatable.
+    #[arg(long = "allowed-tools", value_name = "ENTRIES")]
+    allowed_tools: Vec<String>,
+
+    /// Tools this run may not use. A bare name is taken out of the tool
+    /// list; `Bash(rm:*)` denies matching calls.
+    #[arg(long = "disallowed-tools", value_name = "ENTRIES")]
+    disallowed_tools: Vec<String>,
+
+    /// Text added to the end of the system prompt.
+    #[arg(long = "append-system-prompt", value_name = "TEXT")]
+    append_system_prompt: Option<String>,
+
+    /// Most model calls in one turn (the profile's step budget).
+    #[arg(long = "max-steps", value_name = "N")]
+    max_steps: Option<u32>,
+}
+
+impl ToolArgs {
+    fn overrides(&self) -> anyhow::Result<ram_server::provider::SessionOverrides> {
+        ram_server::provider::SessionOverrides::from_entries(
+            &self.allowed_tools,
+            &self.disallowed_tools,
+            self.append_system_prompt.clone(),
+            self.max_steps,
+        )
+        .map_err(anyhow::Error::msg)
+    }
 }
 
 /// Model routing flags shared by `run` and `exec`. A route is `provider`
@@ -447,6 +485,9 @@ struct ServeArgs {
 
     #[command(flatten)]
     routing: RoutingArgs,
+
+    #[command(flatten)]
+    tools: ToolArgs,
 
     /// Session root; defaults to RAMHARNESS_HOME/ram-events.
     #[arg(long)]
@@ -788,7 +829,8 @@ async fn run_turn(args: RunArgs) -> anyhow::Result<Value> {
             .with_checkpoints(!args.no_checkpoints)
             .with_network(args.allow_network)
             .with_vision(args.vision)
-            .with_plan_mode(args.plan),
+            .with_plan_mode(args.plan)
+            .with_overrides(args.tools.overrides()?),
     )?;
     let printer = Printer::new(args.json);
 
@@ -1255,7 +1297,8 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         .with_checkpoints(!args.no_checkpoints)
         .with_network(args.allow_network)
         .with_vision(args.vision)
-        .with_plan_mode(args.plan);
+        .with_plan_mode(args.plan)
+        .with_overrides(args.tools.overrides()?);
     let auth_token = args
         .auth_token
         .or_else(|| std::env::var("RAMHARNESS_AUTH_TOKEN").ok());

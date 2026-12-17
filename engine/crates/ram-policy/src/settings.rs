@@ -66,6 +66,68 @@ pub fn rules_from_settings(
     (rules, notes)
 }
 
+/// Rules from entries given on the command line (`--allowed-tools`), as
+/// session rules; entries that cannot be expressed are returned as errors.
+pub fn rules_from_entries(
+    entries: &[String],
+    decision: Decision,
+    home: Option<&Path>,
+) -> Result<Vec<Rule>, String> {
+    let mut rules = Vec::new();
+    for entry in entries {
+        let parsed = parse(entry, decision, home).map_err(|why| format!("{entry:?}: {why}"))?;
+        rules.extend(
+            parsed
+                .into_iter()
+                .map(|rule| rule.source(RuleSource::Session)),
+        );
+    }
+    Ok(rules)
+}
+
+/// The ramharness tools a bare entry (no argument) names, such as `Bash`
+/// (`bash`, `pwsh`) or `edit`; `None` when the entry has an argument.
+pub fn bare_tool_names(entry: &str) -> Option<Vec<String>> {
+    let entry = entry.trim();
+    if entry.contains('(') {
+        return None;
+    }
+    parse(entry, Decision::Deny, None)
+        .ok()
+        .map(|rules| rules.into_iter().filter_map(|rule| rule.tool).collect())
+}
+
+/// Splits a `--allowed-tools` value on commas and spaces that are outside
+/// parentheses: `"Bash(git log:*),Read Edit"` is three entries.
+pub fn split_entries(value: &str) -> Vec<String> {
+    let mut entries = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0usize;
+    for ch in value.chars() {
+        match ch {
+            '(' => {
+                depth += 1;
+                current.push(ch);
+            }
+            ')' => {
+                depth = depth.saturating_sub(1);
+                current.push(ch);
+            }
+            ',' | ' ' if depth == 0 => {
+                if !current.trim().is_empty() {
+                    entries.push(current.trim().to_string());
+                }
+                current.clear();
+            }
+            _ => current.push(ch),
+        }
+    }
+    if !current.trim().is_empty() {
+        entries.push(current.trim().to_string());
+    }
+    entries
+}
+
 /// One entry as the rules it stands for.
 fn parse(entry: &str, decision: Decision, home: Option<&Path>) -> Result<Vec<Rule>, String> {
     let entry = entry.trim();
@@ -266,6 +328,27 @@ mod tests {
         assert!(decide("npm run build").is_allowed());
         assert!(decide("npm run build --prod").requires_approval());
         assert!(decide("cargo test -p x").is_allowed());
+    }
+
+    #[test]
+    fn command_line_entries_split_outside_parentheses() {
+        assert_eq!(
+            split_entries("Bash(git log:*),Read  Edit(src/a b.rs)"),
+            vec!["Bash(git log:*)", "Read", "Edit(src/a b.rs)"]
+        );
+        assert_eq!(
+            bare_tool_names("Bash"),
+            Some(vec!["bash".to_string(), "pwsh".to_string()])
+        );
+        assert_eq!(
+            bare_tool_names("web_fetch"),
+            Some(vec!["web_fetch".to_string()])
+        );
+        assert_eq!(bare_tool_names("Bash(rm:*)"), None);
+        let rules = rules_from_entries(&["Read(src/**)".to_string()], Decision::Allow, None)
+            .expect("rules");
+        assert!(rules.iter().all(|rule| rule.source == RuleSource::Session));
+        assert!(rules_from_entries(&["Bash(ls".to_string()], Decision::Allow, None).is_err());
     }
 
     #[test]

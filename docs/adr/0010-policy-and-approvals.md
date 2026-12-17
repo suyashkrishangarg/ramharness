@@ -174,3 +174,29 @@ metacharacters in a real file name are escaped.
   - the `secret.txt` read was logged as `policy.decision` `deny` ("a user rule denies this
     call");
   - the model reported the refusal.
+
+## Addendum (17 December 2026): rules from the command line
+
+`run` and `serve` take `--allowed-tools` and `--disallowed-tools`, as Claude Code does. Entries
+use the settings syntax.
+
+- **Values.** Each flag takes one value per use, with entries separated by commas or by spaces
+  outside parentheses. A trailing prompt is therefore never read as an entry.
+- **`--allowed-tools`.** Allowed entries become session allow rules.
+- **`--disallowed-tools`.**
+  - Disallowed entries become session deny rules.
+  - A bare disallowed name is also taken out of the profile's tool list, so the model does not
+    see it, and a call to it is `unknown_tool`. The deny rule still covers tools outside the
+    profile, such as MCP tools.
+- **Errors.** A malformed entry stops the run with the reason.
+- **Related flags.** `--append-system-prompt` and `--max-steps` travel in the same
+  `SessionOverrides`.
+- **Tests:**
+  - `command_line_overrides_change_tools_prompt_steps_and_rules` (ram-server);
+  - `tool_flags_take_one_value_and_refuse_bad_entries` (CLI).
+- **Live on NIM Super VL,** with `--disallowed-tools Bash --append-system-prompt "End every
+  reply with the word KIWI." --max-steps 6`:
+  - the model's `pwsh` call was refused as `unknown_tool`;
+  - it read the file instead;
+  - the meter showed `step 1/6`;
+  - the reply ended with KIWI.

@@ -61,6 +61,10 @@ the session.
 | `--plan` | plan mode: read, then reply with a plan; nothing is changed (ADR 0029) |
 | `--allow-network` | let shell commands use the network and turn on `web_fetch` (ADR 0026) |
 | `--vision` | offer `view_image` to any model (ADR 0028) |
+| `--allowed-tools ENTRIES` | allow rules for this run, in settings syntax (`Read,Bash(git log:*)`); repeatable |
+| `--disallowed-tools ENTRIES` | a bare name (`Bash`, `apply_patch`, `web_fetch`) leaves the tool out and denies it; `Bash(rm:*)` denies matching calls; repeatable |
+| `--append-system-prompt TEXT` | text added to the end of the system prompt |
+| `--max-steps N` | most model calls in one turn (1 to 500) |
 
 `--resume` reopens the durable log, rebuilds the conversation from
 `turn.started`/`turn.completed` pairs and records `session.resumed` instead of

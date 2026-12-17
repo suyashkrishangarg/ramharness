@@ -89,6 +89,50 @@ fn run_json_emits_session_events_and_a_result() {
 }
 
 #[test]
+fn tool_flags_take_one_value_and_refuse_bad_entries() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let output = ramharness()
+        .args([
+            "run",
+            "--allowed-tools",
+            "Read,Bash(git log:*)",
+            "--disallowed-tools",
+            "apply_patch",
+            "--max-steps",
+            "5",
+            "hello there",
+            "--provider",
+            "echo",
+        ])
+        .arg("--root")
+        .arg(temp.path())
+        .output()
+        .expect("run");
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert!(
+        stdout(&output).contains("hello there"),
+        "{}",
+        stdout(&output)
+    );
+
+    let bad = ramharness()
+        .args([
+            "run",
+            "--allowed-tools",
+            "Bash(ls",
+            "hi",
+            "--provider",
+            "echo",
+        ])
+        .arg("--root")
+        .arg(temp.path())
+        .output()
+        .expect("run");
+    assert!(!bad.status.success());
+    assert!(stderr(&bad).contains("missing `)`"), "{}", stderr(&bad));
+}
+
+#[test]
 fn run_without_json_prints_only_the_reply() {
     let temp = tempfile::tempdir().expect("tempdir");
     let output = ramharness()

@@ -130,6 +130,8 @@ pub struct ServerConfig {
     pub vision: bool,
     /// Sessions plan instead of acting (`--plan`).
     pub plan: bool,
+    /// Command-line tool, prompt and step changes.
+    pub overrides: crate::provider::SessionOverrides,
 }
 
 impl ServerConfig {
@@ -153,7 +155,14 @@ impl ServerConfig {
             allow_network: false,
             vision: false,
             plan: false,
+            overrides: crate::provider::SessionOverrides::default(),
         }
+    }
+
+    /// Applies command-line tool, prompt and step changes to every session.
+    pub fn with_overrides(mut self, overrides: crate::provider::SessionOverrides) -> Self {
+        self.overrides = overrides;
+        self
     }
 
     /// Sessions read and reply with a plan; nothing is changed.
@@ -749,6 +758,7 @@ impl Server {
             allow_network: self.config.allow_network,
             vision: self.config.vision,
             plan: self.config.plan,
+            overrides: self.config.overrides.clone(),
             subagents: Some(crate::provider::SubagentHome {
                 root: self.config.root.clone(),
                 parent: session_id.to_string(),

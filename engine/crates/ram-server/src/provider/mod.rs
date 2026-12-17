@@ -381,6 +381,7 @@ impl ProviderSpec {
                     reason,
                 })?;
         }
+        let profile = options.overrides.apply(profile);
         let sandboxed = dispatcher.backend_name() == "mxc";
         let mut agent = AgentLoop::new(client, Arc::new(dispatcher), profile);
         if let Some(spec) = &options.routing.summarizer {
@@ -431,7 +432,8 @@ impl ProviderSpec {
                 Err(err) => eprintln!("ramharness: checkpoints are off for this session: {err}"),
             }
         }
-        let (rules, notes) = permission_rules(&root, home.as_deref(), trusted);
+        let (mut rules, notes) = permission_rules(&root, home.as_deref(), trusted);
+        rules.extend(options.overrides.rules.iter().cloned());
         for note in notes {
             eprintln!("ramharness: permissions: {note}");
         }
@@ -511,6 +513,85 @@ pub fn permission_rules(
     (rules, notes)
 }
 
+/// Per-run changes from the command line (`--allowed-tools`,
+/// `--disallowed-tools`, `--append-system-prompt`, `--max-steps`).
+#[derive(Debug, Clone, Default)]
+pub struct SessionOverrides {
+    /// Session permission rules, added to the settings rules.
+    pub rules: Vec<ram_policy::Rule>,
+    /// Tools taken out of the profile when it has them.
+    pub removed_tools: Vec<String>,
+    /// Text added to the end of the system prompt.
+    pub append_system_prompt: Option<String>,
+    /// The turn's step budget.
+    pub max_steps: Option<u32>,
+}
+
+impl SessionOverrides {
+    /// Builds the overrides from Claude Code-style entries. A bare
+    /// disallowed name (`Bash`, `web_fetch`) removes the tool and denies it,
+    /// so a tool that is not in the profile (an MCP tool) is refused too.
+    pub fn from_entries(
+        allowed: &[String],
+        disallowed: &[String],
+        append_system_prompt: Option<String>,
+        max_steps: Option<u32>,
+    ) -> Result<Self, String> {
+        let home = user_home();
+        let split = |values: &[String]| -> Vec<String> {
+            values
+                .iter()
+                .flat_map(|value| ram_policy::settings::split_entries(value))
+                .collect()
+        };
+        let allowed = split(allowed);
+        let disallowed = split(disallowed);
+        let mut rules = ram_policy::settings::rules_from_entries(
+            &allowed,
+            ram_policy::Decision::Allow,
+            home.as_deref(),
+        )?;
+        rules.extend(ram_policy::settings::rules_from_entries(
+            &disallowed,
+            ram_policy::Decision::Deny,
+            home.as_deref(),
+        )?);
+        let removed_tools = disallowed
+            .iter()
+            .filter_map(|entry| ram_policy::settings::bare_tool_names(entry))
+            .flatten()
+            .collect();
+        if let Some(steps) = max_steps
+            && !(1..=500).contains(&steps)
+        {
+            return Err(format!("--max-steps must be 1..=500, got {steps}"));
+        }
+        Ok(Self {
+            rules,
+            removed_tools,
+            append_system_prompt: append_system_prompt.filter(|text| !text.trim().is_empty()),
+            max_steps,
+        })
+    }
+
+    /// Applies the prompt, step and tool changes to a built profile.
+    pub fn apply(&self, mut profile: Profile) -> Profile {
+        for tool in &self.removed_tools {
+            if profile.allows(tool) && profile.tools.len() > 1 {
+                profile = profile.without_tool(tool);
+            }
+        }
+        if let Some(text) = &self.append_system_prompt {
+            profile.system_prompt.push_str("\n\n");
+            profile.system_prompt.push_str(text.trim());
+        }
+        if let Some(steps) = self.max_steps {
+            profile.max_steps = steps;
+        }
+        profile
+    }
+}
+
 /// What a session's agent loop is built with, besides the provider.
 #[derive(Clone, Default)]
 pub struct AgentOptions {
@@ -540,6 +621,8 @@ pub struct AgentOptions {
     /// Plan mode (`--plan`): read, then reply with a plan; subagents
     /// inherit it.
     pub plan: bool,
+    /// Command-line tool, prompt and step changes; subagents inherit them.
+    pub overrides: SessionOverrides,
     /// Sandboxed commands and `web_fetch` may use the network.
     pub allow_network: bool,
 }
@@ -633,6 +716,46 @@ pub fn agent_dispatcher(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_line_overrides_change_tools_prompt_steps_and_rules() {
+        let overrides = SessionOverrides::from_entries(
+            &["Read(src/**),Bash(cargo test:*)".to_string()],
+            &["apply_patch".to_string(), "Bash(rm:*)".to_string()],
+            Some("Answer in French.".to_string()),
+            Some(12),
+        )
+        .expect("overrides");
+        assert_eq!(overrides.removed_tools, vec!["apply_patch".to_string()]);
+        let decisions: Vec<(ram_policy::Decision, Option<&str>)> = overrides
+            .rules
+            .iter()
+            .map(|rule| (rule.decision, rule.tool.as_deref()))
+            .collect();
+        // Read is five tools, Bash two; apply_patch and Bash(rm:*) are denied.
+        assert_eq!(decisions.len(), 5 + 2 + 1 + 2, "{decisions:?}");
+        assert!(
+            overrides
+                .rules
+                .iter()
+                .all(|rule| rule.source == ram_policy::RuleSource::Session)
+        );
+
+        let workspace = tempfile::tempdir().expect("workspace");
+        let shells = ram_tools::shell::ShellInventory::discover();
+        let profile = overrides.apply(Profile::build(
+            ProfileKind::Standard,
+            workspace.path(),
+            &shells,
+        ));
+        assert!(!profile.allows("apply_patch"));
+        assert!(profile.allows("edit"));
+        assert!(profile.system_prompt.ends_with("\n\nAnswer in French."));
+        assert_eq!(profile.max_steps, 12);
+
+        assert!(SessionOverrides::from_entries(&["Bash(ls".to_string()], &[], None, None).is_err());
+        assert!(SessionOverrides::from_entries(&[], &[], None, Some(0)).is_err());
+    }
 
     #[test]
     fn settings_rules_come_from_home_and_a_trusted_workspace_only() {
