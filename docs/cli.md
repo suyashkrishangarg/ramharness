@@ -53,6 +53,7 @@ the session.
 | `--json` | one JSON object per line (NDJSON); see the schema below |
 | `--session-id <ID>` | session id; generated as a UUID when absent |
 | `--resume` | resume `--session-id` instead of starting it; requires the id |
+| `--continue` | resume the last session `run` used in this workspace (kept in `<root>/recent-sessions.json`; worktree runs are not recorded) |
 | `--provider <NAME>` | `echo` (default) or `nim` |
 | `--model <ID>` | model override for the provider |
 | `--root <DIR>` | session root |

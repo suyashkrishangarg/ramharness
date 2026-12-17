@@ -711,3 +711,34 @@ fn a_slash_command_prompt_is_expanded_before_the_turn() {
     );
     assert!(listed.contains("/compact [focus]"));
 }
+
+#[test]
+fn continue_resumes_the_last_session_of_the_workspace() {
+    let root = tempfile::tempdir().expect("root");
+    let workspace = tempfile::tempdir().expect("workspace");
+    let run = |args: &[&str]| {
+        ramharness()
+            .current_dir(workspace.path())
+            .args(["run", "--json", "--root"])
+            .arg(root.path())
+            .args(args)
+            .output()
+            .expect("run")
+    };
+    let none = run(&["--continue", "hello"]);
+    assert!(!none.status.success());
+    assert!(
+        stderr(&none).contains("no earlier `run` session"),
+        "{}",
+        stderr(&none)
+    );
+
+    let first = run(&["first", "--session-id", "kept"]);
+    assert!(first.status.success(), "stderr: {}", stderr(&first));
+    let second = run(&["--continue", "second"]);
+    assert!(second.status.success(), "stderr: {}", stderr(&second));
+    let lines = json_lines(&stdout(&second));
+    assert_eq!(lines[0]["session_id"], "kept");
+    assert_eq!(lines[0]["resumed"], true);
+    assert_eq!(lines[0]["turns"], 1);
+}

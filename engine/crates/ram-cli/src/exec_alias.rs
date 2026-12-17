@@ -84,6 +84,7 @@ pub(crate) async fn run(cli: ExecCli) -> anyhow::Result<()> {
         json: cli.json,
         session_id: None,
         resume: false,
+        continue_last: false,
         provider: provider(&cli),
         profile: cli
             .agent_profile

@@ -32,6 +32,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
 mod exec_alias;
+mod recent;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -195,6 +196,10 @@ struct RunArgs {
     /// Resume an existing session instead of starting a new one.
     #[arg(long, requires = "session_id")]
     resume: bool,
+
+    /// Continue the last session `run` used in this workspace.
+    #[arg(long = "continue", conflicts_with_all = ["session_id", "resume", "worktree"])]
+    continue_last: bool,
 
     /// Provider: echo, raminfer, nim, openai, openrouter, gemini, ollama or
     /// compatible. Default: the routing file's `default`, else echo.
@@ -760,12 +765,23 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
 
 /// Runs one turn through the session actor, prints it and returns the turn's
 /// result object. `run` and the `exec` alias share it.
-async fn run_turn(args: RunArgs) -> anyhow::Result<Value> {
-    let root = session_root(args.root)?;
-    let workspace = match args.workspace {
+async fn run_turn(mut args: RunArgs) -> anyhow::Result<Value> {
+    let root = session_root(args.root.take())?;
+    let workspace = match args.workspace.take() {
         Some(workspace) => workspace,
         None => std::env::current_dir()?,
     };
+    if args.continue_last {
+        let last = recent::last(&root, &workspace).ok_or_else(|| {
+            anyhow::anyhow!(
+                "--continue: no earlier `run` session in {}",
+                workspace.display()
+            )
+        })?;
+        args.session_id = Some(last);
+        args.resume = true;
+    }
+    let (recent_root, recent_key) = (root.clone(), workspace.clone());
     let worktree = match &args.worktree {
         Some(name) => {
             let name = if name.is_empty() {
@@ -864,6 +880,12 @@ async fn run_turn(args: RunArgs) -> anyhow::Result<Value> {
         session_id
     };
 
+    // A worktree session belongs to its worktree, not the workspace.
+    if worktree.is_none()
+        && let Err(err) = recent::record(&recent_root, &recent_key, &session_id)
+    {
+        eprintln!("ramharness: could not note the session for --continue: {err}");
+    }
     let outcome = server
         .handle(
             "session/prompt",

@@ -3,7 +3,7 @@
 **Last updated:** 17 December 2026
 **Current phase:** Phase 3 in progress — Native platform GA and security
 **Current checkpoint:** C3.6 — Audit and encryption — done
-**Next action:** R2 features shipped through ADR 0029: routing file, per-model tokens, HTTP MCP, streaming jobs, custom slash commands, `web_fetch`, `todo_write`, eight hook events, settings permission rules, `view_image` and plan mode. The Lab showed that a per-turn small-first router does not pay among cloud models (ADR 0027), so it is not being built. Since then: MCP resources and prompts, Claude Code CLI flags, `@path` mentions, `/compact`, `/init` and `/review` (section 20.3). Next: an in-session mode switch for `serve`, MCP OAuth, then speed and code optimization. C3.7 runs as a parallel track (Phases.md §3.1a).
+**Next action:** R2 features shipped through ADR 0029: routing file, per-model tokens, HTTP MCP, streaming jobs, custom slash commands, `web_fetch`, `todo_write`, eight hook events, settings permission rules, `view_image` and plan mode. The Lab showed that a per-turn small-first router does not pay among cloud models (ADR 0027), so it is not being built. Since then: MCP resources and prompts, Claude Code CLI flags, `@path` mentions, `/compact`, `/init`, `/review` and `run --continue` (section 20.3). Next: an in-session mode switch for `serve`, MCP OAuth, then speed and code optimization. C3.7 runs as a parallel track (Phases.md §3.1a).
 **Do not start:** any UI, TUI, desktop, web or IDE work before engine GA.
 
 ---
@@ -2379,6 +2379,7 @@ Shipped, each with its own tests and an ADR or addendum:
 - **`/compact [focus]`, built-in `/init` and `/review`.** Two bugs fixed on the way: a summary
   could keep a turn-start note in place of the prompt, and a resume misnumbered turns (ADR 0016
   addendum).
+- **`run --continue`:** resumes the last session of the workspace.
 
 Measurements on NIM cloud models (ADR 0027):
 
