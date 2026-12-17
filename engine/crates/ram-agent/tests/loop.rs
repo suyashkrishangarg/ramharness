@@ -755,6 +755,67 @@ async fn a_viewed_image_reaches_the_model_and_replays_identically() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn plan_mode_reads_but_changes_nothing() {
+    let shells = ShellInventory::discover();
+    let profile = Profile::build(ProfileKind::Standard, std::path::Path::new("."), &shells);
+    let (shell, delete, list) = if profile.allows("pwsh") {
+        ("pwsh", "Remove-Item big.txt", "Get-ChildItem")
+    } else {
+        ("bash", "rm big.txt", "ls")
+    };
+    let command = |command: &str| serde_json::json!({ "command": command }).to_string();
+    let replies = vec![
+        tools_reply(vec![
+            call(
+                "e1",
+                "edit",
+                r#"{"path":"big.txt","old_string":"line","new_string":"LINE"}"#,
+            ),
+            call("s1", shell, &command(delete)),
+            call("s2", shell, &command(list)),
+        ]),
+        read_big("r1"),
+        text_reply("Plan: 1. change big.txt."),
+    ];
+    let (requests, rebuilt, _sessions) =
+        run_and_replay("plan", "plan a change", replies, |profile| {
+            *profile = profile.clone().with_plan_mode(true);
+        })
+        .await;
+
+    let first = &requests[0];
+    assert!(first.messages[0].content.contains("Plan mode is on"));
+    assert!(
+        !first
+            .tools
+            .iter()
+            .any(|tool| tool.name == "edit" || tool.name == "apply_patch")
+    );
+    let last = &requests.last().expect("request").messages;
+    let result = |id: &str| {
+        last.iter()
+            .find(|m| m.tool_call_id.as_deref() == Some(id))
+            .map(|m| m.content.clone())
+            .expect("result")
+    };
+    // Edit tools are gone: a call to one is refused before anything runs.
+    assert!(
+        result("e1").starts_with("unknown_tool: `edit`"),
+        "{}",
+        result("e1")
+    );
+    assert!(
+        result("s1").starts_with("denied: plan mode only reads"),
+        "{}",
+        result("s1")
+    );
+    assert!(result("s2").contains("big.txt"), "{}", result("s2"));
+    // The file is still there and unchanged.
+    assert!(result("r1").contains("line of text"), "{}", result("r1"));
+    assert_eq!(&rebuilt[..last.len()], &last[..]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_empty_reply_is_nudged_once_and_replayed_identically() {
     let replies = vec![text_reply(""), text_reply(""), text_reply("never asked")];
     let (requests, rebuilt, _sessions) =

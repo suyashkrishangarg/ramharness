@@ -105,6 +105,7 @@ pub(crate) async fn run(cli: ExecCli) -> anyhow::Result<()> {
         variant: cli.variant.clone(),
         allow_network: cli.allow_network,
         vision: false,
+        plan: false,
         default_provider: Some("raminfer"),
     };
     let result = run_turn(args).await;

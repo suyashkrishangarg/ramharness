@@ -364,7 +364,8 @@ impl ProviderSpec {
         let mut profile = Profile::build(kind, &root, &shells)
             .with_project_memory(&root)
             .with_skills(ram_agent::skills::Skills::discover(&root, home.as_deref()))
-            .with_vision(vision);
+            .with_vision(vision)
+            .with_plan_mode(options.plan);
         if let Some(window) = context_window {
             profile = profile.with_context_window(window);
         }
@@ -536,6 +537,9 @@ pub struct AgentOptions {
     pub variant: Option<Arc<ram_agent::variant::Variant>>,
     /// Offer `view_image` whatever the model's name says (`--vision`).
     pub vision: bool,
+    /// Plan mode (`--plan`): read, then reply with a plan; subagents
+    /// inherit it.
+    pub plan: bool,
     /// Sandboxed commands and `web_fetch` may use the network.
     pub allow_network: bool,
 }

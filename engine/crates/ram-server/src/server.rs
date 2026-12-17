@@ -128,6 +128,8 @@ pub struct ServerConfig {
     pub allow_network: bool,
     /// Offer `view_image` whatever the model's name says.
     pub vision: bool,
+    /// Sessions plan instead of acting (`--plan`).
+    pub plan: bool,
 }
 
 impl ServerConfig {
@@ -150,7 +152,14 @@ impl ServerConfig {
             client_approvals: false,
             allow_network: false,
             vision: false,
+            plan: false,
         }
+    }
+
+    /// Sessions read and reply with a plan; nothing is changed.
+    pub fn with_plan_mode(mut self, on: bool) -> Self {
+        self.plan = on;
+        self
     }
 
     /// Offers `view_image` to any model, not only those whose name says
@@ -739,6 +748,7 @@ impl Server {
             variant: self.config.variant.clone(),
             allow_network: self.config.allow_network,
             vision: self.config.vision,
+            plan: self.config.plan,
             subagents: Some(crate::provider::SubagentHome {
                 root: self.config.root.clone(),
                 parent: session_id.to_string(),

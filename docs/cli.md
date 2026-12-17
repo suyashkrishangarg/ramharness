@@ -58,6 +58,9 @@ the session.
 | `--root <DIR>` | session root |
 | `--workspace <DIR>` | workspace recorded in diagnostics; defaults to the current directory |
 | `--variant <FILE>` | harness variant to apply (ADR 0024; see `exec` below) |
+| `--plan` | plan mode: read, then reply with a plan; nothing is changed (ADR 0029) |
+| `--allow-network` | let shell commands use the network and turn on `web_fetch` (ADR 0026) |
+| `--vision` | offer `view_image` to any model (ADR 0028) |
 
 `--resume` reopens the durable log, rebuilds the conversation from
 `turn.started`/`turn.completed` pairs and records `session.resumed` instead of

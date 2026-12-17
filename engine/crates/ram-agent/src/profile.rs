@@ -78,6 +78,9 @@ pub struct Profile {
     pub max_compactions_per_turn: u32,
     /// Skills the model can load with the `skill` tool.
     pub skills: crate::skills::Skills,
+    /// Plan mode: no edit tools, only read-only commands, and the reply is
+    /// a plan (see [`Profile::with_plan_mode`]).
+    pub plan_mode: bool,
 }
 
 /// The tool the model uses to clear its own older tool outputs.
@@ -206,7 +209,23 @@ impl Profile {
             max_output_share: 0.25,
             max_compactions_per_turn: 4,
             skills: crate::skills::Skills::default(),
+            plan_mode: false,
         }
+    }
+
+    /// Plan mode: the model explores and replies with a plan; nothing is
+    /// changed. The edit tools are removed and the loop refuses commands
+    /// that are not read-only and MCP calls. The user resumes the session
+    /// without `--plan` to carry the plan out.
+    pub fn with_plan_mode(mut self, on: bool) -> Self {
+        if !on {
+            return self;
+        }
+        self.plan_mode = true;
+        self.tools
+            .retain(|tool| !matches!(tool.name.as_str(), "edit" | "apply_patch" | "write"));
+        self.system_prompt.push_str(PLAN_MODE);
+        self
     }
 
     /// Lists `skills` in the prompt and adds the `skill` tool; no change
@@ -273,6 +292,12 @@ impl Profile {
         self.tools.iter().any(|schema| schema.name == tool)
     }
 }
+
+const PLAN_MODE: &str = "\n\nPlan mode is on: plan the work, do not do it. Read the code with \
+the read and search tools; only read-only shell commands (such as `git status`, `ls`, `rg`) \
+run, and edits are refused. When you understand the task, reply with the plan: the goal, the \
+files to change and how, the order of the steps, how to check the result, and any open \
+questions for the user. The user reviews the plan and resumes the session to carry it out.";
 
 /// The `pwsh` tool's description when only Windows PowerShell 5.1 is
 /// installed. Models write PowerShell 7 syntax by default; a 2B model looped

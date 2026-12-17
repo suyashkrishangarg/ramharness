@@ -229,6 +229,11 @@ struct RunArgs {
     #[arg(long)]
     vision: bool,
 
+    /// Plan mode: read the code and reply with a plan; nothing is changed.
+    /// Resume the session without `--plan` to carry the plan out.
+    #[arg(long)]
+    plan: bool,
+
     /// Model id override for the provider.
     #[arg(long)]
     model: Option<String>,
@@ -430,6 +435,11 @@ struct ServeArgs {
     /// it takes images.
     #[arg(long)]
     vision: bool,
+
+    /// Plan mode: read the code and reply with a plan; nothing is changed.
+    /// Resume the session without `--plan` to carry the plan out.
+    #[arg(long)]
+    plan: bool,
 
     /// Model id override for the provider.
     #[arg(long)]
@@ -777,7 +787,8 @@ async fn run_turn(args: RunArgs) -> anyhow::Result<Value> {
             .with_variant(variant)
             .with_checkpoints(!args.no_checkpoints)
             .with_network(args.allow_network)
-            .with_vision(args.vision),
+            .with_vision(args.vision)
+            .with_plan_mode(args.plan),
     )?;
     let printer = Printer::new(args.json);
 
@@ -840,6 +851,11 @@ async fn run_turn(args: RunArgs) -> anyhow::Result<Value> {
         eprintln!("ramharness: session did not end cleanly");
     }
     printer.finish(&result);
+    if args.plan && !args.json {
+        eprintln!(
+            "ramharness: plan mode changed nothing. To carry the plan out: ramharness run --resume --session-id {session_id} \"go ahead\""
+        );
+    }
     Ok(result)
 }
 
@@ -1238,7 +1254,8 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         .with_variant(variant)
         .with_checkpoints(!args.no_checkpoints)
         .with_network(args.allow_network)
-        .with_vision(args.vision);
+        .with_vision(args.vision)
+        .with_plan_mode(args.plan);
     let auth_token = args
         .auth_token
         .or_else(|| std::env::var("RAMHARNESS_AUTH_TOKEN").ok());

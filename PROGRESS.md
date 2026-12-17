@@ -3,7 +3,7 @@
 **Last updated:** 17 December 2026
 **Current phase:** Phase 3 in progress — Native platform GA and security
 **Current checkpoint:** C3.6 — Audit and encryption — done
-**Next action:** R2 features shipped through ADR 0027 (routing file, per-model tokens, HTTP MCP, streaming jobs, custom slash commands, `web_fetch` and `--allow-network`). The Lab showed that a per-turn small-first router does not pay among cloud models (ADR 0027), so it is not being built. Next: remaining Claude Code parity (plan/todo tool, more hook events, settings permission rules, image input, MCP resources and prompts), then speed and code optimization. C3.7 runs as a parallel track (Phases.md §3.1a).
+**Next action:** R2 features shipped through ADR 0029: routing file, per-model tokens, HTTP MCP, streaming jobs, custom slash commands, `web_fetch`, `todo_write`, eight hook events, settings permission rules, `view_image` and plan mode. The Lab showed that a per-turn small-first router does not pay among cloud models (ADR 0027), so it is not being built. Next: prompt image attachments, MCP resources and prompts, then speed and code optimization. C3.7 runs as a parallel track (Phases.md §3.1a).
 **Do not start:** any UI, TUI, desktop, web or IDE work before engine GA.
 
 ---
@@ -2364,6 +2364,13 @@ Shipped, each with its own tests and an ADR or addendum:
   (fixed cost per 100 tokens of rules).
 - **Custom slash commands** from `.ramharness/commands` and `.claude/commands`.
 - **`--allow-network` and the `web_fetch` tool** (ADR 0026).
+- **`todo_write`:** the model's task list. It survives summaries (ADR 0016 addendum).
+- **Four more hook events:** `SessionStart`, `PreCompact`, `Notification` and `SubagentStop`
+  (ADR 0021).
+- **Permission rules in settings**, in Claude Code's syntax, plus a `ramharness permissions`
+  list (ADR 0010 addendum).
+- **Images:** a `view_image` tool for models that take images, plus `--vision` (ADR 0028).
+- **Plan mode:** `--plan` reads and replies with a plan; `--resume` carries it out (ADR 0029).
 
 Measurements on NIM cloud models (ADR 0027):
 

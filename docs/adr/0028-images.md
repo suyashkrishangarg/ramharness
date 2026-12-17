@@ -56,8 +56,7 @@ Two constraints shaped the design:
   calls `view_image`.
 - **Resizing** large images before sending them.
 - **Images in tool results** from MCP servers.
-- **A per-model capability table.** For now, a routing-file field or `--vision` covers models
-  whose names say nothing.
+- **A per-model capability table.** For now, `--vision` covers models whose names say nothing.
 
 ## Verification
 

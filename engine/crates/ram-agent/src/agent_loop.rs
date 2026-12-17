@@ -71,6 +71,32 @@ pub struct AgentLoop {
     session_started: Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// What a plan-mode session answers to a call that would change something.
+const PLAN_MODE_DENIAL: &str = "denied: plan mode only reads; this call would change files or \
+run a command that is not read-only.\nRemedy: put the change in your plan. Read-only commands \
+(one simple command such as `git diff`, `ls` or `rg pattern`, no pipes or redirection) still run.";
+
+/// Whether a prepared call only reads: a read tool, or a shell command the
+/// read-only classifier passed (it claims a read of its folder).
+fn only_reads(plan: &ram_tools::ToolPlan) -> bool {
+    match plan.class {
+        ToolClass::ReadOnly => true,
+        ToolClass::Exec => {
+            !plan.resources.is_empty()
+                && plan.resources.iter().all(|resource| {
+                    matches!(
+                        resource,
+                        ram_tools::Resource::Path {
+                            access: ram_tools::ResourceAccess::Read,
+                            ..
+                        }
+                    )
+                })
+        }
+        _ => false,
+    }
+}
+
 /// How many times Stop hooks may send one turn back to work.
 pub const MAX_STOP_HOOK_CONTINUES: u32 = 3;
 
@@ -1044,6 +1070,15 @@ impl AgentLoop {
                 .iter()
                 .position(|external| external.handles(&call.name))
             {
+                if self.profile.plan_mode
+                    && self.external[source].policy_class(&call.name) == Some(ToolClass::Mcp)
+                {
+                    outputs[index] = Some((
+                        ToolStatus::Denied,
+                        "denied: plan mode does not call MCP tools, which may change things outside the workspace.\nRemedy: name the call in your plan instead.".to_string(),
+                    ));
+                    continue;
+                }
                 if let Some(class) = self.external[source].policy_class(&call.name) {
                     let request = PolicyRequest::new(call.id.clone(), call.name.clone(), class)
                         .with_arguments(arguments.clone());
@@ -1107,6 +1142,10 @@ impl AgentLoop {
                 arguments.clone(),
             )) {
                 Ok(plan) => {
+                    if self.profile.plan_mode && !only_reads(&plan) {
+                        outputs[index] = Some((ToolStatus::Denied, PLAN_MODE_DENIAL.to_string()));
+                        continue;
+                    }
                     if let Some(denial) = self
                         .check_policy(
                             call,
