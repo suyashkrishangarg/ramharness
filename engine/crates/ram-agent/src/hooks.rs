@@ -178,6 +178,96 @@ struct HookCommand {
     args: Option<Vec<String>>,
     /// `shell: "powershell"`: the command runs in PowerShell.
     powershell: bool,
+    /// An `mcp_tool` hook: the MCP tool it calls.
+    mcp: Option<McpHook>,
+}
+
+/// A hook of type `mcp_tool`: an MCP tool answers in a command's place.
+#[derive(Debug, Clone)]
+struct McpHook {
+    /// The tool's name as the model sees it: `mcp__<server>__<tool>`.
+    name: String,
+    /// The arguments; `${path}` strings are filled from the event's JSON.
+    input: Value,
+}
+
+/// The name a server's tool is offered under, as `ram-mcp` builds it.
+/// `plugin:<plugin>:<server>` names a plugin's server.
+fn mcp_tool_name(server: &str, tool: &str) -> String {
+    let server = match server
+        .strip_prefix("plugin:")
+        .and_then(|rest| rest.split_once(':'))
+    {
+        Some((plugin, name)) => format!("plugin_{plugin}_{name}"),
+        None => server.to_string(),
+    };
+    format!("mcp__{server}__{tool}")
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(64)
+        .collect()
+}
+
+/// Fills `${a.b}` in `template` from `event`: a string that is only one
+/// such reference becomes the value itself, other strings get its text.
+fn fill_input(template: &Value, event: &Value) -> Value {
+    let lookup = |path: &str| -> Option<Value> {
+        path.split('.')
+            .try_fold(event, |value, key| value.get(key))
+            .cloned()
+    };
+    match template {
+        Value::String(text) => {
+            if let Some(path) = text
+                .strip_prefix("${")
+                .and_then(|rest| rest.strip_suffix('}'))
+                .filter(|path| !path.contains("${") && !path.contains('}'))
+            {
+                return lookup(path).unwrap_or(Value::Null);
+            }
+            let mut out = String::new();
+            let mut rest = text.as_str();
+            while let Some(start) = rest.find("${") {
+                let Some(end) = rest[start..].find('}') else {
+                    break;
+                };
+                out.push_str(&rest[..start]);
+                match lookup(&rest[start + 2..start + end]) {
+                    Some(Value::String(value)) => out.push_str(&value),
+                    Some(value) if !value.is_null() => out.push_str(&value.to_string()),
+                    _ => {}
+                }
+                rest = &rest[start + end + 1..];
+            }
+            out.push_str(rest);
+            Value::String(out)
+        }
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|item| fill_input(item, event)).collect())
+        }
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| (key.clone(), fill_input(value, event)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// The tools `mcp_tool` hooks may call: the session's external tools.
+#[derive(Clone, Default)]
+struct HookTools(Vec<std::sync::Arc<dyn crate::external::ExternalTools>>);
+
+impl std::fmt::Debug for HookTools {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "HookTools({})", self.0.len())
+    }
 }
 
 /// A hook's `if`: `Tool` or `Tool(pattern)` in permission-rule syntax.
@@ -309,6 +399,8 @@ pub struct Hooks {
     agent_type: Option<String>,
     /// The model `prompt` hooks ask: the session's own.
     judge: Option<Judge>,
+    /// What `mcp_tool` hooks call.
+    tools: HookTools,
 }
 
 /// The model client `prompt` hooks ask.
@@ -358,6 +450,7 @@ impl Hooks {
             subagent: false,
             agent_type: None,
             judge: None,
+            tools: HookTools::default(),
         };
         for file in files {
             let Ok(text) = std::fs::read_to_string(&file) else {
@@ -400,6 +493,7 @@ impl Hooks {
             subagent: false,
             agent_type: None,
             judge: None,
+            tools: HookTools::default(),
         };
         let notes = hooks.add_settings(settings);
         (hooks, notes)
@@ -465,6 +559,10 @@ impl Hooks {
                             None,
                             Some(text("prompt")),
                         ),
+                        "mcp_tool" if !text("server").is_empty() && !text("tool").is_empty() => {
+                            let name = mcp_tool_name(&text("server"), &text("tool"));
+                            (format!("mcp_tool: {name}"), None, None)
+                        }
                         "http"
                             if text("url").starts_with("http://")
                                 || text("url").starts_with("https://") =>
@@ -492,7 +590,7 @@ impl Hooks {
                         }
                         _ => {
                             notes.push(format!(
-                                "{name}: a hook needs type \"command\" with a command, \"http\" with an http(s) url, or \"prompt\" with a prompt"
+                                "{name}: a hook needs type \"command\" with a command, \"http\" with an http(s) url, \"prompt\" with a prompt, or \"mcp_tool\" with a server and tool"
                             ));
                             continue;
                         }
@@ -541,6 +639,10 @@ impl Hooks {
                             == Some("block"),
                         args,
                         powershell: hook.get("shell").and_then(Value::as_str) == Some("powershell"),
+                        mcp: (kind == "mcp_tool").then(|| McpHook {
+                            name: mcp_tool_name(&text("server"), &text("tool")),
+                            input: hook.get("input").cloned().unwrap_or_else(|| json!({})),
+                        }),
                     });
                 }
             }
@@ -581,6 +683,11 @@ impl Hooks {
     pub fn with_judge(mut self, client: std::sync::Arc<dyn crate::model::ModelClient>) -> Self {
         self.judge = Some(Judge(client));
         self
+    }
+
+    /// Adds tools that `mcp_tool` hooks may call.
+    pub fn add_tools(&mut self, tools: std::sync::Arc<dyn crate::external::ExternalTools>) {
+        self.tools.0.push(tools);
     }
 
     /// Names the subagent's type, which `SubagentStart` hooks match.
@@ -674,20 +781,23 @@ impl Hooks {
                 let command = command.clone();
                 let cwd = self.cwd.clone();
                 let stdin = stdin.clone();
+                let tools = self.tools.clone();
                 tokio::spawn(async move {
-                    let _ = match &command.http {
-                        Some(http) => run_http(http, command.timeout, &stdin).await,
-                        None => run_command(&command, &cwd, &stdin).await,
+                    let _ = match (&command.http, &command.mcp) {
+                        (Some(http), _) => run_http(http, command.timeout, &stdin).await,
+                        (None, Some(mcp)) => run_mcp(&tools, mcp, command.timeout, &stdin).await,
+                        (None, None) => run_command(&command, &cwd, &stdin).await,
                     };
                 });
                 continue;
             }
-            let result = match (&command.http, &command.prompt) {
-                (Some(http), _) => run_http(http, command.timeout, &stdin).await,
-                (None, Some(prompt)) => {
+            let result = match (&command.http, &command.prompt, &command.mcp) {
+                (_, _, Some(mcp)) => run_mcp(&self.tools, mcp, command.timeout, &stdin).await,
+                (Some(http), _, None) => run_http(http, command.timeout, &stdin).await,
+                (None, Some(prompt), None) => {
                     run_prompt(self.judge.as_ref(), prompt, command.timeout, &stdin).await
                 }
-                (None, None) => run_command(command, &self.cwd, &stdin).await,
+                (None, None, None) => run_command(command, &self.cwd, &stdin).await,
             };
             match result {
                 Ok((code, stdout, stderr)) => {
@@ -951,6 +1061,33 @@ async fn run_prompt(
             Some(1),
             String::new(),
             format!("unclear answer: {}", reply.trim()),
+        )),
+    }
+}
+
+/// Calls an `mcp_tool` hook's tool with its input filled from the event.
+/// The tool's text is read like a command's stdout; a tool error is a
+/// non-blocking error.
+async fn run_mcp(
+    tools: &HookTools,
+    mcp: &McpHook,
+    timeout: Duration,
+    input: &str,
+) -> std::io::Result<(Option<i32>, String, String)> {
+    let Some(owner) = tools.0.iter().find(|tools| tools.handles(&mcp.name)) else {
+        return Err(std::io::Error::other(format!(
+            "no MCP server offers {}",
+            mcp.name
+        )));
+    };
+    let event: Value = serde_json::from_str(input).unwrap_or(Value::Null);
+    let arguments = fill_input(&mcp.input, &event);
+    match tokio::time::timeout(timeout, owner.call(&mcp.name, arguments)).await {
+        Ok(Ok(text)) => Ok((Some(0), text, String::new())),
+        Ok(Err(err)) => Ok((Some(1), String::new(), err)),
+        Err(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("no answer within {} s", timeout.as_secs()),
         )),
     }
 }

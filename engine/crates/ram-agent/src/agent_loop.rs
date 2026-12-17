@@ -193,7 +193,10 @@ impl AgentLoop {
 
     /// Runs the user's hooks; an empty set is dropped.
     pub fn with_hooks(mut self, hooks: Hooks) -> Self {
-        let hooks = hooks.with_judge(self.client.clone());
+        let mut hooks = hooks.with_judge(self.client.clone());
+        for tools in &self.external {
+            hooks.add_tools(tools.clone());
+        }
         self.hooks = (!hooks.is_empty()).then(|| Arc::new(hooks));
         self
     }
@@ -328,6 +331,10 @@ impl AgentLoop {
 
     /// Offers tools served outside the dispatcher, such as MCP servers.
     pub fn with_external_tools(mut self, tools: Arc<dyn crate::external::ExternalTools>) -> Self {
+        // `mcp_tool` hooks call the same tools, whichever was added first.
+        if let Some(hooks) = &mut self.hooks {
+            Arc::make_mut(hooks).add_tools(tools.clone());
+        }
         self.external.push(tools);
         self
     }

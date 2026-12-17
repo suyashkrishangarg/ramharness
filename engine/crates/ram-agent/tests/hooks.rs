@@ -926,3 +926,128 @@ async fn stop_failure_hooks_hear_the_api_error_kind() {
     );
     assert!(!workspace.path().join("wrong.flag").exists());
 }
+
+/// An MCP server stand-in with one tool, `mcp__guard__check`, that denies
+/// paths holding "secret" and records what it was sent.
+struct Guard {
+    seen: Arc<Mutex<Vec<serde_json::Value>>>,
+}
+
+impl ram_agent::external::ExternalTools for Guard {
+    fn schemas(&self) -> ram_agent::external::ExternalSchemasFuture<'_> {
+        // Offers nothing to the model: only the hook calls it.
+        Box::pin(async { Vec::new() })
+    }
+
+    fn handles(&self, name: &str) -> bool {
+        name == "mcp__guard__check" || name == "mcp__guard__broken"
+    }
+
+    fn call(
+        &self,
+        name: &str,
+        arguments: serde_json::Value,
+    ) -> ram_agent::external::ExternalCallFuture {
+        self.seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(arguments.clone());
+        let broken = name == "mcp__guard__broken";
+        Box::pin(async move {
+            if broken {
+                return Err("the guard crashed".to_string());
+            }
+            let file = arguments["file"].as_str().unwrap_or_default().to_string();
+            Ok(if file.contains("secret") {
+                json!({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": format!("{file} is off limits")}})
+                .to_string()
+            } else {
+                "{}".to_string()
+            })
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_mcp_tool_hook_gets_the_filled_input_and_its_answer_counts() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    std::fs::write(workspace.path().join("secret.txt"), "k\n").expect("seed");
+    std::fs::write(workspace.path().join("open.txt"), "o\n").expect("seed");
+    let settings = json!({"hooks": {"PreToolUse": [{"matcher": "read", "hooks": [
+        {"type": "mcp_tool", "server": "guard", "tool": "broken", "input": {}},
+        {"type": "mcp_tool", "server": "guard", "tool": "check",
+         "input": {"file": "${tool_input.path}", "who": "${tool_name} via ${hook_event_name}", "raw": "${tool_input}"}},
+    ]}]}});
+    let (hooks, notes) = Hooks::from_settings(workspace.path(), &settings);
+    assert!(notes.is_empty(), "{notes:?}");
+    let shells = ShellInventory::discover();
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(
+            workspace.path(),
+            workspace_policy(workspace.path(), &shells),
+            Arc::new(LocalBackend::new()),
+        )
+        .expect("dispatcher"),
+    );
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(vec![
+            ModelReply {
+                tool_calls: vec![
+                    call("r1", "read", r#"{"path":"secret.txt"}"#),
+                    call("r2", "read", r#"{"path":"open.txt"}"#),
+                ],
+                ..ModelReply::default()
+            },
+            text_reply("done"),
+        ])),
+        requests: requests.clone(),
+    };
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    // Tools added after the hooks still reach them.
+    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile)
+        .with_hooks(hooks)
+        .with_external_tools(Arc::new(Guard { seen: seen.clone() }));
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("mcp"),
+    )
+    .expect("spawn");
+    let summary = session
+        .prompt("read both")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(summary.status, TurnStatus::Completed, "{}", summary.message);
+    let requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let results: Vec<&str> = requests[1]
+        .messages
+        .iter()
+        .filter(|m| m.tool_call_id.is_some())
+        .map(|m| m.content.as_str())
+        .collect();
+    assert!(
+        results[0].contains("PreToolUse hook blocked this call: secret.txt is off limits"),
+        "{}",
+        results[0]
+    );
+    assert!(results[1].contains('o'), "{}", results[1]);
+    let seen = seen
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    // Two calls each: the broken tool (non-blocking) and the check.
+    assert_eq!(seen.len(), 4, "{seen:?}");
+    assert_eq!(seen[1]["file"], "secret.txt");
+    assert_eq!(seen[1]["who"], "read via PreToolUse");
+    assert_eq!(seen[1]["raw"], json!({"path": "secret.txt"}));
+}

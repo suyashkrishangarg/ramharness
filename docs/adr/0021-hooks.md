@@ -216,7 +216,7 @@ added in Claude Code's shapes:
   - the events `PreSkillShellCommand`, `PermissionDenied`, `Interrupt`, the team, task,
     worktree, config, file-watch and model-switch events, `InstructionsLoaded`,
     `MessageDisplay` and elicitation;
-  - the `agent` and `mcp_tool` hook types.
+  - the `agent` hook type (`mcp_tool` is below).
 
 ## Addendum, 18 December 2026: handler fields
 
@@ -247,3 +247,26 @@ Claude Code's common handler fields are now read:
     - an `async` hook returned at once, and its file still appeared.
   - Live, NIM Super VL: a PreToolUse hook with `"if": "Bash(git *)"` blocked `git --version` with
     its reason, while `echo shell-ok` ran.
+
+## Addendum, 18 December 2026: `mcp_tool` hooks
+
+`{"type": "mcp_tool", "server": "guard", "tool": "check", "input": {"file": "${tool_input.path}"}}`
+calls a tool of a connected MCP server in a command's place.
+- **Which tool:** the tool is `mcp__<server>__<tool>`, named as ram-mcp names it.
+  `plugin:<plugin>:<server>` names a plugin's server (`plugin_<plugin>_<server>`).
+- **Input:** `${a.b}` is filled from the event's JSON. A string that is one reference becomes the
+  value itself, so `"${tool_input}"` passes the object. Inside longer text, the value's text is
+  inserted.
+- **Answer:** the tool's text is read like a command's stdout, so every JSON answer works (deny,
+  block, context, updatedInput). A tool error, a missing server or a timeout is a non-blocking
+  error, unless `onFailure` is `"block"`. `async` works too.
+- **Wiring:** the hooks hold the session's external tools. Tools added before or after
+  `with_hooks` are both seen; `with_external_tools` updates the hooks with `Arc::make_mut`.
+- **Verified:**
+  - Test `an_mcp_tool_hook_gets_the_filled_input_and_its_answer_counts`: a stand-in server, added
+    after the hooks, denied `secret.txt` with its reason and let `open.txt` through. A failing
+    tool before it did not block. The filled input had the path, the text `read via PreToolUse`,
+    and the whole `tool_input` object.
+  - Live, NIM Super VL: a real stdio MCP server (`.mcp.json`) answered a `read` PreToolUse hook.
+    `notes.txt` was read, and `secret.txt` was refused with "the guard MCP server keeps
+    secret.txt closed", which the model passed on.
