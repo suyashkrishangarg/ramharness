@@ -38,7 +38,7 @@ happens.
   | `Stop` | when the model gives a final answer | the reason goes back to the model, which continues. At most 3 times per turn (`MAX_STOP_HOOK_CONTINUES`); `stop_hook_active` tells the hook it already sent the model back |
   | `SubagentStop` | when a subagent gives its final answer | as `Stop`, inside the subagent's turn (added 17 December 2026) |
   | `SessionStart` | before the first turn a session runs in this process; matcher on `source` (`startup` with no history, else `resume`) | cannot block; plain stdout or `additionalContext` is added as context (added 17 December 2026) |
-  | `PreCompact` | before older context is summarized; matcher on `trigger` (always `auto`; `reason` is `threshold` or `overflow`) | cannot block: the context is already full (added 17 December 2026) |
+  | `PreCompact` | before older context is summarized; matcher on `trigger` (`auto`, or `manual` for `/compact`; `reason` is `threshold`, `overflow` or `manual`; `custom_instructions` is the `/compact` focus) | cannot block: the context is already full (added 17 December 2026) |
   | `Notification` | when a call waits for the user's approval; input has `message` and `tool_name` | runs in the background so the question is not delayed; output is ignored (added 17 December 2026) |
 
 - **The protocol:**

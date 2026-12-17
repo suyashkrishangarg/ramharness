@@ -700,5 +700,14 @@ fn a_slash_command_prompt_is_expanded_before_the_turn() {
         .arg(workspace.path())
         .output()
         .expect("list");
-    assert_eq!(stdout(&listed).trim(), "/greet  Greet");
+    let listed = stdout(&listed);
+    let first: Vec<&str> = listed.lines().take(2).collect();
+    assert_eq!(
+        first,
+        vec![
+            "/greet  Greet",
+            "/init  write or improve AGENTS.md for this project (built-in)"
+        ]
+    );
+    assert!(listed.contains("/compact [focus]"));
 }

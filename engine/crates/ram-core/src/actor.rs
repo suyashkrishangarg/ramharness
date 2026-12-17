@@ -115,6 +115,9 @@ pub struct SessionConfig {
     /// A new session starts empty; a resume seeds it from the durable log so the
     /// first turn of the resumed session has the same view the log records.
     pub history: Vec<TurnMessage>,
+    /// Turns the log already started, so numbering continues. `None` counts
+    /// the prompts in `history`, which a summary may have dropped.
+    pub turns: Option<u32>,
 }
 
 impl SessionConfig {
@@ -133,6 +136,7 @@ impl SessionConfig {
             cancel_grace: DEFAULT_CANCEL_GRACE,
             turn_ids: Arc::new(UuidTurnIds),
             history: Vec::new(),
+            turns: None,
         }
     }
 
@@ -159,6 +163,13 @@ impl SessionConfig {
     /// Seeds the conversation a resumed session starts from.
     pub fn with_history(mut self, history: Vec<TurnMessage>) -> Self {
         self.history = history;
+        self
+    }
+
+    /// Seeds history and turn count from a session's log.
+    pub fn with_log_history(mut self, history: crate::history::SessionHistory) -> Self {
+        self.history = history.messages;
+        self.turns = Some(history.turns);
         self
     }
 }
@@ -629,16 +640,18 @@ async fn run_event_loop(
     // Seeded by the caller on resume, then extended turn by turn. The actor is
     // the only writer, so a provider sees one consistent conversation.
     let mut history = config.history.clone();
-    // A resumed session continues its turn numbering: one user message in the
-    // seeded history is one turn the log already recorded, including a turn
-    // that failed and therefore contributed no reply.
-    let mut turns_started: u32 = u32::try_from(
-        history
-            .iter()
-            .filter(|message| message.role == TurnRole::User)
-            .count(),
-    )
-    .unwrap_or(u32::MAX);
+    // A resumed session continues its turn numbering. Without a count from
+    // the log, each prompt in the seeded history is one turn (a failed turn
+    // keeps its prompt; notes are not prompts).
+    let mut turns_started: u32 = config.turns.unwrap_or_else(|| {
+        u32::try_from(
+            history
+                .iter()
+                .filter(|message| message.role == TurnRole::User && !message.note)
+                .count(),
+        )
+        .unwrap_or(u32::MAX)
+    });
     let mut usage = TokenUsage::default();
 
     let end_status = loop {

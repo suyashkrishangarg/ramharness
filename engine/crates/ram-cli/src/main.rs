@@ -1126,19 +1126,38 @@ fn list_commands(args: &ListArgs) -> anyhow::Result<()> {
                     "file": command.file.display().to_string(),
                 })
             })
+            .chain(
+                ram_agent::commands::BUILT_IN
+                    .iter()
+                    .filter(|built_in| commands.get(built_in.name).is_none())
+                    .map(|built_in| {
+                        json!({
+                            "name": built_in.name,
+                            "description": built_in.description,
+                            "file": null,
+                        })
+                    }),
+            )
             .collect();
         println!(
             "{}",
             serde_json::to_string_pretty(&json!({ "commands": list }))?
         );
-    } else if commands.list().is_empty() {
-        println!(
-            "no commands (searched .ramharness/commands and .claude/commands in the workspace and the home folder)"
-        );
     } else {
+        if commands.list().is_empty() {
+            println!(
+                "no custom commands (searched .ramharness/commands and .claude/commands in the workspace and the home folder)"
+            );
+        }
         for command in commands.list() {
             println!("/{}  {}", command.name, command.description);
         }
+        for built_in in ram_agent::commands::BUILT_IN {
+            if commands.get(built_in.name).is_none() {
+                println!("/{}  {} (built-in)", built_in.name, built_in.description);
+            }
+        }
+        println!("/compact [focus]  summarize the conversation so far (built-in)");
     }
     Ok(())
 }

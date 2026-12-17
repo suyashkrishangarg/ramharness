@@ -20,6 +20,44 @@ use std::path::PathBuf;
 /// Folders searched under the workspace and the home folder, in order.
 const COMMAND_DIRS: &[&str] = &[".ramharness/commands", ".claude/commands"];
 
+/// A command shipped with ramharness. A file command of the same name
+/// replaces it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuiltIn {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub body: &'static str,
+}
+
+/// The built-in commands. `/compact` is not here: the loop handles it.
+pub const BUILT_IN: &[BuiltIn] = &[
+    BuiltIn {
+        name: "init",
+        description: "write or improve AGENTS.md for this project",
+        body: "Write AGENTS.md at the workspace root: the guide a coding agent reads before \
+working here. Look at the project first: its README, build and package files, CI config, \
+the layout of its folders and a few central source files. If AGENTS.md (or CLAUDE.md) \
+already exists, read it and improve it instead of starting over.\n\n\
+Include only what an agent cannot guess and needs often: the exact commands to build, \
+test (all tests and one test), lint and format; the architecture in a few lines (the main \
+parts and how they connect); conventions that differ from the language's defaults; and \
+traps (generated files, slow steps, things not to touch). Keep it short, under about 120 \
+lines, plain Markdown, no filler and nothing you did not verify in the files.",
+    },
+    BuiltIn {
+        name: "review",
+        description: "review the current changes for bugs",
+        body: "Review the uncommitted changes in this repository (run `git status` and \
+`git diff HEAD`; when arguments below name a branch, commit or path, review that \
+instead).\n\n\
+Read enough of the surrounding code to judge each change. Report real problems only: \
+bugs, wrong edge cases, broken error handling, security issues, races, and changes that \
+break callers. For each give the file and line, what goes wrong and a concrete input or \
+state that triggers it, most severe first. Skip style preferences. Do not edit any file. \
+If you find nothing wrong, say so in one line.",
+    },
+];
+
 /// A command file larger than this is skipped.
 const MAX_FILE_BYTES: u64 = 64 * 1024;
 
@@ -66,14 +104,26 @@ impl Commands {
         self.commands.iter().find(|command| command.name == name)
     }
 
+    /// The body a command name stands for: a file command, else a built-in.
+    fn body(&self, name: &str) -> Option<&str> {
+        self.get(name)
+            .map(|command| command.body.as_str())
+            .or_else(|| {
+                BUILT_IN
+                    .iter()
+                    .find(|built_in| built_in.name == name)
+                    .map(|built_in| built_in.body)
+            })
+    }
+
     /// The prompt a `/name args` prompt stands for, or `None` when the
     /// prompt does not start with a known command (it is then sent as is).
     pub fn expand(&self, prompt: &str) -> Option<String> {
         let rest = prompt.trim_start().strip_prefix('/')?;
         let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
         let (name, args) = rest.split_at(end);
-        let command = self.get(name)?;
-        Some(fill(&command.body, args.trim()))
+        let body = self.body(name)?;
+        Some(fill(body, args.trim()))
     }
 }
 
@@ -245,5 +295,20 @@ mod tests {
             "Costs  and $x; see $0."
         );
         assert_eq!(fill("Pay $ARGUMENTS now", "$10"), "Pay $10 now");
+    }
+
+    #[test]
+    fn built_in_commands_expand_unless_a_file_replaces_them() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let commands = Commands::discover(workspace.path(), None);
+        let init = commands.expand("/init focus on tests").expect("init");
+        assert!(init.contains("AGENTS.md") && init.ends_with("\n\nArguments: focus on tests"));
+        let review = commands.expand("/review").expect("review");
+        assert!(review.contains("git diff HEAD") && !review.contains("Arguments"));
+        assert_eq!(commands.expand("/compact"), None);
+
+        write(&workspace.path().join(".claude/commands/review.md"), "mine");
+        let commands = Commands::discover(workspace.path(), None);
+        assert_eq!(commands.expand("/review").as_deref(), Some("mine"));
     }
 }

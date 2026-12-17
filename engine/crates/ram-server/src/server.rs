@@ -19,7 +19,6 @@ use ram_core::CoreError;
 use ram_core::SessionActor;
 use ram_core::SessionConfig;
 use ram_core::SessionHandle;
-use ram_core::TurnMessage;
 use ram_core::TurnProvider;
 use ram_core::history_from_log;
 use ram_events::EventEnvelope;
@@ -425,7 +424,12 @@ impl Server {
         let agent_id = params
             .agent_id
             .unwrap_or_else(|| self.config.agent_id.clone());
-        let handle = self.spawn_session(&session_id, &agent_id, provider, Vec::new())?;
+        let handle = self.spawn_session(
+            &session_id,
+            &agent_id,
+            provider,
+            ram_core::SessionHistory::default(),
+        )?;
         let session_dir = handle.session_dir().to_string_lossy().into_owned();
         self.registry.insert(handle);
         Ok(json!({
@@ -449,13 +453,10 @@ impl Server {
             return Err(ServerError::SessionNotFound(params.session_id));
         }
         let messages = history.messages.len();
+        let (turns, last_seq) = (history.turns, history.last_seq);
         let provider = self.provider_for(None, &params.session_id)?;
-        let handle = self.spawn_session(
-            &params.session_id,
-            &self.config.agent_id,
-            provider,
-            history.messages,
-        )?;
+        let handle =
+            self.spawn_session(&params.session_id, &self.config.agent_id, provider, history)?;
         // A resume may have repaired a crash. Report it before the handle moves
         // into the registry, so the caller learns what was interrupted without
         // reading the log.
@@ -472,9 +473,9 @@ impl Server {
             "session_id": params.session_id,
             "session_dir": session_dir.to_string_lossy(),
             "agent_id": self.config.agent_id,
-            "turns": history.turns,
+            "turns": turns,
             "messages": messages,
-            "last_seq": history.last_seq,
+            "last_seq": last_seq,
             "recovery": recovery_json,
             "notice": notice,
         }))
@@ -784,12 +785,12 @@ impl Server {
         session_id: &str,
         agent_id: &str,
         provider: Arc<dyn TurnProvider>,
-        history: Vec<TurnMessage>,
+        history: ram_core::SessionHistory,
     ) -> Result<Arc<SessionHandle>, ServerError> {
         let config = SessionConfig::new(&self.config.root, provider)
             .with_session_id(session_id)
             .with_agent_id(agent_id)
-            .with_history(history);
+            .with_log_history(history);
         match SessionActor::spawn(config) {
             Ok(handle) => Ok(Arc::new(handle)),
             Err(CoreError::SessionAlreadyOpen(id)) => Err(ServerError::SessionExists(id)),

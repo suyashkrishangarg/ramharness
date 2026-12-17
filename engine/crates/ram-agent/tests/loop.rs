@@ -1232,3 +1232,105 @@ async fn the_skill_tool_loads_instructions_into_the_conversation() {
         "{answer}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_summary_after_a_mention_keeps_the_prompt_and_replays_identically() {
+    let overflow = ModelReply {
+        finish_reason: Some(OVERFLOW.to_string()),
+        ..ModelReply::default()
+    };
+    let replies = vec![
+        read_big("r0"),
+        read_big("r1"),
+        read_big("r2"),
+        overflow,
+        text_reply("SUMMARY"),
+        text_reply("done"),
+    ];
+    let (requests, rebuilt, _sessions) =
+        run_and_replay("mention-summary", "look at @big.txt", replies, |profile| {
+            profile.clear_tool_outputs_at = None;
+            profile.compact_at = None;
+        })
+        .await;
+    let last = &requests[5].messages;
+    // The request survives the summary; the mentioned file is summarized.
+    assert_eq!(last[2].content, "look at @big.txt");
+    assert!(!last[2].note);
+    assert!(last.iter().all(|m| !m.content.starts_with("[file @")));
+    assert_eq!(&rebuilt[..last.len()], &last[..]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn slash_compact_summarizes_with_the_focus_and_replays_identically() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    let shells = ShellInventory::discover();
+    let new_dispatcher = || {
+        let mut policy = workspace_policy(workspace.path(), &shells);
+        policy.allow_unconfined = true;
+        Arc::new(
+            ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+                .expect("dispatcher"),
+        )
+    };
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(vec![
+            text_reply("the answer is 42"),
+            text_reply("SUMMARY: answer 42"),
+            text_reply("still 42"),
+        ])),
+        requests: requests.clone(),
+    };
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let agent = AgentLoop::new(Arc::new(model), new_dispatcher(), profile.clone());
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("compact"),
+    )
+    .expect("spawn");
+    let mut replies = Vec::new();
+    for prompt in [
+        "/compact",
+        "what is it?",
+        "/compact keep the number",
+        "and now?",
+    ] {
+        let summary = session
+            .prompt(prompt)
+            .await
+            .expect("prompt")
+            .wait()
+            .await
+            .expect("turn");
+        assert_eq!(summary.status, TurnStatus::Completed, "{}", summary.message);
+        replies.push(summary.message);
+    }
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(replies[0], "Nothing to compact yet.");
+    assert!(replies[2].starts_with("Compacted"), "{}", replies[2]);
+
+    let requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert_eq!(requests.len(), 3);
+    let summarizer = &requests[1].messages;
+    assert!(summarizer[0].content.ends_with("focus on: keep the number"));
+    assert!(summarizer[1].content.contains("the answer is 42"));
+    let last = &requests[2].messages;
+    assert!(last[1].content.contains("SUMMARY: answer 42"));
+    assert!(last.iter().all(|m| m.content != "what is it?"));
+
+    let history = ram_core::history_from_log(sessions.path(), "compact").expect("history");
+    let agent = AgentLoop::new(
+        Arc::new(ScriptedModel {
+            replies: Mutex::new(VecDeque::new()),
+            requests: Arc::new(Mutex::new(Vec::new())),
+        }),
+        new_dispatcher(),
+        profile,
+    );
+    let rebuilt = agent.initial_messages(&history.messages, "next");
+    assert_eq!(&rebuilt[..last.len()], &last[..]);
+}

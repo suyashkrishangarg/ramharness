@@ -54,6 +54,9 @@ pub struct ChatMessage {
     pub tool_call_id: Option<String>,
     /// Images sent with a user message, as `data:` URLs.
     pub images: Vec<String>,
+    /// A user message the harness added (a logged note), not a prompt.
+    /// Compaction keeps the prompt, so it must tell them apart.
+    pub note: bool,
 }
 
 impl ChatMessage {
@@ -64,6 +67,7 @@ impl ChatMessage {
             tool_calls: Vec::new(),
             tool_call_id: None,
             images: Vec::new(),
+            note: false,
         }
     }
 
@@ -82,6 +86,7 @@ impl ChatMessage {
             tool_calls,
             tool_call_id: None,
             images: Vec::new(),
+            note: false,
         }
     }
 
@@ -92,6 +97,7 @@ impl ChatMessage {
             tool_calls: Vec::new(),
             tool_call_id: Some(call_id.into()),
             images: Vec::new(),
+            note: false,
         }
     }
 }

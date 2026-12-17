@@ -174,7 +174,13 @@ A prompt that starts with `/name` runs a custom command, through `run`, `exec` a
 - **Description.** Frontmatter may give a `description`; otherwise the body's first line is used.
 - **Anything else is sent as is.** A prompt starting with an unknown `/name`, such as a path, is
   not changed.
-- **Listing.** `ramharness commands` lists them.
+- **Listing.** `ramharness commands` lists them, then the built-in ones.
+- **Built-in commands.** `/init` asks the model to write or improve `AGENTS.md` for the project;
+  `/review` asks for a bug review of the uncommitted changes (or the branch, commit or path
+  given), with no edits. A file command of the same name replaces either. `/compact [focus]`
+  is handled by the agent loop: it summarizes the conversation so far (the summary keeps what
+  `focus` names), logs it like any compaction (`trigger` `manual`) and ends the turn without
+  another model call. PreCompact hooks run with matcher `manual`.
 
 A command is only prompt text and runs nothing by itself, so workspace commands need no trust
 decision.

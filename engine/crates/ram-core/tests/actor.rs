@@ -565,3 +565,61 @@ async fn a_shared_handle_shuts_down_through_an_arc_and_rejects_later_prompts() {
         "closed"
     );
 }
+
+/// A summary drops old prompts and notes add user messages, so a resume
+/// numbers turns from the log's count, not from the messages.
+#[tokio::test]
+async fn a_resume_numbers_turns_from_the_log_not_the_messages() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let first = SessionActor::spawn(
+        SessionConfig::new(
+            dir.path(),
+            Arc::new(FakeProvider::new(vec![TurnScript::reply("one")])),
+        )
+        .with_session_id("numbered"),
+    )
+    .expect("first spawn");
+    first
+        .prompt("first")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    first.shutdown().await.expect("shutdown");
+
+    let mut history = history_from_log(dir.path(), "numbered").expect("history");
+    assert_eq!(history.turns, 1);
+    // As if a summary replaced the prompt and two notes followed.
+    history.messages.clear();
+    for text in ["[file @a]", "[file @b]"] {
+        history.messages.push(TurnMessage {
+            note: true,
+            ..TurnMessage::user(text)
+        });
+    }
+    let second = SessionActor::spawn(
+        SessionConfig::new(
+            dir.path(),
+            Arc::new(FakeProvider::new(vec![TurnScript::reply("two")])),
+        )
+        .with_session_id("numbered")
+        .with_log_history(history),
+    )
+    .expect("resume");
+    second
+        .prompt("second")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    second.shutdown().await.expect("shutdown");
+
+    let replay = replay_session(dir.path().join("numbered"), false).expect("replay");
+    let turn_indexes: Vec<u64> = replay
+        .events_of_kind(kinds::TURN_STARTED)
+        .filter_map(|event| event.payload["turn_index"].as_u64())
+        .collect();
+    assert_eq!(turn_indexes, vec![1, 2]);
+}

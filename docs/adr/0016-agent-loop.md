@@ -266,6 +266,28 @@ The standard profile has a `todo_write` tool, like Claude Code's TodoWrite.
 - **Live check** on NIM Super VL with a two-bug fix plus a new test file: the model called
   `todo_write` 3 times and fixed both functions. The turn used 36k tokens.
 
+## Addendum (17 December 2026): `/compact` and which message is the prompt
+
+- **Bug found.** Compaction kept "the last user message" as the prompt, in both the loop
+  (`compact::plan`) and replay (`ram_core::apply_summary`). Turn-start notes (mentioned files,
+  hook context, MCP prompts, images) are user messages after the prompt, so a summary kept a
+  note and summarized the user's request away. Notes are now flagged (`ChatMessage.note`,
+  `TurnMessage.note`, set for every `context.note`), and both sides skip them. Test:
+  `a_summary_after_a_mention_keeps_the_prompt_and_replays_identically`.
+- **Second bug, same cause.** A resumed actor numbered turns by counting user messages, so notes
+  raised the count and summaries lowered it (live: indexes 1, 3, 2). The server now passes the
+  log's own count (`SessionConfig::with_log_history`); without one, notes are not counted. Test:
+  `a_resume_numbers_turns_from_the_log_not_the_messages`. Live: the next turn was 4.
+- **`/compact [focus]`.** The prompt `/compact` summarizes everything before it with the same
+  `compact()` path (trigger `manual`, PreCompact matcher `manual`), adds the focus to the
+  summarizer's instructions, logs `context.reduced` and ends the turn with a fixed reply and no
+  further model call. With nothing to summarize it says so. Test:
+  `slash_compact_summarizes_with_the_focus_and_replays_identically` (summary, focus and replay
+  identity). Live on NIM Super VL: a fact read in turn 1 was compacted in turn 2 and recalled
+  in turn 3 without reading the file.
+- **Built-in `/init` and `/review`** are command templates (`commands::BUILT_IN`), replaced by a
+  file command of the same name. Live: `/review` ran `git status` and `git diff HEAD`.
+
 ## Open
 
 - Summaries by a separate, stronger model (H1 routing).

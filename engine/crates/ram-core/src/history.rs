@@ -83,9 +83,13 @@ pub fn summary_notice(summary: &str) -> String {
 /// and the steps after it up to the one holding `keep_from_call`, with one
 /// summary message. The agent loop does the same to its live messages.
 pub fn apply_summary(out: &mut Vec<TurnMessage>, summary: &str, keep_from_call: Option<&str>) {
+    // The prompt is the last user message the harness did not add; notes
+    // (hook text, mentioned files, pictures) come after it.
+    let is_user = |message: &TurnMessage| message.role == crate::provider::TurnRole::User;
     let Some(prompt_at) = out
         .iter()
-        .rposition(|message| message.role == crate::provider::TurnRole::User)
+        .rposition(|message| is_user(message) && !message.note)
+        .or_else(|| out.iter().rposition(is_user))
     else {
         return;
     };
@@ -189,6 +193,7 @@ impl TranscriptBuilder {
             kinds::CONTEXT_NOTE => {
                 if let Some(message) = text("message") {
                     let mut note = TurnMessage::user(message);
+                    note.note = true;
                     note.images = payload
                         .get("images")
                         .and_then(Value::as_array)
@@ -357,5 +362,17 @@ mod tests {
         );
         assert!(history.messages[1].text.contains("1 tool(s)"));
         assert!(history.messages[1].text.contains("nothing was re-run"));
+    }
+
+    #[test]
+    fn a_summary_keeps_the_prompt_not_the_note_after_it() {
+        let note = TurnMessage {
+            note: true,
+            ..TurnMessage::user("[file @a.txt]")
+        };
+        let mut out = vec![TurnMessage::user("old"), TurnMessage::user("fix it"), note];
+        apply_summary(&mut out, "S", None);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[1].text, "fix it");
     }
 }

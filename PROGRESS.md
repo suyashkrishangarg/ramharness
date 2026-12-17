@@ -3,7 +3,7 @@
 **Last updated:** 17 December 2026
 **Current phase:** Phase 3 in progress — Native platform GA and security
 **Current checkpoint:** C3.6 — Audit and encryption — done
-**Next action:** R2 features shipped through ADR 0029: routing file, per-model tokens, HTTP MCP, streaming jobs, custom slash commands, `web_fetch`, `todo_write`, eight hook events, settings permission rules, `view_image` and plan mode. The Lab showed that a per-turn small-first router does not pay among cloud models (ADR 0027), so it is not being built. Next: prompt image attachments, MCP resources and prompts, then speed and code optimization. C3.7 runs as a parallel track (Phases.md §3.1a).
+**Next action:** R2 features shipped through ADR 0029: routing file, per-model tokens, HTTP MCP, streaming jobs, custom slash commands, `web_fetch`, `todo_write`, eight hook events, settings permission rules, `view_image` and plan mode. The Lab showed that a per-turn small-first router does not pay among cloud models (ADR 0027), so it is not being built. Since then: MCP resources and prompts, Claude Code CLI flags, `@path` mentions, `/compact`, `/init` and `/review` (section 20.3). Next: an in-session mode switch for `serve`, MCP OAuth, then speed and code optimization. C3.7 runs as a parallel track (Phases.md §3.1a).
 **Do not start:** any UI, TUI, desktop, web or IDE work before engine GA.
 
 ---
@@ -2371,6 +2371,14 @@ Shipped, each with its own tests and an ADR or addendum:
   list (ADR 0010 addendum).
 - **Images:** a `view_image` tool for models that take images, plus `--vision` (ADR 0028).
 - **Plan mode:** `--plan` reads and replies with a plan; `--resume` carries it out (ADR 0029).
+- **MCP resources and prompts:** `list_mcp_resources`, `read_mcp_resource` and
+  `/mcp__server__prompt` (ADR 0019 addendum).
+- **Claude Code CLI flags:** `--allowed-tools`, `--disallowed-tools`, `--append-system-prompt`
+  and `--max-steps` (ADR 0010 addendum).
+- **`@path` mentions:** a mentioned file or image comes with the prompt (ADR 0028).
+- **`/compact [focus]`, built-in `/init` and `/review`.** Two bugs fixed on the way: a summary
+  could keep a turn-start note in place of the prompt, and a resume misnumbered turns (ADR 0016
+  addendum).
 
 Measurements on NIM cloud models (ADR 0027):
 

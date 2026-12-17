@@ -62,9 +62,13 @@ pub struct Plan {
 /// away made a 2B model read the same file again in a loop (2026-12-16).
 /// `None` when there is nothing older that can go.
 pub fn plan(messages: &[ChatMessage], keep: usize) -> Option<Plan> {
+    // The prompt is the last user message that is not a harness note, as
+    // in `ram_core::apply_summary`.
+    let is_user = |message: &ChatMessage| message.role == ChatRole::User;
     let prompt_at = messages
         .iter()
-        .rposition(|message| message.role == ChatRole::User)?;
+        .rposition(|message| is_user(message) && !message.note)
+        .or_else(|| messages.iter().rposition(is_user))?;
     let steps: Vec<usize> = (prompt_at + 1..messages.len())
         .filter(|&index| {
             messages[index].role == ChatRole::Assistant && !messages[index].tool_calls.is_empty()
@@ -308,5 +312,20 @@ mod tests {
         assert!(text.contains("[... older middle omitted ...]"));
         assert!(text.starts_with("## user\nold prompt"));
         assert!(text.contains("fix it"));
+    }
+
+    #[test]
+    fn a_note_after_the_prompt_is_not_taken_for_the_prompt() {
+        let mut messages = conversation();
+        let note = ChatMessage {
+            note: true,
+            ..ChatMessage::user("[file @a.txt]")
+        };
+        messages.insert(4, note);
+        let plan = plan(&messages, 1).expect("plan");
+        assert_eq!(plan.prompt_at, 3);
+        let mut live = messages;
+        apply(&mut live, &plan, "S");
+        assert_eq!(live[2].content, "fix it");
     }
 }

@@ -317,6 +317,7 @@ impl AgentLoop {
             messages.push(match message.role {
                 TurnRole::User => ChatMessage {
                     images: message.images.clone(),
+                    note: message.note,
                     ..ChatMessage::user(message.text.clone())
                 },
                 TurnRole::Assistant => ChatMessage::assistant(
@@ -401,6 +402,30 @@ impl AgentLoop {
                 }
             }
         }
+        // `/compact [focus]` summarizes the conversation so far and ends the
+        // turn; the prompt stays after the summary, as in any compaction.
+        if let Some(focus) = compact_command(&request.prompt) {
+            let input = estimate_tokens(message_bytes(&messages), 0, 0);
+            let done = self
+                .compact(
+                    &mut messages,
+                    Trigger::Manual(focus),
+                    input,
+                    &mut total,
+                    &events,
+                    &cancel,
+                )
+                .await?;
+            let message = if done {
+                "Compacted: the earlier conversation is now a summary."
+            } else {
+                "Nothing to compact yet."
+            };
+            return Ok(TurnOutcome {
+                message: message.to_string(),
+                usage: total,
+            });
+        }
         // `/mcp__server__prompt args` brings in a server's prompt, logged as
         // a note so a resumed session sees the same text.
         if let Some(rest) = request.prompt.trim_start().strip_prefix('/') {
@@ -476,7 +501,7 @@ impl AgentLoop {
                     if self
                         .compact(
                             &mut messages,
-                            "threshold",
+                            Trigger::Threshold,
                             estimate,
                             &mut total,
                             &events,
@@ -515,7 +540,7 @@ impl AgentLoop {
                         if !self
                             .compact(
                                 &mut messages,
-                                "overflow",
+                                Trigger::Overflow,
                                 input,
                                 &mut total,
                                 &events,
@@ -991,7 +1016,7 @@ impl AgentLoop {
     async fn compact(
         &self,
         messages: &mut Vec<ChatMessage>,
-        trigger: &str,
+        trigger: Trigger<'_>,
         input_tokens: u64,
         total: &mut TokenUsage,
         events: &TurnEventSender,
@@ -1000,13 +1025,22 @@ impl AgentLoop {
         let Some(plan) = compact::plan(messages, self.profile.keep_steps_on_compact) else {
             return Ok(false);
         };
-        // PreCompact hooks are told and cannot stop it: the context is full.
-        if let Some(hooks) = self.hooks_for(HookEvent::PreCompact, Some("auto")) {
+        // PreCompact hooks are told and cannot stop it: the context is full,
+        // or the user asked.
+        let (kind, focus) = match trigger {
+            Trigger::Manual(focus) => ("manual", focus),
+            Trigger::Threshold | Trigger::Overflow => ("auto", None),
+        };
+        if let Some(hooks) = self.hooks_for(HookEvent::PreCompact, Some(kind)) {
             hooks
                 .run(
                     HookEvent::PreCompact,
-                    Some("auto"),
-                    serde_json::json!({ "trigger": "auto", "reason": trigger }),
+                    Some(kind),
+                    serde_json::json!({
+                        "trigger": kind,
+                        "reason": trigger.name(),
+                        "custom_instructions": focus.unwrap_or_default(),
+                    }),
                 )
                 .await;
         }
@@ -1026,7 +1060,13 @@ impl AgentLoop {
             .complete(
                 ModelRequest {
                     messages: vec![
-                        ChatMessage::system(compact::SUMMARY_PROMPT),
+                        ChatMessage::system(match focus {
+                            Some(focus) => format!(
+                                "{}\n\nThe user asked the summary to focus on: {focus}",
+                                compact::SUMMARY_PROMPT
+                            ),
+                            None => compact::SUMMARY_PROMPT.to_string(),
+                        }),
                         ChatMessage::user(input),
                     ],
                     tools: Vec::new(),
@@ -1060,7 +1100,7 @@ impl AgentLoop {
             TurnEvent::ContextReduced(ContextChange::Summarized {
                 summary: summary.clone(),
                 keep_from_call: plan.keep_from_call.clone(),
-                trigger: trigger.to_string(),
+                trigger: trigger.name().to_string(),
                 input_tokens,
                 window_tokens: self.profile.context_window,
                 usage: reply.usage,
@@ -1693,6 +1733,7 @@ async fn note_with_images(
     .await?;
     messages.push(ChatMessage {
         images,
+        note: true,
         ..ChatMessage::user(message)
     });
     Ok(())
@@ -1707,6 +1748,37 @@ async fn emit(
         _ = cancel.cancelled() => Err(CoreError::Cancelled),
         sent = events.send(event) => sent.map_err(|_| CoreError::Provider("turn event channel closed".to_string())),
     }
+}
+
+/// Why a compaction runs.
+#[derive(Debug, Clone, Copy)]
+enum Trigger<'a> {
+    /// The estimate passed the profile's share of the window.
+    Threshold,
+    /// The provider refused the request as too long.
+    Overflow,
+    /// The user sent `/compact`, maybe with what the summary should keep.
+    Manual(Option<&'a str>),
+}
+
+impl Trigger<'_> {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Threshold => "threshold",
+            Self::Overflow => "overflow",
+            Self::Manual(_) => "manual",
+        }
+    }
+}
+
+/// `Some(focus)` when the prompt is `/compact`, with the words after it.
+fn compact_command(prompt: &str) -> Option<Option<&str>> {
+    let rest = prompt.trim().strip_prefix("/compact")?;
+    if !(rest.is_empty() || rest.starts_with(char::is_whitespace)) {
+        return None;
+    }
+    let focus = rest.trim();
+    Some((!focus.is_empty()).then_some(focus))
 }
 
 #[cfg(test)]

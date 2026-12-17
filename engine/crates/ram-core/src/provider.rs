@@ -79,6 +79,8 @@ pub struct TurnMessage {
     pub tool_call_id: Option<String>,
     /// Images a user message carries, as `data:` URLs.
     pub images: Vec<String>,
+    /// A user message the harness added (`context.note`), not a prompt.
+    pub note: bool,
 }
 
 impl TurnMessage {
@@ -89,6 +91,7 @@ impl TurnMessage {
             tool_calls: Vec::new(),
             tool_call_id: None,
             images: Vec::new(),
+            note: false,
         }
     }
 
