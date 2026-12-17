@@ -1995,7 +1995,13 @@ impl Notifier for Printer {
                         .lines()
                         .next()
                         .unwrap_or("");
-                    format!("[{tool}] {}: {first}", other.trim_start_matches("tool."))
+                    let status = other.trim_start_matches("tool.");
+                    // Outputs often start with their status ("denied: ...").
+                    let first = first
+                        .strip_prefix(status)
+                        .and_then(|rest| rest.strip_prefix(':'))
+                        .map_or(first, str::trim_start);
+                    format!("[{tool}] {status}: {first}")
                 }
             };
             eprintln!("{line}");
