@@ -287,3 +287,26 @@ calls a tool of a connected MCP server in a command's place.
     heard `AGENTS.md`, then `CLAUDE.md`, with the expected fields, and nothing more.
   - Live, NIM Super VL: with `AGENTS.md` saying "Always answer in French.", the model replied
     `Bonjour !`, and the audit hook logged that file.
+
+## Addendum, 18 December 2026: PermissionRequest `updatedInput`
+
+- **What it does:** a PermissionRequest hook that answers `behavior: "allow"` may add
+  `updatedInput`, and the call then runs with that input. A denial's `updatedInput` is ignored.
+- **Checking the new input:** the call is prepared again from the new input, and the policy
+  checks it once more.
+  - The hook's approval stands, but a call the policy refuses outright is still denied.
+  - In plan mode, a rewritten call that is no longer read-only is refused.
+  - Input that cannot be prepared fails the call with the reason.
+- **Logging:** the log records the arguments that ran.
+- **Not done:** `updatedPermissions` and `interrupt`.
+- **Verified:**
+  - Test `a_permission_request_hook_can_approve_with_new_input`, in read-only mode with no
+    approver:
+    - an exec-form Python hook approved two writes and sent them elsewhere;
+    - `plan.txt` landed in `approved/plan.txt`, and the log has that path;
+    - the write sent to `../outside.txt` was refused, and nothing was written outside the
+      workspace.
+    - Mutation check: with the new plan dropped, the test failed.
+  - Unit test: `updatedInput` is read for allow and dropped for deny.
+  - Live, NIM Super VL, `--permission-mode read-only`: the hook approved `todo.txt`, and the file
+    was written as `drafts/todo.txt`.

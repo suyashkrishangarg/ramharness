@@ -231,7 +231,7 @@ impl AgentLoop {
                 ram_tools::Resource::path(path.clone(), ram_tools::ResourceAccess::Read),
             ]);
         if let Some(denial) = self
-            .check_policy(&call, request, None, events, cancel)
+            .check_policy(&call, request, None, &mut None, events, cancel)
             .await?
         {
             let first = denial.lines().next().unwrap_or("denied");
@@ -299,7 +299,7 @@ impl AgentLoop {
             )])
             .with_arguments(serde_json::json!({ "path": raw }));
         if let Some(denial) = self
-            .check_policy(call, request, None, events, cancel)
+            .check_policy(call, request, None, &mut None, events, cancel)
             .await?
         {
             return Ok(Err(denial));
@@ -1147,6 +1147,7 @@ impl AgentLoop {
         call: &ModelToolCall,
         request: PolicyRequest,
         preset: Option<HookPermission>,
+        updated: &mut Option<Value>,
         events: &TurnEventSender,
         cancel: &CancellationToken,
     ) -> Result<Option<String>, CoreError> {
@@ -1169,6 +1170,7 @@ impl AgentLoop {
             Some(crate::hooks::PermissionVerdict {
                 allow: true,
                 message: None,
+                updated_input: None,
             })
         } else if needs_approval
             && let Some(hooks) = self.hooks_for(HookEvent::PermissionRequest, Some(&call.name))
@@ -1191,6 +1193,7 @@ impl AgentLoop {
         };
         let (label, denial) = if let Some(verdict) = verdict {
             if verdict.allow {
+                *updated = verdict.updated_input;
                 ("approved", None)
             } else {
                 (
@@ -1263,6 +1266,18 @@ impl AgentLoop {
         )
         .await?;
         Ok(denial)
+    }
+
+    /// The text of a denial the policy makes outright (no approval could
+    /// change it), for input a hook rewrote after approving.
+    fn hard_denial(&self, request: &PolicyRequest) -> Option<String> {
+        let decision = self.policy.as_ref()?.evaluate(request);
+        (!decision.is_allowed() && !decision.requires_approval()).then(|| {
+            format!(
+                "denied by the permission policy: {}.\nRemedy: choose another approach; the policy will refuse this call again.",
+                decision.reason
+            )
+        })
     }
 
     /// Snapshots the workspace once per turn, before its first change. A
@@ -1517,12 +1532,23 @@ impl AgentLoop {
                 if let Some(class) = self.external[source].policy_class(&call.name) {
                     let request = PolicyRequest::new(call.id.clone(), call.name.clone(), class)
                         .with_arguments(arguments.clone());
+                    let mut updated = None;
                     if let Some(denial) = self
-                        .check_policy(call, request, preset, events, cancel)
+                        .check_policy(call, request, preset, &mut updated, events, cancel)
                         .await?
                     {
                         outputs[index] = Some((ToolStatus::Denied, denial));
                         continue;
+                    }
+                    // A PermissionRequest hook's new input, checked again.
+                    if let Some(new_arguments) = updated {
+                        let request = PolicyRequest::new(call.id.clone(), call.name.clone(), class)
+                            .with_arguments(new_arguments.clone());
+                        if let Some(denial) = self.hard_denial(&request) {
+                            outputs[index] = Some((ToolStatus::Denied, denial));
+                            continue;
+                        }
+                        arguments = new_arguments;
                     }
                     // An external tool can change anything: snapshot first.
                     if !guards.checkpointed {
@@ -1584,11 +1610,13 @@ impl AgentLoop {
                         outputs[index] = Some((ToolStatus::Denied, PLAN_MODE_DENIAL.to_string()));
                         continue;
                     }
+                    let mut updated = None;
                     if let Some(denial) = self
                         .check_policy(
                             call,
                             PolicyRequest::from_plan(&plan, arguments.clone()),
                             preset,
+                            &mut updated,
                             events,
                             cancel,
                         )
@@ -1596,6 +1624,43 @@ impl AgentLoop {
                     {
                         outputs[index] = Some((ToolStatus::Denied, denial));
                         continue;
+                    }
+                    // A PermissionRequest hook's new input: prepared and
+                    // checked again; the hook's approval stands, a hard
+                    // denial still wins.
+                    let mut plan = plan;
+                    if let Some(new_arguments) = updated {
+                        match self.dispatcher.prepare(&ToolCall::new(
+                            call.id.clone(),
+                            call.name.clone(),
+                            new_arguments.clone(),
+                        )) {
+                            Ok(new_plan) => {
+                                if self.profile.plan_mode && !only_reads(&new_plan) {
+                                    outputs[index] =
+                                        Some((ToolStatus::Denied, PLAN_MODE_DENIAL.to_string()));
+                                    continue;
+                                }
+                                let request =
+                                    PolicyRequest::from_plan(&new_plan, new_arguments.clone());
+                                if let Some(denial) = self.hard_denial(&request) {
+                                    outputs[index] = Some((ToolStatus::Denied, denial));
+                                    continue;
+                                }
+                                plan = new_plan;
+                                arguments = new_arguments;
+                            }
+                            Err(failure) => {
+                                outputs[index] = Some((
+                                    ToolStatus::Failed,
+                                    format!(
+                                        "the PermissionRequest hook's updatedInput is not valid: {}",
+                                        failure.message
+                                    ),
+                                ));
+                                continue;
+                            }
+                        }
                     }
                     if !guards.checkpointed
                         && matches!(plan.class, ToolClass::Write | ToolClass::Exec)

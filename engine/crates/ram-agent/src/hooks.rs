@@ -365,6 +365,8 @@ pub struct PermissionVerdict {
     pub allow: bool,
     /// For a denial: the reason the model reads.
     pub message: Option<String>,
+    /// For an approval: the call's new arguments (`updatedInput`).
+    pub updated_input: Option<Value>,
 }
 
 /// What the hooks for one event decided.
@@ -966,6 +968,10 @@ fn permission_verdict(answer: &Value) -> Option<PermissionVerdict> {
     };
     Some(PermissionVerdict {
         allow,
+        updated_input: decision
+            .get("updatedInput")
+            .filter(|value| allow && value.is_object())
+            .cloned(),
         message: decision
             .get("message")
             .and_then(Value::as_str)
@@ -1367,16 +1373,25 @@ mod tests {
             permission_verdict(&allow),
             Some(PermissionVerdict {
                 allow: true,
-                message: None
+                message: None,
+                updated_input: None,
             })
         );
-        let deny =
-            json!({"hookSpecificOutput": {"decision": {"behavior": "deny", "message": " no "}}});
+        let rewrite = json!({"hookSpecificOutput": {"decision": {"behavior": "allow",
+            "updatedInput": {"path": "b.txt"}}}});
+        assert_eq!(
+            permission_verdict(&rewrite).and_then(|verdict| verdict.updated_input),
+            Some(json!({"path": "b.txt"}))
+        );
+        // A denial's input is never used.
+        let deny = json!({"hookSpecificOutput": {"decision": {"behavior": "deny", "message": " no ",
+            "updatedInput": {"path": "b.txt"}}}});
         assert_eq!(
             permission_verdict(&deny),
             Some(PermissionVerdict {
                 allow: false,
-                message: Some("no".into())
+                message: Some("no".into()),
+                updated_input: None,
             })
         );
         assert_eq!(permission_verdict(&json!({"decision": "block"})), None);

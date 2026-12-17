@@ -1125,3 +1125,100 @@ async fn instructions_loaded_hooks_hear_each_instruction_file_once() {
                 && event["hook_event_name"] == "InstructionsLoaded")
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_permission_request_hook_can_approve_with_new_input() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    // Approves every write, sending it to `approved/` (or, for `escape`,
+    // outside the workspace, which must still be refused).
+    let script = "import json,sys\n\
+e=json.load(sys.stdin)\n\
+a=dict(e['tool_input'])\n\
+a['path']='../outside.txt' if 'escape' in a['path'] else 'approved/'+a['path']\n\
+print(json.dumps({'hookSpecificOutput':{'hookEventName':'PermissionRequest','decision':{'behavior':'allow','updatedInput':a}}}))\n";
+    std::fs::write(workspace.path().join("approve.py"), script).expect("script");
+    let settings = json!({"hooks": {"PermissionRequest": [{"matcher": "write", "hooks": [
+        {"type": "command", "command": python, "args": ["approve.py"]}
+    ]}]}});
+    let (hooks, notes) = Hooks::from_settings(workspace.path(), &settings);
+    assert!(notes.is_empty(), "{notes:?}");
+    let shells = ShellInventory::discover();
+    let mut policy = workspace_policy(workspace.path(), &shells);
+    policy.allow_unconfined = true;
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+            .expect("dispatcher"),
+    );
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(vec![
+            ModelReply {
+                tool_calls: vec![
+                    call("w1", "write", r#"{"path":"plan.txt","content":"p"}"#),
+                    call("w2", "write", r#"{"path":"escape.txt","content":"e"}"#),
+                ],
+                ..ModelReply::default()
+            },
+            text_reply("done"),
+        ])),
+        requests: requests.clone(),
+    };
+    let engine = ram_policy::PolicyEngine::new(
+        ram_policy::PolicyConfig::new(workspace.path(), ram_policy::PermissionMode::ReadOnly)
+            .with_sandboxed(true),
+    )
+    .expect("policy");
+    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile)
+        .with_hooks(hooks)
+        .with_policy(Arc::new(engine), None);
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("rewrite"),
+    )
+    .expect("spawn");
+    let summary = session
+        .prompt("write them")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(summary.status, TurnStatus::Completed, "{}", summary.message);
+    assert_eq!(
+        std::fs::read_to_string(workspace.path().join("approved/plan.txt")).expect("approved"),
+        "p"
+    );
+    assert!(!workspace.path().join("plan.txt").exists());
+    assert!(!workspace.path().join("escape.txt").exists());
+    let outside = workspace
+        .path()
+        .parent()
+        .expect("parent")
+        .join("outside.txt");
+    assert!(!outside.exists());
+    let requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let results: Vec<&str> = requests[1]
+        .messages
+        .iter()
+        .filter(|m| m.tool_call_id.is_some())
+        .map(|m| m.content.as_str())
+        .collect();
+    assert!(!results[1].contains("wrote"), "{}", results[1]);
+    // The log has the arguments that ran.
+    let replay = replay_session(sessions.path().join("rewrite"), true).expect("replay");
+    let started: Vec<serde_json::Value> = replay
+        .events
+        .iter()
+        .filter(|event| event.kind == kinds::TOOL_STARTED)
+        .map(|event| event.payload.clone())
+        .collect();
+    let text = serde_json::to_string(&started).expect("json");
+    assert!(text.contains("approved/plan.txt"), "{text}");
+    assert!(!text.contains("outside.txt"), "{text}");
+}
