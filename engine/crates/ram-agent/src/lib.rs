@@ -30,6 +30,7 @@ pub mod mention;
 pub mod mode;
 pub mod model;
 pub mod openai;
+pub mod output_style;
 pub mod plugins;
 pub mod profile;
 pub mod route;

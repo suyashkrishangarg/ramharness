@@ -363,7 +363,32 @@ impl ProviderSpec {
         // every run, 2026-12-17).
         let home = user_home();
         let vision = options.vision || ram_agent::image::sees_images(client.model());
-        let mut profile = Profile::build(kind, &root, &shells)
+        let mut profile = Profile::build(kind, &root, &shells);
+        // The output style shapes the main agent only; subagents keep the
+        // plain rules and report back to it.
+        if !options.is_subagent {
+            match ram_agent::output_style::resolve(
+                &root,
+                home.as_deref(),
+                options.overrides.output_style.as_deref(),
+            ) {
+                Ok((style, note)) => {
+                    if let Some(note) = note {
+                        eprintln!("ramharness: {note}");
+                    }
+                    if let Some(style) = style {
+                        profile = profile.with_output_style(&style);
+                    }
+                }
+                Err(reason) => {
+                    return Err(ProviderError::Setup {
+                        provider: name.to_string(),
+                        reason,
+                    });
+                }
+            }
+        }
+        let mut profile = profile
             .with_project_memory(&root)
             .with_skills(ram_agent::skills::Skills::discover(&root, home.as_deref()))
             .with_vision(vision);
@@ -574,6 +599,8 @@ pub struct SessionOverrides {
     /// When set, the only tools offered (ramharness names): a custom
     /// subagent's `tools` list.
     pub only_tools: Option<Vec<String>>,
+    /// `--output-style`: overrides the `outputStyle` setting (ADR 0037).
+    pub output_style: Option<String>,
 }
 
 impl SessionOverrides {
@@ -621,6 +648,7 @@ impl SessionOverrides {
             append_system_prompt: append_system_prompt.filter(|text| !text.trim().is_empty()),
             max_steps,
             only_tools: None,
+            output_style: None,
         })
     }
 

@@ -2401,6 +2401,9 @@ Shipped, each with its own tests and an ADR or addendum:
   (prompt, tool schemas, task) resent at each step; tool outputs are a small share. `job_output`
   and `job_stop` are now offered only after the first background job, saving about 185 tokens per
   call (ADR 0022 addendum).
+- **Output styles:** built-in `default`, `explanatory` and `learning`. Style files come from user,
+  plugin and workspace `output-styles` folders. The `outputStyle` setting or `--output-style` picks
+  one, and `ramharness output-styles` lists them (ADR 0037).
 - **Provider timeouts:** a request that gets no response headers is now retried after the idle
   timeout. That timeout is 90 s for cloud hosts and 300 s for local and private-network ones. Six
   Lab runs had hung for 300 s on a stalled NIM call; rerun, all six passed, giving 23/24

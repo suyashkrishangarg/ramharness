@@ -23,6 +23,25 @@ use ram_context::MemoryChain;
 /// Context window assumed when the provider does not say.
 pub const DEFAULT_CONTEXT_WINDOW: u64 = 128_000;
 
+/// The standard profile's coding rules. A style without
+/// `keep-coding-instructions` replaces them (`with_output_style`).
+pub const CODING_RULES: &str = "You are a coding agent. Use the tools to inspect and change \
+                         the workspace, then reply to the user without a tool call when the task \
+                         is done.\n\nWorking rules:\n- Read a file before you edit it; use `edit` \
+                         for small changes, `write` for new files and whole rewrites, and \
+                         `apply_patch` for multi-file changes.\n- Use \
+                         `grep` and `glob` instead of shell commands to search.\n- Use the shell \
+                         for what the file tools do not cover: running programs and tests, \
+                         deleting, moving or copying files and directories, and git.\n- Calls that do \
+                         not depend on each other can be made together in one step.\n- Check your \
+                         work (run the build or tests) before you say it is done, and say plainly \
+                         if something could not be checked.\n- Keep the final reply short: what \
+                         changed, where, and what was verified.";
+
+/// What replaces the coding rules under an output style that drops them.
+const STYLE_BASE: &str = "Use the tools to work in the workspace, then reply to the user \
+without a tool call when the task is done.";
+
 /// Built-in profiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProfileKind {
@@ -157,23 +176,7 @@ impl Profile {
                     "apply_patch",
                 ];
                 names.extend(shell_tools.iter().copied());
-                (
-                    format!(
-                        "{runtime}\n\nYou are a coding agent. Use the tools to inspect and change \
-                         the workspace, then reply to the user without a tool call when the task \
-                         is done.\n\nWorking rules:\n- Read a file before you edit it; use `edit` \
-                         for small changes, `write` for new files and whole rewrites, and \
-                         `apply_patch` for multi-file changes.\n- Use \
-                         `grep` and `glob` instead of shell commands to search.\n- Use the shell \
-                         for what the file tools do not cover: running programs and tests, \
-                         deleting, moving or copying files and directories, and git.\n- Calls that do \
-                         not depend on each other can be made together in one step.\n- Check your \
-                         work (run the build or tests) before you say it is done, and say plainly \
-                         if something could not be checked.\n- Keep the final reply short: what \
-                         changed, where, and what was verified."
-                    ),
-                    names,
-                )
+                (format!("{runtime}\n\n{CODING_RULES}"), names)
             }
         };
         let specs = catalog();
@@ -274,6 +277,17 @@ impl Profile {
 
     /// Lists `skills` in the prompt and adds the `skill` tool; no change
     /// when there are none.
+    /// Applies an output style: its text goes at the end of the prompt,
+    /// and unless it keeps them, it replaces the coding rules.
+    pub fn with_output_style(mut self, style: &crate::output_style::OutputStyle) -> Self {
+        if !style.keep_coding_instructions {
+            self.system_prompt = self.system_prompt.replacen(CODING_RULES, STYLE_BASE, 1);
+        }
+        self.system_prompt
+            .push_str(&format!("\n\nOutput style: {}\n{}", style.name, style.body));
+        self
+    }
+
     pub fn with_skills(mut self, skills: crate::skills::Skills) -> Self {
         if skills.is_empty() {
             return self;
@@ -382,6 +396,32 @@ fn schema(spec: &ToolSpec) -> ToolSchema {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_output_style_replaces_or_keeps_the_coding_rules() {
+        let shells = ShellInventory::discover();
+        let base = Profile::build(ProfileKind::Standard, Path::new("."), &shells);
+        assert!(base.system_prompt.contains(CODING_RULES));
+        let style = |keep| crate::output_style::OutputStyle {
+            name: "Terse".into(),
+            description: String::new(),
+            body: "Answer in one line.".into(),
+            keep_coding_instructions: keep,
+            source: "test".into(),
+        };
+        let replaced = base.clone().with_output_style(&style(false));
+        assert!(!replaced.system_prompt.contains("You are a coding agent"));
+        assert!(replaced.system_prompt.contains(STYLE_BASE));
+        assert!(
+            replaced
+                .system_prompt
+                .ends_with("\n\nOutput style: Terse\nAnswer in one line.")
+        );
+        assert_eq!(replaced.tools.len(), base.tools.len());
+        let kept = base.with_output_style(&style(true));
+        assert!(kept.system_prompt.contains(CODING_RULES));
+        assert!(kept.system_prompt.ends_with("Answer in one line."));
+    }
 
     #[test]
     fn minimal_has_only_shell_tools_and_a_short_prompt() {

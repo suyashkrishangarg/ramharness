@@ -199,6 +199,41 @@ A prompt that starts with `/name` runs a custom command, through `run`, `exec` a
 A command is only prompt text and runs nothing by itself, so workspace commands need no trust
 decision.
 
+### Output styles (`ramharness output-styles [--workspace DIR] [--json]`)
+
+An output style changes how the agent works and replies, as in Claude Code. The built-in ones are:
+
+- `default`: the coding agent;
+- `explanatory`: adds `★ Insight` notes about the code and its choices;
+- `learning`: leaves small `TODO(human)` pieces for you to write.
+
+A style file is markdown with front matter:
+
+```markdown
+---
+name: Reviewer
+description: Reviews before it changes anything
+keep-coding-instructions: true
+---
+Review the code and list problems before you change it.
+```
+
+Style files are read from:
+
+- `~/.claude/output-styles` and `~/.ramharness/output-styles`;
+- plugins' `output-styles/`;
+- the workspace's `.claude/output-styles` and `.ramharness/output-styles`.
+
+A later style replaces an earlier one of the same name. Without `keep-coding-instructions: true`,
+the style replaces the coding rules in the system prompt; the tools stay.
+
+The `outputStyle` setting chooses a style. It is read from `~/.claude/settings.json`,
+`~/.ramharness/settings.json`, and the workspace's `.claude` and `.ramharness` `settings.json`
+and `settings.local.json`; the last one set wins. `run --output-style NAME` and
+`serve --output-style NAME` override the setting. An unknown name in the flag is an error; an
+unknown name in the setting falls back to the default with a warning. Subagents keep the default
+style. `ramharness output-styles` lists every style and marks the chosen one.
+
 ### `ramharness index build|status|search ...`
 
 Builds, inspects and queries the local retrieval index described in

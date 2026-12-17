@@ -144,6 +144,11 @@ enum Command {
     /// and Claude Code installs enabled in ~/.claude/settings.json.
     Plugins(ListArgs),
 
+    /// List the output styles (built-in, user, plugin and workspace) and
+    /// which one the settings pick.
+    #[command(name = "output-styles")]
+    OutputStyles(ListArgs),
+
     /// List the permission rules from settings a session in this workspace
     /// applies.
     Permissions(ListArgs),
@@ -328,6 +333,11 @@ pub(crate) struct ToolArgs {
     /// Most model calls in one turn (the profile's step budget).
     #[arg(long = "max-steps", value_name = "N")]
     max_steps: Option<u32>,
+
+    /// The output style (`default`, `explanatory`, `learning` or a style
+    /// file's name); overrides the `outputStyle` setting.
+    #[arg(long = "output-style", value_name = "NAME")]
+    output_style: Option<String>,
 }
 
 impl ToolArgs {
@@ -338,6 +348,10 @@ impl ToolArgs {
             self.append_system_prompt.clone(),
             self.max_steps,
         )
+        .map(|overrides| ram_server::provider::SessionOverrides {
+            output_style: self.output_style.clone(),
+            ..overrides
+        })
         .map_err(anyhow::Error::msg)
     }
 }
@@ -725,6 +739,7 @@ fn main() -> std::process::ExitCode {
             Command::Commands(args) => list_commands(&args)?,
             Command::Agents(args) => list_agents(&args)?,
             Command::Plugins(args) => list_plugins(&args)?,
+            Command::OutputStyles(args) => list_output_styles(&args)?,
             Command::Permissions(args) => list_permissions(&args)?,
         }
         Ok(())
@@ -1237,6 +1252,57 @@ fn tempfile_dir() -> anyhow::Result<PathBuf> {
     ));
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+fn list_output_styles(args: &ListArgs) -> anyhow::Result<()> {
+    let workspace = list_workspace(args)?;
+    let home = ram_server::provider::user_home();
+    let styles = ram_agent::output_style::discover(&workspace, home.as_deref());
+    let selected = ram_agent::output_style::selected(&workspace, home.as_deref());
+    let active = selected
+        .as_deref()
+        .and_then(|name| ram_agent::output_style::find(&styles, name))
+        .map_or(ram_agent::output_style::DEFAULT_STYLE, |style| {
+            style.name.as_str()
+        })
+        .to_string();
+    if args.json {
+        let list: Vec<Value> = styles
+            .iter()
+            .map(|style| {
+                json!({
+                    "name": style.name,
+                    "description": style.description,
+                    "keep_coding_instructions": style.keep_coding_instructions,
+                    "source": style.source,
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(
+                &json!({ "styles": list, "selected": active, "setting": selected })
+            )?
+        );
+        return Ok(());
+    }
+    for style in &styles {
+        let mark = if style.name.eq_ignore_ascii_case(&active) {
+            "*"
+        } else {
+            " "
+        };
+        println!(
+            "{mark} {}  {}  ({})",
+            style.name, style.description, style.source
+        );
+    }
+    if let Some(name) = selected
+        && ram_agent::output_style::find(&styles, &name).is_none()
+    {
+        println!("the outputStyle setting names {name:?}, which was not found");
+    }
+    Ok(())
 }
 
 fn list_plugins(args: &ListArgs) -> anyhow::Result<()> {

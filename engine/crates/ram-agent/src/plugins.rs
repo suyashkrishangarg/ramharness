@@ -324,6 +324,19 @@ impl Plugin {
         dirs
     }
 
+    /// Output style files or folders: `output-styles/`, and what the
+    /// manifest's `outputStyles` names.
+    pub fn output_style_paths(&self) -> Vec<PathBuf> {
+        let mut paths = Vec::new();
+        let default = self.root.join("output-styles");
+        if default.is_dir() {
+            paths.push(default);
+        }
+        paths.extend(self.paths("outputStyles").unwrap_or_default());
+        paths.dedup();
+        paths
+    }
+
     /// Where the plugin's commands come from: `commands/`, or what the
     /// manifest's `commands` names instead.
     pub fn command_sources(&self) -> Vec<CommandSource> {

@@ -896,3 +896,51 @@ fn mcp_logout_forgets_tokens_and_login_needs_an_http_server() {
     let missing = run(&["mcp", "login", "nope"]);
     assert!(stderr(&missing).contains("no MCP server named nope"));
 }
+
+#[test]
+fn output_styles_list_built_in_plugin_and_workspace_styles_and_the_choice() {
+    let home = tempfile::tempdir().expect("home");
+    let workspace = tempfile::tempdir().expect("workspace");
+    let write = |path: std::path::PathBuf, text: &str| {
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+        std::fs::write(path, text).expect("write");
+    };
+    let plugin = home.path().join(".ramharness/plugins/styles");
+    write(
+        plugin.join(".claude-plugin/plugin.json"),
+        r#"{"name": "styles"}"#,
+    );
+    write(
+        plugin.join("output-styles/brief.md"),
+        "---\nname: Brief\ndescription: Short replies\n---\nSee ${CLAUDE_PLUGIN_ROOT}.",
+    );
+    write(
+        workspace.path().join(".claude/output-styles/review.md"),
+        "---\ndescription: Review mode\nkeep-coding-instructions: true\n---\nReview first.",
+    );
+    write(
+        workspace.path().join(".claude/settings.json"),
+        r#"{"outputStyle": "brief"}"#,
+    );
+    let listed = ramharness()
+        .env("RAMHARNESS_USER_HOME", home.path())
+        .args(["output-styles", "--json", "--workspace"])
+        .arg(workspace.path())
+        .output()
+        .expect("list");
+    assert!(listed.status.success(), "{}", stderr(&listed));
+    let value: Value = serde_json::from_str(&stdout(&listed)).expect("json");
+    let names: Vec<&str> = value["styles"]
+        .as_array()
+        .expect("styles")
+        .iter()
+        .filter_map(|style| style["name"].as_str())
+        .collect();
+    assert_eq!(
+        names,
+        ["default", "explanatory", "learning", "Brief", "review"]
+    );
+    assert_eq!(value["selected"], "Brief");
+    assert_eq!(value["setting"], "brief");
+    assert_eq!(value["styles"][4]["keep_coding_instructions"], true);
+}
