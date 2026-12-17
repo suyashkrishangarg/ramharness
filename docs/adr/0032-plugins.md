@@ -79,3 +79,17 @@ So every place that lists or loads them sees plugins too: sessions, subagents, `
   the first line `# Release ORCHID-7`. Asked for release notes, the model loaded the skill and
   wrote `RELEASE.md` starting with that line. In the same run it first called `write`, Claude
   Code's Write tool, which ramharness lacked; that tool is the next change.
+
+## Addendum, 18 December 2026: `bin/` on the shell's PATH
+
+As in Claude Code, executables in a plugin's `bin/` folder can be run by name from the shell
+tools.
+- Each enabled plugin's `bin/` folder goes first on the sandbox's PATH, and is exposed read-only
+  (`ram_tools::policy::with_path_dirs`), so the sandboxed shell can run what is in it and cannot
+  change it.
+- Plugin `output-styles/` (ADR 0037) and `.lsp.json` or `lspServers` (ADR 0038) are read as
+  well.
+- Verified:
+  - A unit test checks that the folder comes first, is listed once, and is a read-only root.
+  - Live, NIM Super VL: a plugin's `bin/greet.cmd` was run as `greet ramya` through `pwsh` in
+    the MXC sandbox (`backend=mxc`), and printed `hello from the greeter plugin, ramya`.

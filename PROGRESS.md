@@ -2401,6 +2401,8 @@ Shipped, each with its own tests and an ADR or addendum:
   (prompt, tool schemas, task) resent at each step; tool outputs are a small share. `job_output`
   and `job_stop` are now offered only after the first background job, saving about 185 tokens per
   call (ADR 0022 addendum).
+- **Plugin `bin/`:** a plugin's executables are on the sandboxed shell's PATH, read-only; checked live
+  through MXC (ADR 0032 addendum).
 - **Hooks, more of Claude Code:** PostToolUseFailure, PostToolBatch, PermissionRequest (a hook answers an
   approval in the user's place; it never overrides a deny), SubagentStart, PostCompact and SessionEnd, plus
   `http` hooks whose header variables need `allowedEnvVars` (ADR 0021 addendum).

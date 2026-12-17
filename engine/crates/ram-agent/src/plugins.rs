@@ -324,6 +324,12 @@ impl Plugin {
         dirs
     }
 
+    /// The plugin's `bin/` folder, put on the shell tools' PATH.
+    pub fn bin_dir(&self) -> Option<PathBuf> {
+        let dir = self.root.join("bin");
+        dir.is_dir().then_some(dir)
+    }
+
     /// Output style files or folders: `output-styles/`, and what the
     /// manifest's `outputStyles` names.
     pub fn output_style_paths(&self) -> Vec<PathBuf> {

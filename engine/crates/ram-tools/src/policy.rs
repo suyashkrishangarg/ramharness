@@ -275,6 +275,35 @@ pub fn toolchain_dirs(workspace: &Path, path: Option<&std::ffi::OsStr>) -> Vec<P
     found
 }
 
+/// Puts `dirs` first on the sandbox's PATH and exposes them read-only: a
+/// plugin's `bin/` folder, for example.
+pub fn with_path_dirs(mut policy: SandboxPolicy, dirs: &[PathBuf]) -> SandboxPolicy {
+    let dirs: Vec<PathBuf> = dirs
+        .iter()
+        .filter(|dir| dir.is_dir())
+        .map(|dir| dunce::canonicalize(dir).unwrap_or_else(|_| dir.clone()))
+        .collect();
+    if dirs.is_empty() {
+        return policy;
+    }
+    for dir in &dirs {
+        if !policy.readonly_roots.contains(dir) {
+            policy = policy.with_readonly_root(dir);
+        }
+    }
+    let existing = policy.environment.get("PATH").cloned().unwrap_or_default();
+    let parts = dirs
+        .iter()
+        .cloned()
+        .chain(std::env::split_paths(&existing).filter(|part| !dirs.contains(part)));
+    if let Ok(path) = std::env::join_paths(parts) {
+        policy
+            .environment
+            .insert("PATH".to_string(), path.to_string_lossy().into_owned());
+    }
+    policy
+}
+
 fn build_path(policy: &SandboxPolicy, search_dirs: &[PathBuf]) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(existing) = policy.environment.get("PATH") {
@@ -299,6 +328,24 @@ fn build_path(policy: &SandboxPolicy, search_dirs: &[PathBuf]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn path_dirs_go_first_and_are_readable() {
+        let temp = tempfile::tempdir().unwrap_or_else(|err| panic!("{err}"));
+        let bin = temp.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap_or_else(|err| panic!("{err}"));
+        let shells = ShellInventory::discover();
+        let policy = workspace_policy(temp.path(), &shells);
+        let policy = with_path_dirs(policy, &[bin.clone(), temp.path().join("missing")]);
+        let bin = dunce::canonicalize(&bin).unwrap_or(bin);
+        let path = policy.environment.get("PATH").cloned().unwrap_or_default();
+        assert_eq!(std::env::split_paths(&path).next(), Some(bin.clone()));
+        assert!(policy.readonly_roots.contains(&bin));
+        assert_eq!(
+            std::env::split_paths(&path).filter(|p| *p == bin).count(),
+            1
+        );
+    }
+
     #[test]
     fn the_profile_moves_home_temp_and_app_data_out_of_the_workspace() {
         let temp = tempfile::tempdir().expect("tempdir");

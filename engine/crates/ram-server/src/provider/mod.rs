@@ -827,6 +827,12 @@ pub fn agent_dispatcher(
     if allow_network {
         policy = policy.with_network(ram_sandbox::NetworkMode::Allow);
     }
+    // Plugins' `bin/` folders go first on the shell tools' PATH.
+    let bins: Vec<PathBuf> = ram_agent::plugins::discover(user_home().as_deref())
+        .iter()
+        .filter_map(ram_agent::plugins::Plugin::bin_dir)
+        .collect();
+    policy = ram_tools::policy::with_path_dirs(policy, &bins);
     let mxc = MxcBackend::new();
     let backend: Arc<dyn SandboxBackend> = if mxc.available() {
         Arc::new(mxc)
