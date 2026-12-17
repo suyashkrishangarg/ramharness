@@ -230,6 +230,14 @@ says so. That is the correct behaviour, not a skip.
 
 Measured by `tests/startup.rs` (`#[ignore]`, run explicitly).
 
+The benchmark also samples Windows PowerShell 5.1, the shell behind the `pwsh`
+tool. On 17 December 2026 on this host: `cmd` p50 63 ms, PowerShell p50
+573 ms (p95 601 ms), against about 410 ms for PowerShell outside the sandbox.
+The container adds about 160 ms to PowerShell and almost nothing to `cmd`. A
+fixed container name, which keeps one AppContainer identity across runs, did
+not change it (584 ms), so the cost is PowerShell inside an AppContainer, not
+a cold profile.
+
 ### macOS ARM
 
 Not yet recorded locally — no macOS hardware. The `sandbox-macos` job in

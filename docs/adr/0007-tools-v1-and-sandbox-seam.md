@@ -226,6 +226,29 @@ Negative:
   PowerShell is the only usable Windows shell on this host, and `ui.disable`
   makes it exit before running.
 
+## Addendum (17 December 2026): the sandbox profile leaves the workspace
+
+`HOME`, `USERPROFILE`, `TEMP`, `TMP` and `TMPDIR` used to be the workspace,
+and `LOCALAPPDATA` and `APPDATA` folders inside it. Every MXC container
+creates `LOCALAPPDATA\Packages\sandbox.{guid}\AC\Temp` and nothing removes
+it, so each `pwsh` call left one folder in the user's repository. Package
+caches (`.npm`, pip, cargo) and temp files landed there too.
+
+A session now gives its commands a profile at
+`<server root>/sandbox/<workspace key>`, next to the checkpoint store:
+`home`, `tmp`, `localappdata` and `appdata`, with the profile folder as a
+second writable root (`ram_tools::policy::with_profile`). It is kept across
+calls, so caches survive. Container leftovers older than a day and temp files
+older than a week are removed when a session starts. Without a server root,
+the old layout stays. Inside a Windows AppContainer, `TEMP` is the
+container's own `AC\Temp`; it now sits in the profile too.
+
+The egress proxy also closes a refused connection gracefully: it shuts its
+write side and drains the client before closing. Before, a close with unread
+client bytes could reset the connection on Windows, and the client saw
+"connection reset" instead of the 403 and its reason. The red-team suite
+failed 4 runs in 80 under parallel load before and none after.
+
 ## References
 
 - `engine/crates/ram-sandbox/src/policy.rs`

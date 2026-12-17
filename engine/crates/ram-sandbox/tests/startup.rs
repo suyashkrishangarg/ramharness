@@ -22,20 +22,8 @@ use ram_sandbox::SandboxPolicy;
 
 const SAMPLES: usize = 20;
 
-fn shell(cwd: &Path) -> CommandSpec {
-    #[cfg(windows)]
-    let argv = vec![
-        "cmd.exe".to_string(),
-        "/d".to_string(),
-        "/c".to_string(),
-        "echo started".to_string(),
-    ];
-    #[cfg(unix)]
-    let argv = vec![
-        "/bin/sh".to_string(),
-        "-c".to_string(),
-        "echo started".to_string(),
-    ];
+fn spec(argv: &[&str], cwd: &Path) -> CommandSpec {
+    let argv: Vec<String> = argv.iter().map(|part| (*part).to_string()).collect();
     match CommandSpec::new(argv, cwd, Duration::from_secs(60)) {
         Ok(spec) => spec,
         Err(error) => panic!("command spec: {error}"),
@@ -58,6 +46,32 @@ fn percentile(sorted: &[Duration], percent: usize) -> Duration {
     sorted[index]
 }
 
+/// The shells sampled: the minimal one, and on Windows also PowerShell,
+/// whose own start dominates a `pwsh` tool call.
+fn shells() -> Vec<(&'static str, Vec<&'static str>)> {
+    #[cfg(windows)]
+    {
+        vec![
+            ("cmd", vec!["cmd.exe", "/d", "/c", "echo started"]),
+            (
+                "powershell",
+                vec![
+                    r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+                    "-NoLogo",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    "echo started",
+                ],
+            ),
+        ]
+    }
+    #[cfg(unix)]
+    {
+        vec![("sh", vec!["/bin/sh", "-c", "echo started"])]
+    }
+}
+
 #[test]
 #[ignore = "records sandbox start latency; run explicitly with --ignored"]
 fn sandbox_start_latency_is_recorded() {
@@ -73,44 +87,47 @@ fn sandbox_start_latency_is_recorded() {
     let temp = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
     let root = temp.path().to_path_buf();
     let policy = policy(&root);
-    let spec = shell(&root);
+    for (label, argv) in shells() {
+        let spec = spec(&argv, &root);
 
-    // One cold run so the recorded samples are all warm starts.
-    let cold_started = Instant::now();
-    let cold = backend
-        .execute(&spec, &policy)
-        .unwrap_or_else(|error| panic!("cold run: {error}"));
-    assert!(cold.success(), "cold run failed: {cold:?}");
-    let cold_elapsed = cold_started.elapsed();
-
-    let mut samples = Vec::with_capacity(SAMPLES);
-    for _ in 0..SAMPLES {
-        let started = Instant::now();
-        let outcome = backend
+        // One cold run so the recorded samples are all warm starts.
+        let cold_started = Instant::now();
+        let cold = backend
             .execute(&spec, &policy)
-            .unwrap_or_else(|error| panic!("run: {error}"));
-        assert!(outcome.success(), "run failed: {outcome:?}");
-        samples.push(started.elapsed());
+            .unwrap_or_else(|error| panic!("cold run: {error}"));
+        assert!(cold.success(), "cold run failed: {cold:?}");
+        let cold_elapsed = cold_started.elapsed();
+
+        let mut samples = Vec::with_capacity(SAMPLES);
+        for _ in 0..SAMPLES {
+            let started = Instant::now();
+            let outcome = backend
+                .execute(&spec, &policy)
+                .unwrap_or_else(|error| panic!("run: {error}"));
+            assert!(outcome.success(), "run failed: {outcome:?}");
+            samples.push(started.elapsed());
+        }
+        samples.sort();
+
+        let p50 = percentile(&samples, 50);
+        let p95 = percentile(&samples, 95);
+        println!(
+            "mxc start of {label} on {}: cold={}ms samples={} min={}ms p50={}ms p95={}ms max={}ms",
+            std::env::consts::OS,
+            cold_elapsed.as_millis(),
+            samples.len(),
+            samples.first().unwrap_or(&Duration::ZERO).as_millis(),
+            p50.as_millis(),
+            p95.as_millis(),
+            samples.last().unwrap_or(&Duration::ZERO).as_millis(),
+        );
+
+        // A start that takes longer than a minute is not a sandbox start
+        // anymore; fail loudly so a broken host cannot quietly produce a bogus
+        // number.
+        assert!(
+            p95 < Duration::from_secs(60),
+            "sandbox start p95 is implausible: {p95:?}"
+        );
     }
-    samples.sort();
-
-    let p50 = percentile(&samples, 50);
-    let p95 = percentile(&samples, 95);
-    println!(
-        "mxc start on {}: cold={}ms samples={} min={}ms p50={}ms p95={}ms max={}ms",
-        std::env::consts::OS,
-        cold_elapsed.as_millis(),
-        samples.len(),
-        samples.first().unwrap_or(&Duration::ZERO).as_millis(),
-        p50.as_millis(),
-        p95.as_millis(),
-        samples.last().unwrap_or(&Duration::ZERO).as_millis(),
-    );
-
-    // A start that takes longer than a minute is not a sandbox start anymore;
-    // fail loudly so a broken host cannot quietly produce a bogus number.
-    assert!(
-        p95 < Duration::from_secs(60),
-        "sandbox start p95 is implausible: {p95:?}"
-    );
 }

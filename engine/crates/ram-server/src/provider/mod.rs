@@ -347,13 +347,15 @@ impl ProviderSpec {
             }
             Arc::new(ram_agent::route::FallbackClient::new(chain))
         };
-        let (dispatcher, shells) =
-            agent_dispatcher(workspace, options.allow_network).map_err(|reason| {
-                ProviderError::Setup {
-                    provider: name.to_string(),
-                    reason,
-                }
-            })?;
+        let (dispatcher, shells) = agent_dispatcher(
+            workspace,
+            options.allow_network,
+            options.sandbox_root.as_deref(),
+        )
+        .map_err(|reason| ProviderError::Setup {
+            provider: name.to_string(),
+            reason,
+        })?;
         let root = dispatcher.workspace().root().to_path_buf();
         // User-level skills, MCP servers and hooks come from this folder.
         // RAMHARNESS_USER_HOME replaces it, so a benchmark run is not shaped
@@ -618,6 +620,9 @@ pub struct AgentOptions {
     /// Folder holding one checkpoint store per workspace; `None` turns
     /// checkpoints off.
     pub checkpoint_root: Option<PathBuf>,
+    /// Folder holding one sandbox profile (home, temp, app data) per
+    /// workspace; `None` keeps them in the workspace.
+    pub sandbox_root: Option<PathBuf>,
     /// Adds the permission policy; `None` leaves the sandbox as the only
     /// boundary.
     pub permission_mode: Option<PermissionMode>,
@@ -706,15 +711,33 @@ fn read_key(variable: &str) -> Option<String> {
 
 /// The tool dispatcher for an agent session.
 ///
+/// With `sandbox_root`, sandboxed commands use
+/// `<sandbox_root>/<workspace key>` as their home, temp and app-data folders
+/// instead of the workspace itself.
+///
 /// MXC confines every command when the host supports it. Otherwise commands
 /// run unconfined (file tools stay policy-checked), and the
 /// `RAMHARNESS_REQUIRE_SANDBOX=1` setting refuses to start instead.
 pub fn agent_dispatcher(
     workspace: &Path,
     allow_network: bool,
+    sandbox_root: Option<&Path>,
 ) -> Result<(ToolDispatcher, ShellInventory), String> {
     let shells = ShellInventory::discover();
     let mut policy = workspace_policy(workspace, &shells);
+    if let Some(base) = sandbox_root {
+        let profile = base.join(workspace_key(&crate::rewind::canonical(workspace)));
+        policy = match ram_tools::policy::with_profile(policy.clone(), &profile) {
+            Ok(moved) => moved,
+            Err(err) => {
+                eprintln!(
+                    "ramharness: the sandbox keeps its home in the workspace ({}: {err})",
+                    profile.display()
+                );
+                policy
+            }
+        };
+    }
     if allow_network {
         policy = policy.with_network(ram_sandbox::NetworkMode::Allow);
     }

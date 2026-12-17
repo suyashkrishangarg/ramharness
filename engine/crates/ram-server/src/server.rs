@@ -837,6 +837,7 @@ impl Server {
                 .config
                 .checkpoints
                 .then(|| self.config.root.join("checkpoints")),
+            sandbox_root: Some(self.config.root.join("sandbox")),
             permission_mode: self.config.permission_mode,
             trust: self.config.trust,
             routing: self.config.routing.clone(),

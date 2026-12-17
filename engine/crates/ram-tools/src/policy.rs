@@ -107,6 +107,91 @@ pub fn workspace_policy(workspace: &Path, shells: &ShellInventory) -> SandboxPol
     policy
 }
 
+/// How long a finished container's leftover folder, or a file in the
+/// profile's temp folder, is kept before [`with_profile`] removes it.
+const CONTAINER_LEFTOVER_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+const TEMP_FILE_AGE: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+
+/// Moves the sandboxed process's home, temp and app-data folders out of the
+/// workspace into `profile`, a folder kept across calls.
+///
+/// Without it they are the workspace itself: every container left a
+/// `localappdata/Packages/sandbox.{guid}` folder in the user's repository,
+/// and package caches (`.npm`, pip, cargo) and temp files landed there too.
+/// `profile` becomes a writable root; it should sit in harness-owned state,
+/// one per workspace. Leftovers older than a day are removed here.
+pub fn with_profile(mut policy: SandboxPolicy, profile: &Path) -> std::io::Result<SandboxPolicy> {
+    let folder = |name: &str| -> std::io::Result<PathBuf> {
+        let path = profile.join(name);
+        std::fs::create_dir_all(&path)?;
+        Ok(path)
+    };
+    let home = folder("home")?;
+    let temp = folder("tmp")?;
+    let local = folder("localappdata")?;
+    let roaming = folder("appdata")?;
+    let now = std::time::SystemTime::now();
+    prune(
+        &local.join("Packages"),
+        CONTAINER_LEFTOVER_AGE,
+        now,
+        |name| name.starts_with("sandbox."),
+    );
+    prune(&temp, TEMP_FILE_AGE, now, |_| true);
+
+    let profile = dunce::canonicalize(profile).unwrap_or_else(|_| profile.to_path_buf());
+    if !policy.writable_roots.contains(&profile) {
+        policy.writable_roots.push(profile);
+    }
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    for (key, value) in [
+        ("HOME", text(&home)),
+        ("USERPROFILE", text(&home)),
+        ("TEMP", text(&temp)),
+        ("TMP", text(&temp)),
+        ("TMPDIR", text(&temp)),
+        ("LOCALAPPDATA", text(&local)),
+        ("APPDATA", text(&roaming)),
+    ] {
+        policy.environment.insert(key.to_string(), value);
+    }
+    Ok(policy)
+}
+
+/// Removes the entries of `dir` whose name `matches` and that were last
+/// changed more than `age` before `now`. Best effort: an entry still in use
+/// stays.
+fn prune(
+    dir: &Path,
+    age: std::time::Duration,
+    now: std::time::SystemTime,
+    matches: impl Fn(&str) -> bool,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !matches(&entry.file_name().to_string_lossy()) {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|elapsed| elapsed > age);
+        if !stale {
+            continue;
+        }
+        let path = entry.path();
+        let _ = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+    }
+}
+
 fn is_git_config_or_hooks(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|name| name == "config" || name == "hooks")
@@ -214,6 +299,57 @@ fn build_path(policy: &SandboxPolicy, search_dirs: &[PathBuf]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_profile_moves_home_temp_and_app_data_out_of_the_workspace() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let workspace = temp.path().join("work");
+        let profile = temp.path().join("profile");
+        std::fs::create_dir_all(&workspace).expect("workspace");
+        let base = workspace_policy(&workspace, &ShellInventory::default());
+        let policy = with_profile(base, &profile).expect("profile");
+
+        let canonical = dunce::canonicalize(&profile).expect("canonical");
+        assert!(policy.writable_roots.contains(&canonical));
+        for key in [
+            "HOME",
+            "USERPROFILE",
+            "TEMP",
+            "TMP",
+            "TMPDIR",
+            "LOCALAPPDATA",
+            "APPDATA",
+        ] {
+            let value = policy.environment.get(key).expect(key);
+            assert!(
+                Path::new(value).starts_with(&profile),
+                "{key}={value} is not in the profile"
+            );
+            assert!(Path::new(value).is_dir(), "{key} folder exists");
+        }
+    }
+
+    #[test]
+    fn pruning_removes_only_old_matching_entries() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let packages = temp.path();
+        for name in ["sandbox.{a}", "keep-me"] {
+            std::fs::create_dir_all(packages.join(name).join("AC")).expect("folder");
+        }
+        let day = std::time::Duration::from_secs(24 * 60 * 60);
+        let now = std::time::SystemTime::now();
+        let is_container = |name: &str| name.starts_with("sandbox.");
+
+        prune(packages, day, now, is_container);
+        assert!(packages.join("sandbox.{a}").exists(), "a fresh one stays");
+
+        prune(packages, day, now + 2 * day, is_container);
+        assert!(!packages.join("sandbox.{a}").exists(), "an old one goes");
+        assert!(
+            packages.join("keep-me").exists(),
+            "a non-matching one stays"
+        );
+    }
+
     use super::*;
 
     fn git(dir: &Path, args: &[&str]) {

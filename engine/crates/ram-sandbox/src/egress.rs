@@ -19,6 +19,7 @@
 
 use std::io::BufRead;
 use std::io::BufReader;
+use std::io::Read;
 use std::io::Write;
 use std::net::IpAddr;
 use std::net::Ipv4Addr;
@@ -655,7 +656,29 @@ fn respond(
          Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )?;
-    stream.flush()
+    stream.flush()?;
+    linger(stream);
+    Ok(())
+}
+
+/// Ends a connection the proxy answered without reading all of it.
+///
+/// Closing a socket that still holds unread client bytes makes the OS send a
+/// reset, and on Windows the reset can discard the answer just written: the
+/// client sees "connection reset" instead of the 403 and its reason. Shut the
+/// write side first, then read what the client still sends, briefly and
+/// bounded, so the close is graceful.
+fn linger(stream: &mut TcpStream) {
+    let _ = stream.shutdown(Shutdown::Write);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+    let mut buffer = [0u8; 4096];
+    let mut drained = 0usize;
+    while drained < 64 * 1024 {
+        match stream.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => drained += read,
+        }
+    }
 }
 
 fn split_absolute(target: &str) -> Result<(&str, String), EgressError> {

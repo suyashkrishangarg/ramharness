@@ -25,8 +25,17 @@ fn git(dir: &Path, args: &[&str]) {
 
 /// Runs one shell command in `workspace` through the session's dispatcher.
 fn shell(workspace: &Path, command: &str) -> (bool, String, bool) {
-    let (dispatcher, shells) =
-        agent_dispatcher(workspace, false).unwrap_or_else(|err| panic!("dispatcher: {err}"));
+    shell_with(workspace, None, command)
+}
+
+/// [`shell`] with the sandbox profile kept under `sandbox_root`.
+fn shell_with(
+    workspace: &Path,
+    sandbox_root: Option<&Path>,
+    command: &str,
+) -> (bool, String, bool) {
+    let (dispatcher, shells) = agent_dispatcher(workspace, false, sandbox_root)
+        .unwrap_or_else(|err| panic!("dispatcher: {err}"));
     let tool = if shells.shell_for("pwsh").is_some() {
         "pwsh"
     } else {
@@ -121,4 +130,66 @@ fn git_commits_in_a_linked_worktree_but_cannot_change_the_shared_config() {
         ],
     );
     check(&tree, &repo_dir.join(".git/config"));
+}
+
+/// With a sandbox root, the command's home, temp and app-data folders sit
+/// outside the workspace: git still commits, a temp file lands in the
+/// profile, and the repository gains nothing but what the command wrote.
+#[test]
+fn a_sandbox_profile_keeps_home_and_temp_out_of_the_workspace() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let repo_dir = temp.path().join("repo");
+    repo(&repo_dir);
+    let sandbox_root = temp.path().join("state").join("sandbox");
+    std::fs::write(repo_dir.join("b.txt"), "b\n").unwrap_or_else(|err| panic!("b: {err}"));
+    let command = if cfg!(windows) {
+        "Set-Content -Path (Join-Path $env:TEMP 'probe.txt') -Value probe; \"temp=$env:TEMP\"; git add b.txt; git commit -q -m add-b; git log --oneline -1"
+    } else {
+        "echo probe > \"$TMPDIR/probe.txt\"; git add b.txt; git commit -q -m add-b; git log --oneline -1"
+    };
+    let (ok, output, _) = shell_with(&repo_dir, Some(&sandbox_root), command);
+    assert!(ok, "{output}");
+    assert!(output.contains("add-b"), "{output}");
+
+    let mut entries: Vec<String> = std::fs::read_dir(&repo_dir)
+        .unwrap_or_else(|err| panic!("list: {err}"))
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    entries.sort();
+    assert_eq!(
+        entries,
+        [".git", "a.txt", "b.txt"],
+        "the workspace gained files"
+    );
+
+    let profiles: Vec<_> = std::fs::read_dir(&sandbox_root)
+        .unwrap_or_else(|err| panic!("profiles: {err}"))
+        .map(|entry| entry.expect("entry").path())
+        .collect();
+    assert_eq!(profiles.len(), 1, "{profiles:?}");
+    assert!(
+        contains_file(&profiles[0], "probe.txt"),
+        "the temp file is in the profile: {output}"
+    );
+}
+
+fn contains_file(dir: &Path, name: &str) -> bool {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                contains_file(&path, name)
+            } else {
+                entry.file_name() == name
+            }
+        })
 }

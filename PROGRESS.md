@@ -2387,6 +2387,12 @@ Shipped, each with its own tests and an ADR or addendum:
   addendum).
 - **MCP OAuth and HTTPS:** `mcp login`/`logout`; tokens are refreshed in sessions. HTTPS MCP servers
   connect now; before this, rmcp's reqwest had no TLS (ADR 0019 addendum).
+- **Sandbox profile out of the workspace:** each `pwsh` call used to leave a
+  `localappdata/Packages/sandbox.{guid}` folder in the user's repository; home, temp and app data
+  now live in `<root>/sandbox/<workspace>` and old leftovers are pruned. The egress proxy's 403
+  no longer turns into a connection reset under load (ADR 0007 addendum). Measured: the sandbox
+  adds about 160 ms to PowerShell's 410 ms start and almost nothing to `cmd`
+  (`docs/sandbox-mxc.md`).
 
 Measurements on NIM cloud models (ADR 0027):
 
