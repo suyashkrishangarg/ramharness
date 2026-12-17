@@ -364,8 +364,7 @@ impl ProviderSpec {
         let mut profile = Profile::build(kind, &root, &shells)
             .with_project_memory(&root)
             .with_skills(ram_agent::skills::Skills::discover(&root, home.as_deref()))
-            .with_vision(vision)
-            .with_plan_mode(options.plan);
+            .with_vision(vision);
         if let Some(window) = context_window {
             profile = profile.with_context_window(window);
         }
@@ -383,6 +382,9 @@ impl ProviderSpec {
         }
         let profile = options.overrides.apply(profile);
         let sandboxed = dispatcher.backend_name() == "mxc";
+        // Plan mode and the policy live in the switch, so a client can
+        // change them between turns (`session/mode`).
+        let switch = options.mode.clone().unwrap_or_default();
         let mut agent = AgentLoop::new(client, Arc::new(dispatcher), profile);
         if let Some(spec) = &options.routing.summarizer {
             agent = agent.with_summarizer(spec.chat_client()?);
@@ -422,6 +424,7 @@ impl ProviderSpec {
                 self.clone(),
                 workspace.to_path_buf(),
                 options,
+                switch.clone(),
                 home.root.clone(),
                 home.parent.clone(),
             )));
@@ -440,29 +443,36 @@ impl ProviderSpec {
         // Settings rules apply with or without a permission mode. Without
         // one there was no policy: the rules alone decide, and a call they
         // do not name runs as before.
-        let config = match options.permission_mode {
-            Some(mode) => Some(
-                PolicyConfig::new(&root, mode)
+        let trust = options.trust;
+        let provider = name.to_string();
+        let factory: ram_agent::mode::PolicyFactory = Box::new(move |mode| {
+            let config = match mode {
+                Some(mode) => PolicyConfig::new(&root, mode)
                     .with_sandboxed(sandboxed)
                     .with_full_access(mode == PermissionMode::DangerFullAccess)
-                    .with_trust(options.trust),
-            ),
-            None if !rules.is_empty() => Some(
-                PolicyConfig::new(&root, PermissionMode::DangerFullAccess)
-                    .with_sandboxed(sandboxed)
-                    .with_full_access(true)
-                    .with_trust(ram_policy::ProjectTrust::Trusted),
-            ),
-            None => None,
+                    .with_trust(trust),
+                None if !rules.is_empty() => {
+                    PolicyConfig::new(&root, PermissionMode::DangerFullAccess)
+                        .with_sandboxed(sandboxed)
+                        .with_full_access(true)
+                        .with_trust(ram_policy::ProjectTrust::Trusted)
+                }
+                None => return Ok(None),
+            };
+            PolicyEngine::new(config.with_rules(ram_policy::RuleSet::new(rules.clone())))
+                .map(|policy| Some(Arc::new(policy)))
+                .map_err(|err| format!("permission policy: {err}"))
+        });
+        let policy = factory(options.permission_mode)
+            .map_err(|reason| ProviderError::Setup { provider, reason })?;
+        let mode = ram_agent::mode::Mode {
+            plan: options.plan,
+            permission: options.permission_mode,
         };
-        if let Some(config) = config {
-            let policy = PolicyEngine::new(config.with_rules(ram_policy::RuleSet::new(rules)))
-                .map_err(|err| ProviderError::Setup {
-                    provider: name.to_string(),
-                    reason: format!("permission policy: {err}"),
-                })?;
-            agent = agent.with_policy(Arc::new(policy), options.approver.clone());
-        }
+        switch.install(mode, policy, factory, options.logged_mode);
+        agent = agent
+            .with_approver(options.approver.clone())
+            .with_mode(switch);
         Ok(Arc::new(agent))
     }
 }
@@ -632,6 +642,12 @@ pub struct AgentOptions {
     pub overrides: SessionOverrides,
     /// Sandboxed commands and `web_fetch` may use the network.
     pub allow_network: bool,
+    /// The session's switchable mode, kept by the server to change it
+    /// between turns; `None` makes a private one.
+    pub mode: Option<Arc<ram_agent::mode::ModeSwitch>>,
+    /// The mode a resumed session's log last stated; the first turn notes
+    /// a difference from `plan` and `permission_mode`.
+    pub logged_mode: Option<ram_agent::mode::Mode>,
 }
 
 /// Where a session's subagents live.

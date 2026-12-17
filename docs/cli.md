@@ -371,6 +371,7 @@ its effect (in particular, wait for `session/start` before prompting).
 | `session/resume` | `session_id` | session id, directory, `turns`, `messages`, `last_seq`, `recovery`, `notice` |
 | `session/prompt` | `session_id`, `prompt` | terminal turn summary; streams `event` notifications |
 | `session/cancel` | `session_id` | `{ "cancelled": true }` |
+| `session/mode` | `session_id`, optional `plan` (bool), optional `permission_mode` (`read-only`, `workspace-write`, `danger-full-access`, `sandbox-only`) | the session's `plan`, `permission_mode` and whether it `changed`; neither field only reads the mode. The change applies from the next turn, which tells the model in a logged note. A client cannot raise the permissions above the server's `--permission-mode` |
 | `session/end` | `session_id` | `{ "ended": true }` |
 | `session/events` | `session_id`, optional `since` | durable events with `seq >= since` and `last_seq` |
 | `session/list` | optional `limit` (default 50) | recent index rows plus a `live` flag |

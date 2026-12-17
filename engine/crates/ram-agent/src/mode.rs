@@ -1,0 +1,263 @@
+//! A session's mode, switchable while it runs: plan mode and the permission
+//! mode. A client changes it between turns (`session/mode` in `serve`); the
+//! next turn reads it, and the model is told of the change by a logged note,
+//! so a replayed session sees exactly what the live one saw.
+
+use std::sync::Arc;
+use std::sync::Mutex;
+
+use ram_policy::PermissionMode;
+use ram_policy::PolicyEngine;
+
+/// Builds the policy for a permission mode: `None` means no mode (the
+/// sandbox and the settings rules alone).
+pub type PolicyFactory =
+    Box<dyn Fn(Option<PermissionMode>) -> Result<Option<Arc<PolicyEngine>>, String> + Send + Sync>;
+
+/// What a session may do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Mode {
+    /// Read and reply with a plan; change nothing.
+    pub plan: bool,
+    /// The permission mode; `None` lets the sandbox be the only boundary.
+    pub permission: Option<PermissionMode>,
+}
+
+impl Mode {
+    /// How permissive the permission mode is: a client may not raise it
+    /// above what the server was started with.
+    fn rank(permission: Option<PermissionMode>) -> u8 {
+        match permission {
+            Some(PermissionMode::ReadOnly) => 0,
+            Some(PermissionMode::WorkspaceWrite) => 1,
+            Some(PermissionMode::DangerFullAccess) => 2,
+            None => 3,
+        }
+    }
+
+    /// Whether `self`'s permission mode is no more permissive than `cap`'s.
+    pub fn within(self, cap: Option<PermissionMode>) -> bool {
+        Self::rank(self.permission) <= Self::rank(cap)
+    }
+
+    fn permission_name(permission: Option<PermissionMode>) -> &'static str {
+        permission.map_or("sandbox-only", PermissionMode::as_str)
+    }
+
+    /// The note that tells the model about this mode. Its first line is
+    /// fixed, so [`Mode::from_note`] reads it back from the log.
+    pub fn note(self) -> String {
+        let mut text = format!(
+            "{NOTE_PREFIX}plan mode {}, permissions {}.",
+            if self.plan { "on" } else { "off" },
+            Self::permission_name(self.permission)
+        );
+        text.push_str(if self.plan {
+            "\nPlan the work, do not do it: read and search, run only read-only commands, and \
+             reply with the plan. Edits are refused."
+        } else {
+            "\nPlan mode is off: carry the work out; edits and commands are allowed again, \
+             subject to the permissions."
+        });
+        match self.permission {
+            Some(PermissionMode::ReadOnly) => text.push_str(
+                "\nRead-only: writes and commands that change things need the user's approval.",
+            ),
+            Some(PermissionMode::WorkspaceWrite) => text.push_str(
+                "\nWorkspace-write: edits in the workspace run; other commands need approval.",
+            ),
+            _ => {}
+        }
+        text
+    }
+
+    /// The mode a [`Mode::note`] describes.
+    pub fn from_note(text: &str) -> Option<Self> {
+        let line = text.lines().next()?.strip_prefix(NOTE_PREFIX)?;
+        let rest = line.strip_prefix("plan mode ")?;
+        let (plan, rest) = if let Some(rest) = rest.strip_prefix("on, ") {
+            (true, rest)
+        } else {
+            (false, rest.strip_prefix("off, ")?)
+        };
+        let name = rest.strip_prefix("permissions ")?.strip_suffix('.')?;
+        let permission = match name {
+            "sandbox-only" => None,
+            other => Some(PermissionMode::parse(other)?),
+        };
+        Some(Self { plan, permission })
+    }
+}
+
+/// The note's `source` in the log.
+pub const NOTE_SOURCE: &str = "mode";
+
+const NOTE_PREFIX: &str = "The user changed this session's mode: ";
+
+struct State {
+    mode: Mode,
+    /// The mode the model was last told of; a turn that starts in another
+    /// mode logs a note first.
+    told: Mode,
+    policy: Option<Arc<PolicyEngine>>,
+    factory: Option<PolicyFactory>,
+}
+
+/// The session's current mode, shared by the loop and its controller.
+pub struct ModeSwitch {
+    state: Mutex<State>,
+}
+
+impl std::fmt::Debug for ModeSwitch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let state = self.lock();
+        f.debug_struct("ModeSwitch")
+            .field("mode", &state.mode)
+            .field("told", &state.told)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for ModeSwitch {
+    fn default() -> Self {
+        Self::new(Mode::default(), None)
+    }
+}
+
+impl ModeSwitch {
+    /// A switch in `mode` with its policy already built.
+    pub fn new(mode: Mode, policy: Option<Arc<PolicyEngine>>) -> Self {
+        Self {
+            state: Mutex::new(State {
+                mode,
+                told: mode,
+                policy,
+                factory: None,
+            }),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Sets the starting mode, its policy and how to build the policy of
+    /// another mode. `told` is the mode the log last stated, when a resumed
+    /// session's log says one; the first turn notes any difference.
+    pub fn install(
+        &self,
+        mode: Mode,
+        policy: Option<Arc<PolicyEngine>>,
+        factory: PolicyFactory,
+        told: Option<Mode>,
+    ) {
+        let mut state = self.lock();
+        state.mode = mode;
+        state.told = told.unwrap_or(mode);
+        state.policy = policy;
+        state.factory = Some(factory);
+    }
+
+    pub fn mode(&self) -> Mode {
+        self.lock().mode
+    }
+
+    /// Switches to `mode` from the next turn on. The policy is built first,
+    /// so a mode that cannot be built (full access without a sandbox)
+    /// changes nothing.
+    pub fn set(&self, mode: Mode) -> Result<(), String> {
+        let mut state = self.lock();
+        if state.mode.permission != mode.permission {
+            let policy = match &state.factory {
+                Some(factory) => factory(mode.permission)?,
+                None if mode.permission.is_none() => None,
+                None => return Err("this session cannot change its permission mode".to_string()),
+            };
+            state.policy = policy;
+        }
+        state.mode = mode;
+        Ok(())
+    }
+
+    /// What a starting turn runs with: its mode, the policy, and the note
+    /// to log first when the mode changed since the model was last told.
+    pub(crate) fn begin_turn(&self) -> (Mode, Option<Arc<PolicyEngine>>, Option<String>) {
+        let state = self.lock();
+        let note = (state.mode != state.told).then(|| state.mode.note());
+        (state.mode, state.policy.clone(), note)
+    }
+
+    /// Records that the model was told of `mode` (logged in a note).
+    pub(crate) fn told(&self, mode: Mode) {
+        self.lock().told = mode;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_note_reads_back_as_its_mode() {
+        for plan in [false, true] {
+            for permission in [
+                None,
+                Some(PermissionMode::ReadOnly),
+                Some(PermissionMode::WorkspaceWrite),
+                Some(PermissionMode::DangerFullAccess),
+            ] {
+                let mode = Mode { plan, permission };
+                assert_eq!(Mode::from_note(&mode.note()), Some(mode));
+            }
+        }
+        assert_eq!(Mode::from_note("Plan mode is on"), None);
+    }
+
+    #[test]
+    fn a_client_cannot_raise_the_permissions() {
+        let read_only = Mode {
+            plan: false,
+            permission: Some(PermissionMode::ReadOnly),
+        };
+        let open = Mode::default();
+        assert!(read_only.within(Some(PermissionMode::WorkspaceWrite)));
+        assert!(!open.within(Some(PermissionMode::WorkspaceWrite)));
+        assert!(open.within(None));
+    }
+
+    #[test]
+    fn a_turn_notes_only_a_real_change() {
+        let switch = ModeSwitch::default();
+        assert_eq!(switch.begin_turn().2, None);
+        switch
+            .set(Mode {
+                plan: true,
+                permission: None,
+            })
+            .unwrap();
+        switch.set(Mode::default()).unwrap();
+        assert_eq!(switch.begin_turn().2, None, "back where it was: no note");
+        switch
+            .set(Mode {
+                plan: true,
+                permission: None,
+            })
+            .unwrap();
+        let (mode, _, note) = switch.begin_turn();
+        assert!(mode.plan);
+        assert!(note.unwrap().contains("plan mode on"));
+        switch.told(mode);
+        assert_eq!(switch.begin_turn().2, None);
+        assert!(
+            switch
+                .set(Mode {
+                    plan: false,
+                    permission: Some(PermissionMode::ReadOnly)
+                })
+                .is_err(),
+            "no factory: the permission mode is fixed"
+        );
+    }
+}

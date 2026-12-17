@@ -44,7 +44,38 @@ plan before every larger change. ramharness had no way to say "look, but do not 
 Claude Code switches modes inside a session through an `ExitPlanMode` tool and a user
 approval. Here the profile is fixed when a session's loop is built. Resuming is one command,
 keeps every turn in the same log, and needs no new state in the actor. A switch inside one
-`serve` session can come later, through a `session/set_mode` call that rebuilds the loop.
+`serve` session came later (see the addendum): `session/mode`, without rebuilding the loop.
+
+## Addendum (17 December 2026): `session/mode`
+
+A `serve` client now switches a session's mode between turns:
+`session/mode {session_id, plan?, permission_mode?}`.
+
+- **Shared switch, not a rebuilt loop.** Rebuilding the loop would drop the session's
+  background jobs, so the loop holds a `ModeSwitch` (`ram-agent/src/mode.rs`). Each turn
+  reads it when it starts: plan mode is added to that turn's copy of the profile, and the
+  policy is the one built for the current permission mode. `build_for` gives the switch a
+  factory that builds the policy for any mode with the session's rules, trust and sandbox.
+  Full access without a sandbox fails to build and changes nothing.
+- **Model-visible iff logged.** A turn that starts in a mode other than the one the model
+  was last told of logs a `context.note` (source `mode`) after the prompt:
+  "The user changed this session's mode: plan mode on, permissions read-only." Switching
+  back before a turn notes nothing. A replay reads the same note.
+- **Resume.** The server reads the last mode note from the log. When the server's own mode
+  differs, the first resumed turn notes the change, so the model is never told it is still
+  planning after the plan was lifted.
+- **No escalation.** A client may lower the permissions or toggle plan mode. It cannot go
+  above the mode the server was started with (`sandbox-only`, meaning no permission mode,
+  counts as the most open).
+- **Subagents** start in the parent's current mode.
+
+Verified by:
+- the loop test `a_mode_switch_between_turns_is_noted_and_replays_identically`;
+- the server test `ram-server/tests/mode.rs`;
+- live over `serve --permission-mode workspace-write` on NIM Super VL. In plan mode the model
+  replied with a plan and `a.txt` stayed unchanged. Raising the session to `sandbox-only`
+  was refused. With plan mode off, the next turn made the edit. The log holds both mode
+  notes.
 
 ## Verification
 

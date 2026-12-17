@@ -266,6 +266,8 @@ pub struct Server {
     registry: Registry,
     approvals: Arc<ram_policy::ApprovalRegistry>,
     broadcaster: Arc<BroadcastHub>,
+    /// Each open session's mode, changed by `session/mode`.
+    modes: std::sync::Mutex<std::collections::HashMap<String, Arc<ram_agent::mode::ModeSwitch>>>,
 }
 
 impl Server {
@@ -277,6 +279,7 @@ impl Server {
             registry: Registry::new(),
             approvals: Arc::new(ram_policy::ApprovalRegistry::new()),
             broadcaster: Arc::new(BroadcastHub::new()),
+            modes: std::sync::Mutex::default(),
         })
     }
 
@@ -334,6 +337,7 @@ impl Server {
             "session/attach" => self.session_attach(params).await,
             "session/prompt" => self.session_prompt(params, notifier).await,
             "session/cancel" => self.session_cancel(params).await,
+            "session/mode" => self.session_mode(params).await,
             "session/end" => self.session_end(params).await,
             "session/events" => self.session_events(params).await,
             "approval/request" => self.approval_request(params).await,
@@ -420,7 +424,7 @@ impl Server {
         if has_segments(&self.config.root.join(&session_id)) {
             return Err(ServerError::SessionExists(session_id));
         }
-        let provider = self.provider_for(params.provider.as_deref(), &session_id)?;
+        let provider = self.provider_for(params.provider.as_deref(), &session_id, None)?;
         let agent_id = params
             .agent_id
             .unwrap_or_else(|| self.config.agent_id.clone());
@@ -454,7 +458,15 @@ impl Server {
         }
         let messages = history.messages.len();
         let (turns, last_seq) = (history.turns, history.last_seq);
-        let provider = self.provider_for(None, &params.session_id)?;
+        // The mode the log last told the model of: the first turn notes a
+        // difference from this server's mode.
+        let logged = history
+            .messages
+            .iter()
+            .rev()
+            .filter(|message| message.note)
+            .find_map(|message| ram_agent::mode::Mode::from_note(&message.text));
+        let provider = self.provider_for(None, &params.session_id, logged)?;
         let handle =
             self.spawn_session(&params.session_id, &self.config.agent_id, provider, history)?;
         // A resume may have repaired a crash. Report it before the handle moves
@@ -557,8 +569,79 @@ impl Server {
             .registry
             .remove(&params.session_id)
             .ok_or_else(|| ServerError::SessionNotFound(params.session_id.clone()))?;
+        self.lock_modes().remove(&params.session_id);
         handle.shutdown().await?;
         Ok(json!({ "session_id": params.session_id, "ended": true }))
+    }
+
+    fn lock_modes(
+        &self,
+    ) -> std::sync::MutexGuard<
+        '_,
+        std::collections::HashMap<String, Arc<ram_agent::mode::ModeSwitch>>,
+    > {
+        self.modes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Reads or changes a session's plan and permission mode. The change
+    /// applies from the next turn, which tells the model in a logged note.
+    /// A client may not give a session more permissions than the server
+    /// was started with.
+    async fn session_mode(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: crate::params::ModeParams = decode(params)?;
+        if !self.registry.contains(&params.session_id) {
+            return Err(ServerError::SessionNotFound(params.session_id));
+        }
+        let switch = self
+            .lock_modes()
+            .get(&params.session_id)
+            .cloned()
+            .ok_or_else(|| {
+                ServerError::InvalidParams(format!(
+                    "session {} has no switchable mode",
+                    params.session_id
+                ))
+            })?;
+        let mut mode = switch.mode();
+        if let Some(plan) = params.plan {
+            mode.plan = plan;
+        }
+        if let Some(name) = params.permission_mode.as_deref() {
+            mode.permission = match name {
+                "sandbox-only" | "none" => None,
+                other => Some(ram_policy::PermissionMode::parse(other).ok_or_else(|| {
+                    ServerError::InvalidParams(format!(
+                        "unknown permission_mode {other:?}: use read-only, workspace-write, \
+                         danger-full-access or sandbox-only"
+                    ))
+                })?),
+            };
+        }
+        if !mode.within(self.config.permission_mode) {
+            return Err(ServerError::InvalidParams(format!(
+                "this server runs sessions with at most {}; a client cannot raise it",
+                self.config
+                    .permission_mode
+                    .map_or("sandbox-only", ram_policy::PermissionMode::as_str)
+            )));
+        }
+        let changed = mode != switch.mode();
+        switch.set(mode).map_err(ServerError::InvalidParams)?;
+        let result = json!({
+            "session_id": params.session_id,
+            "plan": mode.plan,
+            "permission_mode": mode
+                .permission
+                .map_or("sandbox-only", ram_policy::PermissionMode::as_str),
+            "changed": changed,
+        });
+        if changed {
+            self.broadcaster
+                .broadcast(&params.session_id, "session/mode", result.clone());
+        }
+        Ok(result)
     }
 
     async fn session_events(&self, params: Option<Value>) -> Result<Value, ServerError> {
@@ -738,7 +821,9 @@ impl Server {
         &self,
         name: Option<&str>,
         session_id: &str,
+        logged_mode: Option<ram_agent::mode::Mode>,
     ) -> Result<Arc<dyn TurnProvider>, ServerError> {
+        let switch = Arc::new(ram_agent::mode::ModeSwitch::default());
         let spec = match name {
             Some(name) if name != self.config.provider.name() => {
                 ProviderSpec::parse(name, self.config.model.as_deref())?
@@ -765,6 +850,8 @@ impl Server {
                 parent: session_id.to_string(),
             }),
             is_subagent: false,
+            mode: Some(switch.clone()),
+            logged_mode,
             approver: match &self.config.approver {
                 Some(handle) => Some(handle.0.clone()),
                 None if self.config.client_approvals => {
@@ -777,7 +864,9 @@ impl Server {
                 None => None,
             },
         };
-        Ok(spec.build_for(&self.config.workspace, &options)?)
+        let provider = spec.build_for(&self.config.workspace, &options)?;
+        self.lock_modes().insert(session_id.to_string(), switch);
+        Ok(provider)
     }
 
     fn spawn_session(

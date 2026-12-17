@@ -1334,3 +1334,100 @@ async fn slash_compact_summarizes_with_the_focus_and_replays_identically() {
     let rebuilt = agent.initial_messages(&history.messages, "next");
     assert_eq!(&rebuilt[..last.len()], &last[..]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mode_switch_between_turns_is_noted_and_replays_identically() {
+    use ram_agent::mode::{Mode, ModeSwitch};
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    let shells = ShellInventory::discover();
+    let new_dispatcher = || {
+        let mut policy = workspace_policy(workspace.path(), &shells);
+        policy.allow_unconfined = true;
+        Arc::new(
+            ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+                .expect("dispatcher"),
+        )
+    };
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(vec![
+            text_reply("hello"),
+            text_reply("Plan: edit a.txt"),
+            text_reply("done"),
+        ])),
+        requests: requests.clone(),
+    };
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let switch = Arc::new(ModeSwitch::default());
+    let agent = AgentLoop::new(Arc::new(model), new_dispatcher(), profile.clone())
+        .with_mode(switch.clone());
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("mode"),
+    )
+    .expect("spawn");
+    let plan = Mode {
+        plan: true,
+        permission: None,
+    };
+    for (prompt, mode) in [
+        ("hi", None),
+        ("plan it", Some(plan)),
+        ("do it", Some(Mode::default())),
+    ] {
+        if let Some(mode) = mode {
+            switch.set(mode).expect("set");
+        }
+        let summary = session
+            .prompt(prompt)
+            .await
+            .expect("prompt")
+            .wait()
+            .await
+            .expect("turn");
+        assert_eq!(summary.status, TurnStatus::Completed, "{}", summary.message);
+    }
+    session.shutdown().await.expect("shutdown");
+
+    let requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let offers_edit = |index: usize| requests[index].tools.iter().any(|t| t.name == "edit");
+    assert!(offers_edit(0) && !offers_edit(1) && offers_edit(2));
+    assert!(!requests[0].messages[0].content.contains("Plan mode is on"));
+    assert!(requests[1].messages[0].content.contains("Plan mode is on"));
+    // Each switch is a note right after the prompt; the first turn has none.
+    let notes = |index: usize| {
+        requests[index]
+            .messages
+            .iter()
+            .filter(|m| {
+                m.content
+                    .starts_with("The user changed this session's mode")
+            })
+            .count()
+    };
+    assert_eq!((notes(0), notes(1), notes(2)), (0, 1, 2));
+    let last = &requests[2].messages;
+    let prompt = last
+        .iter()
+        .rposition(|m| m.content == "do it")
+        .expect("prompt");
+    assert_eq!(
+        Mode::from_note(&last[prompt + 1].content),
+        Some(Mode::default())
+    );
+
+    let history = ram_core::history_from_log(sessions.path(), "mode").expect("history");
+    let agent = AgentLoop::new(
+        Arc::new(ScriptedModel {
+            replies: Mutex::new(VecDeque::new()),
+            requests: Arc::new(Mutex::new(Vec::new())),
+        }),
+        new_dispatcher(),
+        profile,
+    );
+    let rebuilt = agent.initial_messages(&history.messages, "next");
+    assert_eq!(&rebuilt[..last.len()], &last[..]);
+}

@@ -67,6 +67,18 @@ pub struct SessionParams {
     pub session_id: String,
 }
 
+/// `session/mode`: either field changes that part of the mode; neither
+/// only reads it.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModeParams {
+    pub session_id: String,
+    pub plan: Option<bool>,
+    /// `read-only`, `workspace-write`, `danger-full-access` or
+    /// `sandbox-only` (no permission mode).
+    pub permission_mode: Option<String>,
+}
+
 /// `session/prompt`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]

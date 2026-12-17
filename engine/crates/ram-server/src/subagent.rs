@@ -55,6 +55,9 @@ pub struct Subagents {
     next: Arc<AtomicU32>,
     /// Custom agent types from `.claude/agents` and `.ramharness/agents`.
     agents: Arc<Vec<AgentDef>>,
+    /// The parent's mode: a child starts in the parent's current plan and
+    /// permission mode.
+    mode: Arc<ram_agent::mode::ModeSwitch>,
 }
 
 impl Subagents {
@@ -62,12 +65,16 @@ impl Subagents {
         spec: ProviderSpec,
         workspace: PathBuf,
         parent_options: &AgentOptions,
+        mode: Arc<ram_agent::mode::ModeSwitch>,
         root: PathBuf,
         parent: String,
     ) -> Self {
         let mut options = parent_options.clone();
         options.subagents = None;
         options.is_subagent = true;
+        // A child has its own switch, set from the parent's at each call.
+        options.mode = None;
+        options.logged_mode = None;
         let agents = ram_agent::agents::discover(&workspace, user_home().as_deref());
         Self {
             spec,
@@ -77,6 +84,7 @@ impl Subagents {
             parent,
             next: Arc::new(AtomicU32::new(1)),
             agents: Arc::new(agents),
+            mode,
         }
     }
 }
@@ -190,7 +198,7 @@ impl ExternalTools for Subagents {
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|name| !name.is_empty() && *name != "general-purpose");
-        let options = match agent_type {
+        let mut options = match agent_type {
             None => self.options.clone(),
             Some(name) => match self.agents.iter().find(|agent| agent.name == name) {
                 Some(agent) => options_for(&self.options, agent),
@@ -212,6 +220,9 @@ impl ExternalTools for Subagents {
                 }
             },
         };
+        let mode = self.mode.mode();
+        options.plan = mode.plan;
+        options.permission_mode = mode.permission;
         let spec = self.spec.clone();
         let workspace = self.workspace.clone();
         let root = self.root.clone();

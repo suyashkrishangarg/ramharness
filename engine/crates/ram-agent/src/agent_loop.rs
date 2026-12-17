@@ -69,6 +69,11 @@ pub struct AgentLoop {
     jobs: Arc<crate::jobs::Jobs>,
     /// Set once SessionStart hooks have run; shared like `jobs`.
     session_started: Arc<std::sync::atomic::AtomicBool>,
+    /// The session's switchable mode (plan, permissions); read as each
+    /// turn starts.
+    mode: Option<Arc<crate::mode::ModeSwitch>>,
+    /// The mode note this turn logs first, when the mode changed.
+    mode_note: Option<(crate::mode::Mode, String)>,
 }
 
 /// What a plan-mode session answers to a call that would change something.
@@ -131,7 +136,17 @@ impl AgentLoop {
             hooks: None,
             jobs: Arc::new(crate::jobs::Jobs::default()),
             session_started: Arc::default(),
+            mode: None,
+            mode_note: None,
         }
+    }
+
+    /// Takes plan mode and the policy from `switch` at the start of each
+    /// turn, so a client can change them between turns. The profile is
+    /// built without plan mode; the switch adds it.
+    pub fn with_mode(mut self, switch: Arc<crate::mode::ModeSwitch>) -> Self {
+        self.mode = Some(switch);
+        self
     }
 
     /// Runs the user's hooks; an empty set is dropped.
@@ -298,6 +313,12 @@ impl AgentLoop {
         self
     }
 
+    /// Who answers the policy's "ask"; `None` denies those calls.
+    pub fn with_approver(mut self, approver: Option<Arc<dyn Approver>>) -> Self {
+        self.approver = approver;
+        self
+    }
+
     pub fn with_schedule(mut self, schedule: ScheduleOptions) -> Self {
         self.schedule = schedule;
         self
@@ -431,6 +452,21 @@ impl AgentLoop {
                 message: message.to_string(),
                 usage: total,
             });
+        }
+        // A mode change since the last turn: the model reads it before the
+        // prompt's attachments, and a replay reads the same note.
+        if let Some((mode, text)) = self.mode_note.clone() {
+            note(
+                crate::mode::NOTE_SOURCE,
+                text,
+                &mut messages,
+                &events,
+                &cancel,
+            )
+            .await?;
+            if let Some(switch) = &self.mode {
+                switch.told(mode);
+            }
         }
         // `/mcp__server__prompt args` brings in a server's prompt, logged as
         // a note so a resumed session sees the same text.
@@ -1482,7 +1518,13 @@ impl TurnProvider for AgentLoop {
         events: TurnEventSender,
         cancel: CancellationToken,
     ) -> ProviderFuture {
-        let this = self.clone();
+        let mut this = self.clone();
+        if let Some(switch) = &self.mode {
+            let (mode, policy, note) = switch.begin_turn();
+            this.profile = this.profile.with_plan_mode(mode.plan);
+            this.policy = policy;
+            this.mode_note = note.map(|text| (mode, text));
+        }
         Box::pin(async move { this.run(request, events, cancel).await })
     }
 }
