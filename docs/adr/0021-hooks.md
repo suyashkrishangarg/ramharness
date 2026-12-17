@@ -216,5 +216,34 @@ added in Claude Code's shapes:
   - the events `PreSkillShellCommand`, `PermissionDenied`, `Interrupt`, the team, task,
     worktree, config, file-watch and model-switch events, `InstructionsLoaded`,
     `MessageDisplay` and elicitation;
-  - the `agent` and `mcp_tool` hook types;
-  - the handler fields `if`, `async`, `onFailure`, exec-form `args` and `shell`.
+  - the `agent` and `mcp_tool` hook types.
+
+## Addendum, 18 December 2026: handler fields
+
+Claude Code's common handler fields are now read:
+- **`if`:** a permission-rule entry such as `Bash(git *)`, `Bash(git push:*)`, `Edit(./src/*.rs)`
+  or `Read`. Tool names map as in the settings permission rules (ADR 0010, `ram_policy::settings`); for example, `Bash` is `bash` and
+  `pwsh`.
+  - The pattern is checked against the call's `command`, `path`, `file_path`, `url`, `query` or
+    `pattern` argument.
+  - `:*` is a word prefix. `*` matches anything, `/` included. Backslashes in paths count as `/`.
+  - A hook with an `if` runs only for tool calls it matches, so on other events it never runs.
+  - An `if` that does not parse skips the hook, with a note.
+- **`async: true`:** the hook is started and not waited for, and its answer is ignored.
+- **`onFailure: "block"`:** an exit code other than 0 or 2, a timeout, or a hook that cannot
+  start blocks like exit 2. The reason names the exit code and stderr. Without it, these are
+  reported and otherwise ignored, as before.
+- **Exec form, `args: [...]`:** `command` is the program and `args` its arguments. No shell is
+  involved, so quotes and `;` reach the program as written.
+- **`shell: "powershell"`:** the command runs in `pwsh -NoProfile -NonInteractive -Command`. On
+  Windows, if `pwsh` is not on PATH, it runs in `powershell` instead.
+- `statusMessage` and `once` are accepted and ignored.
+- **Verified:**
+  - Unit test `if_conditions_match_like_permission_rules`.
+  - Unit test `exec_form_powershell_on_failure_and_async_hooks_run_as_told`:
+    - an argument `a;b "c"` arrived intact;
+    - PowerShell printed `ps 3`;
+    - exit 1 blocked only with `onFailure: "block"`;
+    - an `async` hook returned at once, and its file still appeared.
+  - Live, NIM Super VL: a PreToolUse hook with `"if": "Bash(git *)"` blocked `git --version` with
+    its reason, while `echo shell-ok` ran.

@@ -167,6 +167,99 @@ struct HookCommand {
     timeout: Duration,
     /// Extra environment: a plugin's `CLAUDE_PLUGIN_ROOT` and friends.
     env: Vec<(String, String)>,
+    /// `if`: runs only for tool calls this permission-rule entry matches.
+    condition: Option<IfRule>,
+    /// `async`: started and not waited for; its answer is ignored.
+    background: bool,
+    /// `onFailure: "block"`: an error or other exit code blocks too.
+    block_on_failure: bool,
+    /// Exec form: `command` is the program and these are its arguments,
+    /// with no shell.
+    args: Option<Vec<String>>,
+    /// `shell: "powershell"`: the command runs in PowerShell.
+    powershell: bool,
+}
+
+/// A hook's `if`: `Tool` or `Tool(pattern)` in permission-rule syntax.
+#[derive(Debug, Clone)]
+struct IfRule {
+    /// The ramharness tools the name stands for (`Bash` is `bash`, `pwsh`).
+    tools: Vec<String>,
+    /// For shell tools, a command (`git push:*` is a prefix, `*` a
+    /// wildcard); for file tools, a path glob; for others, the URL or query.
+    pattern: Option<String>,
+}
+
+impl IfRule {
+    fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let (name, pattern) = match text.find('(') {
+            Some(open) if text.ends_with(')') => (
+                &text[..open],
+                Some(text[open + 1..text.len() - 1].trim().to_string()),
+            ),
+            Some(_) => return None,
+            None => (text, None),
+        };
+        let tools = ram_policy::settings::bare_tool_names(name)?;
+        (!tools.is_empty()).then_some(Self {
+            tools,
+            pattern: pattern.filter(|pattern| !pattern.is_empty()),
+        })
+    }
+
+    fn matches(&self, tool: Option<&str>, input: &Value) -> bool {
+        let Some(tool) = tool else {
+            return false;
+        };
+        if !self.tools.iter().any(|name| name == tool) {
+            return false;
+        }
+        let Some(pattern) = &self.pattern else {
+            return true;
+        };
+        let arguments = input.get("tool_input").unwrap_or(&Value::Null);
+        let subject = ["command", "path", "file_path", "url", "query", "pattern"]
+            .iter()
+            .find_map(|key| arguments.get(*key).and_then(Value::as_str));
+        let Some(subject) = subject else {
+            return false;
+        };
+        if let Some(prefix) = pattern.strip_suffix(":*") {
+            let subject = subject.trim_start();
+            return subject == prefix
+                || subject
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with(char::is_whitespace));
+        }
+        let pattern = pattern.strip_prefix("./").unwrap_or(pattern);
+        let subject = subject.replace('\\', "/");
+        wildcard(pattern, subject.strip_prefix("./").unwrap_or(&subject))
+    }
+}
+
+/// `*` matches any run of characters, `/` included; the rest is literal.
+fn wildcard(pattern: &str, text: &str) -> bool {
+    let parts: Vec<&str> = pattern.split('*').collect();
+    if parts.len() == 1 {
+        return pattern == text;
+    }
+    let mut rest = text;
+    for (index, part) in parts.iter().enumerate() {
+        if index == 0 {
+            let Some(after) = rest.strip_prefix(part) else {
+                return false;
+            };
+            rest = after;
+        } else if index == parts.len() - 1 {
+            return rest.ends_with(part);
+        } else if let Some(at) = rest.find(part) {
+            rest = &rest[at + part.len()..];
+        } else {
+            return false;
+        }
+    }
+    true
 }
 
 /// A `PermissionRequest` hook's answer.
@@ -413,6 +506,27 @@ impl Hooks {
                         } else {
                             DEFAULT_TIMEOUT
                         });
+                    let condition = match hook.get("if").and_then(Value::as_str) {
+                        Some(text) => match IfRule::parse(text) {
+                            Some(rule) => Some(rule),
+                            None => {
+                                notes.push(format!(
+                                    "{name}: `if` {text:?} is not a permission rule such as \"Bash(git *)\""
+                                ));
+                                continue;
+                            }
+                        },
+                        None => None,
+                    };
+                    let args = hook.get("args").and_then(Value::as_array).map(|items| {
+                        items
+                            .iter()
+                            .map(|item| match item {
+                                Value::String(text) => text.clone(),
+                                other => other.to_string(),
+                            })
+                            .collect()
+                    });
                     self.commands.push(HookCommand {
                         event,
                         matcher: matcher.clone(),
@@ -421,6 +535,12 @@ impl Hooks {
                         prompt,
                         timeout,
                         env: env.to_vec(),
+                        condition,
+                        background: hook.get("async").and_then(Value::as_bool) == Some(true),
+                        block_on_failure: hook.get("onFailure").and_then(Value::as_str)
+                            == Some("block"),
+                        args,
+                        powershell: hook.get("shell").and_then(Value::as_str) == Some("powershell"),
                     });
                 }
             }
@@ -544,6 +664,24 @@ impl Hooks {
         }
         let mut stdin = input.to_string();
         for command in self.matching(event, tool) {
+            if let Some(condition) = &command.condition
+                && !condition.matches(tool, &input)
+            {
+                continue;
+            }
+            if command.background {
+                // `async`: runs on its own; nothing waits for its answer.
+                let command = command.clone();
+                let cwd = self.cwd.clone();
+                let stdin = stdin.clone();
+                tokio::spawn(async move {
+                    let _ = match &command.http {
+                        Some(http) => run_http(http, command.timeout, &stdin).await,
+                        None => run_command(&command, &cwd, &stdin).await,
+                    };
+                });
+                continue;
+            }
             let result = match (&command.http, &command.prompt) {
                 (Some(http), _) => run_http(http, command.timeout, &stdin).await,
                 (None, Some(prompt)) => {
@@ -558,6 +696,15 @@ impl Hooks {
                         return outcome;
                     }
                     if code != Some(0) {
+                        if command.block_on_failure {
+                            outcome.blocked = Some(format!(
+                                "a {} hook failed ({}): {}",
+                                self.event_name(event),
+                                code.map_or("killed".to_string(), |c| format!("exit {c}")),
+                                stderr.trim()
+                            ));
+                            return outcome;
+                        }
                         eprintln!(
                             "ramharness: {} hook `{}` failed ({}): {}",
                             self.event_name(event),
@@ -627,11 +774,20 @@ impl Hooks {
                         }
                     }
                 }
-                Err(err) => eprintln!(
-                    "ramharness: {} hook `{}` did not run: {err}",
-                    self.event_name(event),
-                    command.command
-                ),
+                Err(err) => {
+                    if command.block_on_failure {
+                        outcome.blocked = Some(format!(
+                            "a {} hook did not run: {err}",
+                            self.event_name(event)
+                        ));
+                        return outcome;
+                    }
+                    eprintln!(
+                        "ramharness: {} hook `{}` did not run: {err}",
+                        self.event_name(event),
+                        command.command
+                    )
+                }
             }
         }
         outcome
@@ -865,19 +1021,24 @@ async fn run_command(
     cwd: &Path,
     stdin: &str,
 ) -> std::io::Result<(Option<i32>, String, String)> {
-    #[cfg(windows)]
-    let mut process = {
-        // `/S` strips the outer quotes and runs the rest as written; Rust's
-        // own quoting would turn inner quotes into `\"`, which cmd keeps.
-        let mut process = tokio::process::Command::new("cmd");
-        process.raw_arg(format!("/D /S /C \"{}\"", command.command));
+    let mut process = if let Some(args) = &command.args {
+        // Exec form: no shell, so nothing in the arguments is interpreted.
+        let mut process = tokio::process::Command::new(&command.command);
+        process.args(args);
         process
-    };
-    #[cfg(not(windows))]
-    let mut process = {
-        let mut process = tokio::process::Command::new("sh");
-        process.arg("-c").arg(&command.command);
+    } else if command.powershell {
+        let program = if cfg!(windows) && which("pwsh").is_none() {
+            "powershell"
+        } else {
+            "pwsh"
+        };
+        let mut process = tokio::process::Command::new(program);
         process
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg(&command.command);
+        process
+    } else {
+        shell_process(&command.command)
     };
     process
         .current_dir(cwd)
@@ -909,9 +1070,139 @@ async fn run_command(
     }
 }
 
+/// The command in the platform's shell: `cmd` on Windows, `sh` elsewhere.
+fn shell_process(command: &str) -> tokio::process::Command {
+    #[cfg(windows)]
+    {
+        // `/S` strips the outer quotes and runs the rest as written; Rust's
+        // own quoting would turn inner quotes into `\"`, which cmd keeps.
+        let mut process = tokio::process::Command::new("cmd");
+        process.raw_arg(format!("/D /S /C \"{command}\""));
+        process
+    }
+    #[cfg(not(windows))]
+    {
+        let mut process = tokio::process::Command::new("sh");
+        process.arg("-c").arg(command);
+        process
+    }
+}
+
+/// Where `program` is on PATH, if anywhere.
+fn which(program: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    let names: Vec<String> = if cfg!(windows) {
+        vec![format!("{program}.exe"), format!("{program}.cmd")]
+    } else {
+        vec![program.to_string()]
+    };
+    std::env::split_paths(&path)
+        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+        .find(|candidate| candidate.is_file())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn if_conditions_match_like_permission_rules() {
+        let call = |tool: &str, key: &str, value: &str| {
+            (tool.to_string(), json!({"tool_input": {key: value}}))
+        };
+        let rule = IfRule::parse("Bash(git push:*)").expect("rule");
+        let (tool, input) = call("bash", "command", "git push origin main");
+        assert!(rule.matches(Some(&tool), &input));
+        let (tool, input) = call("pwsh", "command", "git push");
+        assert!(rule.matches(Some(&tool), &input));
+        let (tool, input) = call("bash", "command", "git pushx");
+        assert!(!rule.matches(Some(&tool), &input));
+        let (tool, input) = call("read", "command", "git push");
+        assert!(!rule.matches(Some(&tool), &input));
+
+        let rule = IfRule::parse("Bash(rm *)").expect("rule");
+        let (tool, input) = call("bash", "command", "rm -rf build");
+        assert!(rule.matches(Some(&tool), &input));
+        let (tool, input) = call("bash", "command", "ls");
+        assert!(!rule.matches(Some(&tool), &input));
+
+        let rule = IfRule::parse("Edit(./src/*.rs)").expect("rule");
+        let (tool, input) = call("write", "path", "src/main.rs");
+        assert!(rule.matches(Some(&tool), &input));
+        let (tool, input) = call("edit", "path", "src\\lib.rs");
+        assert!(rule.matches(Some(&tool), &input));
+        let (tool, input) = call("edit", "path", "docs/a.md");
+        assert!(!rule.matches(Some(&tool), &input));
+
+        let rule = IfRule::parse("Read").expect("rule");
+        assert!(rule.matches(Some("grep"), &json!({})));
+        assert!(!rule.matches(None, &json!({})));
+        assert!(IfRule::parse("Bash(ls").is_none());
+
+        let (_, notes) = Hooks::from_settings(
+            Path::new("."),
+            &json!({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "x", "if": "Bash(ls"}]}]}}),
+        );
+        assert!(notes.iter().any(|note| note.contains("`if`")), "{notes:?}");
+    }
+
+    #[tokio::test]
+    async fn exec_form_powershell_on_failure_and_async_hooks_run_as_told() {
+        let dir = tempfile::tempdir().expect("dir");
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        let hook = |extra: Value| {
+            let mut hook = json!({"type": "command"});
+            if let (Some(object), Some(extra)) = (hook.as_object_mut(), extra.as_object()) {
+                object.extend(extra.clone());
+            }
+            json!({"hooks": {"UserPromptSubmit": [{"hooks": [hook]}]}})
+        };
+        let run = |settings: Value| {
+            let cwd = dir.path().to_path_buf();
+            async move {
+                let (hooks, notes) = Hooks::from_settings(&cwd, &settings);
+                assert!(notes.is_empty(), "{notes:?}");
+                hooks
+                    .run(HookEvent::UserPromptSubmit, None, json!({"prompt": "p"}))
+                    .await
+            }
+        };
+        // Exec form: the `;` and quotes reach the program untouched.
+        let outcome = run(hook(json!({"command": python,
+            "args": ["-c", "import sys; print('exec form: ' + sys.argv[1])", "a;b \"c\""]})))
+        .await;
+        assert_eq!(outcome.context, vec!["exec form: a;b \"c\"".to_string()]);
+        // PowerShell.
+        let outcome = run(hook(json!({"command": "Write-Output ('ps ' + (1 + 2))",
+            "shell": "powershell"})))
+        .await;
+        assert_eq!(outcome.context, vec!["ps 3".to_string()]);
+        // Exit 1 is only reported, unless onFailure is "block".
+        let fail = json!({"command": python, "args": ["-c", "import sys; sys.stderr.write('broke'); sys.exit(1)"]});
+        assert_eq!(run(hook(fail.clone())).await.blocked, None);
+        let mut blocking = fail;
+        blocking["onFailure"] = json!("block");
+        let blocked = run(hook(blocking)).await.blocked.expect("blocked");
+        assert!(
+            blocked.contains("exit 1") && blocked.contains("broke"),
+            "{blocked}"
+        );
+        // async: returns at once, and the command still runs.
+        let flag = dir.path().join("async.flag");
+        let started = std::time::Instant::now();
+        let outcome = run(hook(json!({"command": python, "async": true, "args": ["-c",
+            "import time, pathlib; time.sleep(1); pathlib.Path('async.flag').write_text('x'); print('ignored')"]})))
+        .await;
+        assert!(started.elapsed() < std::time::Duration::from_millis(900));
+        assert!(outcome.context.is_empty());
+        for _ in 0..100 {
+            if flag.exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert!(flag.exists(), "the async hook did not run");
+    }
 
     #[test]
     fn http_header_variables_expand_only_when_allowed() {
