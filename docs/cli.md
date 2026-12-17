@@ -60,7 +60,8 @@ the session.
 | `--workspace <DIR>` | workspace recorded in diagnostics; defaults to the current directory |
 | `--variant <FILE>` | harness variant to apply (ADR 0024; see `exec` below) |
 | `--plan` | plan mode: read, then reply with a plan; nothing is changed (ADR 0029) |
-| `--allow-network` | let shell commands use the network and turn on `web_fetch` (ADR 0026) |
+| `--allow-network` | let shell commands use the network and turn on `web_fetch` and `web_search` (ADR 0026) |
+| `--plugin-dir DIR` | load the Claude Code plugin in DIR for this run (any command; repeatable; ADR 0032) |
 | `--vision` | offer `view_image` to any model (ADR 0028) |
 | `--allowed-tools ENTRIES` | allow rules for this run, in settings syntax (`Read,Bash(git log:*)`); repeatable |
 | `--disallowed-tools ENTRIES` | a bare name (`Bash`, `apply_patch`, `web_fetch`) leaves the tool out and denies it; `Bash(rm:*)` denies matching calls; repeatable |

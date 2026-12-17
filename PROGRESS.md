@@ -2401,6 +2401,10 @@ Shipped, each with its own tests and an ADR or addendum:
   (prompt, tool schemas, task) resent at each step; tool outputs are a small share. `job_output`
   and `job_stop` are now offered only after the first background job, saving about 185 tokens per
   call (ADR 0022 addendum).
+- **Plugins (Claude Code format):** sources are `--plugin-dir`, `~/.ramharness/plugins` and Claude Code
+  installs enabled in `~/.claude/settings.json`. A plugin's skills, commands, agents, hooks and MCP
+  servers are named under the plugin. `${CLAUDE_PLUGIN_ROOT}` and related variables are expanded.
+  `ramharness plugins` lists them (ADR 0032).
 - **MCP sign-in from serve clients:** `mcp/list`, `mcp/login` (the URL arrives as an `mcp/authorize`
   notification) and `mcp/logout`. Tokens are sealed with DPAPI on Windows, and legacy files are
   migrated (ADR 0019 addendum).

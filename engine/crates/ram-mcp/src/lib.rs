@@ -126,6 +126,25 @@ pub fn discover(
             }
         }
     }
+    // Plugin servers, named as Claude Code names them: `plugin_<plugin>_<server>`.
+    for plugin in ram_agent::plugins::discover(home) {
+        let vars = plugin.vars(workspace);
+        let source = plugin.root.join(".mcp.json");
+        for (server, entry) in plugin.mcp_servers() {
+            let name = format!("plugin_{}_{server}", plugin.name);
+            if servers.iter().any(|known| known.name == name) {
+                continue;
+            }
+            let entry = ram_agent::plugins::expand_json(&entry, &vars);
+            match server_from(&name, &entry, &source) {
+                Ok(mut config) => {
+                    config.auth_dir = home.map(auth_dir);
+                    servers.push(config);
+                }
+                Err(reason) => skipped.push(format!("{name} (plugin {}): {reason}", plugin.name)),
+            }
+        }
+    }
     (servers, skipped)
 }
 

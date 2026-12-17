@@ -35,6 +35,8 @@ pub struct Skill {
     pub description: String,
     /// The folder holding `SKILL.md`.
     pub dir: PathBuf,
+    /// `${NAME}` values put into the instructions (a plugin's paths).
+    pub vars: Vec<(String, String)>,
 }
 
 /// The skills a session can load.
@@ -64,6 +66,30 @@ impl Skills {
                     {
                         skills.push(skill);
                     }
+                }
+            }
+        }
+        // Plugin skills, named `plugin:skill`.
+        for plugin in crate::plugins::discover(home) {
+            let vars = plugin.vars(workspace);
+            let mut found: Vec<Skill> = Vec::new();
+            for dir in plugin.skill_dirs() {
+                if dir.join("SKILL.md").is_file() {
+                    found.extend(load(&dir));
+                    continue;
+                }
+                let Ok(entries) = std::fs::read_dir(&dir) else {
+                    continue;
+                };
+                found.extend(entries.flatten().filter_map(|entry| load(&entry.path())));
+            }
+            found.sort_by(|left, right| left.name.cmp(&right.name));
+            for mut skill in found {
+                skill.name = format!("{}:{}", plugin.name, skill.name);
+                skill.vars = vars.clone();
+                if skills.len() < MAX_SKILLS && !skills.iter().any(|known| known.name == skill.name)
+                {
+                    skills.push(skill);
                 }
             }
         }
@@ -151,6 +177,7 @@ fn load(dir: &Path) -> Option<Skill> {
         name,
         description: one_line(&description, 300),
         dir: dir.to_path_buf(),
+        vars: Vec::new(),
     })
 }
 
@@ -232,7 +259,8 @@ fn instructions(skill: &Skill) -> String {
     collect_files(&skill.dir, &skill.dir, &mut files, 0);
     files.retain(|file| file != "SKILL.md");
     files.sort();
-    let mut answer = format!("# Skill: {}\n\n{}", skill.name, body.trim());
+    let body = crate::plugins::expand(body.trim(), &skill.vars);
+    let mut answer = format!("# Skill: {}\n\n{}", skill.name, body);
     if !files.is_empty() {
         answer.push_str(&format!(
             "\n\nFiles bundled with this skill (load one with `skill` and `file`): {}",

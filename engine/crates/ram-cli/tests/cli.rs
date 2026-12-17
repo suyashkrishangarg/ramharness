@@ -765,6 +765,86 @@ fn agents_lists_the_workspace_agent_types() {
 }
 
 #[test]
+fn plugins_from_home_and_plugin_dir_give_every_component() {
+    let home = tempfile::tempdir().expect("home");
+    let workspace = tempfile::tempdir().expect("workspace");
+    let write = |path: std::path::PathBuf, text: &str| {
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+        std::fs::write(path, text).expect("write");
+    };
+    let deploy = home.path().join(".ramharness/plugins/deploy");
+    write(
+        deploy.join(".claude-plugin/plugin.json"),
+        r#"{"name": "deploy", "version": "1.0.0"}"#,
+    );
+    write(
+        deploy.join("skills/check/SKILL.md"),
+        "---\nname: check\ndescription: Checks a deploy.\n---\nRun ${CLAUDE_PLUGIN_ROOT}/check.sh",
+    );
+    write(deploy.join("commands/status.md"), "Show the deploy status.");
+    write(
+        deploy.join("agents/reviewer.md"),
+        "---\ndescription: Reviews deploys.\n---\nReview.",
+    );
+    write(
+        deploy.join("hooks/hooks.json"),
+        r#"{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo done"}]}]}}"#,
+    );
+    write(
+        deploy.join(".mcp.json"),
+        r#"{"mcpServers": {"api": {"command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/s.js"]}}}"#,
+    );
+    let extra = workspace.path().join("solo");
+    write(
+        extra.join("SKILL.md"),
+        "---\nname: solo\ndescription: A one-skill plugin.\n---\nDo it.",
+    );
+    let listed = ramharness()
+        .env("RAMHARNESS_USER_HOME", home.path())
+        .arg("--plugin-dir")
+        .arg(&extra)
+        .args(["plugins", "--json", "--workspace"])
+        .arg(workspace.path())
+        .output()
+        .expect("list");
+    assert!(listed.status.success(), "{}", stderr(&listed));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&listed)).expect("json");
+    let plugins = value["plugins"].as_array().expect("plugins");
+    assert_eq!(plugins.len(), 2, "{value}");
+    assert_eq!(plugins[0]["id"], "solo@inline");
+    assert_eq!(plugins[0]["skills"], serde_json::json!(["solo:solo"]));
+    assert_eq!(plugins[1]["id"], "deploy@local");
+    assert_eq!(plugins[1]["skills"], serde_json::json!(["deploy:check"]));
+    assert_eq!(
+        plugins[1]["commands"],
+        serde_json::json!(["/deploy:status"])
+    );
+    assert_eq!(plugins[1]["agents"], serde_json::json!(["deploy:reviewer"]));
+    assert_eq!(plugins[1]["hooks"], 1);
+    assert_eq!(
+        plugins[1]["mcp_servers"],
+        serde_json::json!(["plugin_deploy_api"])
+    );
+    // The hooks list shows the plugin's hook; the MCP list its expanded server.
+    let hooks = ramharness()
+        .env("RAMHARNESS_USER_HOME", home.path())
+        .args(["hooks", "--workspace"])
+        .arg(workspace.path())
+        .output()
+        .expect("hooks");
+    assert!(stdout(&hooks).contains("echo done"), "{}", stdout(&hooks));
+    let mcp = ramharness()
+        .env("RAMHARNESS_USER_HOME", home.path())
+        .args(["mcp", "--json", "--workspace"])
+        .arg(workspace.path())
+        .output()
+        .expect("mcp");
+    let mcp_text = stdout(&mcp);
+    assert!(mcp_text.contains("plugin_deploy_api"), "{mcp_text}");
+    assert!(!mcp_text.contains("${CLAUDE_PLUGIN_ROOT}"), "{mcp_text}");
+}
+
+#[test]
 fn mcp_logout_forgets_tokens_and_login_needs_an_http_server() {
     let home = tempfile::tempdir().expect("home");
     let workspace = tempfile::tempdir().expect("workspace");

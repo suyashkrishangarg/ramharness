@@ -97,6 +97,8 @@ struct HookCommand {
     matcher: Option<regex_lite::Regex>,
     command: String,
     timeout: Duration,
+    /// Extra environment: a plugin's `CLAUDE_PLUGIN_ROOT` and friends.
+    env: Vec<(String, String)>,
 }
 
 /// What the hooks for one event decided.
@@ -162,6 +164,20 @@ impl Hooks {
                 Err(err) => notes.push(format!("{}: not valid JSON ({err})", file.display())),
             }
         }
+        // Plugin hooks: the plugin's variables expanded in the commands and
+        // set in the process's environment.
+        for plugin in crate::plugins::discover(home) {
+            let vars = plugin.vars(workspace);
+            for table in plugin.hook_tables() {
+                let table = crate::plugins::expand_json(&table, &vars);
+                notes.extend(
+                    hooks
+                        .add_table(&table, &vars)
+                        .into_iter()
+                        .map(|note| format!("plugin {}: {note}", plugin.name)),
+                );
+            }
+        }
         (hooks, notes)
     }
 
@@ -177,8 +193,16 @@ impl Hooks {
     }
 
     fn add_settings(&mut self, settings: &Value) -> Vec<String> {
+        match settings.get("hooks") {
+            Some(table) => self.add_table(table, &[]),
+            None => Vec::new(),
+        }
+    }
+
+    /// Adds an event table (`{"PreToolUse": [...]}`).
+    fn add_table(&mut self, table: &Value, env: &[(String, String)]) -> Vec<String> {
         let mut notes = Vec::new();
-        let Some(table) = settings.get("hooks").and_then(Value::as_object) else {
+        let Some(table) = table.as_object() else {
             return notes;
         };
         for (name, groups) in table {
@@ -229,6 +253,7 @@ impl Hooks {
                         matcher: matcher.clone(),
                         command: command.to_string(),
                         timeout,
+                        env: env.to_vec(),
                     });
                 }
             }
@@ -429,6 +454,7 @@ async fn run_command(
         .current_dir(cwd)
         .env("RAMHARNESS_PROJECT_DIR", cwd)
         .env("CLAUDE_PROJECT_DIR", cwd)
+        .envs(command.env.iter().map(|(key, value)| (key, value)))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

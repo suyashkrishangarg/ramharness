@@ -47,6 +47,11 @@ struct TopCli {
     #[clap(flatten)]
     config_overrides: CliConfigOverrides,
 
+    /// Load the plugin in this folder (Claude Code's plugin format) for
+    /// this run, besides ~/.ramharness/plugins. Repeatable.
+    #[arg(long = "plugin-dir", global = true, value_name = "DIR")]
+    plugin_dirs: Vec<PathBuf>,
+
     #[command(subcommand)]
     command: Command,
 }
@@ -134,6 +139,10 @@ enum Command {
 
     /// List the custom subagent types (`.claude/agents`) of this workspace.
     Agents(ListArgs),
+
+    /// List the plugins sessions load: `--plugin-dir`, ~/.ramharness/plugins
+    /// and Claude Code installs enabled in ~/.claude/settings.json.
+    Plugins(ListArgs),
 
     /// List the permission rules from settings a session in this workspace
     /// applies.
@@ -668,6 +677,7 @@ fn main() -> std::process::ExitCode {
         Ok(cli) => cli,
         Err(err) => return clap_exit(&err),
     };
+    ram_agent::plugins::set_plugin_dirs(top_cli.plugin_dirs.clone());
     let result = arg0_dispatch_or_else(|arg0_paths: Arg0DispatchPaths| async move {
         match top_cli.command {
             Command::Run(args) => run(args).await?,
@@ -714,6 +724,7 @@ fn main() -> std::process::ExitCode {
             Command::Hooks(args) => list_hooks(&args)?,
             Command::Commands(args) => list_commands(&args)?,
             Command::Agents(args) => list_agents(&args)?,
+            Command::Plugins(args) => list_plugins(&args)?,
             Command::Permissions(args) => list_permissions(&args)?,
         }
         Ok(())
@@ -1226,6 +1237,76 @@ fn tempfile_dir() -> anyhow::Result<PathBuf> {
     ));
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+fn list_plugins(args: &ListArgs) -> anyhow::Result<()> {
+    let workspace = list_workspace(args)?;
+    let home = ram_server::provider::user_home();
+    let (plugins, notes) = ram_agent::plugins::discover_with_notes(home.as_deref());
+    let skills = ram_agent::skills::Skills::discover(&workspace, home.as_deref());
+    let commands = ram_agent::commands::Commands::discover(&workspace, home.as_deref());
+    let agents = ram_agent::agents::discover(&workspace, home.as_deref());
+    let (servers, _) = ram_mcp::discover(&workspace, home.as_deref(), false);
+    let list: Vec<Value> = plugins
+        .iter()
+        .map(|plugin| {
+            let prefix = format!("{}:", plugin.name);
+            let server_prefix = format!("plugin_{}_", plugin.name);
+            json!({
+                "id": plugin.id(),
+                "name": plugin.name,
+                "version": plugin.version,
+                "description": plugin.description,
+                "root": plugin.root.display().to_string(),
+                "skills": skills.list().iter().filter(|s| s.name.starts_with(&prefix)).map(|s| s.name.clone()).collect::<Vec<_>>(),
+                "commands": commands.list().iter().filter(|c| c.name.starts_with(&prefix)).map(|c| format!("/{}", c.name)).collect::<Vec<_>>(),
+                "agents": agents.iter().filter(|a| a.name.starts_with(&prefix)).map(|a| a.name.clone()).collect::<Vec<_>>(),
+                "hooks": plugin.hook_tables().iter().map(|table| table.as_object().map_or(0, serde_json::Map::len)).sum::<usize>(),
+                "mcp_servers": servers.iter().filter(|s| s.name.starts_with(&server_prefix)).map(|s| s.name.clone()).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({ "plugins": list, "skipped": notes }))?
+        );
+        return Ok(());
+    }
+    if list.is_empty() {
+        println!(
+            "no plugins (searched --plugin-dir, ~/.ramharness/plugins and enabledPlugins in ~/.claude/settings.json)"
+        );
+    }
+    for plugin in &list {
+        println!(
+            "{}{}  {}",
+            plugin["id"].as_str().unwrap_or_default(),
+            plugin["version"]
+                .as_str()
+                .map(|version| format!(" {version}"))
+                .unwrap_or_default(),
+            plugin["root"].as_str().unwrap_or_default()
+        );
+        for key in ["skills", "commands", "agents", "mcp_servers"] {
+            let names: Vec<&str> = plugin[key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if !names.is_empty() {
+                println!("    {key}: {}", names.join(", "));
+            }
+        }
+        if plugin["hooks"].as_u64().unwrap_or(0) > 0 {
+            println!("    hook events: {}", plugin["hooks"]);
+        }
+    }
+    for note in &notes {
+        println!("skipped: {note}");
+    }
+    Ok(())
 }
 
 fn list_agents(args: &ListArgs) -> anyhow::Result<()> {

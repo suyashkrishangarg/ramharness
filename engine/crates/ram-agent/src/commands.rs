@@ -93,6 +93,54 @@ impl Commands {
                 }
             }
         }
+        // Plugin commands, named `plugin:command`.
+        for plugin in crate::plugins::discover(home) {
+            let vars = plugin.vars(workspace);
+            let mut found = Vec::new();
+            for source in plugin.command_sources() {
+                match source {
+                    crate::plugins::CommandSource::Dir(dir) => collect(&dir, "", &mut found, 0),
+                    crate::plugins::CommandSource::File { name, path } => {
+                        let mut one = Vec::new();
+                        if let Some(parent) = path.parent() {
+                            collect(parent, "", &mut one, 3);
+                        }
+                        let stem = path.file_stem().and_then(|stem| stem.to_str());
+                        if let Some(mut command) = one
+                            .into_iter()
+                            .find(|command| Some(command.name.as_str()) == stem)
+                        {
+                            if let Some(name) = name {
+                                command.name = name;
+                            }
+                            found.push(command);
+                        }
+                    }
+                    crate::plugins::CommandSource::Inline {
+                        name,
+                        description,
+                        content,
+                    } => found.push(Command {
+                        description: if description.is_empty() {
+                            first_line(&content)
+                        } else {
+                            description
+                        },
+                        name,
+                        body: content,
+                        file: plugin.root.join(".claude-plugin").join("plugin.json"),
+                    }),
+                }
+            }
+            found.sort_by(|left, right| left.name.cmp(&right.name));
+            for mut command in found {
+                command.name = format!("{}:{}", plugin.name, command.name);
+                command.body = crate::plugins::expand(&command.body, &vars);
+                if !commands.iter().any(|known| known.name == command.name) {
+                    commands.push(command);
+                }
+            }
+        }
         Self { commands }
     }
 
