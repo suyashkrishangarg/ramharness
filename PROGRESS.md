@@ -2401,6 +2401,9 @@ Shipped, each with its own tests and an ADR or addendum:
   (prompt, tool schemas, task) resent at each step; tool outputs are a small share. `job_output`
   and `job_stop` are now offered only after the first background job, saving about 185 tokens per
   call (ADR 0022 addendum).
+- **Language servers:** Claude Code's `.lsp.json` (user, plugin and trusted workspace). The deferred
+  `lsp` tool does definitions, references, hover, symbols, calls and diagnostics. After every edit,
+  the server's new errors are added to the tool result. Verified live with pylsp (ADR 0038).
 - **Output styles:** built-in `default`, `explanatory` and `learning`. Style files come from user,
   plugin and workspace `output-styles` folders. The `outputStyle` setting or `--output-style` picks
   one, and `ramharness output-styles` lists them (ADR 0037).

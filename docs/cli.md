@@ -234,6 +234,34 @@ and `settings.local.json`; the last one set wins. `run --output-style NAME` and
 unknown name in the setting falls back to the default with a warning. Subagents keep the default
 style. `ramharness output-styles` lists every style and marks the chosen one.
 
+### Language servers (`lsp.json`)
+
+Language servers give the model the deferred `lsp` tool. Its operations are:
+
+- `goToDefinition`, `goToImplementation` and `findReferences`;
+- `hover`;
+- `documentSymbol` and `workspaceSymbol`;
+- `incomingCalls` and `outgoingCalls`;
+- `diagnostics`.
+
+After an `edit`, `write`, `apply_patch` or `notebook_edit`, the server's new errors and warnings
+for the changed files are added to the tool result. The configuration uses Claude Code's
+`.lsp.json` format:
+
+```json
+{ "python": { "command": "pylsp", "extensionToLanguage": { ".py": "python" } },
+  "rust":   { "command": "rust-analyzer", "extensionToLanguage": { ".rs": "rust" } } }
+```
+
+Optional fields are `args`, `env`, `initializationOptions`, `settings` and `startupTimeout`
+(milliseconds). Servers are read from:
+
+- `~/.ramharness/lsp.json`;
+- plugins (`.lsp.json` or the manifest's `lspServers`);
+- in a trusted workspace only, `.ramharness/lsp.json` and `.lsp.json`.
+
+A server starts the first time it is needed and stops with the session.
+
 ### `ramharness index build|status|search ...`
 
 Builds, inspects and queries the local retrieval index described in

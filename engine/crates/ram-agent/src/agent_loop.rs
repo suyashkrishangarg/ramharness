@@ -46,6 +46,45 @@ use crate::model::StreamTarget;
 use crate::profile::FORGET_TOOL;
 use crate::profile::Profile;
 
+/// What `EditFeedback::after_edit` returns.
+pub type FeedbackFuture<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send + 'a>>;
+
+/// Checks files after an edit tool changed them, such as a language
+/// server's diagnostics. The text, when any, is added to the tool result.
+pub trait EditFeedback: Send + Sync {
+    fn after_edit(&self, files: Vec<String>) -> FeedbackFuture<'_>;
+}
+
+/// The files an edit tool's call changed, as its arguments name them.
+pub fn edited_files(tool: &str, arguments: &Value) -> Vec<String> {
+    let field = |key: &str| {
+        arguments
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .into_iter()
+            .collect()
+    };
+    match tool {
+        "edit" | "write" => field("path"),
+        "notebook_edit" => field("notebook_path"),
+        "apply_patch" => arguments
+            .get("patch")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| {
+                ["*** Add File: ", "*** Update File: ", "*** Move to: "]
+                    .iter()
+                    .find_map(|prefix| line.strip_prefix(prefix))
+            })
+            .map(|path| path.trim().to_string())
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// A model client, a profile and a dispatcher, run as one turn provider.
 #[derive(Clone)]
 pub struct AgentLoop {
@@ -62,6 +101,7 @@ pub struct AgentLoop {
     escalation: Option<crate::route::Escalation>,
     /// Tools served outside the dispatcher (MCP servers).
     external: Vec<Arc<dyn crate::external::ExternalTools>>,
+    edit_feedback: Option<Arc<dyn EditFeedback>>,
     /// User commands run at fixed points of the turn (ADR 0021).
     hooks: Option<Arc<Hooks>>,
     /// Background jobs; shared by the clones that run each turn, so they
@@ -133,6 +173,7 @@ impl AgentLoop {
             summarizer: None,
             escalation: None,
             external: Vec::new(),
+            edit_feedback: None,
             hooks: None,
             jobs: Arc::new(crate::jobs::Jobs::default()),
             session_started: Arc::default(),
@@ -280,6 +321,12 @@ impl AgentLoop {
     /// Offers tools served outside the dispatcher, such as MCP servers.
     pub fn with_external_tools(mut self, tools: Arc<dyn crate::external::ExternalTools>) -> Self {
         self.external.push(tools);
+        self
+    }
+
+    /// Checks files after each completed edit (language server diagnostics).
+    pub fn with_edit_feedback(mut self, feedback: Arc<dyn EditFeedback>) -> Self {
+        self.edit_feedback = Some(feedback);
         self
     }
 
@@ -1534,6 +1581,20 @@ impl AgentLoop {
             let mut text = fit_output(text, self.profile.max_output_bytes());
             if let Some(reason) = post {
                 text.push_str(&format!("\n\n[PostToolUse hook] {reason}"));
+            }
+            if status == ToolStatus::Completed
+                && let Some(feedback) = &self.edit_feedback
+            {
+                let arguments =
+                    serde_json::from_str::<Value>(&call.arguments).unwrap_or(Value::Null);
+                let files = edited_files(&call.name, &arguments);
+                if !files.is_empty()
+                    && let Some(found) = feedback.after_edit(files).await
+                {
+                    text.truncate(text.trim_end().len());
+                    text.push_str("\n\n");
+                    text.push_str(&found);
+                }
             }
             if status != ToolStatus::Completed {
                 guards.failures += 1;

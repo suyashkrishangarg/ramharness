@@ -475,6 +475,39 @@ impl Plugin {
         }
         servers
     }
+
+    /// Language server configs (`.lsp.json` format) with where each came
+    /// from: `.lsp.json` at the root, and the manifest's `lspServers` (a
+    /// path, an inline object, or a list of them).
+    pub fn lsp_configs(&self) -> Vec<(Value, PathBuf)> {
+        let read = |path: &Path| -> Option<Value> {
+            serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+        };
+        let mut configs = Vec::new();
+        let default = self.root.join(".lsp.json");
+        if let Some(value) = read(&default) {
+            configs.push((value, default));
+        }
+        let entries: Vec<&Value> = match self.manifest.get("lspServers") {
+            Some(Value::Array(items)) => items.iter().collect(),
+            Some(value) => vec![value],
+            None => Vec::new(),
+        };
+        for entry in entries {
+            match entry {
+                Value::String(text) => {
+                    if let Some(path) = self.path(text)
+                        && let Some(value) = read(&path)
+                    {
+                        configs.push((value, path));
+                    }
+                }
+                Value::Object(_) => configs.push((entry.clone(), self.root.join(MANIFEST))),
+                _ => {}
+            }
+        }
+        configs
+    }
 }
 
 /// Replaces `${NAME}` for each of `vars` in `text`; other text is kept.

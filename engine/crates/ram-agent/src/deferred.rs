@@ -41,6 +41,7 @@ pub const DEFERRED_BUILTINS: &[&str] = &[
     "forget",
     "notebook_edit",
     "memory",
+    "lsp",
 ];
 
 /// The first line of a `tool_search` answer that loaded tools.

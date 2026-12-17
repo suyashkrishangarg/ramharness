@@ -458,6 +458,24 @@ impl ProviderSpec {
             if let Some(memory) = memory {
                 agent = agent.with_external_tools(Arc::new(memory));
             }
+            // Language servers, started on first use (ADR 0038).
+            let (servers, notes) = ram_agent::lsp::discover(
+                &root,
+                home.as_deref(),
+                options.trust == ram_policy::ProjectTrust::Trusted,
+            );
+            for note in notes {
+                eprintln!("ramharness: lsp: {note}");
+            }
+            if !servers.is_empty() {
+                // The same servers answer the tool and check each edit.
+                let lsp = Arc::new(ram_agent::lsp::LspTool(Arc::new(ram_agent::lsp::Lsp::new(
+                    &root, servers,
+                ))));
+                agent = agent
+                    .with_external_tools(lsp.clone())
+                    .with_edit_feedback(lsp);
+            }
             // Questions to the user, when someone can answer and this is
             // not a subagent.
             if !options.is_subagent
