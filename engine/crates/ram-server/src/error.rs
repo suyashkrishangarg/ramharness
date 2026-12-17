@@ -30,6 +30,8 @@ pub enum ServerError {
     AlreadyResolved(String),
     #[error("transport error: {0}")]
     Transport(String),
+    #[error("MCP sign-in failed: {0}")]
+    McpLogin(String),
     #[error("core error: {0}")]
     Core(#[from] ram_core::CoreError),
     #[error("event log error: {0}")]
@@ -53,9 +55,12 @@ impl ServerError {
             Self::AlreadyResolved(_) => error_codes::ALREADY_RESOLVED,
             Self::Core(ram_core::CoreError::Cancelled) => error_codes::CANCELLED,
             Self::Core(ram_core::CoreError::BudgetExhausted(_)) => error_codes::POLICY_DENIED,
-            Self::Core(_) | Self::Events(_) | Self::Json(_) | Self::Io(_) | Self::Transport(_) => {
-                error_codes::INTERNAL_ERROR
-            }
+            Self::Core(_)
+            | Self::Events(_)
+            | Self::Json(_)
+            | Self::Io(_)
+            | Self::Transport(_)
+            | Self::McpLogin(_) => error_codes::INTERNAL_ERROR,
         }
     }
 
@@ -72,6 +77,7 @@ impl ServerError {
             Self::Unauthorized(_) => "unauthorized",
             Self::AlreadyResolved(_) => "already_resolved",
             Self::Transport(_) => "transport",
+            Self::McpLogin(_) => "mcp_login_failed",
             Self::Core(ram_core::CoreError::Cancelled) => "cancelled",
             Self::Core(ram_core::CoreError::BudgetExhausted(_)) => "budget_exhausted",
             Self::Core(_) => "core",

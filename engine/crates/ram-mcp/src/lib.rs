@@ -30,6 +30,7 @@
 //! servers stop when the session's agent is dropped.
 
 pub mod auth;
+pub mod protect;
 
 use std::collections::BTreeMap;
 use std::path::Path;

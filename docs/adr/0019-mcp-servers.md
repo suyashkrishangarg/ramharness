@@ -150,3 +150,35 @@ No server process was left running after either session.
   - **Live:** with DeepWiki (`https://mcp.deepwiki.com/mcp`) and Notion (OAuth) configured,
     a NIM Super VL run listed DeepWiki's three tools. Notion was skipped with "run
     `ramharness mcp login notion`". No client was registered with Notion.
+
+## Addendum (18 December 2026): sign-in from serve clients; tokens sealed with DPAPI
+
+- **Serve.** `mcp/list`, `mcp/login` and `mcp/logout` (docs/server.md). `mcp/login`
+  runs the same `auth::login` as the CLI. Its `open` callback sends the address to
+  the client as an `mcp/authorize` notification, instead of starting a browser on
+  the server. The loopback redirect means the browser must run where `serve` runs,
+  as with the CLI. Servers are discovered with the server's own workspace and trust
+  decision, so an untrusted workspace's `.mcp.json` is not listed.
+- **Token sealing.** Claude Code uses the Keychain on macOS and a plain file on
+  Windows and Linux. ramharness now encrypts the secret part of each token file with
+  DPAPI on Windows (`ram-mcp/src/protect.rs`):
+  - `CryptProtectData` with an application entropy;
+  - the file keeps its `url` in clear for the copied-file check, and `sealed` as hex;
+  - another Windows user, or a copy on another machine, cannot open it.
+
+  The Credential Manager was not used: it caps a secret at 2,560 bytes, and a token
+  set with its client registration can exceed that. A file from before sealing is
+  read once and rewritten sealed. On Unix the file stays mode 0600. No new crate was
+  needed: one more `windows-sys` feature.
+- **Tests:**
+  - `protect` unit tests: round trip, no plaintext, a changed byte fails, hex;
+  - `ram-mcp/tests/oauth.rs`: the token file no longer contains `tok-1` on Windows, it
+    loads through the store, and the hub still refreshes to `tok-2`; a legacy plaintext
+    file loads and is rewritten sealed;
+  - `ram-server/tests/mcp_signin.rs`: `mcp/list` shows the HTTP and stdio servers,
+    unsigned; stdio and unknown names are refused; `mcp/login` sends exactly one
+    `mcp/authorize` with a PKCE address; a scripted browser follows it and the
+    request answers `signed_in`; `mcp/list` then shows `signed_in: true`; `mcp/logout`
+    answers `true`, then `false`.
+- **Still open:** step-up scope upgrades. A sign-in for a remote `serve` client
+  would need a redirect the client can reach.

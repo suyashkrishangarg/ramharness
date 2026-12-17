@@ -5,7 +5,8 @@
 //! rmcp does the protocol: discovery from the server's 401 challenge
 //! (protected resource and authorization server metadata), dynamic client
 //! registration, PKCE and the token exchange. This module keeps the tokens
-//! in a file per server URL and runs the loopback redirect.
+//! in a file per server URL, sealed to the Windows user with DPAPI
+//! (`protect`), and runs the loopback redirect.
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -73,24 +74,40 @@ impl CredentialStore for FileStore {
         if value.get("url").and_then(Value::as_str) != Some(self.url.as_str()) {
             return Ok(None);
         }
-        let credentials = value
-            .get_mut("credentials")
-            .map(Value::take)
-            .unwrap_or(Value::Null);
-        serde_json::from_value(credentials)
-            .map(Some)
-            .map_err(|e| self.error("parsing", e))
+        if let Some(sealed) = value.get("sealed").and_then(Value::as_str) {
+            let bytes = crate::protect::from_hex(sealed)
+                .ok_or_else(|| self.error("parsing", "the sealed tokens are not hex"))?;
+            let plain = crate::protect::unseal(&bytes).map_err(|e| self.error("opening", e))?;
+            return serde_json::from_slice(&plain)
+                .map(Some)
+                .map_err(|e| self.error("parsing", e));
+        }
+        // A file from before sealing: read it, and seal it now.
+        let credentials: StoredCredentials = serde_json::from_value(
+            value
+                .get_mut("credentials")
+                .map(Value::take)
+                .unwrap_or(Value::Null),
+        )
+        .map_err(|e| self.error("parsing", e))?;
+        if crate::protect::SEALS {
+            self.save(credentials.clone()).await?;
+        }
+        Ok(Some(credentials))
     }
 
     async fn save(&self, credentials: StoredCredentials) -> Result<(), AuthError> {
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| self.error("creating the folder of", e))?;
         }
-        let text = serde_json::to_string_pretty(&json!({
-            "url": self.url,
-            "credentials": credentials,
-        }))
-        .map_err(|e| self.error("writing", e))?;
+        let document = if crate::protect::SEALS {
+            let plain = serde_json::to_vec(&credentials).map_err(|e| self.error("writing", e))?;
+            let sealed = crate::protect::seal(&plain).map_err(|e| self.error("sealing", e))?;
+            json!({ "url": self.url, "sealed": crate::protect::to_hex(&sealed) })
+        } else {
+            json!({ "url": self.url, "credentials": credentials })
+        };
+        let text = serde_json::to_string_pretty(&document).map_err(|e| self.error("writing", e))?;
         let temp = self.path.with_extension("json.tmp");
         write_private(&temp, text.as_bytes()).map_err(|e| self.error("writing", e))?;
         std::fs::rename(&temp, &self.path).map_err(|e| self.error("writing", e))
@@ -106,7 +123,8 @@ impl CredentialStore for FileStore {
 }
 
 /// Writes a file only its owner can read: mode 0600 on Unix; on Windows the
-/// user's profile folder already belongs to the user alone.
+/// user's profile folder already belongs to the user alone, and the secret
+/// part is sealed with DPAPI.
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);

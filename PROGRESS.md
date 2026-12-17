@@ -2401,6 +2401,9 @@ Shipped, each with its own tests and an ADR or addendum:
   (prompt, tool schemas, task) resent at each step; tool outputs are a small share. `job_output`
   and `job_stop` are now offered only after the first background job, saving about 185 tokens per
   call (ADR 0022 addendum).
+- **MCP sign-in from serve clients:** `mcp/list`, `mcp/login` (the URL arrives as an `mcp/authorize`
+  notification) and `mcp/logout`. Tokens are sealed with DPAPI on Windows, and legacy files are
+  migrated (ADR 0019 addendum).
 - **Prompt caching:** Gemini's implicit cache is measured live (10,213 of 13,778 tokens cached on a
   repeat). DeepSeek cache hits are now read. Old tool outputs are cleared only in batches of at least
   5% of the window, so the cache is not missed at every step. OpenRouter Claude and Gemini models get

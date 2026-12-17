@@ -79,6 +79,13 @@ pub struct ModeParams {
     pub permission_mode: Option<String>,
 }
 
+/// `mcp/login` and `mcp/logout`: an HTTP MCP server by name.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct McpServerParams {
+    pub name: String,
+}
+
 /// `session/prompt`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]

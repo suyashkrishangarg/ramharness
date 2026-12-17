@@ -340,6 +340,9 @@ impl Server {
             "session/mode" => self.session_mode(params).await,
             "session/end" => self.session_end(params).await,
             "session/events" => self.session_events(params).await,
+            "mcp/list" => Ok(self.mcp_list()),
+            "mcp/login" => self.mcp_login(params, notifier).await,
+            "mcp/logout" => self.mcp_logout(params),
             "approval/request" => self.approval_request(params).await,
             "approval/resolve" => self.approval_resolve(params).await,
             other => Err(ServerError::UnknownMethod(other.to_string())),
@@ -353,6 +356,107 @@ impl Server {
                 let _ = handle.shutdown().await;
             }
         }
+    }
+
+    /// The MCP servers sessions here would load, as `ramharness mcp` lists
+    /// them, with each HTTP server's sign-in state.
+    fn mcp_servers(&self) -> (Vec<ram_mcp::ServerConfig>, Vec<String>) {
+        let home = crate::provider::user_home();
+        ram_mcp::discover(
+            &self.config.workspace,
+            home.as_deref(),
+            self.config.trust == ram_policy::ProjectTrust::Trusted,
+        )
+    }
+
+    fn mcp_list(&self) -> Value {
+        let (servers, skipped) = self.mcp_servers();
+        let servers: Vec<Value> = servers
+            .iter()
+            .map(|server| match &server.url {
+                Some(url) => json!({
+                    "name": server.name,
+                    "transport": "http",
+                    "url": url,
+                    "signed_in": server
+                        .auth_dir
+                        .as_ref()
+                        .is_some_and(|dir| ram_mcp::auth::FileStore::new(dir, url).exists()),
+                }),
+                None => json!({
+                    "name": server.name,
+                    "transport": "stdio",
+                    "command": server.command,
+                }),
+            })
+            .collect();
+        json!({ "servers": servers, "skipped": skipped })
+    }
+
+    /// The URL and token folder of the HTTP server `name`.
+    fn mcp_http(&self, name: &str) -> Result<(String, PathBuf), ServerError> {
+        let server = self
+            .mcp_servers()
+            .0
+            .into_iter()
+            .find(|server| server.name == name)
+            .ok_or_else(|| ServerError::InvalidParams(format!("no MCP server named {name:?}")))?;
+        let url = server.url.ok_or_else(|| {
+            ServerError::InvalidParams(format!(
+                "{name} is a stdio server; only HTTP servers sign in"
+            ))
+        })?;
+        let dir = server.auth_dir.ok_or_else(|| {
+            ServerError::InvalidParams("no home folder (set RAMHARNESS_USER_HOME)".to_string())
+        })?;
+        Ok((url, dir))
+    }
+
+    /// Signs in to an HTTP MCP server for the client. The address to open
+    /// arrives as an `mcp/authorize` notification; the request answers when
+    /// the browser comes back to this machine's loopback redirect (so the
+    /// browser must run where the server runs), or after five minutes.
+    async fn mcp_login(
+        &self,
+        params: Option<Value>,
+        notifier: &dyn Notifier,
+    ) -> Result<Value, ServerError> {
+        let params: crate::params::McpServerParams = decode(params)?;
+        let (url, dir) = self.mcp_http(&params.name)?;
+        let (sender, mut addresses) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let open = move |address: &str| {
+            let _ = sender.send(address.to_string());
+        };
+        let login = ram_mcp::auth::login(&url, &dir, &open);
+        tokio::pin!(login);
+        let outcome = loop {
+            tokio::select! {
+                outcome = &mut login => break outcome,
+                Some(address) = addresses.recv() => {
+                    notifier
+                        .notify(
+                            "mcp/authorize",
+                            json!({ "name": params.name, "url": address }),
+                        )
+                        .await?;
+                }
+            }
+        };
+        match outcome.map_err(ServerError::McpLogin)? {
+            ram_mcp::auth::LoginOutcome::SignedIn(_) => {
+                Ok(json!({ "name": params.name, "status": "signed_in" }))
+            }
+            ram_mcp::auth::LoginOutcome::NotNeeded => {
+                Ok(json!({ "name": params.name, "status": "not_needed" }))
+            }
+        }
+    }
+
+    fn mcp_logout(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: crate::params::McpServerParams = decode(params)?;
+        let (url, dir) = self.mcp_http(&params.name)?;
+        let signed_out = ram_mcp::auth::logout(&url, &dir)?;
+        Ok(json!({ "name": params.name, "signed_out": signed_out }))
     }
 
     fn initialize(&self, params: Option<Value>) -> Result<Value, ServerError> {

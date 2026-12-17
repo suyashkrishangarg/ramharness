@@ -61,6 +61,22 @@ Approvals are managed through `ram-policy::ApprovalRegistry`:
   ```
 - The first client to submit wins. Any subsequent submission returns error code `-32007` (`ALREADY_RESOLVED`).
 
+## MCP Servers & Sign-In
+
+A client can list the MCP servers its sessions load and sign in to HTTP servers
+that use OAuth. These are the same as `ramharness mcp`, `mcp login` and `mcp logout`:
+- `mcp/list` → `{"servers": [{"name", "transport": "http", "url", "signed_in"} | {"name", "transport": "stdio", "command"}], "skipped": [...]}`.
+- `mcp/login` `{"name": "notion"}`: the server sends the notification
+  `mcp/authorize` `{"name", "url"}` with the address to open in a browser. The
+  request answers `{"name", "status": "signed_in" | "not_needed"}` when the browser
+  returns to the server's loopback redirect. The browser must therefore run on the
+  machine where `serve` runs. The request fails with kind `mcp_login_failed` (or
+  `invalid_params` for a stdio or unknown server). It times out after five minutes.
+- `mcp/logout` `{"name"}` → `{"name", "signed_out": bool}`.
+
+Tokens are stored in `~/.ramharness/mcp-auth`. On Windows they are sealed with DPAPI
+to the signed-in user, and on Unix the file is mode 0600 (ADR 0019).
+
 ## SDKs
 
 SDK stubs and generated types are maintained in `sdk/`:

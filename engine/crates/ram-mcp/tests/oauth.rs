@@ -108,7 +108,22 @@ async fn login_then_the_hub_uses_and_refreshes_the_token() {
         panic!("expected a sign-in, got {outcome:?}");
     };
     let saved = std::fs::read_to_string(&path).expect("token file");
-    assert!(saved.contains("tok-1") && saved.contains(&url), "{saved}");
+    assert!(saved.contains(&url), "{saved}");
+    // On Windows the token is sealed with DPAPI: not in the file as text.
+    assert_eq!(saved.contains("tok-1"), !ram_mcp::protect::SEALS, "{saved}");
+    let store = ram_mcp::auth::FileStore::new(tokens.path(), &url);
+    let loaded = rmcp_load(&store).await;
+    assert!(loaded.contains("tok-1"), "{loaded}");
+    // A file from before sealing still loads, and is sealed on the way.
+    let legacy = json!({"url": url, "credentials": serde_json::from_str::<serde_json::Value>(&loaded).expect("json")});
+    std::fs::write(&path, legacy.to_string()).expect("legacy file");
+    assert_eq!(rmcp_load(&store).await, loaded);
+    let migrated = std::fs::read_to_string(&path).expect("token file");
+    assert_eq!(
+        migrated.contains("tok-1"),
+        !ram_mcp::protect::SEALS,
+        "{migrated}"
+    );
 
     // The saved token expires in five seconds, inside the refresh margin:
     // the hub refreshes it and calls with the new one.
@@ -130,4 +145,11 @@ impl Drop for Fixture {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+/// The stored credentials as JSON text, through the store's own reader.
+async fn rmcp_load(store: &ram_mcp::auth::FileStore) -> String {
+    use rmcp::transport::CredentialStore;
+    let credentials = store.load().await.expect("load").expect("saved");
+    serde_json::to_string(&credentials).expect("json")
 }
