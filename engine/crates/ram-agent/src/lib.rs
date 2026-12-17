@@ -18,6 +18,7 @@ pub mod agents;
 pub mod approval;
 pub mod commands;
 pub mod compact;
+pub mod deferred;
 pub mod external;
 pub mod guard;
 pub mod hooks;

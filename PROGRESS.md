@@ -2401,6 +2401,10 @@ Shipped, each with its own tests and an ADR or addendum:
   (prompt, tool schemas, task) resent at each step; tool outputs are a small share. `job_output`
   and `job_stop` are now offered only after the first background job, saving about 185 tokens per
   call (ADR 0022 addendum).
+- **Deferred tools (`tool_search`):** `web_fetch`, `todo_write`, `forget`, and large MCP tool sets
+  are named in the prompt and loaded on demand, as in Claude Code. Coding-suite A/B on Super VL:
+  24/24 at 1.41M tokens without, 23/24 at 1.07M tokens with (-24%); the one failure needed no
+  deferred tool (ADR 0030).
 
 Measurements on NIM cloud models (ADR 0027):
 

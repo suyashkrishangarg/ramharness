@@ -1431,3 +1431,70 @@ async fn a_mode_switch_between_turns_is_noted_and_replays_identically() {
     let rebuilt = agent.initial_messages(&history.messages, "next");
     assert_eq!(&rebuilt[..last.len()], &last[..]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deferred_tool_is_listed_then_loaded_by_tool_search_and_replays() {
+    let replies = vec![
+        tools_reply(vec![call(
+            "s1",
+            "tool_search",
+            r#"{"query":"select:todo_write"}"#,
+        )]),
+        tools_reply(vec![call(
+            "t1",
+            "todo_write",
+            r#"{"todos":[{"content":"plan","status":"in_progress"}]}"#,
+        )]),
+        text_reply("done"),
+    ];
+    let (requests, rebuilt, _sessions) =
+        run_and_replay("deferred", "plan the work", replies, |_| {}).await;
+
+    let names = |index: usize| -> Vec<String> {
+        requests[index]
+            .tools
+            .iter()
+            .map(|tool| tool.name.clone())
+            .collect()
+    };
+    // Listed by name, not sent, until tool_search loads it.
+    assert!(names(0).contains(&"tool_search".to_string()));
+    assert!(
+        !names(0).contains(&"todo_write".to_string()),
+        "{:?}",
+        names(0)
+    );
+    assert!(!names(0).contains(&"forget".to_string()));
+    let system = &requests[0].messages[0].content;
+    assert!(system.contains("- todo_write: "), "{system}");
+    assert!(
+        names(1).contains(&"todo_write".to_string()),
+        "{:?}",
+        names(1)
+    );
+    let answer = requests[1]
+        .messages
+        .iter()
+        .find(|m| m.tool_call_id.as_deref() == Some("s1"))
+        .expect("tool_search result");
+    assert!(
+        answer.content.starts_with("Loaded tools: todo_write. "),
+        "{}",
+        answer.content
+    );
+
+    // A resume sees the same prompt and finds the tool loaded.
+    let last = &requests.last().expect("request").messages;
+    assert_eq!(&rebuilt[..last.len()], &last[..]);
+    let profile = Profile::build(
+        ProfileKind::Standard,
+        std::path::Path::new("."),
+        &ShellInventory::discover(),
+    );
+    let deferral = ram_agent::deferred::Deferral::new(
+        &profile.tools,
+        ram_agent::deferred::Mode::Auto,
+        profile.context_window,
+    );
+    assert!(ram_agent::deferred::loaded_in(&rebuilt, &deferral).contains("todo_write"));
+}

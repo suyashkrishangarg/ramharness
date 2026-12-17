@@ -328,12 +328,34 @@ impl AgentLoop {
         &self.profile
     }
 
+    /// The tools among `tools` listed by name instead of sent (standard
+    /// profile only; see [`crate::deferred`]).
+    fn deferral(&self, tools: &[crate::model::ToolSchema]) -> crate::deferred::Deferral {
+        if self.profile.kind != crate::profile::ProfileKind::Standard {
+            return crate::deferred::Deferral::default();
+        }
+        crate::deferred::Deferral::new(
+            tools,
+            crate::deferred::Mode::from_env(),
+            self.profile.context_window,
+        )
+    }
+
     /// The messages a turn starts from: the profile prompt, the history and
     /// the new prompt. Later system notices become user-visible notes,
     /// because many local chat templates accept one system message only.
     pub fn initial_messages(&self, history: &[TurnMessage], prompt: &str) -> Vec<ChatMessage> {
         let mut messages = Vec::with_capacity(history.len() + 2);
-        messages.push(ChatMessage::system(self.profile.system_prompt.clone()));
+        let deferral = self.deferral(&self.profile.tools);
+        messages.push(ChatMessage::system(if deferral.is_empty() {
+            self.profile.system_prompt.clone()
+        } else {
+            format!(
+                "{}{}",
+                self.profile.system_prompt,
+                deferral.prompt_section()
+            )
+        }));
         for message in history {
             messages.push(match message.role {
                 TurnRole::User => ChatMessage {
@@ -390,6 +412,21 @@ impl AgentLoop {
         if tools.iter().any(|tool| tool.name == "pwsh") {
             self.dispatcher.warm_up("pwsh");
         }
+        // Rarely used tools are listed by name and loaded with tool_search.
+        // The list includes external tools here, so it replaces the one
+        // `initial_messages` made from the profile's own tools.
+        let deferral = self.deferral(&tools);
+        if !deferral.is_empty() {
+            tools.push(crate::deferred::schema());
+            if let Some(system) = messages.first_mut() {
+                system.content = format!(
+                    "{}{}",
+                    self.profile.system_prompt,
+                    deferral.prompt_section()
+                );
+            }
+        }
+        let mut loaded = crate::deferred::loaded_in(&messages, &deferral);
         let mut guards = TurnGuards {
             background: tools
                 .iter()
@@ -570,15 +607,13 @@ impl AgentLoop {
                             // `job_output` and `job_stop` cost every call
                             // about 185 tokens and do nothing before the
                             // session's first background job.
-                            tools: if self.jobs.is_empty() {
-                                tools
-                                    .iter()
-                                    .filter(|tool| !crate::jobs::is_job_tool(&tool.name))
-                                    .cloned()
-                                    .collect()
-                            } else {
-                                tools.clone()
-                            },
+                            tools: deferral
+                                .offered(&tools, &loaded)
+                                .into_iter()
+                                .filter(|tool| {
+                                    !self.jobs.is_empty() || !crate::jobs::is_job_tool(&tool.name)
+                                })
+                                .collect(),
                         },
                         StreamTarget {
                             events: events.clone(),
@@ -739,6 +774,15 @@ impl AgentLoop {
             // Pictures `view_image` shows after this step's results.
             let mut images: Vec<(String, String)> = Vec::new();
             for call in &reply.tool_calls {
+                if deferral.defers(&call.name) {
+                    loaded.insert(call.name.clone());
+                }
+                if call.name == crate::deferred::TOOL_SEARCH && !deferral.is_empty() {
+                    let (text, names) = deferral.answer(&call.arguments);
+                    loaded.extend(names);
+                    internal.push(Some(text));
+                    continue;
+                }
                 if (call.name == crate::jobs::JOB_OUTPUT_TOOL
                     || call.name == crate::jobs::JOB_STOP_TOOL)
                     && self.profile.allows(&call.name)
