@@ -10082,6 +10082,7 @@ version = "0.11.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a9746dbde176634f4f2f1faf2404e30a31b2bc1e9cafb5329c95d8177a18c9fc"
 dependencies = [
+ "aws-lc-rs",
  "bytes",
  "getrandom 0.4.2",
  "lru-slab",
@@ -10243,13 +10244,18 @@ dependencies = [
 name = "ram-mcp"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "http 1.4.0",
  "pretty_assertions",
  "ram-agent",
+ "reqwest 0.13.4",
  "rmcp",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
+ "tiny_http",
  "tokio",
+ "url",
 ]
 
 [[package]]
@@ -10720,6 +10726,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "uds_windows",
+ "webbrowser",
 ]
 
 [[package]]
@@ -11020,15 +11027,21 @@ dependencies = [
  "http-body 1.0.1",
  "http-body-util",
  "hyper",
+ "hyper-rustls",
  "hyper-util",
  "js-sys",
  "log",
  "percent-encoding",
  "pin-project-lite",
+ "quinn",
+ "rustls",
+ "rustls-pki-types",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "sync_wrapper",
  "tokio",
+ "tokio-rustls",
  "tokio-util",
  "tower",
  "tower-http",

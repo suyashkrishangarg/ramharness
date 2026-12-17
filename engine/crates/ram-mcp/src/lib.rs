@@ -29,6 +29,8 @@
 //! left out. Each server tool is offered as `mcp__<server>__<tool>`. The
 //! servers stop when the session's agent is dropped.
 
+pub mod auth;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::path::PathBuf;
@@ -74,6 +76,9 @@ pub struct ServerConfig {
     pub headers: BTreeMap<String, String>,
     /// The file it came from.
     pub source: PathBuf,
+    /// Where `mcp login` keeps OAuth tokens (`~/.ramharness/mcp-auth`);
+    /// `None` without a home folder.
+    pub auth_dir: Option<PathBuf>,
 }
 
 /// Reads the configured servers; the second value lists entries skipped,
@@ -112,7 +117,10 @@ pub fn discover(
                 continue;
             }
             match server_from(name, entry, &file) {
-                Ok(server) => servers.push(server),
+                Ok(mut server) => {
+                    server.auth_dir = home.map(auth_dir);
+                    servers.push(server);
+                }
                 Err(reason) => skipped.push(format!("{name} ({}): {reason}", file.display())),
             }
         }
@@ -163,6 +171,7 @@ fn server_from(name: &str, entry: &Value, file: &Path) -> Result<ServerConfig, S
             url: Some(url.to_string()),
             headers,
             source: file.to_path_buf(),
+            auth_dir: None,
         });
     }
     if kind.is_some_and(|kind| kind != "stdio") {
@@ -208,7 +217,13 @@ fn server_from(name: &str, entry: &Value, file: &Path) -> Result<ServerConfig, S
         url: None,
         headers: BTreeMap::new(),
         source: file.to_path_buf(),
+        auth_dir: None,
     })
+}
+
+/// The folder of OAuth tokens under a home folder.
+pub fn auth_dir(home: &Path) -> PathBuf {
+    home.join(".ramharness").join("mcp-auth")
 }
 
 /// `https://` anywhere, `http://` only on this machine: a plain-text request
@@ -287,6 +302,9 @@ struct Connected {
     resource_servers: Vec<(String, usize)>,
     /// `mcp__server__prompt` to (server index, prompt name, argument names).
     prompts: BTreeMap<String, (usize, String, Vec<String>)>,
+    /// Servers that did not start, and why: a call to one of their tools
+    /// gets the reason (such as "sign in first") instead of "unknown".
+    failed: BTreeMap<String, String>,
 }
 
 struct Inner {
@@ -339,17 +357,22 @@ async fn connect(configs: &[ServerConfig], workspace: &Path) -> Connected {
         RunningService<RoleClient, ()>,
         Vec<rmcp::model::Tool>,
     )> = Vec::new();
+    let mut failed = BTreeMap::new();
     while let Some(joined) = starting.join_next().await {
         let Ok((index, name, result)) = joined else {
             continue;
         };
         match result {
             Ok(Ok((service, tools))) => started.push((index, service, tools)),
-            Ok(Err(err)) => eprintln!("ramharness: MCP server {name} did not start: {err}"),
-            Err(_) => eprintln!(
-                "ramharness: MCP server {name} did not start within {} s",
-                START_TIMEOUT.as_secs()
-            ),
+            Ok(Err(err)) => {
+                eprintln!("ramharness: MCP server {name} did not start: {err}");
+                failed.insert(name, err);
+            }
+            Err(_) => {
+                let err = format!("it did not start within {} s", START_TIMEOUT.as_secs());
+                eprintln!("ramharness: MCP server {name} did not start: {err}");
+                failed.insert(name, err);
+            }
         }
     }
     // Configuration order, so the tool list is stable across sessions.
@@ -360,6 +383,7 @@ async fn connect(configs: &[ServerConfig], workspace: &Path) -> Connected {
         routes: BTreeMap::new(),
         resource_servers: Vec::new(),
         prompts: BTreeMap::new(),
+        failed,
     };
     for (index, service, tools) in started {
         let server = connected.servers.len();
@@ -642,10 +666,32 @@ async fn start(
                     .map_err(|_| format!("header {key} has a value that is not valid"))?;
                 headers.insert(name, value);
             }
-            let transport = StreamableHttpClientTransport::from_config(
-                StreamableHttpClientTransportConfig::with_uri(url.as_str()).custom_headers(headers),
-            );
-            ().serve(transport).await.map_err(|err| err.to_string())?
+            let transport_config =
+                StreamableHttpClientTransportConfig::with_uri(url.as_str()).custom_headers(headers);
+            let authorized = match &config.auth_dir {
+                Some(dir) => auth::authorized_client(url, dir).await?,
+                None => None,
+            };
+            let served = match authorized {
+                Some(client) => {
+                    ().serve(StreamableHttpClientTransport::with_client(
+                        client,
+                        transport_config,
+                    ))
+                    .await
+                }
+                None => {
+                    ().serve(StreamableHttpClientTransport::from_config(transport_config))
+                        .await
+                }
+            };
+            served.map_err(|err| match err.auth_challenge() {
+                Some(_) => format!(
+                    "the server asks for authorization.\nRemedy: run `ramharness mcp login {}`",
+                    config.name
+                ),
+                None => err.to_string(),
+            })?
         }
         None => start_stdio(config, workspace).await?,
     };
@@ -765,9 +811,18 @@ impl ExternalTools for McpHub {
                 return connected.read_resource(server, uri).await;
             }
             let Some(route) = connected.routes.get(&name) else {
-                return Err(format!(
-                    "unknown_tool: `{name}` is not offered by a running MCP server."
-                ));
+                let down = name.strip_prefix("mcp__").and_then(|rest| {
+                    let (server, _) = rest.split_once("__")?;
+                    connected.failed.get(server).map(|err| (server, err))
+                });
+                return Err(match down {
+                    Some((server, err)) => {
+                        format!("unavailable: MCP server {server} did not start: {err}")
+                    }
+                    None => {
+                        format!("unknown_tool: `{name}` is not offered by a running MCP server.")
+                    }
+                });
             };
             let arguments = match arguments {
                 Value::Object(map) => map,

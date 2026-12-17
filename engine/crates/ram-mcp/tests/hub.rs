@@ -32,6 +32,7 @@ fn notes_server(python: String) -> ServerConfig {
         url: None,
         headers: Default::default(),
         source: Default::default(),
+        auth_dir: None,
     }
 }
 
@@ -50,6 +51,7 @@ async fn tools_are_listed_called_and_errors_reported() {
         url: None,
         headers: Default::default(),
         source: Default::default(),
+        auth_dir: None,
     };
     let hub = McpHub::new(vec![notes_server(python), broken], workspace.path());
 

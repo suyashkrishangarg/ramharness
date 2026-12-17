@@ -51,8 +51,6 @@ No server process was left running after either session.
 
 ## Open
 
-- OAuth for HTTP servers. Streamable HTTP servers with static headers were added on 17 December
-  2026 (see "Addendum: HTTP servers").
 - Resources and prompts; per-server tool allow-lists. (`ramharness mcp` lists the servers, and `mcp add`/`mcp remove` edit `~/.ramharness/mcp.json`; both added 17 December 2026.)
 - A deferred tool list when servers offer many tools (search, then load), as Claude Code does.
 
@@ -110,3 +108,45 @@ No server process was left running after either session.
       `read_mcp_resource`, and answered "alpha 7.7: faster builds";
     - `/mcp__notes__review geo.py correctness` logged the note "Review geo.py, focusing on
       correctness." and the model reviewed the file.
+
+## Addendum (17 December 2026): OAuth, and HTTPS that works
+
+- **HTTPS was broken.** rmcp's HTTP client is reqwest 0.13, and rmcp turns on no TLS feature.
+  Cargo.lock showed reqwest 0.13.4 with no TLS crate among its dependencies, so no `https://`
+  server could connect, and every remote MCP server is one. `ram-mcp` now enables reqwest's
+  `rustls` feature. It uses aws-lc, which the workspace already builds, so no new crates were
+  needed. Native TLS was tried first and refused: the locked `native-tls` is older than
+  reqwest 0.13 accepts.
+- **OAuth through rmcp's `auth` feature.** It covers the MCP authorization spec:
+  - discovery from the 401 `WWW-Authenticate` challenge (protected resource metadata, then
+    authorization server metadata);
+  - dynamic client registration;
+  - PKCE (S256) and the `resource` parameter;
+  - token exchange and refresh.
+- **What ramharness adds** (`ram-mcp/src/auth.rs`):
+  - **Token store.** A `FileStore` keeps one JSON file per server URL (a SHA-256 prefix of
+    the URL) in `~/.ramharness/mcp-auth`. The file holds its URL, and a file copied to
+    another URL's name is ignored. It is written atomically, and with mode 0600 on Unix.
+  - **Login.** `mcp login` probes the server first: one that answers without a challenge
+    needs no sign-in. Otherwise it listens on `127.0.0.1:<free port>/callback`, opens the
+    browser and exchanges the code.
+  - **Sessions.** A server with saved tokens is reached through rmcp's `AuthClient`, which
+    adds the bearer token and refreshes it when it is near expiry.
+  - **Failures.** A server that needs a sign-in fails to start with "run `ramharness mcp
+    login NAME`". The hub now remembers why each server failed and gives that reason to a
+    call to one of its tools.
+- **Not done:**
+  - the OS keychain: tokens are in a file, as Claude Code keeps them on Windows and Linux;
+  - a sign-in started from `serve` clients;
+  - step-up scope upgrades.
+- **Evidence:**
+  - `ram-mcp/tests/oauth.rs` runs a Python fixture: an MCP server with its own authorization
+    server that checks PKCE, the registered redirect and `resource`, and issues 5-second
+    tokens. Before login, the call says to sign in. `login` registers, authorizes through a
+    scripted browser and saves `tok-1`. The hub then refreshes to `tok-2` and the tool sees
+    `Bearer tok-2`.
+  - Unit tests cover parsing the redirect and keeping tokens per URL; a CLI test covers
+    `mcp logout` and login refusals.
+  - **Live:** with DeepWiki (`https://mcp.deepwiki.com/mcp`) and Notion (OAuth) configured,
+    a NIM Super VL run listed DeepWiki's three tools. Notion was skipped with "run
+    `ramharness mcp login notion`". No client was registered with Notion.

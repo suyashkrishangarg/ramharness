@@ -3,7 +3,7 @@
 **Last updated:** 17 December 2026
 **Current phase:** Phase 3 in progress — Native platform GA and security
 **Current checkpoint:** C3.6 — Audit and encryption — done
-**Next action:** R2 features shipped through ADR 0029: routing file, per-model tokens, HTTP MCP, streaming jobs, custom slash commands, `web_fetch`, `todo_write`, eight hook events, settings permission rules, `view_image` and plan mode. The Lab showed that a per-turn small-first router does not pay among cloud models (ADR 0027), so it is not being built. Since then: MCP resources and prompts, Claude Code CLI flags, `@path` mentions, `/compact`, `/init`, `/review`, `run --continue`, custom agent types and the `session/mode` switch (section 20.3). Next: MCP OAuth, then speed and code optimization. C3.7 runs as a parallel track (Phases.md §3.1a).
+**Next action:** R2 features shipped through ADR 0029: routing file, per-model tokens, HTTP MCP, streaming jobs, custom slash commands, `web_fetch`, `todo_write`, eight hook events, settings permission rules, `view_image` and plan mode. The Lab showed that a per-turn small-first router does not pay among cloud models (ADR 0027), so it is not being built. Since then: MCP resources and prompts, Claude Code CLI flags, `@path` mentions, `/compact`, `/init`, `/review`, `run --continue`, custom agent types, the `session/mode` switch and MCP OAuth (section 20.3). Next: speed and code optimization. C3.7 runs as a parallel track (Phases.md §3.1a).
 **Do not start:** any UI, TUI, desktop, web or IDE work before engine GA.
 
 ---
@@ -2385,6 +2385,8 @@ Shipped, each with its own tests and an ADR or addendum:
 - **`session/mode`:** a `serve` client switches plan and permission mode between turns. The next
   turn logs a note telling the model; a client cannot raise the permissions (ADR 0029
   addendum).
+- **MCP OAuth and HTTPS:** `mcp login`/`logout`; tokens are refreshed in sessions. HTTPS MCP servers
+  connect now; before this, rmcp's reqwest had no TLS (ADR 0019 addendum).
 
 Measurements on NIM cloud models (ADR 0027):
 

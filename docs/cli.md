@@ -166,6 +166,14 @@ server. Write secrets as `${ENV_VAR}`, so they are read from the environment and
 checked the same way a session checks it before it is written, so plain `http://` to another
 host is refused.
 
+`ramharness mcp login NAME` signs in to an HTTP server that asks for OAuth. It opens the
+browser (`--no-browser` prints the address instead) and waits up to five minutes for the
+redirect to a loopback port. The tokens are kept in `~/.ramharness/mcp-auth/`, one file per
+server URL. Sessions send the token and refresh it before it expires. `ramharness mcp logout
+NAME` forgets them, and `ramharness mcp` marks signed-in servers. When a server needs a
+sign-in, a session says so on stderr ("run `ramharness mcp login NAME`"). A call to one of
+that server's tools returns the same reason.
+
 ### Custom slash commands (`ramharness commands [--workspace DIR] [--json]`)
 
 A prompt that starts with `/name` runs a custom command, through `run`, `exec` and `serve` alike.

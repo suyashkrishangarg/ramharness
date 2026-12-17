@@ -13,8 +13,16 @@ rmcp = { workspace = true, default-features = false, features = [
     "client",
     "transport-child-process",
     "transport-streamable-http-client-reqwest",
+    "auth",
 ] }
+# rmcp's HTTP client. Without a TLS feature it cannot reach `https://`
+# servers. rustls with aws-lc, which the workspace already builds.
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+async-trait = "0.1"
 serde_json = { workspace = true }
+sha2 = { workspace = true }
+tiny_http = { workspace = true }
+url = { workspace = true }
 tokio = { workspace = true, features = ["macros", "process", "rt-multi-thread", "sync", "time"] }
 
 [dev-dependencies]

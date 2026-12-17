@@ -763,3 +763,56 @@ fn agents_lists_the_workspace_agent_types() {
     assert!(listed.status.success(), "{}", stderr(&listed));
     assert_eq!(stdout(&listed).trim(), "finder  Finds files [Read, Glob]");
 }
+
+#[test]
+fn mcp_logout_forgets_tokens_and_login_needs_an_http_server() {
+    let home = tempfile::tempdir().expect("home");
+    let workspace = tempfile::tempdir().expect("workspace");
+    let url = "https://mcp.example.test/mcp";
+    std::fs::write(
+        workspace.path().join(".mcp.json"),
+        serde_json::json!({"mcpServers": {
+            "remote": {"type": "http", "url": url},
+            "local": {"command": "python", "args": ["s.py"]}
+        }})
+        .to_string(),
+    )
+    .expect("config");
+    let run = |args: &[&str]| {
+        ramharness()
+            .env("RAMHARNESS_USER_HOME", home.path())
+            .args(args)
+            .arg("--workspace")
+            .arg(workspace.path())
+            .output()
+            .expect("run")
+    };
+    let dir = home.path().join(".ramharness").join("mcp-auth");
+    let store = ram_mcp::auth::FileStore::new(&dir, url);
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(store.path(), "{}").expect("token file");
+    let listed = run(&["mcp"]);
+    assert!(
+        stdout(&listed).contains("(http, signed in)"),
+        "{}",
+        stdout(&listed)
+    );
+
+    let out = run(&["mcp", "logout", "remote"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), "Signed out of remote");
+    assert!(!store.exists());
+    assert_eq!(
+        stdout(&run(&["mcp", "logout", "remote"])).trim(),
+        "remote had no saved sign-in"
+    );
+    let stdio = run(&["mcp", "login", "local", "--no-browser"]);
+    assert!(!stdio.status.success());
+    assert!(
+        stderr(&stdio).contains("stdio server"),
+        "{}",
+        stderr(&stdio)
+    );
+    let missing = run(&["mcp", "login", "nope"]);
+    assert!(stderr(&missing).contains("no MCP server named nope"));
+}

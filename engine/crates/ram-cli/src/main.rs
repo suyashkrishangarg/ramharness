@@ -170,6 +170,22 @@ enum McpAction {
     },
     /// Remove a server from ~/.ramharness/mcp.json.
     Remove { name: String },
+    /// Sign in to an HTTP server that asks for OAuth: opens the browser and
+    /// keeps the tokens in ~/.ramharness/mcp-auth for later sessions.
+    Login {
+        name: String,
+        /// Print the sign-in address instead of opening a browser.
+        #[arg(long)]
+        no_browser: bool,
+        #[command(flatten)]
+        list: ListArgs,
+    },
+    /// Forget a server's OAuth tokens.
+    Logout {
+        name: String,
+        #[command(flatten)]
+        list: ListArgs,
+    },
 }
 
 #[derive(Debug, clap::Args)]
@@ -682,6 +698,12 @@ fn main() -> std::process::ExitCode {
             Command::Skills(args) => list_skills(&args)?,
             Command::Mcp(args) => match args.action {
                 None => list_mcp(&args.list)?,
+                Some(McpAction::Login {
+                    name,
+                    no_browser,
+                    list,
+                }) => mcp_login(&name, no_browser, &list).await?,
+                Some(McpAction::Logout { name, list }) => mcp_logout(&name, &list)?,
                 Some(action) => edit_mcp(action)?,
             },
             Command::Hooks(args) => list_hooks(&args)?,
@@ -1011,7 +1033,17 @@ fn list_mcp(args: &ListArgs) -> anyhow::Result<()> {
     }
     for server in &servers {
         match &server.url {
-            Some(url) => println!("{}  {url} (http)", server.name),
+            Some(url) => {
+                let signed_in = server
+                    .auth_dir
+                    .as_ref()
+                    .is_some_and(|dir| ram_mcp::auth::FileStore::new(dir, url).exists());
+                println!(
+                    "{}  {url} (http{})",
+                    server.name,
+                    if signed_in { ", signed in" } else { "" }
+                );
+            }
             None => println!(
                 "{}  {} {}",
                 server.name,
@@ -1023,6 +1055,57 @@ fn list_mcp(args: &ListArgs) -> anyhow::Result<()> {
     }
     for note in &skipped {
         println!("skipped: {note}");
+    }
+    Ok(())
+}
+
+/// The HTTP server `name` as `run` would load it here, and its token folder.
+fn http_server(name: &str, args: &ListArgs) -> anyhow::Result<(String, PathBuf)> {
+    let workspace = list_workspace(args)?;
+    let home = ram_server::provider::user_home();
+    let (servers, _) = ram_mcp::discover(&workspace, home.as_deref(), true);
+    let server = servers
+        .into_iter()
+        .find(|server| server.name == name)
+        .ok_or_else(|| anyhow::anyhow!("no MCP server named {name} (see `ramharness mcp`)"))?;
+    let url = server
+        .url
+        .ok_or_else(|| anyhow::anyhow!("{name} is a stdio server; only HTTP servers sign in"))?;
+    let dir = server
+        .auth_dir
+        .ok_or_else(|| anyhow::anyhow!("no home folder (set RAMHARNESS_USER_HOME)"))?;
+    Ok((url, dir))
+}
+
+async fn mcp_login(name: &str, no_browser: bool, args: &ListArgs) -> anyhow::Result<()> {
+    let (url, dir) = http_server(name, args)?;
+    let open = |address: &str| {
+        eprintln!("Sign in to {name} at:\n\n  {address}\n");
+        if !no_browser && webbrowser::open(address).is_err() {
+            eprintln!("(could not open a browser; open the address yourself)");
+        }
+        eprintln!("Waiting for the browser (five minutes)...");
+    };
+    match ram_mcp::auth::login(&url, &dir, &open)
+        .await
+        .map_err(|err| anyhow::anyhow!(err))?
+    {
+        ram_mcp::auth::LoginOutcome::SignedIn(path) => {
+            println!("Signed in to {name}; tokens saved in {}", path.display());
+        }
+        ram_mcp::auth::LoginOutcome::NotNeeded => {
+            println!("{name} does not ask for authorization; nothing to do");
+        }
+    }
+    Ok(())
+}
+
+fn mcp_logout(name: &str, args: &ListArgs) -> anyhow::Result<()> {
+    let (url, dir) = http_server(name, args)?;
+    if ram_mcp::auth::logout(&url, &dir)? {
+        println!("Signed out of {name}");
+    } else {
+        println!("{name} had no saved sign-in");
     }
     Ok(())
 }
@@ -1113,6 +1196,9 @@ fn edit_mcp(action: McpAction) -> anyhow::Result<()> {
                 anyhow::bail!("no MCP server {name} in {}", path.display());
             }
             format!("removed MCP server {name} from {}", path.display())
+        }
+        McpAction::Login { .. } | McpAction::Logout { .. } => {
+            unreachable!("handled before edit_mcp")
         }
     };
     if let Some(parent) = path.parent() {
