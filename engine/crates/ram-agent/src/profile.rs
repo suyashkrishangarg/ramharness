@@ -81,6 +81,9 @@ pub struct Profile {
     /// Plan mode: no edit tools, only read-only commands, and the reply is
     /// a plan (see [`Profile::with_plan_mode`]).
     pub plan_mode: bool,
+    /// When set, the only tools offered, external ones included (a custom
+    /// subagent's `tools` list; see [`Profile::with_only_tools`]).
+    pub only_tools: Option<Vec<String>>,
 }
 
 /// The tool the model uses to clear its own older tool outputs.
@@ -210,6 +213,7 @@ impl Profile {
             max_compactions_per_turn: 4,
             skills: crate::skills::Skills::default(),
             plan_mode: false,
+            only_tools: None,
         }
     }
 
@@ -226,6 +230,32 @@ impl Profile {
             .retain(|tool| !matches!(tool.name.as_str(), "edit" | "apply_patch" | "write"));
         self.system_prompt.push_str(PLAN_MODE);
         self
+    }
+
+    /// Offers only the tools named, here and from external sources (MCP
+    /// servers, `web_fetch`); the loop refuses any other call.
+    pub fn with_only_tools(mut self, names: Vec<String>) -> Self {
+        let removed: Vec<String> = self
+            .tools
+            .iter()
+            .map(|tool| tool.name.clone())
+            .filter(|name| !names.contains(name))
+            .collect();
+        for tool in removed {
+            // `without_tool` also takes the name out of the prompt but keeps
+            // the last tool; drop that one plainly.
+            self = self.without_tool(&tool);
+            self.tools.retain(|schema| schema.name != tool);
+        }
+        self.only_tools = Some(names);
+        self
+    }
+
+    /// Whether a tool may be offered and called in this session.
+    pub fn offers(&self, tool: &str) -> bool {
+        self.only_tools
+            .as_ref()
+            .is_none_or(|names| names.iter().any(|name| name == tool))
     }
 
     /// Lists `skills` in the prompt and adds the `skill` tool; no change

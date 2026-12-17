@@ -356,7 +356,13 @@ impl AgentLoop {
         let mut messages = self.initial_messages(&request.history, &request.prompt);
         let mut tools = self.profile.tools.clone();
         for external in &self.external {
-            tools.extend(external.schemas().await);
+            tools.extend(
+                external
+                    .schemas()
+                    .await
+                    .into_iter()
+                    .filter(|tool| self.profile.offers(&tool.name)),
+            );
         }
         let mut total = TokenUsage::default();
         let mut last_text = String::new();
@@ -1198,6 +1204,7 @@ impl AgentLoop {
                 .external
                 .iter()
                 .position(|external| external.handles(&call.name))
+                .filter(|_| self.profile.offers(&call.name))
             {
                 if self.profile.plan_mode
                     && self.external[source].policy_class(&call.name) == Some(ToolClass::Mcp)

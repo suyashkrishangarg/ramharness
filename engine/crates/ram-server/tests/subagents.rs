@@ -296,3 +296,66 @@ async fn a_worktree_subagent_changes_only_its_worktree() {
     assert!(last.contains("worktree kept with changes"), "{last}");
     assert!(last.contains("ramharness/parent-task-1"), "{last}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_custom_agent_type_gets_its_prompt_and_only_its_tools() {
+    let (message, bodies, _temp) = parent_turn(
+        |body| {
+            if body.contains("FINDER-PROMPT") {
+                text("found it in a.txt")
+            } else if body.contains("\"role\":\"tool\"") {
+                text("done")
+            } else {
+                one_call(
+                    "task",
+                    serde_json::json!({"prompt": "CHILD: look", "subagent_type": "finder"}),
+                )
+            }
+        },
+        |workspace| {
+            let dir = workspace.join(".claude/agents");
+            std::fs::create_dir_all(&dir).unwrap_or_else(|err| panic!("dir: {err}"));
+            std::fs::write(
+                dir.join("finder.md"),
+                "---\nname: finder\ndescription: Finds files by name.\ntools: Read, Glob\n---\nFINDER-PROMPT: search, never edit.",
+            )
+            .unwrap_or_else(|err| panic!("agent: {err}"));
+        },
+    )
+    .await;
+    assert_eq!(message, "done");
+    let parent = bodies
+        .iter()
+        .find(|b| b.contains("PARENT") && !b.contains("\"role\":\"tool\""))
+        .expect("parent request");
+    assert!(parent.contains("subagent_type"), "{parent}");
+    assert!(parent.contains("finder: Finds files by name."));
+    let child = bodies
+        .iter()
+        .find(|b| b.contains("FINDER-PROMPT"))
+        .expect("child request");
+    for offered in ["read", "glob"] {
+        assert!(
+            child.contains(&format!("\"name\":\"{offered}\"")),
+            "{offered}"
+        );
+    }
+    for withheld in [
+        "bash",
+        "pwsh",
+        "edit",
+        "apply_patch",
+        "todo_write",
+        "web_fetch",
+    ] {
+        assert!(
+            !child.contains(&format!("\"name\":\"{withheld}\"")),
+            "{withheld} was offered"
+        );
+    }
+    let last = bodies
+        .iter()
+        .find(|b| b.contains("\"role\":\"tool\"") && b.contains("PARENT"))
+        .expect("final request");
+    assert!(last.contains("found it in a.txt"), "{last}");
+}

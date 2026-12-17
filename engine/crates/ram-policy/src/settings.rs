@@ -153,6 +153,7 @@ fn parse(entry: &str, decision: Decision, home: Option<&Path>) -> Result<Vec<Rul
         "Glob" => vec!["glob".to_string()],
         "Grep" => vec!["grep".to_string()],
         "LS" => vec!["list_dir".to_string()],
+        "TodoWrite" => vec!["todo_write".to_string()],
         other if other.starts_with("mcp__") && other.matches("__").count() < 2 => {
             return Err(
                 "a whole MCP server cannot be named yet; name each tool as mcp__server__tool"

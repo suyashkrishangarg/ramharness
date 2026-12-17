@@ -525,6 +525,9 @@ pub struct SessionOverrides {
     pub append_system_prompt: Option<String>,
     /// The turn's step budget.
     pub max_steps: Option<u32>,
+    /// When set, the only tools offered (ramharness names): a custom
+    /// subagent's `tools` list.
+    pub only_tools: Option<Vec<String>>,
 }
 
 impl SessionOverrides {
@@ -571,6 +574,7 @@ impl SessionOverrides {
             removed_tools,
             append_system_prompt: append_system_prompt.filter(|text| !text.trim().is_empty()),
             max_steps,
+            only_tools: None,
         })
     }
 
@@ -587,6 +591,9 @@ impl SessionOverrides {
         }
         if let Some(steps) = self.max_steps {
             profile.max_steps = steps;
+        }
+        if let Some(tools) = &self.only_tools {
+            profile = profile.with_only_tools(tools.clone());
         }
         profile
     }

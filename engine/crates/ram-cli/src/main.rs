@@ -132,6 +132,9 @@ enum Command {
     /// List the custom slash commands (`/name` prompts) of this workspace.
     Commands(ListArgs),
 
+    /// List the custom subagent types (`.claude/agents`) of this workspace.
+    Agents(ListArgs),
+
     /// List the permission rules from settings a session in this workspace
     /// applies.
     Permissions(ListArgs),
@@ -683,6 +686,7 @@ fn main() -> std::process::ExitCode {
             },
             Command::Hooks(args) => list_hooks(&args)?,
             Command::Commands(args) => list_commands(&args)?,
+            Command::Agents(args) => list_agents(&args)?,
             Command::Permissions(args) => list_permissions(&args)?,
         }
         Ok(())
@@ -1131,6 +1135,43 @@ fn tempfile_dir() -> anyhow::Result<PathBuf> {
     ));
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
+}
+
+fn list_agents(args: &ListArgs) -> anyhow::Result<()> {
+    let workspace = list_workspace(args)?;
+    let home = ram_server::provider::user_home();
+    let agents = ram_agent::agents::discover(&workspace, home.as_deref());
+    if args.json {
+        let list: Vec<Value> = agents
+            .iter()
+            .map(|agent| {
+                json!({
+                    "name": agent.name,
+                    "description": agent.description,
+                    "tools": agent.tools,
+                    "model": agent.model,
+                    "file": agent.file.display().to_string(),
+                })
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({ "agents": list }))?
+        );
+    } else if agents.is_empty() {
+        println!(
+            "no agents (searched .ramharness/agents and .claude/agents in the workspace and the home folder)"
+        );
+    } else {
+        for agent in &agents {
+            let tools = agent
+                .tools
+                .as_ref()
+                .map_or_else(|| "all tools".to_string(), |tools| tools.join(", "));
+            println!("{}  {} [{tools}]", agent.name, agent.description);
+        }
+    }
+    Ok(())
 }
 
 fn list_commands(args: &ListArgs) -> anyhow::Result<()> {

@@ -742,3 +742,24 @@ fn continue_resumes_the_last_session_of_the_workspace() {
     assert_eq!(lines[0]["resumed"], true);
     assert_eq!(lines[0]["turns"], 1);
 }
+
+#[test]
+fn agents_lists_the_workspace_agent_types() {
+    let home = tempfile::tempdir().expect("home");
+    let workspace = tempfile::tempdir().expect("workspace");
+    let dir = workspace.path().join(".claude/agents");
+    std::fs::create_dir_all(&dir).expect("dir");
+    std::fs::write(
+        dir.join("finder.md"),
+        "---\ndescription: Finds files\ntools: Read, Glob\n---\nFind.",
+    )
+    .expect("agent");
+    let listed = ramharness()
+        .env("RAMHARNESS_USER_HOME", home.path())
+        .args(["agents", "--workspace"])
+        .arg(workspace.path())
+        .output()
+        .expect("list");
+    assert!(listed.status.success(), "{}", stderr(&listed));
+    assert_eq!(stdout(&listed).trim(), "finder  Finds files [Read, Glob]");
+}

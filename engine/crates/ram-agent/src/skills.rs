@@ -155,7 +155,7 @@ fn load(dir: &Path) -> Option<Skill> {
 }
 
 /// Splits `---\nfront\n---\nbody`.
-fn split_front_matter(text: &str) -> Option<(&str, &str)> {
+pub(crate) fn split_front_matter(text: &str) -> Option<(&str, &str)> {
     let text = text.trim_start_matches('\u{feff}');
     let rest = text
         .strip_prefix("---\r\n")
@@ -173,7 +173,7 @@ fn split_front_matter(text: &str) -> Option<(&str, &str)> {
 
 /// A top-level `key: value` field, with YAML `>`/`|` blocks and indented
 /// continuation lines folded into one string.
-fn field(front: &str, key: &str) -> Option<String> {
+pub(crate) fn field(front: &str, key: &str) -> Option<String> {
     let mut lines = front.lines().peekable();
     while let Some(line) = lines.next() {
         let Some(value) = line

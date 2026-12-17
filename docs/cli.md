@@ -111,7 +111,7 @@ and whether its key is present, available sandbox backends, discovered shells
 and live session count. Secrets are never printed: the report says whether a
 key is configured, not what it is.
 
-### `ramharness skills|mcp|hooks|permissions [--workspace DIR] [--json]`
+### `ramharness skills|mcp|hooks|permissions|agents [--workspace DIR] [--json]`
 
 These commands list what a `run` in that workspace would load (the current folder by default).
 Like `run`, they treat the workspace as trusted.
@@ -122,6 +122,9 @@ Like `run`, they treat the workspace as trusted.
 - **`hooks`:** each hook's event, matcher, command and timeout, plus notes on any entries skipped.
 - **`permissions`:** each permission rule from settings (decision, tool, command or path, and
   whether it is a user or project rule), plus notes on entries that could not be expressed.
+- **`agents`:** each custom subagent type from `.ramharness/agents` or `.claude/agents`: name,
+  description and its tools (or all tools). The `task` tool offers them as `subagent_type`
+  (ADR 0020).
 
 ### Permission rules in settings
 

@@ -64,7 +64,32 @@ that starts a child.
   tasks work on separate files; nothing enforces it. Worktree isolation is planned with the
   background-task work.
 - Not done yet:
-  - Named agent types with their own prompt, tools and model, like Claude Code's
-    `.claude/agents`.
+  - A per-agent model: an agent file's `model` is read but not used.
   - A per-child model route, for example a cheap local child under a cloud parent.
   - Streaming a child's progress to the parent's clients.
+
+## Addendum (17 December 2026): custom agent types
+
+- **Files.** Markdown in `.ramharness/agents/` or `.claude/agents/` (Claude Code's format), in the
+  workspace first, then the home folder (`ram-agent/src/agents.rs`). Frontmatter: `name` (default:
+  the file name), `description` (required), `tools` (comma list or YAML list), `model` (read, not
+  used). The body is the agent's prompt.
+- **Use.** With agents defined, `task` gains `subagent_type` (an enum of the names) and its
+  description lists each agent. `general-purpose`, or no type, is the plain child. An unknown
+  type is refused with the known names.
+- **The child.** The agent's body is appended to the child's system prompt
+  (`SessionOverrides.append_system_prompt`). `tools` becomes `SessionOverrides.only_tools`, in
+  Claude Code names mapped as in settings rules (`Read` is read, glob, grep, list_dir and
+  view_image; `Bash` is bash and pwsh; `TodoWrite` is todo_write) or ramharness names.
+  `Profile::with_only_tools` keeps only those, external tools (MCP, `web_fetch`) are filtered
+  the same way, and the loop answers a call to any other tool with `unknown_tool`. An agent can
+  only lose tools, so workspace agents need no trust decision.
+- **Listing.** `ramharness agents [--workspace DIR] [--json]`.
+- **Tests.** `agents_are_found_parsed_and_the_workspace_wins` (parsing, precedence, skipped
+  files); `a_custom_agent_type_gets_its_prompt_and_only_its_tools` (the parent is offered the
+  type; the child's request has the agent prompt, offers read and glob, and none of bash, pwsh,
+  edit, apply_patch, todo_write or web_fetch); `agents_lists_the_workspace_agent_types`.
+- **Live, NIM Super VL.** Asked to use a `counter` agent (tools `Read, Glob`), the parent called
+  `task` with `subagent_type: "counter"`. The child called only glob and read and answered 7,
+  which is correct. It left out a marker word its prompt asked for: the model did not follow
+  that line.

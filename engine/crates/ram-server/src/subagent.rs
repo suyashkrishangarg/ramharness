@@ -29,6 +29,8 @@ use serde_json::json;
 
 use crate::provider::AgentOptions;
 use crate::provider::ProviderSpec;
+use crate::provider::user_home;
+use ram_agent::agents::AgentDef;
 
 /// The tool name.
 pub const TASK_TOOL: &str = "task";
@@ -51,6 +53,8 @@ pub struct Subagents {
     root: PathBuf,
     parent: String,
     next: Arc<AtomicU32>,
+    /// Custom agent types from `.claude/agents` and `.ramharness/agents`.
+    agents: Arc<Vec<AgentDef>>,
 }
 
 impl Subagents {
@@ -64,6 +68,7 @@ impl Subagents {
         let mut options = parent_options.clone();
         options.subagents = None;
         options.is_subagent = true;
+        let agents = ram_agent::agents::discover(&workspace, user_home().as_deref());
         Self {
             spec,
             workspace,
@@ -71,28 +76,69 @@ impl Subagents {
             root,
             parent,
             next: Arc::new(AtomicU32::new(1)),
+            agents: Arc::new(agents),
         }
     }
 }
 
-fn schema() -> ToolSchema {
-    let schema = ToolSchema {
-        name: TASK_TOOL.to_string(),
-        description: "Hand a self-contained task to a subagent: a fresh agent with the same \
+/// The child's options for an agent type: its prompt added, its tools only.
+fn options_for(options: &AgentOptions, agent: &AgentDef) -> AgentOptions {
+    let mut options = options.clone();
+    if !agent.prompt.is_empty() {
+        let prompt = match options.overrides.append_system_prompt.take() {
+            Some(before) => format!("{before}\n\n{}", agent.prompt),
+            None => agent.prompt.clone(),
+        };
+        options.overrides.append_system_prompt = Some(prompt);
+    }
+    if let Some(tools) = &agent.tools {
+        let mut names: Vec<String> = Vec::new();
+        for tool in tools {
+            for name in ram_policy::settings::bare_tool_names(tool).unwrap_or_default() {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        options.overrides.only_tools = Some(names);
+    }
+    options
+}
+
+fn schema(agents: &[AgentDef]) -> ToolSchema {
+    let mut description = "Hand a self-contained task to a subagent: a fresh agent with the same \
                       tools and workspace but none of this conversation. It returns only its \
                       final answer, so use it for work whose details you do not need to see, \
                       such as a broad search or an independent change. Put everything the \
                       subagent needs in `prompt`. Several task calls in one step run in \
                       parallel; give them work that does not touch the same files, or use \
                       isolation \"worktree\" so each works on its own copy of the repository."
-            .to_string(),
+        .to_string();
+    let mut properties = json!({
+        "description": {"type": "string", "description": "A few words naming the task."},
+        "prompt": {"type": "string", "description": "The complete task for the subagent."},
+        "isolation": {"type": "string", "enum": ["worktree"], "description": "worktree: the subagent works in a new git worktree made from the last commit (uncommitted changes are not in it). A worktree with changes is kept and its path and branch are returned; an unchanged one is removed."}
+    });
+    if !agents.is_empty() {
+        description.push_str(
+            "\n\nSpecialized agent types (set `subagent_type`; leave it out for a general agent):",
+        );
+        for agent in agents {
+            description.push_str(&format!("\n- {}: {}", agent.name, agent.description));
+        }
+        let names: Vec<&str> = agents.iter().map(|agent| agent.name.as_str()).collect();
+        properties["subagent_type"] = json!({
+            "type": "string",
+            "enum": names,
+            "description": "The specialized agent to use; omit for a general agent."
+        });
+    }
+    let schema = ToolSchema {
+        name: TASK_TOOL.to_string(),
+        description,
         parameters: json!({
             "type": "object",
-            "properties": {
-                "description": {"type": "string", "description": "A few words naming the task."},
-                "prompt": {"type": "string", "description": "The complete task for the subagent."},
-                "isolation": {"type": "string", "enum": ["worktree"], "description": "worktree: the subagent works in a new git worktree made from the last commit (uncommitted changes are not in it). A worktree with changes is kept and its path and branch are returned; an unchanged one is removed."}
-            },
+            "properties": properties,
             "required": ["prompt"],
             "additionalProperties": false
         }),
@@ -102,7 +148,8 @@ fn schema() -> ToolSchema {
 
 impl ExternalTools for Subagents {
     fn schemas(&self) -> ExternalSchemasFuture<'_> {
-        Box::pin(async { vec![schema()] })
+        let schema = schema(&self.agents);
+        Box::pin(async move { vec![schema] })
     }
 
     fn handles(&self, name: &str) -> bool {
@@ -138,8 +185,34 @@ impl ExternalTools for Subagents {
             .get("isolation")
             .and_then(Value::as_str)
             .map(str::to_string);
+        let agent_type = arguments
+            .get("subagent_type")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty() && *name != "general-purpose");
+        let options = match agent_type {
+            None => self.options.clone(),
+            Some(name) => match self.agents.iter().find(|agent| agent.name == name) {
+                Some(agent) => options_for(&self.options, agent),
+                None => {
+                    let known: Vec<&str> = self
+                        .agents
+                        .iter()
+                        .map(|agent| agent.name.as_str())
+                        .collect();
+                    let error = format!(
+                        "invalid_arguments: unknown subagent_type {name:?}.\nRemedy: use one of: {}, or leave it out.",
+                        if known.is_empty() {
+                            "none defined".to_string()
+                        } else {
+                            known.join(", ")
+                        }
+                    );
+                    return Box::pin(async move { Err(error) });
+                }
+            },
+        };
         let spec = self.spec.clone();
-        let options = self.options.clone();
         let workspace = self.workspace.clone();
         let root = self.root.clone();
         Box::pin(async move {
