@@ -144,9 +144,12 @@ struct HookCommand {
     event: HookEvent,
     /// Matches the whole tool name; `None` matches every tool.
     matcher: Option<regex_lite::Regex>,
-    /// The shell command, or for an `http` hook its URL (for listings).
+    /// The shell command, or for an `http` hook its URL and for a `prompt`
+    /// hook its prompt (for listings).
     command: String,
     http: Option<HttpHook>,
+    /// A `prompt` hook's text: a model judges the event.
+    prompt: Option<String>,
     timeout: Duration,
     /// Extra environment: a plugin's `CLAUDE_PLUGIN_ROOT` and friends.
     env: Vec<(String, String)>,
@@ -182,7 +185,28 @@ pub struct Hooks {
     subagent: bool,
     /// A subagent's type, for `SubagentStart` (`general-purpose` when none).
     agent_type: Option<String>,
+    /// The model `prompt` hooks ask: the session's own.
+    judge: Option<Judge>,
 }
+
+/// The model client `prompt` hooks ask.
+#[derive(Clone)]
+struct Judge(std::sync::Arc<dyn crate::model::ModelClient>);
+
+impl std::fmt::Debug for Judge {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Judge({})", self.0.model())
+    }
+}
+
+/// How a `prompt` hook's model is told to answer.
+const JUDGE_PROMPT: &str = "You check one step of a coding agent for a hook. Read the \
+condition and the event's JSON. Answer with JSON only: {\"ok\": true} when the condition is \
+met or does not apply, or {\"ok\": false, \"reason\": \"what is wrong or still to do\"} when \
+it is not.";
+
+/// The default time a `prompt` hook may take.
+const PROMPT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The default time a command may run.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -211,6 +235,7 @@ impl Hooks {
             cwd: workspace.to_path_buf(),
             subagent: false,
             agent_type: None,
+            judge: None,
         };
         for file in files {
             let Ok(text) = std::fs::read_to_string(&file) else {
@@ -252,6 +277,7 @@ impl Hooks {
             cwd: workspace.to_path_buf(),
             subagent: false,
             agent_type: None,
+            judge: None,
         };
         let notes = hooks.add_settings(settings);
         (hooks, notes)
@@ -310,8 +336,13 @@ impl Hooks {
                             .unwrap_or_default()
                             .to_string()
                     };
-                    let (command, http) = match kind {
-                        "command" if !text("command").is_empty() => (text("command"), None),
+                    let (command, http, prompt) = match kind {
+                        "command" if !text("command").is_empty() => (text("command"), None, None),
+                        "prompt" if !text("prompt").is_empty() => (
+                            format!("prompt: {}", text("prompt")),
+                            None,
+                            Some(text("prompt")),
+                        ),
                         "http"
                             if text("url").starts_with("http://")
                                 || text("url").starts_with("https://") =>
@@ -335,11 +366,11 @@ impl Hooks {
                                     .filter_map(|name| name.as_str().map(str::to_string))
                                     .collect(),
                             };
-                            (text("url"), Some(http))
+                            (text("url"), Some(http), None)
                         }
                         _ => {
                             notes.push(format!(
-                                "{name}: a hook needs type \"command\" with a command or type \"http\" with an http(s) url"
+                                "{name}: a hook needs type \"command\" with a command, \"http\" with an http(s) url, or \"prompt\" with a prompt"
                             ));
                             continue;
                         }
@@ -348,12 +379,17 @@ impl Hooks {
                         .get("timeout")
                         .and_then(Value::as_u64)
                         .map(Duration::from_secs)
-                        .unwrap_or(DEFAULT_TIMEOUT);
+                        .unwrap_or(if prompt.is_some() {
+                            PROMPT_TIMEOUT
+                        } else {
+                            DEFAULT_TIMEOUT
+                        });
                     self.commands.push(HookCommand {
                         event,
                         matcher: matcher.clone(),
                         command,
                         http,
+                        prompt,
                         timeout,
                         env: env.to_vec(),
                     });
@@ -387,6 +423,12 @@ impl Hooks {
             | HookEvent::SessionEnd => false,
         });
         self.subagent = true;
+        self
+    }
+
+    /// The model `prompt` hooks ask.
+    pub fn with_judge(mut self, client: std::sync::Arc<dyn crate::model::ModelClient>) -> Self {
+        self.judge = Some(Judge(client));
         self
     }
 
@@ -471,9 +513,12 @@ impl Hooks {
         }
         let stdin = input.to_string();
         for command in self.matching(event, tool) {
-            let result = match &command.http {
-                Some(http) => run_http(http, command.timeout, &stdin).await,
-                None => run_command(command, &self.cwd, &stdin).await,
+            let result = match (&command.http, &command.prompt) {
+                (Some(http), _) => run_http(http, command.timeout, &stdin).await,
+                (None, Some(prompt)) => {
+                    run_prompt(self.judge.as_ref(), prompt, command.timeout, &stdin).await
+                }
+                (None, None) => run_command(command, &self.cwd, &stdin).await,
             };
             match result {
                 Ok((code, stdout, stderr)) => {
@@ -572,6 +617,83 @@ fn expand_allowed(value: &str, allowed: &[String]) -> String {
             }
         })
         .into_owned()
+}
+
+/// Asks the session's model to judge the event. `{"ok": false}` blocks like
+/// exit 2, with its reason; `{"ok": true}` is exit 0; anything else is a
+/// non-blocking error.
+async fn run_prompt(
+    judge: Option<&Judge>,
+    prompt: &str,
+    timeout: Duration,
+    input: &str,
+) -> std::io::Result<(Option<i32>, String, String)> {
+    let Some(Judge(client)) = judge else {
+        return Err(std::io::Error::other("no model to ask for prompt hooks"));
+    };
+    let text = if prompt.contains("$ARGUMENTS") {
+        prompt.replace("$ARGUMENTS", input)
+    } else {
+        format!("{prompt}\n\nEvent: {input}")
+    };
+    let (sink, mut drain) = tokio::sync::mpsc::channel(64);
+    let drainer = tokio::spawn(async move { while drain.recv().await.is_some() {} });
+    let reply = tokio::time::timeout(
+        timeout,
+        client.complete(
+            crate::model::ModelRequest {
+                messages: vec![
+                    crate::model::ChatMessage::system(JUDGE_PROMPT.to_string()),
+                    crate::model::ChatMessage::user(text),
+                ],
+                tools: Vec::new(),
+            },
+            crate::model::StreamTarget {
+                events: sink,
+                item_id: "hook".to_string(),
+            },
+            tokio_util::sync::CancellationToken::new(),
+        ),
+    )
+    .await;
+    drainer.abort();
+    let reply = match reply {
+        Ok(Ok(reply)) => reply.text,
+        Ok(Err(err)) => return Err(std::io::Error::other(err.to_string())),
+        Err(_) => {
+            return Ok((
+                None,
+                String::new(),
+                "the model did not answer in time".into(),
+            ));
+        }
+    };
+    let verdict = reply
+        .find('{')
+        .zip(reply.rfind('}'))
+        .and_then(|(start, end)| serde_json::from_str::<Value>(&reply[start..=end]).ok());
+    match verdict
+        .as_ref()
+        .and_then(|value| value.get("ok"))
+        .and_then(Value::as_bool)
+    {
+        Some(true) => Ok((Some(0), String::new(), String::new())),
+        Some(false) => Ok((
+            Some(2),
+            String::new(),
+            verdict
+                .as_ref()
+                .and_then(|value| value.get("reason"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        )),
+        None => Ok((
+            Some(1),
+            String::new(),
+            format!("unclear answer: {}", reply.trim()),
+        )),
+    }
 }
 
 /// POSTs the event to an `http` hook. A 2xx answer is exit 0 with the body
@@ -821,7 +943,7 @@ mod tests {
             &json!({"hooks": {
                 "TeammateIdle": [{"hooks": [{"command": "x"}]}],
                 "PreToolUse": [{"matcher": "(", "hooks": [{"command": "x"}]},
-                               {"hooks": [{"type": "prompt", "prompt": "p"}]}]
+                               {"hooks": [{"type": "agent", "prompt": "p"}]}]
             }}),
         );
         assert!(hooks.is_empty());

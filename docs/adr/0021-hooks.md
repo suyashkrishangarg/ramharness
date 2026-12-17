@@ -157,6 +157,16 @@ added in Claude Code's shapes:
     undone and the test failed.
   - Unit tests: verdict parsing, header expansion, type checks, and subagent filtering with
     `SubagentStart` matched on the type.
+- **`prompt` hooks** (`{"type": "prompt", "prompt": …, "timeout": 30}`):
+  - The session's own model is asked to judge the event. `$ARGUMENTS` in the prompt is replaced
+    with the event's JSON; without it, the JSON is appended.
+  - It must answer `{"ok": true}`, or `{"ok": false, "reason": …}`, which blocks like exit 2. On
+  `Stop`, that sends the agent back with the reason. An unclear answer is a non-blocking error.
+  - Claude Code's `model` field is not read: the session's model judges.
+  - Test: a scripted judge said no once and yes once. The agent was sent back with
+    `[Stop hook] run the tests first`, and the judge saw the Stop event's JSON.
+  - Live, NIM Super VL judging its own replies: the rule "end with Over." sent the model back
+    once, and with `stop_hook_active` true it then accepted `2 + 2 = 4.Over`.
 - Not done: Claude Code's other events (`PreSkillShellCommand`, `UserPromptExpansion`,
   `PermissionDenied`, `StopFailure`, `Interrupt`, the team, task, worktree, config, file-watch
-  and model-switch events), and the `prompt`, `agent` and `mcp_tool` hook types.
+  and model-switch events), and the `agent` and `mcp_tool` hook types.

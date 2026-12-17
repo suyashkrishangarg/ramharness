@@ -2405,7 +2405,8 @@ Shipped, each with its own tests and an ADR or addendum:
   through MXC (ADR 0032 addendum).
 - **Hooks, more of Claude Code:** PostToolUseFailure, PostToolBatch, PermissionRequest (a hook answers an
   approval in the user's place; it never overrides a deny), SubagentStart, PostCompact and SessionEnd, plus
-  `http` hooks whose header variables need `allowedEnvVars` (ADR 0021 addendum).
+  `http` hooks whose header variables need `allowedEnvVars`, and `prompt` hooks the session's model
+  judges, checked live (ADR 0021 addendum).
 - **Language servers:** Claude Code's `.lsp.json` (user, plugin and trusted workspace). The deferred
   `lsp` tool does definitions, references, hover, symbols, calls and diagnostics. After every edit,
   the server's new errors are added to the tool result. Verified live with pylsp (ADR 0038).

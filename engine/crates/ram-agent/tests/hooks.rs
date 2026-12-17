@@ -597,3 +597,122 @@ async fn failure_batch_and_permission_hooks_act_and_http_hooks_are_posted() {
         .collect();
     assert_eq!(names, ["read", "edit", "write"]);
 }
+
+/// Judges a Stop hook: no tools in the request means the hook asks.
+struct JudgingModel {
+    script: ScriptedModel,
+    verdicts: Mutex<VecDeque<&'static str>>,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl ModelClient for JudgingModel {
+    fn name(&self) -> &str {
+        "scripted"
+    }
+
+    fn model(&self) -> &str {
+        "script"
+    }
+
+    fn complete(
+        &self,
+        request: ModelRequest,
+        stream: StreamTarget,
+        cancel: CancellationToken,
+    ) -> ModelFuture {
+        if request.tools.is_empty() {
+            self.asked
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(
+                    request
+                        .messages
+                        .last()
+                        .map(|m| m.content.clone())
+                        .unwrap_or_default(),
+                );
+            let verdict = self
+                .verdicts
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pop_front()
+                .unwrap_or(r#"{"ok": true}"#);
+            return Box::pin(async move { Ok(text_reply(verdict)) });
+        }
+        self.script.complete(request, stream, cancel)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prompt_hook_asks_the_model_and_its_no_sends_the_agent_back() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    let settings = json!({"hooks": {"Stop": [{"hooks": [{"type": "prompt",
+        "prompt": "Did the agent run the tests? Its last message: $ARGUMENTS"}]}]}});
+    let (hooks, notes) = Hooks::from_settings(workspace.path(), &settings);
+    assert!(notes.is_empty(), "{notes:?}");
+    let shells = ShellInventory::discover();
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(
+            workspace.path(),
+            workspace_policy(workspace.path(), &shells),
+            Arc::new(LocalBackend::new()),
+        )
+        .expect("dispatcher"),
+    );
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let model = JudgingModel {
+        script: ScriptedModel {
+            replies: Mutex::new(VecDeque::from(vec![
+                text_reply("done"),
+                text_reply("done, tests pass"),
+            ])),
+            requests: requests.clone(),
+        },
+        verdicts: Mutex::new(VecDeque::from(vec![
+            r#"Here: {"ok": false, "reason": "run the tests first"}"#,
+            r#"{"ok": true}"#,
+        ])),
+        asked: asked.clone(),
+    };
+    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile).with_hooks(hooks);
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("judge"),
+    )
+    .expect("spawn");
+    let summary = session
+        .prompt("fix it")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(summary.status, TurnStatus::Completed, "{}", summary.message);
+    assert_eq!(summary.message, "done, tests pass");
+    let requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert_eq!(
+        requests[1].messages.last().expect("note").content,
+        "[Stop hook] run the tests first"
+    );
+    let asked = asked
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert_eq!(asked.len(), 2);
+    assert!(
+        asked[0].starts_with("Did the agent run the tests? Its last message: {"),
+        "{}",
+        asked[0]
+    );
+    assert!(
+        asked[0].contains("\"hook_event_name\":\"Stop\""),
+        "{}",
+        asked[0]
+    );
+}

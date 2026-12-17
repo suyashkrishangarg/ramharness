@@ -192,6 +192,7 @@ impl AgentLoop {
 
     /// Runs the user's hooks; an empty set is dropped.
     pub fn with_hooks(mut self, hooks: Hooks) -> Self {
+        let hooks = hooks.with_judge(self.client.clone());
         self.hooks = (!hooks.is_empty()).then(|| Arc::new(hooks));
         self
     }
