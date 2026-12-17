@@ -167,7 +167,8 @@ async fn a_background_command_returns_at_once_and_its_result_is_read_later() {
     ])
     .await;
     assert_eq!(message, "the job printed job-out-55");
-    // The background flag is offered on the shell tool, with the job tools.
+    // The background flag is offered on the shell tool; the job tools join
+    // once the session has a job.
     let offered = &requests[0].tools;
     assert!(offered.iter().any(|tool| {
         tool.name == shell
@@ -176,7 +177,14 @@ async fn a_background_command_returns_at_once_and_its_result_is_read_later() {
                 .pointer("/properties/run_in_background")
                 .is_some()
     }));
-    assert!(offered.iter().any(|tool| tool.name == "job_output"));
+    assert!(!offered.iter().any(|tool| tool.name == "job_output"));
+    assert!(
+        requests[1]
+            .tools
+            .iter()
+            .any(|tool| tool.name == "job_output")
+    );
+    assert!(requests[1].tools.iter().any(|tool| tool.name == "job_stop"));
     let started = last_tool_result(&requests[1]);
     assert!(
         started.starts_with("Started in the background as job-1"),

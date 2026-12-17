@@ -151,6 +151,11 @@ impl Jobs {
         id
     }
 
+    /// Whether the session has started no job yet.
+    pub fn is_empty(&self) -> bool {
+        self.lock().jobs.is_empty()
+    }
+
     /// Whether any job is still running.
     pub fn running(&self) -> Vec<String> {
         self.lock()
@@ -337,6 +342,11 @@ pub fn offers_background(schema: &ToolSchema) -> bool {
         .parameters
         .pointer(&format!("/properties/{BACKGROUND_ARG}"))
         .is_some()
+}
+
+/// Whether `name` is `job_output` or `job_stop`.
+pub fn is_job_tool(name: &str) -> bool {
+    name == JOB_OUTPUT_TOOL || name == JOB_STOP_TOOL
 }
 
 pub fn job_tools() -> Vec<ToolSchema> {

@@ -89,3 +89,12 @@ Streaming evidence (17 December 2026): `a_tap_keeps_the_last_bytes_and_is_shared
 the command prints a line and then sleeps for 20 s, and `job_output` shows the line while the
 command is still running. `appcontainer_output_reaches_the_tap_while_the_command_runs` checks the same for AppContainer:
 a watcher thread sees the first line in the tap while the command is still sleeping.
+
+## Addendum (18 December 2026): job tools appear with the first job
+
+`job_output` and `job_stop` are sent to the model only once the session has
+started a background job. Before that they do nothing, yet their schemas cost
+about 185 tokens on every call. In the Lab's 52 runs on Super VL, 84% of all
+input tokens were the first call's context resent at each step, and models
+called neither tool in about 3,000 tool calls. The request shrinks from 13
+tools (8,644 characters of schema) to 11 (7,902).

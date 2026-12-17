@@ -2397,6 +2397,10 @@ Shipped, each with its own tests and an ADR or addendum:
   started ahead of the next call, and a turn starts it when it begins. A live NIM run's three
   `pwsh` calls took 92, 59 and 62 ms, down from 972, 663 and 613 ms. Exit codes match `-Command`, and non-ASCII output now arrives as UTF-8 instead of the OEM
   code page (ADR 0007 addendum).
+- **Token use:** in the Lab's 52 Super VL runs, 84% of input tokens are the first call's context
+  (prompt, tool schemas, task) resent at each step; tool outputs are a small share. `job_output`
+  and `job_stop` are now offered only after the first background job, saving about 185 tokens per
+  call (ADR 0022 addendum).
 
 Measurements on NIM cloud models (ADR 0027):
 

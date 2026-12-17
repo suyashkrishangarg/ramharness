@@ -567,7 +567,18 @@ impl AgentLoop {
                     .complete(
                         ModelRequest {
                             messages: messages.clone(),
-                            tools: tools.clone(),
+                            // `job_output` and `job_stop` cost every call
+                            // about 185 tokens and do nothing before the
+                            // session's first background job.
+                            tools: if self.jobs.is_empty() {
+                                tools
+                                    .iter()
+                                    .filter(|tool| !crate::jobs::is_job_tool(&tool.name))
+                                    .cloned()
+                                    .collect()
+                            } else {
+                                tools.clone()
+                            },
                         },
                         StreamTarget {
                             events: events.clone(),
