@@ -2401,6 +2401,14 @@ Shipped, each with its own tests and an ADR or addendum:
   (prompt, tool schemas, task) resent at each step; tool outputs are a small share. `job_output`
   and `job_stop` are now offered only after the first background job, saving about 185 tokens per
   call (ADR 0022 addendum).
+- **Prompt caching:** Gemini's implicit cache is measured live (10,213 of 13,778 tokens cached on a
+  repeat). DeepSeek cache hits are now read. Old tool outputs are cleared only in batches of at least
+  5% of the window, so the cache is not missed at every step. OpenRouter Claude and Gemini models get
+  `cache_control` breakpoints; these are tested against a mock only, because no free model exists to
+  test them live (ADR 0031).
+- **Gemini parallel tool calls:** Gemini streams each parallel call whole, with no `index`. These
+  calls were merged into one (`readreadread`), and the next request failed with HTTP 400. A new `id`
+  now starts a new call; this is verified live with three parallel reads.
 - **Per-agent models:** a custom agent's `model:` line picks the child's route: `inherit`, a name in
   the routing file's `models`, `provider:model`, or a bare model id. A workspace agent may not switch
   provider (ADR 0020 addendum).

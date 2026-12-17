@@ -948,7 +948,11 @@ impl AgentLoop {
             return Ok(());
         }
         let ids = clearable_tool_outputs(messages, self.profile.keep_recent_steps);
-        if ids.is_empty() {
+        // Clearing rewrites earlier messages, so the provider's prompt cache
+        // misses from there on. Clear only when it frees a real share of the
+        // window, not one more output each step (Anthropic's
+        // `clear_at_least`); compaction remains the backstop.
+        if !worth_clearing(messages, &ids, self.profile.context_window) {
             return Ok(());
         }
         emit(
@@ -1729,6 +1733,26 @@ pub fn close_open_calls(messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
     out
 }
 
+/// The least share of the context window one clearing must free.
+pub const CLEAR_AT_LEAST_SHARE: f64 = 0.05;
+
+/// Whether clearing `ids` frees at least [`CLEAR_AT_LEAST_SHARE`] of the
+/// window (about four bytes a token).
+pub fn worth_clearing(messages: &[ChatMessage], ids: &[String], window: u64) -> bool {
+    let freed: u64 = messages
+        .iter()
+        .filter(|message| {
+            message.role == ChatRole::Tool
+                && message
+                    .tool_call_id
+                    .as_ref()
+                    .is_some_and(|id| ids.contains(id))
+        })
+        .map(|message| message.content.len() as u64 / 4)
+        .sum();
+    !ids.is_empty() && freed >= (window as f64 * CLEAR_AT_LEAST_SHARE) as u64
+}
+
 /// Tool results worth clearing: older than the last `keep_recent` assistant
 /// steps that made calls, longer than a stub, and not cleared already.
 pub fn clearable_tool_outputs(messages: &[ChatMessage], keep_recent: usize) -> Vec<String> {
@@ -1953,6 +1977,20 @@ mod tests {
         assert!(cut.ends_with("TAIL"));
         assert!(cut.contains("bytes cut to fit the context window"));
         assert_eq!(fit_output("short".to_string(), 1000), "short");
+    }
+
+    #[test]
+    fn clearing_waits_until_it_frees_a_twentieth_of_the_window() {
+        let messages = vec![
+            ChatMessage::tool("a", "x".repeat(4_000)),
+            ChatMessage::tool("b", "x".repeat(4_000)),
+        ];
+        let one = vec!["a".to_string()];
+        let both = vec!["a".to_string(), "b".to_string()];
+        // 1 000 tokens each; 5% of 32 000 is 1 600.
+        assert!(!worth_clearing(&messages, &one, 32_000));
+        assert!(worth_clearing(&messages, &both, 32_000));
+        assert!(!worth_clearing(&messages, &[], 0));
     }
 
     #[test]

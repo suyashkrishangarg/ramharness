@@ -5,8 +5,15 @@
 //!
 //! - Tool calls arrive either whole in one chunk (raminfer) or as fragments
 //!   keyed by `index` (OpenAI, NIM). Both are accumulated the same way.
+//!   Gemini sends parallel calls whole, one per chunk, with no `index`: a new
+//!   `id` where a call already has another one starts a new call.
 //! - Prompt-cache hits are reported in `usage.prompt_tokens_details.cached_tokens`
-//!   (OpenAI) or in `timings.cache_n` (raminfer, llama.cpp). Both are read.
+//!   (OpenAI, Gemini), `usage.prompt_cache_hit_tokens` (DeepSeek) or
+//!   `timings.cache_n` (raminfer, llama.cpp). All are read.
+//! - Caching is automatic on those providers when the prompt's start is
+//!   byte-identical between calls. Anthropic and Gemini models behind
+//!   OpenRouter cache only at `cache_control` breakpoints, so for them the
+//!   system prompt and the newest message carry one (`cache_breakpoints`).
 //! - Reasoning text may stream in `delta.reasoning_content` or `delta.reasoning`.
 
 use std::collections::BTreeMap;
@@ -48,6 +55,15 @@ pub struct OpenAiChatClient {
     rate_limit_attempts: u32,
     /// Extra body fields, such as `temperature` or `max_tokens`.
     extra: serde_json::Map<String, Value>,
+    /// Mark `cache_control` breakpoints (see the module docs).
+    cache_breakpoints: bool,
+}
+
+/// Whether a provider and model cache only at explicit `cache_control`
+/// breakpoints: Anthropic and Gemini models routed through OpenRouter.
+pub fn needs_cache_breakpoints(provider: &str, model: &str) -> bool {
+    provider == "openrouter"
+        && (model.starts_with("anthropic/") || model.starts_with("google/gemini"))
 }
 
 impl std::fmt::Debug for OpenAiChatClient {
@@ -69,10 +85,12 @@ impl OpenAiChatClient {
         model: impl Into<String>,
         api_key: Option<String>,
     ) -> Self {
+        let (name, model) = (name.into(), model.into());
         Self {
-            name: name.into(),
+            cache_breakpoints: needs_cache_breakpoints(&name, &model),
+            name,
             base_url: base_url.into().trim_end_matches('/').to_string(),
-            model: model.into(),
+            model,
             api_key: api_key.filter(|key| !key.trim().is_empty()),
             client: reqwest::Client::new(),
             // Local models on a laptop can think for minutes before the first
@@ -114,7 +132,17 @@ impl OpenAiChatClient {
     /// The request body. Public for tests and for the Harness Lab's
     /// prefix-stability checks.
     pub fn body(&self, request: &ModelRequest) -> Value {
-        let messages: Vec<Value> = request.messages.iter().map(message_json).collect();
+        let mut messages: Vec<Value> = request.messages.iter().map(message_json).collect();
+        if self.cache_breakpoints {
+            // The system prompt (with the tools before it) and the newest
+            // message: the next call reads everything up to its previous end.
+            let last = messages.len().saturating_sub(1);
+            for index in [0, last] {
+                if let Some(message) = messages.get_mut(index) {
+                    mark_cache_breakpoint(message);
+                }
+            }
+        }
         let mut body = serde_json::Map::new();
         body.insert("model".to_string(), json!(self.model));
         body.insert("messages".to_string(), Value::Array(messages));
@@ -349,6 +377,28 @@ impl ModelClient for OpenAiChatClient {
     }
 }
 
+/// Puts an ephemeral `cache_control` on a message's last text part, turning
+/// string content into one text part. Assistant tool calls are left alone.
+fn mark_cache_breakpoint(message: &mut Value) {
+    let marker = json!({ "type": "ephemeral" });
+    match message.get_mut("content") {
+        Some(Value::String(text)) if !text.is_empty() => {
+            let text = std::mem::take(text);
+            message["content"] = json!([{ "type": "text", "text": text, "cache_control": marker }]);
+        }
+        Some(Value::Array(parts)) => {
+            if let Some(part) = parts
+                .iter_mut()
+                .rev()
+                .find(|part| part.get("type").and_then(Value::as_str) == Some("text"))
+            {
+                part["cache_control"] = marker;
+            }
+        }
+        _ => {}
+    }
+}
+
 fn message_json(message: &ChatMessage) -> Value {
     match message.role {
         ChatRole::Assistant if !message.tool_calls.is_empty() => {
@@ -399,6 +449,8 @@ pub struct Accumulator {
     text: String,
     reasoning: String,
     calls: BTreeMap<u64, ModelToolCall>,
+    /// Wire index -> key in `calls`; differs once a slot is reused.
+    slots: BTreeMap<u64, u64>,
     usage: TokenUsage,
     cached: u64,
     finish_reason: Option<String>,
@@ -428,6 +480,9 @@ impl Accumulator {
             {
                 self.cached = self.cached.max(cached);
             }
+            if let Some(cached) = usage.get("prompt_cache_hit_tokens").and_then(Value::as_u64) {
+                self.cached = self.cached.max(cached);
+            }
         }
         if let Some(cached) = chunk.pointer("/timings/cache_n").and_then(Value::as_u64) {
             self.cached = self.cached.max(cached);
@@ -444,10 +499,21 @@ impl Accumulator {
         }
         if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
             for (position, call) in calls.iter().enumerate() {
-                let index = call
+                let wire = call
                     .get("index")
                     .and_then(Value::as_u64)
                     .unwrap_or(position as u64);
+                let mut index = *self.slots.get(&wire).unwrap_or(&wire);
+                let id = call.get("id").and_then(Value::as_str).unwrap_or_default();
+                if !id.is_empty()
+                    && self
+                        .calls
+                        .get(&index)
+                        .is_some_and(|existing| !existing.id.is_empty() && existing.id != id)
+                {
+                    index = self.calls.keys().next_back().map_or(0, |last| last + 1);
+                    self.slots.insert(wire, index);
+                }
                 let entry = self.calls.entry(index).or_insert_with(|| ModelToolCall {
                     id: String::new(),
                     name: String::new(),
@@ -631,6 +697,99 @@ fn truncate(body: &str) -> String {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn deepseek_cache_hits_are_read() {
+        let mut acc = Accumulator::default();
+        acc.apply(&json!({"choices":[],"usage":{"prompt_tokens":900,"completion_tokens":5,"prompt_cache_hit_tokens":768,"prompt_cache_miss_tokens":132}}));
+        assert_eq!(acc.finish().cached_input_tokens, 768);
+    }
+
+    #[test]
+    fn openrouter_claude_and_gemini_get_cache_breakpoints() {
+        assert!(needs_cache_breakpoints(
+            "openrouter",
+            "anthropic/claude-sonnet-5.5"
+        ));
+        assert!(needs_cache_breakpoints(
+            "openrouter",
+            "google/gemini-3.5-flash"
+        ));
+        assert!(!needs_cache_breakpoints("openrouter", "z-ai/glm-5.3:free"));
+        assert!(!needs_cache_breakpoints("gemini", "gemini-3.5-flash-lite"));
+        let request = ModelRequest {
+            messages: vec![
+                ChatMessage::system("SYS"),
+                ChatMessage::user("do it"),
+                ChatMessage::assistant(
+                    "",
+                    vec![ModelToolCall {
+                        id: "c1".into(),
+                        name: "read".into(),
+                        arguments: "{}".into(),
+                        extra: None,
+                    }],
+                ),
+                ChatMessage::tool("c1", "file text"),
+            ],
+            tools: Vec::new(),
+        };
+        let marked = OpenAiChatClient::new(
+            "openrouter",
+            "http://x",
+            "anthropic/claude-sonnet-5.5",
+            None,
+        )
+        .body(&request);
+        let messages = marked["messages"].as_array().expect("messages");
+        assert_eq!(messages[0]["content"][0]["text"], "SYS");
+        assert_eq!(
+            messages[0]["content"][0]["cache_control"]["type"],
+            "ephemeral"
+        );
+        assert_eq!(messages[1]["content"], "do it");
+        assert_eq!(messages[3]["content"][0]["text"], "file text");
+        assert_eq!(
+            messages[3]["content"][0]["cache_control"]["type"],
+            "ephemeral"
+        );
+        assert_eq!(messages[3]["tool_call_id"], "c1");
+        // Other routes keep plain string content.
+        let plain = OpenAiChatClient::new("openrouter", "http://x", "z-ai/glm-5.3:free", None)
+            .body(&request);
+        assert_eq!(plain["messages"][0]["content"], "SYS");
+        assert_eq!(plain["messages"][3]["content"], "file text");
+    }
+
+    #[test]
+    fn whole_calls_without_an_index_stay_separate() {
+        // Gemini's stream: one whole call per chunk, no `index`, own ids.
+        let mut acc = Accumulator::default();
+        for (id, path) in [("g1", "a.rs"), ("g2", "b.rs"), ("g3", "c.rs")] {
+            acc.apply(&json!({"choices":[{"delta":{"tool_calls":[{"id":id,"type":"function","function":{"name":"read","arguments":format!("{{\"path\":\"{path}\"}}")}}]}}]}));
+        }
+        acc.apply(&json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}));
+        let reply = acc.finish();
+        let calls: Vec<(&str, &str, &str)> = reply
+            .tool_calls
+            .iter()
+            .map(|call| {
+                (
+                    call.id.as_str(),
+                    call.name.as_str(),
+                    call.arguments.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                ("g1", "read", "{\"path\":\"a.rs\"}"),
+                ("g2", "read", "{\"path\":\"b.rs\"}"),
+                ("g3", "read", "{\"path\":\"c.rs\"}"),
+            ]
+        );
+    }
 
     #[test]
     fn fragmented_tool_calls_are_joined_by_index() {
