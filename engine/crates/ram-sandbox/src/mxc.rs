@@ -456,12 +456,11 @@ impl SandboxBackend for MxcBackend {
             .map_err(|error| backend_error(error.to_string()))?
             .map_err(|error| backend_error(error.to_string()))?;
         let duration = started.elapsed();
-
-        Ok(outcome_from_result(
-            result,
-            policy.capture_denials,
-            duration,
-        ))
+        let outcome = outcome_from_result(result, policy.capture_denials, duration);
+        if let Some(path) = &capture_path {
+            remove_denial_files(path);
+        }
+        Ok(outcome)
     }
 
     /// Starts a plain (no pty) process with stdin open. Denial capture is
@@ -536,6 +535,8 @@ pub struct MxcRun {
     stdout: Option<JoinHandle<std::io::Result<Vec<u8>>>>,
     stderr: Option<JoinHandle<std::io::Result<Vec<u8>>>>,
     capture_denials: bool,
+    /// The denial document's folder, removed when the run is dropped.
+    capture_path: Option<PathBuf>,
     started: Instant,
 }
 
@@ -665,6 +666,7 @@ impl MxcRun {
             stdout: None,
             stderr: None,
             capture_denials: policy.capture_denials,
+            capture_path,
             started: Instant::now(),
         })
     }
@@ -795,6 +797,9 @@ impl Prestarted for MxcPrestarted {
 
 impl Drop for MxcRun {
     fn drop(&mut self) {
+        if let Some(path) = self.capture_path.take() {
+            remove_denial_files(&path);
+        }
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
@@ -1152,10 +1157,28 @@ fn denial_document_path() -> PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or(0);
-    std::env::temp_dir().join(format!(
-        "ramharness-denials-{}-{stamp}.json",
-        std::process::id()
-    ))
+    // One folder per capture: MXC writes a verbose copy beside the
+    // document, and the folder takes both away at once.
+    let dir =
+        std::env::temp_dir().join(format!("ramharness-denials-{}-{stamp}", std::process::id()));
+    if std::fs::create_dir_all(&dir).is_err() {
+        return dir.with_extension("json");
+    }
+    dir.join("denials.json")
+}
+
+/// Removes a denial document's folder, with the verbose copy MXC writes
+/// beside the document (`<stem>.<id>_<hash>.verbose.json`).
+fn remove_denial_files(document: &Path) {
+    let _ = std::fs::remove_file(document);
+    if let Some(dir) = document.parent()
+        && dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("ramharness-denials-"))
+    {
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 #[cfg(windows)]
@@ -1221,7 +1244,7 @@ fn denials_from_metadata(metadata: Option<&ExecutionMetadata>) -> (Vec<Denial>, 
             return (Vec::new(), warnings);
         }
     };
-    let _ = std::fs::remove_file(&capture.output_path);
+    remove_denial_files(Path::new(&capture.output_path));
     let parsed: DenialDocument = match serde_json::from_str(&document) {
         Ok(parsed) => parsed,
         Err(error) => {
@@ -1796,6 +1819,7 @@ mod tests {
 
         let capturing = policy().with_denial_capture(true);
         let path = denial_document_path();
+        assert!(path.parent().is_some_and(Path::is_dir));
         let request = build_request(&spec(), &capturing, &probe, Some(&path))
             .unwrap_or_else(|error| panic!("request: {error}"));
         match request.containment {
@@ -1807,6 +1831,12 @@ mod tests {
             }
             other => panic!("unexpected containment: {other:?}"),
         }
+        // MXC's verbose copy beside the document goes with the folder.
+        let verbose = path.with_file_name("denials.42_ab.verbose.json");
+        std::fs::write(&verbose, "{}").unwrap_or_else(|error| panic!("{error}"));
+        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        remove_denial_files(&path);
+        assert!(!dir.exists());
     }
 
     #[cfg(windows)]
