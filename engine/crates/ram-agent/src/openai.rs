@@ -86,16 +86,15 @@ impl OpenAiChatClient {
         api_key: Option<String>,
     ) -> Self {
         let (name, model) = (name.into(), model.into());
+        let base_url = base_url.into().trim_end_matches('/').to_string();
         Self {
+            idle_timeout: default_idle_timeout(&base_url),
             cache_breakpoints: needs_cache_breakpoints(&name, &model),
             name,
-            base_url: base_url.into().trim_end_matches('/').to_string(),
+            base_url,
             model,
             api_key: api_key.filter(|key| !key.trim().is_empty()),
             client: reqwest::Client::new(),
-            // Local models on a laptop can think for minutes before the first
-            // token; the idle timeout is per chunk, not per call.
-            idle_timeout: Duration::from_secs(300),
             max_attempts: 3,
             rate_limit_attempts: RATE_LIMIT_ATTEMPTS,
             extra: serde_json::Map::new(),
@@ -190,7 +189,18 @@ impl OpenAiChatClient {
         }
         let response = tokio::select! {
             _ = cancel.cancelled() => return Err(Attempt::Fatal(CoreError::Cancelled)),
-            response = builder.send() => response,
+            response = tokio::time::timeout(self.idle_timeout, builder.send()) => match response {
+                Ok(response) => response,
+                // A queued request can hold the connection open without
+                // answering; retry rather than wait for ever.
+                Err(_) => {
+                    return Err(Attempt::Retryable(format!(
+                        "{} sent no response in {} s",
+                        self.base_url,
+                        self.idle_timeout.as_secs()
+                    )));
+                }
+            },
         }
         .map_err(|err| {
             if err.is_connect() || err.is_timeout() {
@@ -615,6 +625,36 @@ enum Attempt {
 /// Attempts allowed for rate limits, which free tiers hit often.
 const RATE_LIMIT_ATTEMPTS: u32 = 6;
 /// A longer requested wait means a quota, not a burst limit.
+/// How long to wait for the response headers, and then for each chunk.
+/// A local model on a laptop can think for minutes before its first token,
+/// so loopback and private-network endpoints get 300 s. A cloud endpoint that is silent for
+/// 90 s has stalled or queued the request, and a retry does better.
+fn default_idle_timeout(base_url: &str) -> Duration {
+    let host = base_url
+        .split("://")
+        .nth(1)
+        .unwrap_or(base_url)
+        .split('/')
+        .next()
+        .unwrap_or_default();
+    let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
+    let host = if host.starts_with('[') {
+        host.split(']')
+            .next()
+            .map_or(host, |h| h.trim_start_matches('['))
+    } else {
+        host.split(':').next().unwrap_or(host)
+    };
+    let local = host.eq_ignore_ascii_case("localhost")
+        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback() || v4.is_unspecified() || v4.is_private() || v4.is_link_local()
+            }
+            std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
+        });
+    Duration::from_secs(if local { 300 } else { 90 })
+}
+
 const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(120);
 
 /// 1, 2, 4, 8, 16, then 30 seconds.
@@ -695,6 +735,27 @@ fn truncate(body: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn local_endpoints_wait_longer_than_cloud_ones() {
+        use super::default_idle_timeout as idle;
+        for local in [
+            "http://localhost:8080/v1",
+            "http://127.0.0.1:11434/v1",
+            "http://[::1]:8000/v1",
+            "http://0.0.0.0:9000",
+            "http://192.168.1.20:8080/v1",
+        ] {
+            assert_eq!(idle(local), Duration::from_secs(300), "{local}");
+        }
+        for cloud in [
+            "https://integrate.api.nvidia.com/v1",
+            "https://openrouter.ai/api/v1",
+            "https://user:pw@api.example.com:443/v1",
+        ] {
+            assert_eq!(idle(cloud), Duration::from_secs(90), "{cloud}");
+        }
+    }
+
     use super::*;
     use pretty_assertions::assert_eq;
 

@@ -149,3 +149,19 @@ evidence for stream framing, finish reasons and usage chunks.
 
 Evidence lives under `%TEMP%\opencode\c04-*` and is test scaffolding, not part
 of the repo.
+
+## Addendum, 18 December 2026: response and idle timeouts
+
+In a Lab run, six sessions hung for the full 300 s because NIM either sent no response headers or
+went silent mid-stream. `send()` had no timeout, and the per-chunk idle timeout was 300 s for
+every endpoint.
+
+- The wait for response headers now has the same timeout as each chunk. When it runs out, the
+  attempt is retried, like a connection error.
+- The default timeout depends on the endpoint:
+  - 300 s for loopback, unspecified and private-network hosts, where a local model can think for
+    minutes before its first token;
+  - 90 s for every other host, where silence that long means a stall or a queue.
+- A stream that stops after partial output is still not retried, as before.
+- The text-only `OpenAiCompatibleProvider` got the same header timeout.
+- Unit test: `local_endpoints_wait_longer_than_cloud_ones`.

@@ -1,4 +1,4 @@
-﻿//! OpenAI-compatible Chat Completions provider.
+//! OpenAI-compatible Chat Completions provider.
 //!
 //! The wire path is deliberately direct: one HTTPS request to
 //! `{base_url}/chat/completions`, one SSE stream back. There is no gateway and
@@ -110,14 +110,19 @@ impl OpenAiCompatibleProvider {
         events: &TurnEventSender,
         cancel: &CancellationToken,
     ) -> Result<TurnOutcome, AttemptError> {
-        let response = self
+        let pending = self
             .client
             .post(self.endpoint())
             .bearer_auth(&self.api_key)
             .header(reqwest::header::ACCEPT, "text/event-stream")
             .json(&self.body(request))
-            .send()
+            .send();
+        // A queued request can hold the connection open without answering.
+        let response = tokio::time::timeout(self.idle_timeout, pending)
             .await
+            .map_err(|_| {
+                AttemptError::Retryable(format!("no response in {} s", self.idle_timeout.as_secs()))
+            })?
             .map_err(|err| {
                 if err.is_connect() || err.is_timeout() {
                     AttemptError::Retryable(format!("request failed: {err}"))
