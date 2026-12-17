@@ -80,3 +80,33 @@ No server process was left running after either session.
   the expanded `Authorization` header. `http_entries_are_checked_when_read` covers the plain-http,
   SSE and unset-variable refusals.
 
+
+## Addendum (17 December 2026): resources and prompts
+
+- **Resources.**
+  - **When they appear.** A server that declares the `resources` capability adds two tools to
+    the session: `list_mcp_resources` (optional `server`) and `read_mcp_resource` (`server`,
+    `uri`).
+  - **What they return:**
+    - the list gives each resource's URI, name, type and description, at most 200 per server;
+    - a read returns text contents, up to 100 000 characters;
+    - binary contents are named but not shown.
+  - **Policy class `read-only`.** Listing and reading only read, so read-only permission modes
+    allow them and plan mode keeps them. A server's own tools stay class `mcp`.
+- **Prompts.**
+  - **How they are called.** A server's prompts are slash commands:
+    `/mcp__<server>__<prompt> words…`. The words fill the prompt's declared arguments in order,
+    and the last argument takes the rest.
+  - **How they reach the model.** The loop asks the hub through `ExternalTools::expand_prompt`
+    and logs the result as a `context.note` (`mcp_prompt`), so a resumed session sees the same
+    text. A failure is logged as a note too, and the turn goes on.
+- **Evidence:**
+  - `resources_are_listed_and_read` (fixture server with `NOTES_RESOURCES=1`) covers the list,
+    a text read, a binary read, a server without resources and a missing URI, as well as
+    prompt expansion and an unknown prompt;
+  - `prompt_words_fill_named_arguments_in_order`.
+  - **Live on NIM Super VL:**
+    - "What do the alpha release notes say?" called `list_mcp_resources` and then
+      `read_mcp_resource`, and answered "alpha 7.7: faster builds";
+    - `/mcp__notes__review geo.py correctness` logged the note "Review geo.py, focusing on
+      correctness." and the model reviewed the file.

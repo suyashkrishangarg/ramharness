@@ -54,6 +54,13 @@ pub const START_TIMEOUT: Duration = Duration::from_secs(30);
 /// The prefix of every MCP tool name.
 pub const PREFIX: &str = "mcp__";
 
+/// Lists the resources of the servers that offer them.
+pub const LIST_RESOURCES_TOOL: &str = "list_mcp_resources";
+/// Reads one resource by server and URI.
+pub const READ_RESOURCE_TOOL: &str = "read_mcp_resource";
+/// Characters of resource text one read returns.
+const MAX_RESOURCE_CHARS: usize = 100_000;
+
 /// One MCP server: a stdio program, or a Streamable HTTP endpoint when `url`
 /// is set (then `command`, `args` and `env` are empty).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -276,6 +283,10 @@ struct Connected {
     servers: Vec<RunningService<RoleClient, ()>>,
     schemas: Vec<ToolSchema>,
     routes: BTreeMap<String, Route>,
+    /// Servers that declared the resources capability: (name, index).
+    resource_servers: Vec<(String, usize)>,
+    /// `mcp__server__prompt` to (server index, prompt name, argument names).
+    prompts: BTreeMap<String, (usize, String, Vec<String>)>,
 }
 
 struct Inner {
@@ -347,6 +358,8 @@ async fn connect(configs: &[ServerConfig], workspace: &Path) -> Connected {
         servers: Vec::new(),
         schemas: Vec::new(),
         routes: BTreeMap::new(),
+        resource_servers: Vec::new(),
+        prompts: BTreeMap::new(),
     };
     for (index, service, tools) in started {
         let server = connected.servers.len();
@@ -374,9 +387,243 @@ async fn connect(configs: &[ServerConfig], workspace: &Path) -> Connected {
                 },
             );
         }
+        let offers_resources = service
+            .peer_info()
+            .is_some_and(|info| info.capabilities.resources.is_some());
+        if offers_resources {
+            connected
+                .resource_servers
+                .push((server_name.clone(), server));
+        }
+        let offers_prompts = service
+            .peer_info()
+            .is_some_and(|info| info.capabilities.prompts.is_some());
+        if offers_prompts {
+            match service.list_all_prompts().await {
+                Ok(prompts) => {
+                    for prompt in prompts {
+                        let arguments = prompt
+                            .arguments
+                            .iter()
+                            .flatten()
+                            .map(|argument| argument.name.clone())
+                            .collect();
+                        connected.prompts.insert(
+                            qualified_name(server_name, &prompt.name),
+                            (server, prompt.name.clone(), arguments),
+                        );
+                    }
+                }
+                Err(err) => {
+                    eprintln!("ramharness: MCP server {server_name}: prompts/list failed: {err}")
+                }
+            }
+        }
         connected.servers.push(service);
     }
+    if !connected.resource_servers.is_empty() {
+        connected
+            .schemas
+            .extend(resource_schemas(&connected.resource_servers));
+    }
     connected
+}
+
+fn resource_schemas(servers: &[(String, usize)]) -> [ToolSchema; 2] {
+    let names: Vec<&str> = servers.iter().map(|(name, _)| name.as_str()).collect();
+    [
+        ToolSchema {
+            name: LIST_RESOURCES_TOOL.to_string(),
+            description: format!(
+                "List the resources (files, records, pages) MCP servers offer: their URI, name, \
+type and description. Servers with resources: {}.",
+                names.join(", ")
+            ),
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "server": { "type": "string", "enum": names, "description": "Only this server. Default: all." }
+                },
+                "additionalProperties": false
+            }),
+        },
+        ToolSchema {
+            name: READ_RESOURCE_TOOL.to_string(),
+            description: "Read one MCP resource by its server and URI (from list_mcp_resources)."
+                .to_string(),
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "server": { "type": "string", "enum": names },
+                    "uri": { "type": "string" }
+                },
+                "required": ["server", "uri"],
+                "additionalProperties": false
+            }),
+        },
+    ]
+}
+
+/// Positional words for named prompt arguments: one word each, and the
+/// last argument takes the rest.
+fn prompt_arguments(names: &[String], text: &str) -> serde_json::Map<String, Value> {
+    let mut map = serde_json::Map::new();
+    let mut rest = text.trim();
+    for (index, name) in names.iter().enumerate() {
+        if rest.is_empty() {
+            break;
+        }
+        let value = if index + 1 == names.len() {
+            std::mem::take(&mut rest)
+        } else {
+            let (word, tail) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+            rest = tail.trim_start();
+            word
+        };
+        map.insert(name.clone(), Value::String(value.to_string()));
+    }
+    map
+}
+
+/// The text of a prompt's messages; assistant turns are marked.
+fn render_prompt(result: &Value) -> String {
+    let mut parts = Vec::new();
+    for message in result
+        .get("messages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let content = message.get("content").unwrap_or(&Value::Null);
+        let text = match content.get("text").and_then(Value::as_str) {
+            Some(text) => text.to_string(),
+            None => format!(
+                "[{} content omitted]",
+                content
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("other")
+            ),
+        };
+        if message.get("role").and_then(Value::as_str) == Some("assistant") {
+            parts.push(format!("Assistant: {text}"));
+        } else {
+            parts.push(text);
+        }
+    }
+    parts.join("\n\n")
+}
+
+impl Connected {
+    async fn get_prompt(&self, name: &str, arguments: &str) -> Result<String, String> {
+        let Some((server, prompt, names)) = self.prompts.get(name) else {
+            return Err(format!("{name} is not a prompt of a running MCP server"));
+        };
+        let params = rmcp::model::GetPromptRequestParams::new(prompt.clone())
+            .with_arguments(prompt_arguments(names, arguments));
+        let result = self.servers[*server]
+            .get_prompt(params)
+            .await
+            .map_err(|err| format!("mcp_error: {err}"))?;
+        Ok(render_prompt(
+            &serde_json::to_value(&result).unwrap_or(Value::Null),
+        ))
+    }
+
+    fn resource_server(&self, name: &str) -> Result<&RunningService<RoleClient, ()>, String> {
+        self.resource_servers
+            .iter()
+            .find(|(server, _)| server == name)
+            .map(|(_, index)| &self.servers[*index])
+            .ok_or_else(|| {
+                format!(
+                    "unknown_server: {name:?} offers no resources; servers with resources: {}.",
+                    self.resource_servers
+                        .iter()
+                        .map(|(server, _)| server.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })
+    }
+
+    async fn list_resources(&self, only: Option<&str>) -> Result<String, String> {
+        if let Some(name) = only {
+            self.resource_server(name)?;
+        }
+        let mut out = String::new();
+        for (name, index) in &self.resource_servers {
+            if only.is_some_and(|only| only != name) {
+                continue;
+            }
+            out.push_str(&format!("{name}:\n"));
+            match self.servers[*index].list_all_resources().await {
+                Ok(resources) if resources.is_empty() => out.push_str("  (no resources)\n"),
+                Ok(resources) => {
+                    for resource in resources.iter().take(200) {
+                        let value = serde_json::to_value(resource).unwrap_or(Value::Null);
+                        let field = |key: &str| value.get(key).and_then(Value::as_str);
+                        out.push_str(&format!(
+                            "- {} — {}",
+                            field("uri").unwrap_or("?"),
+                            field("name").unwrap_or("")
+                        ));
+                        if let Some(mime) = field("mimeType") {
+                            out.push_str(&format!(" ({mime})"));
+                        }
+                        if let Some(description) = field("description") {
+                            out.push_str(&format!(": {description}"));
+                        }
+                        out.push('\n');
+                    }
+                    if resources.len() > 200 {
+                        out.push_str(&format!("  ... {} more\n", resources.len() - 200));
+                    }
+                }
+                Err(err) => out.push_str(&format!("  resources/list failed: {err}\n")),
+            }
+        }
+        Ok(out.trim_end().to_string())
+    }
+
+    async fn read_resource(&self, server: &str, uri: &str) -> Result<String, String> {
+        let service = self.resource_server(server)?;
+        let result = service
+            .read_resource(rmcp::model::ReadResourceRequestParams::new(uri))
+            .await
+            .map_err(|err| format!("mcp_error: {err}"))?;
+        let value = serde_json::to_value(&result).unwrap_or(Value::Null);
+        let mut parts: Vec<String> = Vec::new();
+        for content in value
+            .get("contents")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(text) = content.get("text").and_then(Value::as_str) {
+                parts.push(text.to_string());
+            } else if let Some(blob) = content.get("blob").and_then(Value::as_str) {
+                parts.push(format!(
+                    "[binary {} content, about {} bytes, not shown]",
+                    content
+                        .get("mimeType")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unknown"),
+                    blob.len() / 4 * 3
+                ));
+            }
+        }
+        let text = parts.join("\n");
+        let total = text.chars().count();
+        if total > MAX_RESOURCE_CHARS {
+            let head: String = text.chars().take(MAX_RESOURCE_CHARS).collect();
+            return Ok(format!(
+                "{head}\n[... {} more characters not shown]",
+                total - MAX_RESOURCE_CHARS
+            ));
+        }
+        Ok(text)
+    }
 }
 
 async fn start(
@@ -474,7 +721,30 @@ impl ExternalTools for McpHub {
     }
 
     fn handles(&self, name: &str) -> bool {
-        name.starts_with(PREFIX)
+        name.starts_with(PREFIX) || name == LIST_RESOURCES_TOOL || name == READ_RESOURCE_TOOL
+    }
+
+    fn expand_prompt(&self, name: &str, arguments: &str) -> Option<ExternalCallFuture> {
+        if !name.starts_with(PREFIX) {
+            return None;
+        }
+        let hub = self.clone();
+        let name = name.to_string();
+        let arguments = arguments.to_string();
+        Some(Box::pin(async move {
+            hub.connected().await.get_prompt(&name, &arguments).await
+        }))
+    }
+
+    /// Resource listing and reading only read; server tools may do anything.
+    fn policy_class(&self, name: &str) -> Option<ram_agent::external::ToolClass> {
+        Some(
+            if name == LIST_RESOURCES_TOOL || name == READ_RESOURCE_TOOL {
+                ram_agent::external::ToolClass::ReadOnly
+            } else {
+                ram_agent::external::ToolClass::Mcp
+            },
+        )
     }
 
     fn call(&self, name: &str, arguments: Value) -> ExternalCallFuture {
@@ -482,6 +752,18 @@ impl ExternalTools for McpHub {
         let name = name.to_string();
         Box::pin(async move {
             let connected = hub.connected().await;
+            let text = |key: &str| arguments.get(key).and_then(Value::as_str);
+            if name == LIST_RESOURCES_TOOL {
+                return connected.list_resources(text("server")).await;
+            }
+            if name == READ_RESOURCE_TOOL {
+                let (Some(server), Some(uri)) = (text("server"), text("uri")) else {
+                    return Err(
+                        "invalid_arguments: send {\"server\": ..., \"uri\": ...}.".to_string()
+                    );
+                };
+                return connected.read_resource(server, uri).await;
+            }
             let Some(route) = connected.routes.get(&name) else {
                 return Err(format!(
                     "unknown_tool: `{name}` is not offered by a running MCP server."
@@ -549,6 +831,18 @@ mod tests {
             .map(|server| (server.name.as_str(), server.command.as_str()))
             .collect();
         assert_eq!(names, vec![("files", "fs-server"), ("notes", "other")]);
+    }
+
+    #[test]
+    fn prompt_words_fill_named_arguments_in_order() {
+        let names = vec!["file".to_string(), "focus".to_string()];
+        let map = prompt_arguments(&names, " src/a.rs  error handling and tests ");
+        assert_eq!(map.get("file"), Some(&Value::from("src/a.rs")));
+        assert_eq!(
+            map.get("focus"),
+            Some(&Value::from("error handling and tests"))
+        );
+        assert!(prompt_arguments(&names, "").is_empty());
     }
 
     #[test]

@@ -162,3 +162,85 @@ fn http_entries_are_checked_when_read() {
             .any(|note| note.starts_with("nokey") && note.contains("RAM_MCP_SURELY_UNSET"))
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resources_are_listed_and_read() {
+    let Some(python) = python() else {
+        eprintln!("skipped: no python on PATH");
+        return;
+    };
+    let workspace = tempfile::tempdir().expect("workspace");
+    let mut with_resources = notes_server(python.clone());
+    with_resources
+        .env
+        .insert("NOTES_RESOURCES".to_string(), "1".to_string());
+    let mut plain = notes_server(python);
+    plain.name = "plain".to_string();
+    let hub = McpHub::new(vec![with_resources, plain], workspace.path());
+
+    let names: Vec<String> = hub
+        .schemas()
+        .await
+        .into_iter()
+        .map(|schema| schema.name)
+        .collect();
+    assert!(
+        names.contains(&"list_mcp_resources".to_string()),
+        "{names:?}"
+    );
+    assert!(
+        names.contains(&"read_mcp_resource".to_string()),
+        "{names:?}"
+    );
+    assert!(hub.handles("read_mcp_resource"));
+
+    let listed = hub
+        .call("list_mcp_resources", json!({}))
+        .await
+        .expect("list");
+    assert_eq!(
+        listed,
+        "notes:\n- notes://alpha — alpha notes (text/plain): Release notes for alpha\n- notes://logo — logo (image/png)"
+    );
+    let read = hub
+        .call(
+            "read_mcp_resource",
+            json!({"server": "notes", "uri": "notes://alpha"}),
+        )
+        .await;
+    assert_eq!(read, Ok("alpha 7.7: faster builds".to_string()));
+    let logo = hub
+        .call(
+            "read_mcp_resource",
+            json!({"server": "notes", "uri": "notes://logo"}),
+        )
+        .await
+        .expect("logo");
+    assert!(logo.starts_with("[binary image/png content"), "{logo}");
+    let plain = hub
+        .call("read_mcp_resource", json!({"server": "plain", "uri": "x"}))
+        .await;
+    assert!(plain.expect_err("plain").starts_with("unknown_server:"));
+    let missing = hub
+        .call(
+            "read_mcp_resource",
+            json!({"server": "notes", "uri": "notes://none"}),
+        )
+        .await;
+    assert!(missing.expect_err("missing").starts_with("mcp_error:"));
+
+    let prompt = hub
+        .expand_prompt("mcp__notes__review", "src/a.rs error handling")
+        .expect("ours")
+        .await;
+    assert_eq!(
+        prompt,
+        Ok("Review src/a.rs, focusing on error handling.".to_string())
+    );
+    assert!(hub.expand_prompt("review", "x").is_none());
+    let unknown = hub
+        .expand_prompt("mcp__notes__nope", "")
+        .expect("ours")
+        .await;
+    assert!(unknown.is_err());
+}

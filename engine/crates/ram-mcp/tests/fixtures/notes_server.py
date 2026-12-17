@@ -1,6 +1,10 @@
 """A minimal stdio MCP server for tests: line-delimited JSON-RPC, no SDK."""
 import json
+import os
 import sys
+
+# With NOTES_RESOURCES=1 the server also offers resources.
+RESOURCES = os.environ.get("NOTES_RESOURCES") == "1"
 
 CODES = {"alpha": "ALPHA-7731", "beta": "BETA-0042"}
 TOOLS = [
@@ -39,7 +43,7 @@ for line in sys.stdin:
     if method == "initialize":
         reply(message_id, {
             "protocolVersion": params.get("protocolVersion", "2025-06-18"),
-            "capabilities": {"tools": {}},
+            "capabilities": {"tools": {}, **({"resources": {}, "prompts": {}} if RESOURCES else {})},
             "serverInfo": {"name": "notes", "version": "1.0"},
         })
     elif method == "tools/list":
@@ -52,6 +56,33 @@ for line in sys.stdin:
             reply(message_id, {"content": [{"type": "text", "text": code}], "isError": False})
         else:
             reply(message_id, {"content": [{"type": "text", "text": "it broke"}], "isError": True})
+    elif method == "resources/list" and RESOURCES:
+        reply(message_id, {"resources": [
+            {"uri": "notes://alpha", "name": "alpha notes", "mimeType": "text/plain",
+             "description": "Release notes for alpha"},
+            {"uri": "notes://logo", "name": "logo", "mimeType": "image/png"},
+        ]})
+    elif method == "resources/read" and RESOURCES:
+        uri = params.get("uri")
+        if uri == "notes://alpha":
+            reply(message_id, {"contents": [{"uri": uri, "mimeType": "text/plain",
+                                             "text": "alpha 7.7: faster builds"}]})
+        elif uri == "notes://logo":
+            reply(message_id, {"contents": [{"uri": uri, "mimeType": "image/png", "blob": "iVBORw0KGgo="}]})
+        else:
+            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": message_id,
+                                         "error": {"code": -32002, "message": "resource not found"}}) + "\n")
+            sys.stdout.flush()
+    elif method == "prompts/list" and RESOURCES:
+        reply(message_id, {"prompts": [{"name": "review", "description": "Review a file",
+                                        "arguments": [{"name": "file", "required": True},
+                                                      {"name": "focus"}]}]})
+    elif method == "prompts/get" and RESOURCES:
+        arguments = params.get("arguments") or {}
+        reply(message_id, {"messages": [
+            {"role": "user", "content": {"type": "text",
+             "text": "Review %s, focusing on %s." % (arguments.get("file"), arguments.get("focus", "anything"))}},
+        ]})
     elif method == "ping":
         reply(message_id, {})
     else:

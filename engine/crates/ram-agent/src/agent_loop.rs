@@ -335,6 +335,22 @@ impl AgentLoop {
                 }
             }
         }
+        // `/mcp__server__prompt args` brings in a server's prompt, logged as
+        // a note so a resumed session sees the same text.
+        if let Some(rest) = request.prompt.trim_start().strip_prefix('/') {
+            let (name, arguments) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+            if let Some(future) = self
+                .external
+                .iter()
+                .find_map(|external| external.expand_prompt(name, arguments.trim()))
+            {
+                let text = match future.await {
+                    Ok(text) => format!("[MCP prompt {name}]\n{text}"),
+                    Err(err) => format!("[MCP prompt {name} could not be loaded: {err}]"),
+                };
+                note("mcp_prompt", text, &mut messages, &events, &cancel).await?;
+            }
+        }
         if let Some(hooks) = self.hooks_for(HookEvent::UserPromptSubmit, None) {
             let outcome = hooks
                 .run(

@@ -8,7 +8,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use ram_tools::ToolClass;
+pub use ram_tools::ToolClass;
 
 use serde_json::Value;
 
@@ -38,5 +38,11 @@ pub trait ExternalTools: Send + Sync {
     /// How long one call may run.
     fn timeout(&self, _name: &str) -> Duration {
         Duration::from_secs(120)
+    }
+
+    /// Expands a `/name arguments` prompt this source owns (an MCP prompt);
+    /// `None` when `name` is not one of its own.
+    fn expand_prompt(&self, _name: &str, _arguments: &str) -> Option<ExternalCallFuture> {
+        None
     }
 }
