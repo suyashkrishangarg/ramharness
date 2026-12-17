@@ -674,6 +674,8 @@ pub struct Routing {
     pub summarizer: Option<ProviderSpec>,
     /// The stronger model a troubled turn moves to (auto-routing cascade).
     pub escalate: Option<ProviderSpec>,
+    /// Routes for custom agents' `model:` names (`haiku`, `fast`, ...).
+    pub models: std::collections::BTreeMap<String, ProviderSpec>,
 }
 
 /// An approver that can sit in a `Debug` + `Clone` config.

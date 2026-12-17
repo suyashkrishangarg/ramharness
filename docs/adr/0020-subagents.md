@@ -64,8 +64,7 @@ that starts a child.
   tasks work on separate files; nothing enforces it. Worktree isolation is planned with the
   background-task work.
 - Not done yet:
-  - A per-agent model: an agent file's `model` is read but not used.
-  - A per-child model route, for example a cheap local child under a cloud parent.
+  - ~~A per-agent model~~ and ~~a per-child route~~: done, see the addendum below.
   - Streaming a child's progress to the parent's clients.
 
 ## Addendum (17 December 2026): custom agent types
@@ -93,3 +92,32 @@ that starts a child.
   `task` with `subagent_type: "counter"`. The child called only glob and read and answered 7,
   which is correct. It left out a marker word its prompt asked for: the model did not follow
   that line.
+
+## Addendum (18 December 2026): an agent's `model:` line picks its route
+
+Claude Code lets an agent file name its model (`model: haiku`, `inherit`). ramharness now
+honours it (`route_for` in `ram-server/src/subagent.rs`):
+
+- none or `inherit`: the parent's route;
+- a name in the routing file's new `models` map (`"models": {"haiku": "nim:…bolt-e4b"}`):
+  that route, so Claude Code agent files run unchanged on chosen routes;
+- `haiku`, `sonnet`, `opus`, `fable` not mapped: the parent's route (a Claude name means
+  nothing on another provider);
+- `provider:model` with a known provider: that route;
+- anything else: a model of the parent's provider, keeping its endpoint and key.
+
+**Trust.** Choosing another provider sends the workspace's code there, and the routing file
+is never read from a workspace for that reason (ADR 0025). So an agent from the workspace may
+change the model but not the provider: such a call answers `policy_denied` with the remedy
+(map a name in `models`, or move the agent to the home folder). Home-folder agents may name
+any provider. A child on another route drops the parent's variant, which tunes the parent's
+route.
+
+**Tests.** `an_agents_model_line_picks_its_route` (every rule above, including the refusal
+and an Ollama-style `qwen3:8b`); `a_custom_agent_type_gets_its_prompt_and_only_its_tools`
+now gives the agent `model: small-model` and checks the child's request names it while the
+parent's names `test-model`; `bad_configs_are_refused` covers a bad `models` route.
+
+**Live, NIM.** A workspace agent `counter` with `model: qwen/qwen4-35b-a3b` under a Super VL
+parent: the parent's log records `nim:nvidia/nemotron-3.5-super-vl-120b-a12b`, the child's
+(`-task-1`) records `nim:qwen/qwen4-35b-a3b`, and the answer (3 files) was correct.

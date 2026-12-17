@@ -113,6 +113,80 @@ fn options_for(options: &AgentOptions, agent: &AgentDef) -> AgentOptions {
     options
 }
 
+/// Claude Code's model names. Unless the routing file's `models` maps one,
+/// an agent that names it runs on the parent's route.
+const CLAUDE_MODEL_NAMES: &[&str] = &["sonnet", "opus", "haiku", "fable"];
+
+/// The route an agent's `model:` line asks for; `None` keeps the parent's.
+///
+/// In order: no line or `inherit` keeps the parent's route; a name in the
+/// routing file's `models` is that route; a Claude Code name (`haiku`) not
+/// mapped there keeps the parent's; `provider:model` with a known provider
+/// is that route; anything else is a model of the parent's provider (Ollama
+/// tags contain `:`). Choosing another provider sends the workspace's code
+/// there, so only an agent from the home folder may (`trusted`); a
+/// workspace's agent may change only the model, as the routing file is
+/// never read from a workspace (ADR 0025).
+fn route_for(
+    parent: &ProviderSpec,
+    models: &std::collections::BTreeMap<String, ProviderSpec>,
+    agent: &AgentDef,
+    trusted: bool,
+) -> Result<Option<ProviderSpec>, String> {
+    let Some(model) = agent.model.as_deref().map(str::trim) else {
+        return Ok(None);
+    };
+    if model.is_empty() || model.eq_ignore_ascii_case("inherit") {
+        return Ok(None);
+    }
+    if let Some(route) = models.get(model) {
+        return Ok(Some(route.clone()));
+    }
+    if CLAUDE_MODEL_NAMES.contains(&model.to_ascii_lowercase().as_str()) {
+        return Ok(None);
+    }
+    let named = model
+        .split_once(':')
+        .filter(|(name, rest)| !rest.is_empty() && ProviderSpec::names().contains(name))
+        .and_then(|_| ProviderSpec::parse_route(model).ok());
+    let route = match named {
+        Some(route) if route.name() != parent.name() && !trusted => {
+            return Err(format!(
+                "policy_denied: agent {:?} names provider {:?}, and only agents in the home \
+                 folder may choose a provider.\nRemedy: map a name to that route in the \
+                 routing file's `models` and use the name, or move the agent to the home folder.",
+                agent.name,
+                route.name()
+            ));
+        }
+        Some(route) if route.name() != parent.name() => route,
+        // The parent's provider: keep its endpoint and key, change the model.
+        Some(route) => with_model(parent, route.model().unwrap_or(model)),
+        None => with_model(parent, model),
+    };
+    Ok((route != *parent).then_some(route))
+}
+
+/// The parent's route with another model.
+fn with_model(parent: &ProviderSpec, model: &str) -> ProviderSpec {
+    match parent {
+        ProviderSpec::Echo => ProviderSpec::Echo,
+        ProviderSpec::Chat {
+            name,
+            base_url,
+            key_env,
+            key_required,
+            ..
+        } => ProviderSpec::Chat {
+            name,
+            base_url: base_url.clone(),
+            model: model.to_string(),
+            key_env: *key_env,
+            key_required: *key_required,
+        },
+    }
+}
+
 fn schema(agents: &[AgentDef]) -> ToolSchema {
     let mut description = "Hand a self-contained task to a subagent: a fresh agent with the same \
                       tools and workspace but none of this conversation. It returns only its \
@@ -198,10 +272,24 @@ impl ExternalTools for Subagents {
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|name| !name.is_empty() && *name != "general-purpose");
+        let mut spec = self.spec.clone();
         let mut options = match agent_type {
             None => self.options.clone(),
             Some(name) => match self.agents.iter().find(|agent| agent.name == name) {
-                Some(agent) => options_for(&self.options, agent),
+                Some(agent) => {
+                    let trusted = !agent.file.starts_with(&self.workspace);
+                    match route_for(&self.spec, &self.options.routing.models, agent, trusted) {
+                        Ok(Some(route)) => {
+                            spec = route;
+                            let mut options = options_for(&self.options, agent);
+                            // A variant tunes the parent's route, not this one.
+                            options.variant = None;
+                            options
+                        }
+                        Ok(None) => options_for(&self.options, agent),
+                        Err(error) => return Box::pin(async move { Err(error) }),
+                    }
+                }
                 None => {
                     let known: Vec<&str> = self
                         .agents
@@ -223,7 +311,6 @@ impl ExternalTools for Subagents {
         let mode = self.mode.mode();
         options.plan = mode.plan;
         options.permission_mode = mode.permission;
-        let spec = self.spec.clone();
         let workspace = self.workspace.clone();
         let root = self.root.clone();
         Box::pin(async move {
@@ -287,5 +374,73 @@ impl ExternalTools for Subagents {
                 )),
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    fn route(text: &str) -> ProviderSpec {
+        ProviderSpec::parse_route(text).unwrap_or_else(|err| panic!("{text}: {err}"))
+    }
+
+    fn agent(model: Option<&str>) -> AgentDef {
+        AgentDef {
+            name: "reviewer".to_string(),
+            description: "Reviews".to_string(),
+            tools: None,
+            model: model.map(str::to_string),
+            prompt: String::new(),
+            file: PathBuf::from("reviewer.md"),
+        }
+    }
+
+    #[test]
+    fn an_agents_model_line_picks_its_route() {
+        let parent = route("nim:qwen/qwen4-35b-a3b");
+        let mut models = BTreeMap::new();
+        models.insert(
+            "haiku".to_string(),
+            route("nim:nvidia/nemotron-3.5-bolt-e4b"),
+        );
+        let pick = |model: Option<&str>, trusted: bool| {
+            route_for(&parent, &models, &agent(model), trusted)
+        };
+        // No line, inherit, the parent's own route, or an unmapped Claude name.
+        for model in [
+            None,
+            Some("inherit"),
+            Some("nim:qwen/qwen4-35b-a3b"),
+            Some("opus"),
+        ] {
+            assert_eq!(pick(model, false), Ok(None), "{model:?}");
+        }
+        // A mapped name, even from a workspace agent.
+        assert_eq!(
+            pick(Some("haiku"), false),
+            Ok(Some(route("nim:nvidia/nemotron-3.5-bolt-e4b")))
+        );
+        // A bare model stays on the parent's provider, `:` and all.
+        assert_eq!(
+            pick(Some("qwen3:8b"), false),
+            Ok(Some(route("nim:qwen3:8b")))
+        );
+        // Another provider: only from the home folder.
+        assert_eq!(
+            pick(Some("gemini:gemini-3.5-flash-lite"), true),
+            Ok(Some(route("gemini:gemini-3.5-flash-lite")))
+        );
+        let refused = pick(Some("gemini:gemini-3.5-flash-lite"), false)
+            .err()
+            .unwrap_or_default();
+        assert!(refused.starts_with("policy_denied:"), "{refused}");
+        // The same provider with another model is fine from a workspace.
+        assert_eq!(
+            pick(Some("nim:nvidia/nemotron-3.5-bolt-e4b"), false),
+            Ok(Some(route("nim:nvidia/nemotron-3.5-bolt-e4b")))
+        );
     }
 }

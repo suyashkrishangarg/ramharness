@@ -412,6 +412,11 @@ impl RoutingArgs {
                 .or(file.escalate_to.as_ref())
                 .map(parse)
                 .transpose()?,
+            models: file
+                .models
+                .iter()
+                .map(|(name, route)| Ok((name.clone(), parse(route)?)))
+                .collect::<Result<_, ServerError>>()?,
         };
         let variant_path = variant
             .map(std::path::Path::to_path_buf)

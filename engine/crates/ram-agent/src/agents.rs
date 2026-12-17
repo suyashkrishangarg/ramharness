@@ -17,8 +17,11 @@
 //! `description` is required (the parent model picks an agent by it).
 //! `tools` limits the agent to those tools, in Claude Code's names (`Read`,
 //! `Bash`, `mcp__server__tool`) or ramharness's; without it the agent has the
-//! parent's tools. `model` is read but not used: a subagent runs on the
-//! parent's route. The body is added to the subagent's system prompt.
+//! parent's tools. `model` picks the subagent's route: `inherit` or none
+//! keeps the parent's, a name in the routing file's `models` is that route,
+//! `provider:model` or a bare model id is used as given (a workspace agent may
+//! not change the provider), and Claude Code's `haiku`/`sonnet`/`opus` keep
+//! the parent's route unless the routing file maps them. The body is added to the subagent's system prompt.
 //!
 //! An agent is prompt text and a narrower tool list: it can only take tools
 //! away, so a workspace's agents need no trust decision.
@@ -42,7 +45,7 @@ pub struct AgentDef {
     pub description: String,
     /// The tool names as written; `None` means the parent's tools.
     pub tools: Option<Vec<String>>,
-    /// As written; not used (see the module docs).
+    /// As written; the server resolves it to a route (see the module docs).
     pub model: Option<String>,
     /// Added to the subagent's system prompt.
     pub prompt: String,

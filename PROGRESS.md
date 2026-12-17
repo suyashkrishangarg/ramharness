@@ -2401,6 +2401,9 @@ Shipped, each with its own tests and an ADR or addendum:
   (prompt, tool schemas, task) resent at each step; tool outputs are a small share. `job_output`
   and `job_stop` are now offered only after the first background job, saving about 185 tokens per
   call (ADR 0022 addendum).
+- **Per-agent models:** a custom agent's `model:` line picks the child's route: `inherit`, a name in
+  the routing file's `models`, `provider:model`, or a bare model id. A workspace agent may not switch
+  provider (ADR 0020 addendum).
 - **Web search (`web_search`):** Claude Code's `WebSearch`. It uses DuckDuckGo with no key, or Brave
   or SearXNG when configured, and supports domain filters. It is deferred and returns untrusted output
   (ADR 0026 addendum).

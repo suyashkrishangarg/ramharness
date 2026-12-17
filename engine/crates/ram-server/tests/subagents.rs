@@ -317,7 +317,7 @@ async fn a_custom_agent_type_gets_its_prompt_and_only_its_tools() {
             std::fs::create_dir_all(&dir).unwrap_or_else(|err| panic!("dir: {err}"));
             std::fs::write(
                 dir.join("finder.md"),
-                "---\nname: finder\ndescription: Finds files by name.\ntools: Read, Glob\n---\nFINDER-PROMPT: search, never edit.",
+                "---\nname: finder\ndescription: Finds files by name.\ntools: Read, Glob\nmodel: small-model\n---\nFINDER-PROMPT: search, never edit.",
             )
             .unwrap_or_else(|err| panic!("agent: {err}"));
         },
@@ -334,6 +334,9 @@ async fn a_custom_agent_type_gets_its_prompt_and_only_its_tools() {
         .iter()
         .find(|b| b.contains("FINDER-PROMPT"))
         .expect("child request");
+    // The agent's `model:` line: the parent's provider, another model.
+    assert!(child.contains("\"model\":\"small-model\""), "{child}");
+    assert!(parent.contains("\"model\":\"test-model\""), "{parent}");
     for offered in ["read", "glob"] {
         assert!(
             child.contains(&format!("\"name\":\"{offered}\"")),

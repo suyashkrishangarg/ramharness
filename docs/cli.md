@@ -304,6 +304,10 @@ variant for each model:
   "variants": {
     "nim:nvidia/nemotron-3.5-bolt-e4b": "variants/bolt.json",
     "gemini": "variants/gemini.json"
+  },
+  "models": {
+    "haiku": "nim:nvidia/nemotron-3.5-bolt-e4b",
+    "opus": "nim:qwen/qwen4-35b-a3b"
   }
 }
 ```
@@ -316,7 +320,8 @@ field is optional. A flag wins over the file field by field: `--provider` over
 variant the file names. A variant key is `provider:model` or a bare provider
 (any of its models); the exact key wins. Variant paths are relative to the
 file's folder. A route or variant file that does not load stops the run with
-the file named in the message.
+the file named in the message. `models` maps the names custom agents use on
+their `model:` line (`haiku`, or any name you choose) to routes; see ADR 0020.
 
 `--legacy` runs the fork's exec loop instead; it is kept for historical
 comparison and is never the engine under test. Options only the fork implements

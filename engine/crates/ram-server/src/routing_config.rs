@@ -7,7 +7,8 @@
 //!   "fallbacks": ["openrouter:z-ai/glm-5.3:free"],
 //!   "summarizer": "nim:nvidia/nemotron-3.5-bolt-e4b",
 //!   "escalate_to": "nim:qwen/qwen4-35b-a3b",
-//!   "variants": { "nim:nvidia/nemotron-3.5-bolt-e4b": "variants/bolt.json" }
+//!   "variants": { "nim:nvidia/nemotron-3.5-bolt-e4b": "variants/bolt.json" },
+//!   "models": { "haiku": "nim:nvidia/nemotron-3.5-bolt-e4b", "opus": "nim:qwen/qwen4-35b-a3b" }
 //! }
 //! ```
 //!
@@ -16,7 +17,9 @@
 //! workspace: a cloned repository must not choose which provider receives
 //! its code. Command-line flags win over the file. Variant paths are
 //! relative to the file's folder. A variant key is `provider:model` or a
-//! bare `provider` (any model of it); the exact key wins.
+//! bare `provider` (any model of it); the exact key wins. `models` names
+//! routes for the `model:` line of custom agents (`.claude/agents`), so an
+//! agent written for Claude Code (`model: haiku`) runs on a chosen route.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -45,6 +48,9 @@ pub struct RoutingConfig {
     /// Route -> variant file.
     #[serde(default)]
     pub variants: BTreeMap<String, String>,
+    /// Agent model name -> route, for custom agents' `model:` line.
+    #[serde(default)]
+    pub models: BTreeMap<String, String>,
     /// The folder relative variant paths start from.
     #[serde(skip)]
     pub base: PathBuf,
@@ -72,6 +78,7 @@ impl RoutingConfig {
             .chain(&config.summarizer)
             .chain(&config.escalate_to)
             .chain(config.variants.keys())
+            .chain(config.models.values())
         {
             ProviderSpec::parse_route(route)
                 .map_err(|err| format!("routing file {}: {route:?}: {err}", path.display()))?;
@@ -145,6 +152,7 @@ mod tests {
             r#"{"schema": "ramharness.routing.v9"}"#,
             r#"{"default": "nosuchprovider:x"}"#,
             r#"{"fallback": ["nim"]}"#,
+            r#"{"models": {"haiku": "nosuchprovider:x"}}"#,
         ] {
             let path = write(dir.path(), text);
             assert!(RoutingConfig::load(&path).is_err(), "{text}");
