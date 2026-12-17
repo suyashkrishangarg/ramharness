@@ -3,7 +3,7 @@
 **Last updated:** 18 December 2026
 **Current phase:** Phase 3 in progress — Native platform GA and security
 **Current checkpoint:** C3.6 — Audit and encryption — done
-**Next action:** R2 features shipped through ADR 0029: routing file, per-model tokens, HTTP MCP, streaming jobs, custom slash commands, `web_fetch`, `todo_write`, eight hook events, settings permission rules, `view_image` and plan mode. The Lab showed that a per-turn small-first router does not pay among cloud models (ADR 0027), so it is not being built. Since then: MCP resources and prompts, Claude Code CLI flags, `@path` mentions, `/compact`, `/init`, `/review`, `run --continue`, custom agent types, the `session/mode` switch and MCP OAuth (section 20.3). Next: speed and code optimization. C3.7 runs as a parallel track (Phases.md §3.1a).
+**Next action:** Claude Code parity work since ADR 0029: MCP resources, prompts and OAuth, CLI flags, `@path`, `/compact`, `/init`, `/review`, custom agents, plugins (ADR 0032), `write` (0033), `ask_user` (0034), notebooks (0035), auto memory (0036), output styles (0037), language servers with diagnostics after edits (0038), and hooks up to 14 events with `http` and `prompt` types (0021 addendum). Next: the remaining Claude Code hook events and plugin `userConfig`, then speed and code optimization. UI work waits for engine GA. C3.7 runs as a parallel track (Phases.md §3.1a).
 **Do not start:** any UI, TUI, desktop, web or IDE work before engine GA.
 
 ---
