@@ -2393,6 +2393,10 @@ Shipped, each with its own tests and an ADR or addendum:
   no longer turns into a connection reset under load (ADR 0007 addendum). Measured: the sandbox
   adds about 160 ms to PowerShell's 410 ms start and almost nothing to `cmd`
   (`docs/sandbox-mxc.md`).
+- **A ready PowerShell:** PowerShell now reads its script from stdin, so the dispatcher keeps one
+  started ahead of the next call, and a turn starts it when it begins. A live NIM run's three
+  `pwsh` calls took 92, 59 and 62 ms, down from 972, 663 and 613 ms. Exit codes match `-Command`, and non-ASCII output now arrives as UTF-8 instead of the OEM
+  code page (ADR 0007 addendum).
 
 Measurements on NIM cloud models (ADR 0027):
 

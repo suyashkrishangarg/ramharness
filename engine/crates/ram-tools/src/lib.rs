@@ -33,6 +33,7 @@ pub mod reduce;
 pub mod scheduler;
 pub mod shell;
 pub mod spec;
+mod standby;
 pub mod text;
 
 pub use dispatch::Resource;

@@ -42,6 +42,38 @@ pub trait SandboxBackend: Send + Sync + std::fmt::Debug {
         }
         self.execute(spec, policy)
     }
+
+    /// Starts `spec` now with stdin left open for [`Prestarted::send`].
+    /// `spec`'s timeout bounds how long the process may wait plus run.
+    /// `None`: this backend cannot, and callers use [`Self::execute`].
+    fn prestart(
+        &self,
+        _spec: &CommandSpec,
+        _policy: &SandboxPolicy,
+    ) -> Option<Result<Box<dyn Prestarted>, SandboxError>> {
+        None
+    }
+}
+
+/// A process started before its input is known: it waits on stdin.
+///
+/// Starting a shell can cost more than the command it runs (Windows
+/// PowerShell takes about 570 ms inside MXC). A caller that knows the next
+/// command will need the same shell can start it ahead and hand it the script
+/// when the call comes. The process sees no difference: it reads its input
+/// from stdin either way.
+pub trait Prestarted: Send {
+    /// Writes `input` to stdin and closes it. An error means the process
+    /// received no complete input, so a caller can safely start another.
+    fn send(&mut self, input: &[u8]) -> std::io::Result<()>;
+
+    /// Waits for exit like [`SandboxBackend::execute_cancellable`]. `timeout`
+    /// counts from this call, not from the start; the reported duration too.
+    fn wait(
+        self: Box<Self>,
+        timeout: std::time::Duration,
+        cancel: &CancelToken,
+    ) -> Result<CommandOutcome, SandboxError>;
 }
 
 /// Why a backend could not run a command.

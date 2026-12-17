@@ -387,6 +387,9 @@ impl AgentLoop {
         }
         let mut total = TokenUsage::default();
         let mut last_text = String::new();
+        if tools.iter().any(|tool| tool.name == "pwsh") {
+            self.dispatcher.warm_up("pwsh");
+        }
         let mut guards = TurnGuards {
             background: tools
                 .iter()

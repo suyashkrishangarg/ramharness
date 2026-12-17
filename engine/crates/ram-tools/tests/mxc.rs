@@ -227,3 +227,51 @@ fn the_process_container_backend_is_reported() {
     assert!(backend.available());
     assert_eq!(backend.name(), "mxc");
 }
+
+/// PowerShell reads its script from stdin, behaves like `-Command` and is
+/// started ahead of the next call: after the first call, the next one finds
+/// a shell already running and pays only for its script.
+#[test]
+fn pwsh_runs_from_stdin_and_the_next_call_finds_a_ready_shell() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let Some(tools) = mxc_dispatcher(&temp, false) else {
+        return;
+    };
+    if !pwsh_available(&tools) {
+        return;
+    }
+    let run =
+        |command: &str| tools.run(&ToolCall::new("c1", "pwsh", json!({ "command": command })));
+
+    let cold = run("'cold'");
+    assert!(cold.ok, "{}", cold.output);
+    // The replacement starts after the call; give it time to come up.
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let warm = run("\"s=[$s] e=[$e]\"; 'h\u{e9}llo \u{2713}'");
+    assert!(warm.ok, "{}", warm.output);
+    assert!(
+        warm.output.contains("s=[] e=[]"),
+        "helpers leaked: {}",
+        warm.output
+    );
+    assert!(
+        warm.output.contains("h\u{e9}llo \u{2713}"),
+        "non-ASCII output arrives as UTF-8: {}",
+        warm.output
+    );
+    let (cold_ms, warm_ms) = (
+        cold.metadata.duration_ms.unwrap_or(0),
+        warm.metadata.duration_ms.unwrap_or(0),
+    );
+    eprintln!("pwsh call: cold {cold_ms} ms, warm {warm_ms} ms");
+    assert!(warm_ms < cold_ms, "cold {cold_ms} ms, warm {warm_ms} ms");
+
+    // `-Command` semantics: a failing last native command exits 1, and
+    // `exit N` exits N; a multi-line block runs whole.
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let failed = run("cmd /c exit 4");
+    assert!(failed.output.starts_with("exit=1 "), "{}", failed.output);
+    let exited = run("foreach ($i in 1..2) {\n  \"line $i\"\n}\nexit 3");
+    assert!(exited.output.starts_with("exit=3 "), "{}", exited.output);
+    assert!(exited.output.contains("line 2"), "{}", exited.output);
+}

@@ -54,6 +54,7 @@ pub use appcontainer::AppContainerLimits;
 pub use appcontainer::AppContainerProfile;
 #[cfg(windows)]
 pub use appcontainer::JobObject;
+pub use backend::Prestarted;
 pub use backend::SandboxBackend;
 pub use backend::SandboxError;
 pub use cancel::CancelToken;

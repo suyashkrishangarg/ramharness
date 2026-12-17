@@ -249,6 +249,40 @@ client bytes could reset the connection on Windows, and the client saw
 "connection reset" instead of the 403 and its reason. The red-team suite
 failed 4 runs in 80 under parallel load before and none after.
 
+## Addendum (17 December 2026): PowerShell reads its script from stdin
+
+Windows PowerShell 5.1 takes about 410 ms to start, and about 570 ms inside
+MXC; `cmd` takes 63 ms there. Most `pwsh` calls run for less than that.
+
+`SandboxBackend::prestart` starts a command with stdin open and returns a
+`Prestarted` process: `send` writes the input and closes stdin, and `wait`
+works like `execute_cancellable`, with the timeout and the reported duration
+counted from the send. MXC and `local` implement it; MXC declines when the
+policy wants a pty or denial capture, and those calls keep the argv path.
+
+Every PowerShell call now starts the shell with a fixed bootstrap
+(`POWERSHELL_STDIN_BOOTSTRAP`) and sends the script on stdin. The bootstrap
+reads it as UTF-8, reports a parse error, and dot-sources the script with a
+trailer that exits 1 when its last statement failed. Measured on 23 scripts
+against `-Command <script>`, 20 give identical exit codes, stdout and stderr.
+A parse error now also shows its position and every error, and a top-level
+`Write-Error` names the script block. `-Command -` was rejected: it runs
+input line by line and silently dropped multi-line `if`, `try`, `foreach`
+and here-string scripts. Output is UTF-8; before, PowerShell wrote the OEM
+code page to the redirected stdout and non-ASCII text reached the model
+garbled.
+
+The dispatcher keeps one such shell ready at the workspace root
+(`ram_tools::standby`). A call takes it, and a replacement starts on a
+background thread after the call ends, while the model reads the result. A
+ready shell older than 10 minutes is replaced; its sandbox timeout covers
+that plus the longest call. A call in another folder, or while the ready
+shell is taken, starts its own the same way. `RAMHARNESS_SHELL_STANDBY=0`
+turns the ready shell off. A turn that offers `pwsh` starts the ready shell
+when it begins, so its first call is warm too. Live MXC test: cold call
+636 ms, warm call 46 ms. Live NIM run with three `pwsh` calls: 972, 663 and
+613 ms per tool before; 92, 59 and 62 ms after.
+
 ## References
 
 - `engine/crates/ram-sandbox/src/policy.rs`

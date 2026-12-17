@@ -70,6 +70,13 @@ impl Shell {
         argv
     }
 
+    /// The argv of a shell that reads its script from stdin, so it can be
+    /// started before the script is known (ram_sandbox::Prestarted). `None`
+    /// for shells that start fast enough not to need it.
+    pub fn stdin_argv(&self) -> Option<Vec<String>> {
+        (self.kind == ShellKind::PowerShell).then(|| self.argv(POWERSHELL_STDIN_BOOTSTRAP))
+    }
+
     /// Builds a [`CommandSpec`] for one script.
     pub fn command(
         &self,
@@ -101,6 +108,31 @@ impl Shell {
         dirs
     }
 }
+
+/// What PowerShell runs when its script comes on stdin.
+///
+/// It behaves like `-Command <script>`: the script runs in the global scope,
+/// `exit N` exits with N, and the exit code is 1 when the last statement
+/// failed. The helpers live in a child scope so a script's `$s` or `$e`
+/// starts empty. Differences, measured against `-Command` on 23 scripts
+/// (20 identical): a parse error also shows its position and every error,
+/// and a top-level `Write-Error` names the script block. Output is UTF-8;
+/// with `-Command` and redirected output, Windows PowerShell 5.1 writes the
+/// OEM code page and any non-ASCII text arrived garbled.
+pub const POWERSHELL_STDIN_BOOTSTRAP: &str = concat!(
+    "$__ramh = & { ",
+    "$u = New-Object Text.UTF8Encoding $false; ",
+    "try { [Console]::OutputEncoding = $u } catch {}; ",
+    "$global:OutputEncoding = $u; ",
+    "$s = (New-Object IO.StreamReader([Console]::OpenStandardInput(), $u)).ReadToEnd(); ",
+    "$t = $null; $e = $null; ",
+    "$null = [Management.Automation.Language.Parser]::ParseInput($s, [ref]$t, [ref]$e); ",
+    "if ($e.Count -gt 0) { ",
+    "[Console]::Error.Write(((New-Object Management.Automation.ParseException (,$e)).ErrorRecord | Out-String)); ",
+    "exit 1 }; ",
+    "[ScriptBlock]::Create($s + \"`n\" + 'if (-not $?) { exit 1 }') }; ",
+    ". $__ramh"
+);
 
 /// The shells found on this host.
 #[derive(Debug, Clone, Default)]

@@ -21,6 +21,7 @@ use std::time::Instant;
 
 use ram_sandbox::CancelToken;
 use ram_sandbox::CommandOutcome;
+use ram_sandbox::CommandSpec;
 use ram_sandbox::Denial;
 use ram_sandbox::ExitOutcome;
 use ram_sandbox::SandboxBackend;
@@ -221,6 +222,7 @@ pub struct ToolDispatcher {
     backend: Arc<dyn SandboxBackend>,
     shells: ShellInventory,
     limits: Limits,
+    standby: Arc<crate::standby::Standby>,
 }
 
 impl std::fmt::Debug for ToolDispatcher {
@@ -257,6 +259,7 @@ impl ToolDispatcher {
             backend,
             shells: ShellInventory::discover(),
             limits: Limits::default(),
+            standby: Arc::new(crate::standby::Standby::new()),
         })
     }
 
@@ -785,14 +788,19 @@ impl ToolDispatcher {
         request: &ShellRequest,
         cancel: Option<&CancelToken>,
     ) -> Result<(String, bool, Option<ToolMetadata>, Option<ToolFailure>), ToolFailure> {
-        let spec = request
-            .shell
-            .command(&request.script, &request.cwd, request.timeout)?;
-        let outcome = match cancel {
-            Some(token) => self.backend.execute_cancellable(&spec, &self.policy, token),
-            None => self.backend.execute(&spec, &self.policy),
-        }
-        .map_err(backend_failure)?;
+        let outcome = match self.execute_via_stdin(request, cancel)? {
+            Some(outcome) => outcome,
+            None => {
+                let spec = request
+                    .shell
+                    .command(&request.script, &request.cwd, request.timeout)?;
+                match cancel {
+                    Some(token) => self.backend.execute_cancellable(&spec, &self.policy, token),
+                    None => self.backend.execute(&spec, &self.policy),
+                }
+                .map_err(backend_failure)?
+            }
+        };
         Ok(shell_result(
             &request.tool,
             &outcome,
@@ -800,6 +808,100 @@ impl ToolDispatcher {
             &self.policy,
             cancel,
         ))
+    }
+}
+
+/// Extra time a shell started for one call may live past the call's own
+/// timeout, which counts from the send: the sandbox's backstop.
+const START_MARGIN: Duration = Duration::from_secs(30);
+
+impl ToolDispatcher {
+    /// Starts the ready `tool` shell now, if it reads its script from stdin
+    /// and none is ready, so a turn's first call does not wait for it.
+    pub fn warm_up(&self, tool: &str) {
+        let Some(shell) = self.shells.shell_for(tool) else {
+            return;
+        };
+        let Some(argv) = shell.stdin_argv() else {
+            return;
+        };
+        self.refill_standby(argv, shell.program.clone());
+    }
+
+    fn refill_standby(&self, argv: Vec<String>, program: PathBuf) {
+        if !self.standby.enabled() {
+            return;
+        }
+        let timeout =
+            crate::standby::IDLE + Duration::from_millis(self.limits.max_shell_timeout_ms);
+        if let Ok(spec) = CommandSpec::new(argv, self.workspace.root(), timeout) {
+            self.standby.refill(
+                Arc::clone(&self.backend),
+                self.policy.clone(),
+                spec,
+                program,
+            );
+        }
+    }
+
+    /// Runs a shell that reads its script from stdin (see [`crate::standby`]).
+    /// `None` when the shell or the backend cannot, and the call takes the
+    /// argv path.
+    fn execute_via_stdin(
+        &self,
+        request: &ShellRequest,
+        cancel: Option<&CancelToken>,
+    ) -> Result<Option<CommandOutcome>, ToolFailure> {
+        let Some(argv) = request.shell.stdin_argv() else {
+            return Ok(None);
+        };
+        if cancel.is_some_and(CancelToken::is_cancelled) {
+            return Ok(Some(CommandOutcome::cancelled(self.backend.name())));
+        }
+        let root = self.workspace.root();
+        let start = |cwd: &Path, timeout: Duration| {
+            let spec = CommandSpec::new(argv.clone(), cwd, timeout).map_err(|error| {
+                ToolFailure::invalid(
+                    format!("could not build a command: {error}"),
+                    "Check the command and timeout, then retry.",
+                )
+            })?;
+            Ok::<_, ToolFailure>(self.backend.prestart(&spec, &self.policy))
+        };
+        let warm = if request.cwd == root && self.standby.enabled() {
+            self.standby.take(&request.shell.program)
+        } else {
+            None
+        };
+        let from_standby = warm.is_some();
+        let mut process = match warm {
+            Some(process) => process,
+            None => match start(&request.cwd, request.timeout + START_MARGIN)? {
+                Some(started) => started.map_err(backend_failure)?,
+                None => return Ok(None),
+            },
+        };
+        if let Err(error) = process.send(request.script.as_bytes()) {
+            // A ready shell can die while it waits (its sandbox timeout, a
+            // killed process). It received no complete script, so start a
+            // fresh one; a fresh one failing is a real error.
+            if !from_standby {
+                return Err(backend_failure(SandboxError::Io(error)));
+            }
+            process = match start(&request.cwd, request.timeout + START_MARGIN)? {
+                Some(started) => started.map_err(backend_failure)?,
+                None => return Ok(None),
+            };
+            process
+                .send(request.script.as_bytes())
+                .map_err(|error| backend_failure(SandboxError::Io(error)))?;
+        }
+        let token = cancel.cloned().unwrap_or_default();
+        let outcome = process
+            .wait(request.timeout, &token)
+            .map_err(backend_failure)?;
+        self.refill_standby(argv, request.shell.program.clone());
+        Ok(Some(outcome))
     }
 }
 

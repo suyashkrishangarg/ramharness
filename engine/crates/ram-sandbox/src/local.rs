@@ -7,11 +7,15 @@
 //! to configure MXC.
 
 use std::io::Read;
+use std::io::Write;
+use std::process::Child;
+use std::process::ChildStdin;
 use std::process::Command;
 use std::process::Stdio;
 use std::time::Duration;
 use std::time::Instant;
 
+use crate::backend::Prestarted;
 use crate::backend::SandboxBackend;
 use crate::backend::SandboxError;
 use crate::cancel::CancelToken;
@@ -56,6 +60,23 @@ impl SandboxBackend for LocalBackend {
     ) -> Result<CommandOutcome, SandboxError> {
         Self::run(spec, policy, Some(cancel))
     }
+
+    fn prestart(
+        &self,
+        spec: &CommandSpec,
+        policy: &SandboxPolicy,
+    ) -> Option<Result<Box<dyn Prestarted>, SandboxError>> {
+        Some(
+            Self::spawn(spec, policy, Stdio::piped()).map(|(mut child, guard)| {
+                let stdin = child.stdin.take();
+                Box::new(LocalPrestarted {
+                    child: Some((child, guard)),
+                    stdin,
+                    started: Instant::now(),
+                }) as Box<dyn Prestarted>
+            }),
+        )
+    }
 }
 
 impl LocalBackend {
@@ -73,6 +94,21 @@ impl LocalBackend {
         }
 
         let started = Instant::now();
+        let (child, guard) = Self::spawn(spec, policy, Stdio::null())?;
+        supervise(child, guard, started, started + spec.timeout(), cancel)
+    }
+
+    /// Validates the policy and starts the process inside a kill-on-close
+    /// job, with stdout and stderr piped.
+    fn spawn(
+        spec: &CommandSpec,
+        policy: &SandboxPolicy,
+        stdin: Stdio,
+    ) -> Result<(Child, ProcessGuard), SandboxError> {
+        policy.validate()?;
+        if !policy.allow_unconfined {
+            return Err(SandboxError::UnconfinedDisabled { backend: "local" });
+        }
         let mut guard = ProcessGuard::new()?;
         let mut command = Command::new(spec.program());
         command
@@ -80,7 +116,7 @@ impl LocalBackend {
             .current_dir(spec.cwd())
             .env_clear()
             .envs(&policy.environment)
-            .stdin(Stdio::null())
+            .stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
 
@@ -95,60 +131,114 @@ impl LocalBackend {
 
         guard.configure(&mut command);
         let mut child = command.spawn()?;
-        let _identity = match guard.attach(&child) {
-            Ok(identity) => identity,
-            Err(err) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(err.into());
-            }
-        };
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        let tap = cancel.filter(|token| token.has_tap()).cloned();
-        let stdout_reader = stdout.map(|stream| spawn_reader(stream, tap.clone()));
-        let stderr_reader = stderr.map(|stream| spawn_reader(stream, tap.clone()));
+        if let Err(err) = guard.attach(&child) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err.into());
+        }
+        Ok((child, guard))
+    }
+}
 
-        let deadline = started + spec.timeout();
-        let status = loop {
-            if cancel.is_some_and(CancelToken::is_cancelled) {
+/// Reads the child's output and waits for it, stopping its process tree at
+/// `deadline` or on cancellation.
+fn supervise(
+    mut child: Child,
+    guard: ProcessGuard,
+    started: Instant,
+    deadline: Instant,
+    cancel: Option<&CancelToken>,
+) -> Result<CommandOutcome, SandboxError> {
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let tap = cancel.filter(|token| token.has_tap()).cloned();
+    let stdout_reader = stdout.map(|stream| spawn_reader(stream, tap.clone()));
+    let stderr_reader = stderr.map(|stream| spawn_reader(stream, tap.clone()));
+
+    let status = loop {
+        if cancel.is_some_and(CancelToken::is_cancelled) {
+            guard.kill();
+            let _ = child.wait();
+            break WaitEnd::Cancelled;
+        }
+        match child.try_wait()? {
+            Some(status) => break WaitEnd::Exited(status),
+            None if Instant::now() >= deadline => {
                 guard.kill();
                 let _ = child.wait();
-                break WaitEnd::Cancelled;
+                break WaitEnd::TimedOut;
             }
-            match child.try_wait()? {
-                Some(status) => break WaitEnd::Exited(status),
-                None if Instant::now() >= deadline => {
-                    guard.kill();
-                    let _ = child.wait();
-                    break WaitEnd::TimedOut;
-                }
-                None => std::thread::sleep(Duration::from_millis(5)),
-            }
-        };
+            None => std::thread::sleep(Duration::from_millis(5)),
+        }
+    };
 
-        // The direct child is done. Kill the rest of its tree before joining
-        // the readers: a grandchild that inherited stdout/stderr would
-        // otherwise keep the pipes open and stall this function forever.
-        guard.kill();
+    // The direct child is done. Kill the rest of its tree before joining
+    // the readers: a grandchild that inherited stdout/stderr would
+    // otherwise keep the pipes open and stall this function forever.
+    guard.kill();
 
-        let outcome = match status {
-            WaitEnd::Exited(status) => ExitOutcome::Exited(status.code().unwrap_or(-1)),
-            WaitEnd::TimedOut => ExitOutcome::TimedOut,
-            WaitEnd::Cancelled => ExitOutcome::Killed,
-        };
+    let outcome = match status {
+        WaitEnd::Exited(status) => ExitOutcome::Exited(status.code().unwrap_or(-1)),
+        WaitEnd::TimedOut => ExitOutcome::TimedOut,
+        WaitEnd::Cancelled => ExitOutcome::Killed,
+    };
 
-        let stdout = join_reader(stdout_reader)?;
-        let stderr = join_reader(stderr_reader)?;
-        Ok(CommandOutcome {
-            outcome,
-            stdout,
-            stderr,
-            duration: started.elapsed(),
-            denials: Vec::new(),
-            warnings: Vec::new(),
-            backend: "local".to_string(),
-        })
+    let stdout = join_reader(stdout_reader)?;
+    let stderr = join_reader(stderr_reader)?;
+    Ok(CommandOutcome {
+        outcome,
+        stdout,
+        stderr,
+        duration: started.elapsed(),
+        denials: Vec::new(),
+        warnings: Vec::new(),
+        backend: "local".to_string(),
+    })
+}
+
+/// An unconfined process waiting for its input on stdin.
+struct LocalPrestarted {
+    child: Option<(Child, ProcessGuard)>,
+    stdin: Option<ChildStdin>,
+    started: Instant,
+}
+
+impl Prestarted for LocalPrestarted {
+    fn send(&mut self, input: &[u8]) -> std::io::Result<()> {
+        let mut stdin = self
+            .stdin
+            .take()
+            .ok_or_else(|| std::io::Error::other("input was already sent"))?;
+        self.started = Instant::now();
+        stdin.write_all(input)?;
+        stdin.flush()
+    }
+
+    fn wait(
+        mut self: Box<Self>,
+        timeout: Duration,
+        cancel: &CancelToken,
+    ) -> Result<CommandOutcome, SandboxError> {
+        let (child, guard) = self.child.take().ok_or(SandboxError::Backend {
+            backend: "local",
+            message: "the process was already waited for".to_string(),
+        })?;
+        supervise(
+            child,
+            guard,
+            self.started,
+            self.started + timeout,
+            Some(cancel),
+        )
+    }
+}
+
+impl Drop for LocalPrestarted {
+    fn drop(&mut self) {
+        if let Some((mut child, guard)) = self.child.take() {
+            guard.kill();
+            let _ = child.wait();
+        }
     }
 }
 
@@ -239,6 +329,52 @@ mod tests {
             );
         policy.allow_unconfined = true;
         policy
+    }
+
+    /// Echoes stdin to stdout.
+    fn cat_spec(timeout: Duration) -> CommandSpec {
+        if cfg!(windows) {
+            spec("findstr.exe", &["^"], timeout)
+        } else {
+            spec("cat", &[], timeout)
+        }
+    }
+
+    #[test]
+    fn a_prestarted_process_runs_the_input_it_is_sent_later() {
+        let backend = LocalBackend::new();
+        let mut process = backend
+            .prestart(&cat_spec(Duration::from_secs(20)), &unconfined_policy())
+            .expect("local can prestart")
+            .expect("prestart");
+        std::thread::sleep(Duration::from_millis(200));
+        process.send(b"sent later\n").expect("send");
+        let outcome = process
+            .wait(Duration::from_secs(20), &CancelToken::new())
+            .expect("wait");
+        assert!(outcome.success(), "{outcome:?}");
+        assert!(outcome.stdout_lossy().contains("sent later"), "{outcome:?}");
+        assert!(
+            outcome.duration < Duration::from_millis(200),
+            "the duration counts from the send: {:?}",
+            outcome.duration
+        );
+    }
+
+    #[test]
+    fn a_prestarted_process_times_out_from_the_send_not_the_start() {
+        let backend = LocalBackend::new();
+        let mut process = backend
+            .prestart(&cat_spec(Duration::from_secs(20)), &unconfined_policy())
+            .expect("local can prestart")
+            .expect("prestart");
+        // A wait longer than the call's timeout must not count against it.
+        std::thread::sleep(Duration::from_millis(400));
+        process.send(b"quick\n").expect("send");
+        let outcome = process
+            .wait(Duration::from_millis(300), &CancelToken::new())
+            .expect("wait");
+        assert_eq!(outcome.outcome, ExitOutcome::Exited(0), "{outcome:?}");
     }
 
     #[test]

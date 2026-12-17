@@ -12,6 +12,7 @@
 //! proxy the host cannot enforce.
 
 use std::io::Read;
+use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 use std::thread::JoinHandle;
@@ -46,6 +47,7 @@ use mxc_sdk::v1::configs::CaptureDenialsMode;
 use mxc_sdk::v1::configs::ProcessContainerConfig;
 use mxc_sdk::v1::configs::SeatbeltConfig;
 
+use crate::backend::Prestarted;
 use crate::backend::SandboxBackend;
 use crate::backend::SandboxError;
 use crate::cancel::CancelToken;
@@ -462,6 +464,28 @@ impl SandboxBackend for MxcBackend {
         ))
     }
 
+    /// Starts a plain (no pty) process with stdin open. Denial capture is
+    /// per run and not offered here.
+    fn prestart(
+        &self,
+        spec: &CommandSpec,
+        policy: &SandboxPolicy,
+    ) -> Option<Result<Box<dyn Prestarted>, SandboxError>> {
+        if policy.pty || policy.capture_denials {
+            return None;
+        }
+        Some((|| {
+            let mut run = MxcRun::spawn(spec, policy, &self.probe)?;
+            let stdin = run.child.as_mut().and_then(MxcChild::take_stdin);
+            if stdin.is_none() {
+                return Err(backend_error(
+                    "the process has no stdin to send its input to",
+                ));
+            }
+            Ok(Box::new(MxcPrestarted { run, stdin }) as Box<dyn Prestarted>)
+        })())
+    }
+
     /// Uses MXC's live process handle so an in-flight call can be stopped.
     fn execute_cancellable(
         &self,
@@ -580,6 +604,13 @@ impl MxcChild {
         }
     }
 
+    fn take_stdin(&mut self) -> Option<Box<dyn Write + Send>> {
+        match self {
+            Self::Plain(process) => process.take_stdin(),
+            Self::Pty(_) => None,
+        }
+    }
+
     fn close_stdin(&mut self) -> Result<(), SandboxError> {
         if let Self::Pty(process) = self {
             let writer = process.take_writer().map_err(SandboxError::Io)?;
@@ -592,6 +623,17 @@ impl MxcChild {
 impl MxcRun {
     /// Builds the request and starts one contained process.
     pub fn start(
+        spec: &CommandSpec,
+        policy: &SandboxPolicy,
+        probe: &MxcProbe,
+    ) -> Result<Self, SandboxError> {
+        let mut run = Self::spawn(spec, policy, probe)?;
+        run.begin_capture()?;
+        Ok(run)
+    }
+
+    /// Starts the process without touching its stdio.
+    fn spawn(
         spec: &CommandSpec,
         policy: &SandboxPolicy,
         probe: &MxcProbe,
@@ -618,15 +660,13 @@ impl MxcRun {
             MxcChild::Plain(process)
         };
 
-        let mut run = Self {
+        Ok(Self {
             child: Some(child),
             stdout: None,
             stderr: None,
             capture_denials: policy.capture_denials,
             started: Instant::now(),
-        };
-        run.begin_capture()?;
-        Ok(run)
+        })
     }
 
     fn begin_capture(&mut self) -> Result<(), SandboxError> {
@@ -634,6 +674,13 @@ impl MxcRun {
             return Err(backend_error("run has no child process"));
         };
         child.close_stdin()?;
+        self.capture_output()
+    }
+
+    fn capture_output(&mut self) -> Result<(), SandboxError> {
+        let Some(child) = self.child.as_mut() else {
+            return Err(backend_error("run has no child process"));
+        };
         self.stdout = capture(child.take_stdout()?)?;
         self.stderr = capture(child.take_stderr())?;
         Ok(())
@@ -696,6 +743,53 @@ impl MxcRun {
     /// Reaps a stopped run. Alias for [`Self::wait`], named for the lifecycle.
     pub fn reap(self) -> Result<CommandOutcome, SandboxError> {
         self.wait()
+    }
+}
+
+/// A contained process waiting for its input on stdin (see [`Prestarted`]).
+struct MxcPrestarted {
+    run: MxcRun,
+    stdin: Option<Box<dyn Write + Send>>,
+}
+
+impl Prestarted for MxcPrestarted {
+    fn send(&mut self, input: &[u8]) -> std::io::Result<()> {
+        let mut stdin = self
+            .stdin
+            .take()
+            .ok_or_else(|| std::io::Error::other("input was already sent"))?;
+        self.run.started = Instant::now();
+        stdin.write_all(input)?;
+        stdin.flush()
+        // Dropping `stdin` closes it: the process reads to its end.
+    }
+
+    fn wait(
+        self: Box<Self>,
+        timeout: Duration,
+        cancel: &CancelToken,
+    ) -> Result<CommandOutcome, SandboxError> {
+        let mut run = self.run;
+        run.capture_output()?;
+        let deadline = run.started + timeout;
+        loop {
+            if cancel.is_cancelled() {
+                run.stop()?;
+                let mut outcome = run.wait()?;
+                outcome.outcome = ExitOutcome::Killed;
+                return Ok(outcome);
+            }
+            if run.try_wait()?.is_some() {
+                return run.wait();
+            }
+            if Instant::now() >= deadline {
+                run.stop()?;
+                let mut outcome = run.wait()?;
+                outcome.outcome = ExitOutcome::TimedOut;
+                return Ok(outcome);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 

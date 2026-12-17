@@ -118,6 +118,12 @@ pub struct ProcessGuard {
     group: Option<u32>,
 }
 
+// SAFETY: the job handle is a kernel object handle, valid from any thread;
+// the guard is its only owner and is not `Clone` or `Sync`, so moving it to
+// another thread moves sole ownership of the handle with it.
+#[cfg(windows)]
+unsafe impl Send for ProcessGuard {}
+
 impl std::fmt::Debug for ProcessGuard {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
