@@ -103,6 +103,9 @@ pub struct Profile {
     /// When set, the only tools offered, external ones included (a custom
     /// subagent's `tools` list; see [`Profile::with_only_tools`]).
     pub only_tools: Option<Vec<String>>,
+    /// The instruction files read into the system prompt (absolute paths),
+    /// which `InstructionsLoaded` hooks hear about.
+    pub instruction_files: Vec<std::path::PathBuf>,
 }
 
 /// The tool the model uses to clear its own older tool outputs.
@@ -227,6 +230,7 @@ impl Profile {
             skills: crate::skills::Skills::default(),
             plan_mode: false,
             only_tools: None,
+            instruction_files: Vec::new(),
         }
     }
 
@@ -330,6 +334,11 @@ impl Profile {
                 "\n\nProject instructions from the workspace (follow them unless the user says otherwise):\n\n",
             );
             self.system_prompt.push_str(&chain.render());
+            self.instruction_files = chain
+                .files()
+                .iter()
+                .map(|file| workspace.join(&file.path))
+                .collect();
         }
         self
     }

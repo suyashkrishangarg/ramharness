@@ -12,7 +12,7 @@
 //! `allowedEnvVars`). Events: PreToolUse, PostToolUse, PostToolUseFailure,
 //! PostToolBatch, PermissionRequest (`hookSpecificOutput.decision.behavior`
 //! `allow` or `deny`, answering in the user's place), UserPromptSubmit,
-//! Stop, StopFailure, UserPromptExpansion, SubagentStart, SubagentStop, SessionStart, SessionEnd, PreCompact,
+//! Stop, StopFailure, UserPromptExpansion, InstructionsLoaded, SubagentStart, SubagentStop, SessionStart, SessionEnd, PreCompact,
 //! PostCompact and Notification.
 //!
 //! A command gets one JSON object on stdin and answers with its exit code:
@@ -78,10 +78,14 @@ pub enum HookEvent {
     /// When a `/command` or MCP prompt is expanded, before the model sees
     /// it; can block it or add context. Matched on the command's name.
     UserPromptExpansion,
+    /// When an instruction file (`AGENTS.md`, `CLAUDE.md`, the workspace
+    /// memory) was read at session start; output is ignored. Matched on
+    /// `load_reason`.
+    InstructionsLoaded,
 }
 
 impl HookEvent {
-    pub const ALL: [HookEvent; 16] = [
+    pub const ALL: [HookEvent; 17] = [
         HookEvent::PreToolUse,
         HookEvent::PostToolUse,
         HookEvent::UserPromptSubmit,
@@ -98,6 +102,7 @@ impl HookEvent {
         HookEvent::SessionEnd,
         HookEvent::StopFailure,
         HookEvent::UserPromptExpansion,
+        HookEvent::InstructionsLoaded,
     ];
 
     pub fn name(self) -> &'static str {
@@ -118,6 +123,7 @@ impl HookEvent {
             HookEvent::SessionEnd => "SessionEnd",
             HookEvent::StopFailure => "StopFailure",
             HookEvent::UserPromptExpansion => "UserPromptExpansion",
+            HookEvent::InstructionsLoaded => "InstructionsLoaded",
         }
     }
 
@@ -137,6 +143,7 @@ impl HookEvent {
                 | HookEvent::SessionEnd
                 | HookEvent::StopFailure
                 | HookEvent::UserPromptExpansion
+                | HookEvent::InstructionsLoaded
         )
     }
 }
@@ -673,7 +680,8 @@ impl Hooks {
             | HookEvent::SessionStart
             | HookEvent::SessionEnd
             | HookEvent::StopFailure
-            | HookEvent::UserPromptExpansion => false,
+            | HookEvent::UserPromptExpansion
+            | HookEvent::InstructionsLoaded => false,
         });
         self.subagent = true;
         self

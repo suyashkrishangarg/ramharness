@@ -538,6 +538,33 @@ impl AgentLoop {
                     .await?;
                 }
             }
+            // Audit only: which instruction files the system prompt holds.
+            if let Some(hooks) =
+                self.hooks_for(HookEvent::InstructionsLoaded, Some("session_start"))
+            {
+                for file in &self.profile.instruction_files {
+                    let name = file
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("");
+                    let memory_type = if name.eq_ignore_ascii_case("memory.md") {
+                        "Local"
+                    } else {
+                        "Project"
+                    };
+                    hooks
+                        .run(
+                            HookEvent::InstructionsLoaded,
+                            Some("session_start"),
+                            serde_json::json!({
+                                "file_path": file.to_string_lossy(),
+                                "memory_type": memory_type,
+                                "load_reason": "session_start",
+                            }),
+                        )
+                        .await;
+                }
+            }
             if let Some(hooks) = self.hooks_for(HookEvent::SessionStart, Some(source)) {
                 let outcome = hooks
                     .run(

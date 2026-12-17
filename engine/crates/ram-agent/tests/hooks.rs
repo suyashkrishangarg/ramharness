@@ -1051,3 +1051,77 @@ async fn an_mcp_tool_hook_gets_the_filled_input_and_its_answer_counts() {
     assert_eq!(seen[1]["who"], "read via PreToolUse");
     assert_eq!(seen[1]["raw"], json!({"path": "secret.txt"}));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn instructions_loaded_hooks_hear_each_instruction_file_once() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    std::fs::write(workspace.path().join("AGENTS.md"), "Use tabs.\n").expect("agents");
+    std::fs::write(workspace.path().join("CLAUDE.md"), "Be brief.\n").expect("claude");
+    let save = if cfg!(windows) {
+        "findstr \"^\" >> loaded.jsonl"
+    } else {
+        "cat >> loaded.jsonl; echo >> loaded.jsonl"
+    };
+    let settings = json!({"hooks": {"InstructionsLoaded": [
+        {"matcher": "session_start", "hooks": [{"type": "command", "command": save}]}
+    ]}});
+    let (hooks, notes) = Hooks::from_settings(workspace.path(), &settings);
+    assert!(notes.is_empty(), "{notes:?}");
+    let shells = ShellInventory::discover();
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(
+            workspace.path(),
+            workspace_policy(workspace.path(), &shells),
+            Arc::new(LocalBackend::new()),
+        )
+        .expect("dispatcher"),
+    );
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells)
+        .with_project_memory(workspace.path());
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(vec![text_reply("one"), text_reply("two")])),
+        requests: Arc::new(Mutex::new(Vec::new())),
+    };
+    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile).with_hooks(hooks);
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("inst"),
+    )
+    .expect("spawn");
+    for prompt in ["first", "second"] {
+        session
+            .prompt(prompt)
+            .await
+            .expect("prompt")
+            .wait()
+            .await
+            .expect("turn");
+    }
+    session.shutdown().await.expect("shutdown");
+    let text = std::fs::read_to_string(workspace.path().join("loaded.jsonl")).expect("saved");
+    let events: Vec<serde_json::Value> = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| serde_json::from_str(line).expect("json line"))
+        .collect();
+    // Two files, at the first turn only.
+    let names: Vec<String> = events
+        .iter()
+        .map(|event| {
+            let path = event["file_path"].as_str().expect("path");
+            std::path::Path::new(path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(names, ["AGENTS.md", "CLAUDE.md"], "{text}");
+    assert!(
+        events
+            .iter()
+            .all(|event| event["load_reason"] == "session_start"
+                && event["memory_type"] == "Project"
+                && event["hook_event_name"] == "InstructionsLoaded")
+    );
+}

@@ -270,3 +270,20 @@ calls a tool of a connected MCP server in a command's place.
   - Live, NIM Super VL: a real stdio MCP server (`.mcp.json`) answered a `read` PreToolUse hook.
     `notes.txt` was read, and `secret.txt` was refused with "the guard MCP server keeps
     secret.txt closed", which the model passed on.
+
+## Addendum, 18 December 2026: InstructionsLoaded
+
+- **When it runs:** at a session's first turn in this process, once for each instruction file the
+  system prompt holds: the workspace's `AGENTS.md` and `CLAUDE.md` files, and
+  `.ramharness/memory.md`. `Profile::with_project_memory` records them in
+  `Profile::instruction_files`.
+- **Input:** `file_path` (absolute), `memory_type` (`Project`, or `Local` for the workspace memory
+  file) and `load_reason: "session_start"`, which is also the matcher.
+- **Output:** ignored; it is an audit hook, as in Claude Code. Subagents do not run it.
+- Claude Code's lazy loads (`nested_traversal`, `path_glob_match`, `include`, `compact`) do not
+  happen here: ramharness reads its instruction files once, at the start.
+- **Verified:**
+  - Test `instructions_loaded_hooks_hear_each_instruction_file_once`: across two turns, the hook
+    heard `AGENTS.md`, then `CLAUDE.md`, with the expected fields, and nothing more.
+  - Live, NIM Super VL: with `AGENTS.md` saying "Always answer in French.", the model replied
+    `Bonjour !`, and the audit hook logged that file.
