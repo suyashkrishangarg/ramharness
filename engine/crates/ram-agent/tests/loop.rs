@@ -816,6 +816,36 @@ async fn plan_mode_reads_but_changes_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn mentioned_files_come_with_the_prompt_and_replay_identically() {
+    let replies = vec![text_reply("eighty lines and one pixel")];
+    let (requests, rebuilt, _sessions) = run_and_replay(
+        "mention",
+        "summarize @big.txt and @pixel.png, not @missing.txt or me@example.com",
+        replies,
+        |profile| {
+            *profile = profile.clone().with_vision(true);
+        },
+    )
+    .await;
+
+    let messages = &requests[0].messages;
+    let notes: Vec<&ram_agent::ChatMessage> = messages
+        .iter()
+        .skip_while(|m| !m.content.starts_with("summarize"))
+        .skip(1)
+        .collect();
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(
+        notes[0]
+            .content
+            .starts_with("[file @big.txt]\n```\nline of text\n")
+    );
+    assert_eq!(notes[1].content, "[image @pixel.png]");
+    assert_eq!(notes[1].images.len(), 1);
+    assert_eq!(&rebuilt[..messages.len()], &messages[..]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_empty_reply_is_nudged_once_and_replayed_identically() {
     let replies = vec![text_reply(""), text_reply(""), text_reply("never asked")];
     let (requests, rebuilt, _sessions) =

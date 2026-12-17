@@ -243,6 +243,12 @@ class `browser`, so `read-only` and `workspace-write` ask before each fetch, and
 `danger-full-access` or an allow rule lets it through. Without either flag the
 tool answers `network_off`. See ADR 0026.
 
+File mentions: `@path` in a prompt (at its start or after a space; `@"a b.md"` for spaces)
+brings a workspace file with it. Text up to 100 KB goes in as a note, and an image is shown as a
+picture to models that take images. Mentions are checked by the policy as reads, so a deny
+rule stops them with a note. A mention that is not a workspace file is ignored, since it may
+be a handle or an e-mail address. At most 10 files per prompt.
+
 Images (`run`, `serve`): models whose name says they take images (`vl`, `vision`, `omni`,
 Gemini, GPT-4o and similar) get a `view_image` tool. It shows them a PNG, JPEG, GIF or WebP file
 from the workspace, up to 5 MB, and is checked by the policy as a read of that file. `--vision`

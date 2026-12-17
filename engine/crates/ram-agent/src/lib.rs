@@ -22,6 +22,7 @@ pub mod guard;
 pub mod hooks;
 pub mod image;
 pub mod jobs;
+pub mod mention;
 pub mod model;
 pub mod openai;
 pub mod profile;

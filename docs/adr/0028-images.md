@@ -51,9 +51,13 @@ Two constraints shaped the design:
 
 ## Not done here
 
-- **Images in the prompt** (`run --image FILE`, or pasting into a client). This needs the
-  actor's prompt API to carry attachments. Until then, the user names the file and the model
-  calls `view_image`.
+- **Images in the prompt** came later the same day, as `@path` mentions (`ram-agent::mention`):
+  - `@shot.png` attaches the picture, and `@src/a.rs` inlines the text;
+  - both arrive as logged notes after the prompt and are checked by the policy as reads;
+  - test `mentioned_files_come_with_the_prompt_and_replay_identically`;
+  - live on Super VL, `@geo.py` was answered with no tool call.
+
+  Pasting into a client still needs the actor's prompt API to carry attachments.
 - **Resizing** large images before sending them.
 - **Images in tool results** from MCP servers.
 - **A per-model capability table.** For now, `--vision` covers models whose names say nothing.

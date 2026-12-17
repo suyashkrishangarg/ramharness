@@ -140,6 +140,72 @@ impl AgentLoop {
         self
     }
 
+    /// Adds a file the prompt mentions (`@path`) as a logged note: text
+    /// inline, an image as a picture when the model sees images. A mention
+    /// that is not a workspace file is left alone (it may be a handle or a
+    /// word); one the policy denies gets a note saying so.
+    async fn attach_mention(
+        &self,
+        index: usize,
+        raw: &str,
+        messages: &mut Vec<ChatMessage>,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<(), CoreError> {
+        let workspace = self.dispatcher.workspace();
+        let Ok(path) = workspace.resolve_existing(raw) else {
+            return Ok(());
+        };
+        if !path.is_file() {
+            return Ok(());
+        }
+        let call = ModelToolCall {
+            id: format!("mention-{index}"),
+            name: "read".to_string(),
+            arguments: serde_json::json!({ "path": raw }).to_string(),
+            extra: None,
+        };
+        let request =
+            PolicyRequest::new(call.id.clone(), "read", ToolClass::ReadOnly).with_resources(vec![
+                ram_tools::Resource::path(path.clone(), ram_tools::ResourceAccess::Read),
+            ]);
+        if let Some(denial) = self.check_policy(&call, request, events, cancel).await? {
+            let first = denial.lines().next().unwrap_or("denied");
+            return note(
+                "mention",
+                format!("[file @{raw} not attached: {first}]"),
+                messages,
+                events,
+                cancel,
+            )
+            .await;
+        }
+        if self.profile.allows(crate::image::IMAGE_TOOL)
+            && let Ok(image) = crate::image::load(&path)
+        {
+            return note_with_images(
+                "mention",
+                format!("[image @{raw}]"),
+                vec![image.data_url],
+                messages,
+                events,
+                cancel,
+            )
+            .await;
+        }
+        let total = std::fs::metadata(&path).map_or(0, |meta| meta.len());
+        let mut bytes = Vec::new();
+        if let Ok(file) = std::fs::File::open(&path) {
+            use std::io::Read as _;
+            let _ = file
+                .take(crate::mention::MAX_TEXT_BYTES as u64)
+                .read_to_end(&mut bytes);
+        }
+        let text = crate::mention::text_note(raw, &bytes, total)
+            .unwrap_or_else(|| format!("[file @{raw} is not text; not attached]"));
+        note("mention", text, messages, events, cancel).await
+    }
+
     /// Resolves, checks and reads the image a `view_image` call names. The
     /// inner error is the model-visible answer.
     async fn view_image(
@@ -350,6 +416,13 @@ impl AgentLoop {
                 };
                 note("mcp_prompt", text, &mut messages, &events, &cancel).await?;
             }
+        }
+        for (index, raw) in crate::mention::mentions(&request.prompt)
+            .into_iter()
+            .enumerate()
+        {
+            self.attach_mention(index, &raw, &mut messages, &events, &cancel)
+                .await?;
         }
         if let Some(hooks) = self.hooks_for(HookEvent::UserPromptSubmit, None) {
             let outcome = hooks
