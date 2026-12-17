@@ -317,3 +317,123 @@ fn workspace_files_are_visible_to_the_dispatcher() {
     assert_eq!(tools.policy().writable_roots.len(), 1);
     assert!(Path::new(tools.workspace().root()).is_dir());
 }
+
+#[test]
+fn write_replaces_only_a_file_this_session_read_unchanged() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    write(&temp, "notes.md", "user notes\n");
+    let tools = dispatcher(&temp);
+    let call =
+        |id: &str, name: &str, args: serde_json::Value| tools.run(&ToolCall::new(id, name, args));
+
+    let created = call(
+        "c1",
+        "write",
+        json!({ "path": "out/new.md", "content": "fresh\n" }),
+    );
+    assert!(created.ok, "{}", created.output);
+    assert!(created.output.starts_with("created "), "{}", created.output);
+
+    let refused = call(
+        "c2",
+        "write",
+        json!({ "path": "notes.md", "content": "lost\n" }),
+    );
+    assert!(!refused.ok);
+    assert!(
+        refused.output.contains("was not read"),
+        "{}",
+        refused.output
+    );
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join("notes.md"))
+            .ok()
+            .as_deref(),
+        Some("user notes\n")
+    );
+
+    assert!(call("c3", "read", json!({ "path": "notes.md" })).ok);
+    let replaced = call(
+        "c4",
+        "write",
+        json!({ "path": "notes.md", "content": "rewritten\n" }),
+    );
+    assert!(replaced.ok, "{}", replaced.output);
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join("notes.md"))
+            .ok()
+            .as_deref(),
+        Some("rewritten\n")
+    );
+
+    // Someone else changes it: the next write is refused until it is read again.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    write(&temp, "notes.md", "changed meanwhile, longer\n");
+    let stale = call(
+        "c5",
+        "write",
+        json!({ "path": "notes.md", "content": "x\n" }),
+    );
+    assert!(stale.output.contains("changed since"), "{}", stale.output);
+
+    // An edit counts as seeing the file.
+    assert!(
+        call(
+            "c6",
+            "edit",
+            json!({ "path": "notes.md", "old_string": "longer", "new_string": "long" })
+        )
+        .ok
+    );
+    assert!(
+        call(
+            "c7",
+            "write",
+            json!({ "path": "notes.md", "content": "after edit\n" })
+        )
+        .ok
+    );
+}
+
+#[test]
+fn a_notebook_reads_as_cells_and_a_cell_is_edited_after_reading() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    write(
+        &temp,
+        "analysis.ipynb",
+        &json!({"nbformat": 4, "nbformat_minor": 5, "metadata": {},
+            "cells": [{"cell_type": "code", "id": "a1", "metadata": {}, "execution_count": 1,
+                "source": ["print(6 * 7)"],
+                "outputs": [{"output_type": "stream", "name": "stdout", "text": ["42\n"]}]}]})
+        .to_string(),
+    );
+    let tools = dispatcher(&temp);
+    let edit =
+        json!({"notebook_path": "analysis.ipynb", "cell_id": "a1", "new_source": "print(7 * 6)"});
+    let unread = tools.run(&ToolCall::new("c0", "notebook_edit", edit.clone()));
+    assert!(!unread.ok, "{}", unread.output);
+
+    let read = tools.run(&ToolCall::new(
+        "c1",
+        "read",
+        json!({ "path": "analysis.ipynb" }),
+    ));
+    assert!(read.ok, "{}", read.output);
+    assert!(
+        read.output.contains("--- cell 1 [code] id=a1"),
+        "{}",
+        read.output
+    );
+    assert!(read.output.contains(">>> output:"), "{}", read.output);
+    assert!(!read.output.contains("\"cells\""), "{}", read.output);
+
+    let edited = tools.run(&ToolCall::new("c2", "notebook_edit", edit));
+    assert!(edited.ok, "{}", edited.output);
+    let again = tools.run(&ToolCall::new(
+        "c3",
+        "read",
+        json!({ "path": "analysis.ipynb" }),
+    ));
+    assert!(again.output.contains("print(7 * 6)"), "{}", again.output);
+    assert!(!again.output.contains(">>> output:"), "{}", again.output);
+}

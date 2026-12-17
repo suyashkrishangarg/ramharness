@@ -62,6 +62,27 @@ pub struct ShellArgs {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct NotebookEditArgs {
+    pub notebook_path: String,
+    #[serde(default)]
+    pub cell_id: Option<String>,
+    #[serde(default)]
+    pub new_source: String,
+    #[serde(default)]
+    pub cell_type: Option<String>,
+    #[serde(default)]
+    pub edit_mode: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WriteArgs {
+    pub path: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EditArgs {
     pub path: String,
     pub old_string: String,

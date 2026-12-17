@@ -382,6 +382,25 @@ impl ProviderSpec {
                     reason,
                 })?;
         }
+        // Auto memory: the project's notes from earlier sessions, read once
+        // here so the prompt stays the same for the whole session.
+        let memory = (kind == ProfileKind::Standard
+            && !options.is_subagent
+            && ram_agent::automemory::enabled())
+        .then(|| {
+            home.as_ref().map(|home| {
+                ram_agent::automemory::AutoMemory::new(
+                    home.join(".ramharness")
+                        .join("projects")
+                        .join(workspace_key(&root))
+                        .join("memory"),
+                )
+            })
+        })
+        .flatten();
+        if let Some(memory) = &memory {
+            profile.system_prompt.push_str(&memory.prompt_section());
+        }
         let profile = options.overrides.apply(profile);
         let sandboxed = dispatcher.backend_name() == "mxc";
         // Plan mode and the policy live in the switch, so a client can
@@ -411,6 +430,20 @@ impl ProviderSpec {
             let open = options.allow_network || options.permission_mode.is_some();
             agent = agent.with_external_tools(Arc::new(crate::web::WebFetch::new(open)));
             agent = agent.with_external_tools(Arc::new(crate::web_search::WebSearch::new(open)));
+            if let Some(memory) = memory {
+                agent = agent.with_external_tools(Arc::new(memory));
+            }
+            // Questions to the user, when someone can answer and this is
+            // not a subagent.
+            if !options.is_subagent
+                && let Some(approver) = options
+                    .approver
+                    .as_ref()
+                    .filter(|approver| approver.can_answer_questions())
+            {
+                agent = agent
+                    .with_external_tools(Arc::new(ram_agent::ask::AskUser::new(approver.clone())));
+            }
         }
         let trusted = options.trust == ram_policy::ProjectTrust::Trusted;
         let (hooks, notes) = ram_agent::hooks::Hooks::discover(&root, home.as_deref(), trusted);

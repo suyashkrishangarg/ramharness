@@ -61,6 +61,15 @@ Approvals are managed through `ram-policy::ApprovalRegistry`:
   ```
 - The first client to submit wins. Any subsequent submission returns error code `-32007` (`ALREADY_RESOLVED`).
 
+## Questions from the Model (`ask_user`)
+
+In sessions with client approvals, the model can ask the user questions. The server sends the
+notification `ask/question` `{"session_id", "question_id", "questions": [{"question", "header",
+"options": [{"label", "description"}], "multiSelect"}], "timeout_secs"}`. Any client answers with
+`approval/resolve` `{"approval_id": <question_id>, "decision": "approve", "arguments": {"answers":
+{"<question>": "<label>"}}}`. For multi-select the value is a list of labels; it may also be the
+user's own text. `"decision": "deny"` declines (ADR 0034).
+
 ## MCP Servers & Sign-In
 
 A client can list the MCP servers its sessions load and sign in to HTTP servers

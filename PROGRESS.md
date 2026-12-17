@@ -1,6 +1,6 @@
 # PROGRESS — ramharness
 
-**Last updated:** 17 December 2026
+**Last updated:** 18 December 2026
 **Current phase:** Phase 3 in progress — Native platform GA and security
 **Current checkpoint:** C3.6 — Audit and encryption — done
 **Next action:** R2 features shipped through ADR 0029: routing file, per-model tokens, HTTP MCP, streaming jobs, custom slash commands, `web_fetch`, `todo_write`, eight hook events, settings permission rules, `view_image` and plan mode. The Lab showed that a per-turn small-first router does not pay among cloud models (ADR 0027), so it is not being built. Since then: MCP resources and prompts, Claude Code CLI flags, `@path` mentions, `/compact`, `/init`, `/review`, `run --continue`, custom agent types, the `session/mode` switch and MCP OAuth (section 20.3). Next: speed and code optimization. C3.7 runs as a parallel track (Phases.md §3.1a).
@@ -2401,6 +2401,21 @@ Shipped, each with its own tests and an ADR or addendum:
   (prompt, tool schemas, task) resent at each step; tool outputs are a small share. `job_output`
   and `job_stop` are now offered only after the first background job, saving about 185 tokens per
   call (ADR 0022 addendum).
+- **Provider timeouts:** a request that gets no response headers is now retried after the idle
+  timeout. That timeout is 90 s for cloud hosts and 300 s for local and private-network ones. Six
+  Lab runs had hung for 300 s on a stalled NIM call; rerun, all six passed, giving 23/24
+  (ADR 0002 addendum, ADR 0033).
+- **Auto memory:** per-project notes in `~/.ramharness/projects/<key>/memory`. The `MEMORY.md` index
+  goes into the system prompt at session start; the deferred `memory` tool saves, reads and
+  deletes notes. `RAMHARNESS_AUTO_MEMORY=0` turns it off (ADR 0036).
+- **Notebooks:** `read` shows a `.ipynb` cell by cell, with its outputs. `notebook_edit` (Claude Code's
+  NotebookEdit; deferred) replaces, inserts or deletes a cell (ADR 0035).
+- **`ask_user` (AskUserQuestion):** the model asks one to four multiple-choice questions. It is offered
+  only when someone can answer: `run` on a terminal, or `serve` clients through `ask/question` and
+  `approval/resolve` (ADR 0034).
+- **`write` tool:** Claude Code's Write. It creates a file, or replaces one only if this session read
+  it and it is unchanged since; a read ledger records each file's size and modification time
+  (ADR 0033).
 - **Plugins (Claude Code format):** sources are `--plugin-dir`, `~/.ramharness/plugins` and Claude Code
   installs enabled in `~/.claude/settings.json`. A plugin's skills, commands, agents, hooks and MCP
   servers are named under the plugin. `${CLAUDE_PLUGIN_ROOT}` and related variables are expanded.

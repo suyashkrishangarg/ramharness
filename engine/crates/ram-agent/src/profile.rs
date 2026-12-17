@@ -146,14 +146,24 @@ impl Profile {
                 shell_tools.clone(),
             ),
             ProfileKind::Standard => {
-                let mut names = vec!["read", "glob", "grep", "list_dir", "edit", "apply_patch"];
+                let mut names = vec![
+                    "read",
+                    "glob",
+                    "grep",
+                    "list_dir",
+                    "edit",
+                    "write",
+                    "notebook_edit",
+                    "apply_patch",
+                ];
                 names.extend(shell_tools.iter().copied());
                 (
                     format!(
                         "{runtime}\n\nYou are a coding agent. Use the tools to inspect and change \
                          the workspace, then reply to the user without a tool call when the task \
                          is done.\n\nWorking rules:\n- Read a file before you edit it; use `edit` \
-                         for small changes and `apply_patch` for multi-file changes.\n- Use \
+                         for small changes, `write` for new files and whole rewrites, and \
+                         `apply_patch` for multi-file changes.\n- Use \
                          `grep` and `glob` instead of shell commands to search.\n- Use the shell \
                          for what the file tools do not cover: running programs and tests, \
                          deleting, moving or copying files and directories, and git.\n- Calls that do \
@@ -226,8 +236,12 @@ impl Profile {
             return self;
         }
         self.plan_mode = true;
-        self.tools
-            .retain(|tool| !matches!(tool.name.as_str(), "edit" | "apply_patch" | "write"));
+        self.tools.retain(|tool| {
+            !matches!(
+                tool.name.as_str(),
+                "edit" | "apply_patch" | "write" | "notebook_edit"
+            )
+        });
         self.system_prompt.push_str(PLAN_MODE);
         self
     }

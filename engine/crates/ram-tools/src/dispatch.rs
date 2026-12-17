@@ -200,6 +200,8 @@ pub enum ToolAction {
     Grep(GrepRequest),
     ListDir(ListDirRequest),
     Edit(EditRequest),
+    Write(crate::write::WriteRequest),
+    Notebook(crate::notebook::NotebookRequest),
     ApplyPatch(PatchPlan),
     Shell(ShellRequest),
 }
@@ -223,6 +225,8 @@ pub struct ToolDispatcher {
     shells: ShellInventory,
     limits: Limits,
     standby: Arc<crate::standby::Standby>,
+    /// Files this session read or changed, for `write`'s check.
+    reads: Arc<crate::write::ReadLedger>,
 }
 
 impl std::fmt::Debug for ToolDispatcher {
@@ -260,6 +264,7 @@ impl ToolDispatcher {
             shells: ShellInventory::discover(),
             limits: Limits::default(),
             standby: Arc::new(crate::standby::Standby::new()),
+            reads: Arc::new(crate::write::ReadLedger::default()),
         })
     }
 
@@ -298,6 +303,8 @@ impl ToolDispatcher {
             "grep" => self.prepare_grep(call),
             "list_dir" => self.prepare_list_dir(call),
             "edit" => self.prepare_edit(call),
+            "write" => self.prepare_write(call),
+            "notebook_edit" => self.prepare_notebook(call),
             "apply_patch" => self.prepare_apply_patch(call),
             "bash" | "pwsh" => self.prepare_shell(call),
             other => Err(ToolFailure::unknown_tool(other, &known)),
@@ -443,6 +450,67 @@ impl ToolDispatcher {
                 old_string: args.old_string,
                 new_string: args.new_string,
                 replace_all: args.replace_all.unwrap_or(false),
+            }),
+        })
+    }
+
+    fn prepare_write(&self, call: &ToolCall) -> Result<ToolPlan, ToolFailure> {
+        let args: crate::args::WriteArgs = parse_args(call, "path, content")?;
+        let path = self.resolve(&args.path, ResourceAccess::Write)?;
+        Ok(ToolPlan {
+            call_id: call.id.clone(),
+            tool: call.name.clone(),
+            class: ToolClass::Write,
+            resources: vec![Resource::path(path.clone(), ResourceAccess::Write)],
+            action: ToolAction::Write(crate::write::WriteRequest {
+                path,
+                content: args.content,
+            }),
+        })
+    }
+
+    fn prepare_notebook(&self, call: &ToolCall) -> Result<ToolPlan, ToolFailure> {
+        let args: crate::args::NotebookEditArgs = parse_args(
+            call,
+            "notebook_path, cell_id, new_source, cell_type, edit_mode",
+        )?;
+        let mode = match args.edit_mode.as_deref().unwrap_or("replace") {
+            "replace" => crate::notebook::EditMode::Replace,
+            "insert" => crate::notebook::EditMode::Insert,
+            "delete" => crate::notebook::EditMode::Delete,
+            other => {
+                return Err(ToolFailure::invalid(
+                    format!("unknown edit_mode {other:?}"),
+                    "Use replace, insert or delete.",
+                ));
+            }
+        };
+        if let Some(kind) = args.cell_type.as_deref()
+            && !matches!(kind, "code" | "markdown" | "raw")
+        {
+            return Err(ToolFailure::invalid(
+                format!("unknown cell_type {kind:?}"),
+                "Use code, markdown or raw.",
+            ));
+        }
+        let path = self.resolve(&args.notebook_path, ResourceAccess::Write)?;
+        if !crate::notebook::is_notebook(&path) {
+            return Err(ToolFailure::invalid(
+                "notebook_edit changes .ipynb files",
+                "Use edit or write for other files.",
+            ));
+        }
+        Ok(ToolPlan {
+            call_id: call.id.clone(),
+            tool: call.name.clone(),
+            class: ToolClass::Write,
+            resources: vec![Resource::path(path.clone(), ResourceAccess::Write)],
+            action: ToolAction::Notebook(crate::notebook::NotebookRequest {
+                path,
+                cell: args.cell_id,
+                source: args.new_source,
+                cell_type: args.cell_type,
+                mode,
             }),
         })
     }
@@ -691,9 +759,37 @@ impl ToolDispatcher {
 
     fn execute_with(&self, plan: ToolPlan, cancel: Option<&CancelToken>) -> ToolResult {
         let started = Instant::now();
+        // Files a successful read or change leaves as the session saw them.
+        let seen: Vec<PathBuf> = match &plan.action {
+            ToolAction::Read(_) | ToolAction::Edit(_) | ToolAction::ApplyPatch(_) => plan
+                .resources
+                .iter()
+                .filter_map(|resource| match resource {
+                    Resource::Path { path, .. } => Some(path.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         let result = match plan.action {
             ToolAction::Read(request) => crate::read::read(&request, &self.limits)
                 .map(|(output, truncated)| (output, truncated, None, None)),
+            ToolAction::Notebook(request) => crate::notebook::edit(&request, &self.reads)
+                .map(|report| (report, false, None, None)),
+            ToolAction::Write(request) => {
+                crate::write::write(&request, &self.reads).map(|(created, bytes)| {
+                    (
+                        format!(
+                            "{} {} ({bytes} bytes)\n",
+                            if created { "created" } else { "wrote" },
+                            request.path.display()
+                        ),
+                        false,
+                        None,
+                        None,
+                    )
+                })
+            }
             ToolAction::Glob(request) => crate::glob::glob(&request, &self.workspace, &self.limits)
                 .map(|(output, truncated)| (output, truncated, None, None)),
             ToolAction::Grep(request) => crate::grep::grep(&request, &self.workspace, &self.limits)
@@ -739,6 +835,11 @@ impl ToolDispatcher {
         };
 
         let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        if result.is_ok() {
+            for path in &seen {
+                self.reads.record(path);
+            }
+        }
         match result {
             Ok((mut output, truncated, metadata, failure)) => {
                 let (reduced, cut) = cap_bytes(&output, self.limits.max_output_bytes);

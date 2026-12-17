@@ -9,7 +9,7 @@
 //! An entry is a tool name, optionally with an argument in parentheses.
 //! Claude Code's names map to the ramharness tools that do the same thing
 //! (`Bash` is `bash` and `pwsh`, `Read` is `read`, `glob`, `grep`,
-//! `list_dir` and `view_image`, `Edit` and `Write` are `edit` and `apply_patch`, `WebFetch` is
+//! `list_dir` and `view_image`, `Edit` and `Write` are `edit`, `write` and `apply_patch`, `WebFetch` is
 //! `web_fetch`, `WebSearch` is `web_search`, `Task` is `task`); ramharness names and `mcp__server__tool`
 //! are taken as written. For shell tools the argument is a command: `cmd:*`
 //! matches `cmd` and anything after it, a plain command matches exactly. For
@@ -27,7 +27,7 @@ use crate::rule::RuleSource;
 
 const SHELL_TOOLS: &[&str] = &["bash", "pwsh"];
 const READ_TOOLS: &[&str] = &["read", "glob", "grep", "list_dir", "view_image"];
-const EDIT_TOOLS: &[&str] = &["edit", "apply_patch"];
+const EDIT_TOOLS: &[&str] = &["edit", "write", "apply_patch"];
 
 /// The rules in one settings object, and notes on entries that were skipped.
 pub fn rules_from_settings(
@@ -150,6 +150,7 @@ fn parse(entry: &str, decision: Decision, home: Option<&Path>) -> Result<Vec<Rul
         "Edit" | "Write" | "MultiEdit" => names(EDIT_TOOLS),
         "WebFetch" => vec!["web_fetch".to_string()],
         "WebSearch" => vec!["web_search".to_string()],
+        "NotebookEdit" => vec!["notebook_edit".to_string()],
         "Task" => vec!["task".to_string()],
         "Glob" => vec!["glob".to_string()],
         "Grep" => vec!["grep".to_string()],
@@ -280,8 +281,11 @@ mod tests {
             Some("/home/me/notes/**")
         );
         assert_eq!(
-            one("Write(//etc/**)", Decision::Deny)[1].tool.as_deref(),
-            Some("apply_patch")
+            one("Write(//etc/**)", Decision::Deny)
+                .iter()
+                .map(|rule| rule.tool.clone().unwrap_or_default())
+                .collect::<Vec<_>>(),
+            ["edit", "write", "apply_patch"]
         );
         assert_eq!(
             one("Write(//etc/**)", Decision::Deny)[0].path.as_deref(),

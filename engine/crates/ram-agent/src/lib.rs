@@ -16,6 +16,8 @@
 pub mod agent_loop;
 pub mod agents;
 pub mod approval;
+pub mod ask;
+pub mod automemory;
 pub mod commands;
 pub mod compact;
 pub mod deferred;

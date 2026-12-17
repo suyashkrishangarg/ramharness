@@ -24,6 +24,7 @@ pub mod error;
 pub mod glob;
 pub mod grep;
 pub mod list_dir;
+pub mod notebook;
 pub mod patch;
 pub mod path;
 pub mod policy;
@@ -35,6 +36,7 @@ pub mod shell;
 pub mod spec;
 mod standby;
 pub mod text;
+pub mod write;
 
 pub use dispatch::Resource;
 pub use dispatch::ResourceAccess;

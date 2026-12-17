@@ -174,6 +174,37 @@ pub fn catalog() -> Vec<ToolSpec> {
             }),
         },
         ToolSpec {
+            name: "write",
+            description: "Write a whole file: create it, or replace one you have read in this session (refused if it changed since). For changes to part of a file use `edit`.",
+            class: ToolClass::Write,
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Workspace-relative, absolute or ~/ path. Missing folders are created." },
+                    "content": { "type": "string", "description": "The complete file content." }
+                },
+                "required": ["path", "content"],
+                "additionalProperties": false
+            }),
+        },
+        ToolSpec {
+            name: "notebook_edit",
+            description: "Change one cell of a Jupyter notebook (.ipynb) you have read: replace its source, insert a new cell after it (or first, without cell_id), or delete it.",
+            class: ToolClass::Write,
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "notebook_path": { "type": "string", "description": "The .ipynb file." },
+                    "cell_id": { "type": "string", "description": "The cell's id, or its number as read shows it." },
+                    "new_source": { "type": "string", "description": "The cell's new source (empty for delete)." },
+                    "cell_type": { "type": "string", "enum": ["code", "markdown", "raw"], "description": "Required for insert; changes the type on replace." },
+                    "edit_mode": { "type": "string", "enum": ["replace", "insert", "delete"], "description": "Default replace." }
+                },
+                "required": ["notebook_path", "new_source"],
+                "additionalProperties": false
+            }),
+        },
+        ToolSpec {
             name: "apply_patch",
             description: "Apply a multi-file patch atomically. Supports Add File, Update File (including Move to) and Delete File sections.",
             class: ToolClass::Write,
@@ -231,7 +262,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_catalog_has_the_eight_v1_tools() {
+    fn the_catalog_has_the_ten_tools() {
         assert_eq!(
             tool_names(),
             vec![
@@ -240,6 +271,8 @@ mod tests {
                 "grep",
                 "list_dir",
                 "edit",
+                "write",
+                "notebook_edit",
                 "apply_patch",
                 "bash",
                 "pwsh"

@@ -46,7 +46,13 @@ pub fn read(request: &ReadRequest, limits: &Limits) -> Result<(String, bool), To
             "Use bash with `xxd`, `od` or `file` to inspect binary data.",
         ));
     }
-    let text = String::from_utf8_lossy(&bytes);
+    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    // A notebook reads as its cells and outputs, not its JSON.
+    if crate::notebook::is_notebook(&request.path)
+        && let Some(rendered) = crate::notebook::render(&text)
+    {
+        text = rendered;
+    }
     let lines: Vec<&str> = text.lines().collect();
     let total = lines.len();
     if total == 0 {
