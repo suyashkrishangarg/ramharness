@@ -1806,3 +1806,77 @@ async fn file_and_config_change_hooks_tell_the_next_step_what_changed() {
         "the next turn hears the settings changed"
     );
 }
+
+/// A model that never answers, so the turn waits until it is cancelled.
+struct HangingModel;
+
+impl ModelClient for HangingModel {
+    fn name(&self) -> &str {
+        "hanging"
+    }
+
+    fn model(&self) -> &str {
+        "hang"
+    }
+
+    fn complete(
+        &self,
+        _request: ModelRequest,
+        _stream: StreamTarget,
+        cancel: CancellationToken,
+    ) -> ModelFuture {
+        Box::pin(async move {
+            cancel.cancelled().await;
+            Err(ram_core::CoreError::Cancelled)
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn interrupt_hooks_hear_a_cancelled_turn() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    std::fs::write(
+        workspace.path().join("heard.py"),
+        "import sys\nopen('interrupted.json','w').write(sys.stdin.read())\n",
+    )
+    .expect("script");
+    let settings = json!({"hooks": {"Interrupt": [{"matcher": "user", "hooks": [
+        {"type": "command", "command": python, "args": ["heard.py"]}]}]}});
+    let (hooks, notes) = Hooks::from_settings(workspace.path(), &settings);
+    assert!(notes.is_empty(), "{notes:?}");
+    let shells = ShellInventory::discover();
+    let mut policy = workspace_policy(workspace.path(), &shells);
+    policy.allow_unconfined = true;
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+            .expect("dispatcher"),
+    );
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let agent = AgentLoop::new(Arc::new(HangingModel), dispatcher, profile).with_hooks(hooks);
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("interrupt"),
+    )
+    .expect("spawn");
+    let turn = session.prompt("wait forever").await.expect("prompt");
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    session.cancel().await.expect("cancel");
+    let summary = turn.wait().await.expect("turn");
+    assert_eq!(summary.status, TurnStatus::Cancelled, "{}", summary.message);
+    let heard = workspace.path().join("interrupted.json");
+    // The hook runs as the turn ends; give its process a moment to write.
+    for _ in 0..50 {
+        if heard.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    session.shutdown().await.expect("shutdown");
+    let input: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&heard).expect("the hook ran"))
+            .expect("json");
+    assert_eq!(input["hook_event_name"], "Interrupt");
+    assert_eq!(input["source"], "user");
+    assert_eq!(input["reason"], "stop");
+}

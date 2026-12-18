@@ -46,6 +46,7 @@ use ram_agent::model::ToolSchema;
 use rmcp::RoleClient;
 use rmcp::ServiceExt;
 use rmcp::model::CallToolRequestParams;
+use rmcp::service::RequestContext;
 use rmcp::service::RunningService;
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::TokioChildProcess;
@@ -316,7 +317,7 @@ struct Route {
 }
 
 struct Connected {
-    servers: Vec<RunningService<RoleClient, ()>>,
+    servers: Vec<RunningService<RoleClient, Client>>,
     schemas: Vec<ToolSchema>,
     routes: BTreeMap<String, Route>,
     /// Servers that declared the resources capability: (name, index).
@@ -332,6 +333,56 @@ struct Inner {
     configs: Vec<ServerConfig>,
     workspace: PathBuf,
     connected: tokio::sync::OnceCell<Connected>,
+    elicitor: ElicitorSlot,
+}
+
+/// Who answers servers' elicitations; set once the session's hooks exist.
+type ElicitorSlot = Arc<std::sync::OnceLock<Arc<dyn ram_agent::elicit::Elicitor>>>;
+
+/// The client side of one server's connection: it answers the server's
+/// elicitations through the session (ADR 0021 addendum).
+#[derive(Clone)]
+pub struct Client {
+    server: String,
+    elicitor: ElicitorSlot,
+}
+
+impl rmcp::ClientHandler for Client {
+    fn get_info(&self) -> rmcp::model::ClientConfig {
+        let mut info = rmcp::model::ClientConfig::default();
+        let mut elicitation = rmcp::model::ElicitationCapability::default();
+        elicitation.form = Some(rmcp::model::FormElicitationCapability::default());
+        elicitation.url = Some(rmcp::model::UrlElicitationCapability::default());
+        info.capabilities.elicitation = Some(elicitation);
+        info.client_info.name = "ramharness".to_string();
+        info.client_info.version = env!("CARGO_PKG_VERSION").to_string();
+        info
+    }
+
+    async fn create_elicitation(
+        &self,
+        request: rmcp::model::ElicitRequestParams,
+        _context: RequestContext<RoleClient>,
+    ) -> Result<rmcp::model::ElicitResult, rmcp::ErrorData> {
+        use rmcp::model::ElicitResult;
+        use rmcp::model::ElicitationAction;
+        let Some(elicitor) = self.elicitor.get().cloned() else {
+            return Ok(ElicitResult::new(ElicitationAction::Decline));
+        };
+        let request = serde_json::to_value(&request).unwrap_or_default();
+        let answer = elicitor.elicit(&self.server, request).await;
+        let action = match answer["action"].as_str() {
+            Some("accept") => ElicitationAction::Accept,
+            Some("cancel") => ElicitationAction::Cancel,
+            _ => ElicitationAction::Decline,
+        };
+        let accepted = action == ElicitationAction::Accept;
+        let mut result = ElicitResult::new(action);
+        if accepted && let Some(content) = answer.get("content") {
+            result = result.with_content(content.clone());
+        }
+        Ok(result)
+    }
 }
 
 /// The MCP servers of one session.
@@ -348,6 +399,7 @@ impl McpHub {
                 configs,
                 workspace: workspace.into(),
                 connected: tokio::sync::OnceCell::new(),
+                elicitor: ElicitorSlot::default(),
             }),
         }
     }
@@ -356,26 +408,42 @@ impl McpHub {
         self.inner.configs.is_empty()
     }
 
+    /// Sets who answers the servers' elicitations; the first call wins.
+    pub fn set_elicitor(&self, elicitor: Arc<dyn ram_agent::elicit::Elicitor>) {
+        let _ = self.inner.elicitor.set(elicitor);
+    }
+
     async fn connected(&self) -> &Connected {
         self.inner
             .connected
-            .get_or_init(|| connect(&self.inner.configs, &self.inner.workspace))
+            .get_or_init(|| {
+                connect(
+                    &self.inner.configs,
+                    &self.inner.workspace,
+                    &self.inner.elicitor,
+                )
+            })
             .await
     }
 }
 
-async fn connect(configs: &[ServerConfig], workspace: &Path) -> Connected {
+async fn connect(configs: &[ServerConfig], workspace: &Path, elicitor: &ElicitorSlot) -> Connected {
     let mut starting = tokio::task::JoinSet::new();
     for (index, config) in configs.iter().cloned().enumerate() {
         let workspace = workspace.to_path_buf();
+        let client = Client {
+            server: config.name.clone(),
+            elicitor: elicitor.clone(),
+        };
         starting.spawn(async move {
-            let started = tokio::time::timeout(START_TIMEOUT, start(&config, &workspace)).await;
+            let started =
+                tokio::time::timeout(START_TIMEOUT, start(&config, &workspace, client)).await;
             (index, config.name, started)
         });
     }
     let mut started: Vec<(
         usize,
-        RunningService<RoleClient, ()>,
+        RunningService<RoleClient, Client>,
         Vec<rmcp::model::Tool>,
     )> = Vec::new();
     let mut failed = BTreeMap::new();
@@ -575,7 +643,7 @@ impl Connected {
         ))
     }
 
-    fn resource_server(&self, name: &str) -> Result<&RunningService<RoleClient, ()>, String> {
+    fn resource_server(&self, name: &str) -> Result<&RunningService<RoleClient, Client>, String> {
         self.resource_servers
             .iter()
             .find(|(server, _)| server == name)
@@ -674,7 +742,8 @@ impl Connected {
 async fn start(
     config: &ServerConfig,
     workspace: &Path,
-) -> Result<(RunningService<RoleClient, ()>, Vec<rmcp::model::Tool>), String> {
+    client: Client,
+) -> Result<(RunningService<RoleClient, Client>, Vec<rmcp::model::Tool>), String> {
     let service = match &config.url {
         Some(url) => {
             let mut headers = std::collections::HashMap::new();
@@ -693,16 +762,19 @@ async fn start(
                 Some(dir) => auth::authorized_client(url, dir).await?,
                 None => None,
             };
+            let handler = client;
             let served = match authorized {
                 Some(client) => {
-                    ().serve(StreamableHttpClientTransport::with_client(
-                        client,
-                        transport_config,
-                    ))
-                    .await
+                    handler
+                        .serve(StreamableHttpClientTransport::with_client(
+                            client,
+                            transport_config,
+                        ))
+                        .await
                 }
                 None => {
-                    ().serve(StreamableHttpClientTransport::from_config(transport_config))
+                    handler
+                        .serve(StreamableHttpClientTransport::from_config(transport_config))
                         .await
                 }
             };
@@ -714,7 +786,7 @@ async fn start(
                 None => err.to_string(),
             })?
         }
-        None => start_stdio(config, workspace).await?,
+        None => start_stdio(config, workspace, client).await?,
     };
     let tools = service
         .list_all_tools()
@@ -726,14 +798,15 @@ async fn start(
 async fn start_stdio(
     config: &ServerConfig,
     workspace: &Path,
-) -> Result<RunningService<RoleClient, ()>, String> {
+    client: Client,
+) -> Result<RunningService<RoleClient, Client>, String> {
     let mut command = tokio::process::Command::new(resolve_program(&config.command));
     command
         .args(&config.args)
         .envs(&config.env)
         .current_dir(workspace);
     let transport = TokioChildProcess::new(command).map_err(|err| err.to_string())?;
-    ().serve(transport).await.map_err(|err| err.to_string())
+    client.serve(transport).await.map_err(|err| err.to_string())
 }
 
 /// Finds `npx`-style shims on Windows, where spawning needs the extension.

@@ -118,6 +118,8 @@ pub struct AgentLoop {
     /// The session's switchable mode (plan, permissions); read as each
     /// turn starts.
     mode: Option<Arc<crate::mode::ModeSwitch>>,
+    /// A user-requested model (`session/model`), read as each turn starts.
+    model_switch: Option<Arc<crate::model_switch::ModelSwitch>>,
     /// The mode note this turn logs first, when the mode changed.
     mode_note: Option<(crate::mode::Mode, String)>,
     /// The turn's profile without plan mode, kept while plan mode is on so
@@ -189,6 +191,7 @@ impl AgentLoop {
             session_started: Arc::default(),
             model_state: Arc::default(),
             mode: None,
+            model_switch: None,
             mode_note: None,
             unplanned: None,
         }
@@ -212,6 +215,11 @@ impl AgentLoop {
         }
         self.hooks = (!hooks.is_empty()).then(|| Arc::new(hooks));
         self
+    }
+
+    /// The session's hooks, when it has any.
+    pub fn hooks(&self) -> Option<Arc<Hooks>> {
+        self.hooks.clone()
     }
 
     /// Adds a file the prompt mentions (`@path`) as a logged note: text
@@ -406,6 +414,17 @@ impl AgentLoop {
             }
         }
         Ok(())
+    }
+
+    /// Lets `session/model` change the model from the next turn. Call after
+    /// [`Self::with_hooks`]: the switch asks the session's hooks.
+    pub fn with_model_switch(mut self, switch: Arc<crate::model_switch::ModelSwitch>) -> Self {
+        switch.attach(
+            crate::route::label(self.client.as_ref()),
+            self.hooks.clone(),
+        );
+        self.model_switch = Some(switch);
+        self
     }
 
     /// Logs a hook's text and adds it to the conversation as a user message.
@@ -2150,6 +2169,9 @@ impl TurnProvider for AgentLoop {
         cancel: CancellationToken,
     ) -> ProviderFuture {
         let mut this = self.clone();
+        if let Some(client) = self.model_switch.as_ref().and_then(|s| s.client()) {
+            this.client = client;
+        }
         if let Some(switch) = &self.mode {
             let (mode, policy, note) = switch.begin_turn();
             this.unplanned = mode.plan.then(|| Box::new(this.profile.clone()));
@@ -2160,6 +2182,19 @@ impl TurnProvider for AgentLoop {
         Box::pin(async move {
             let hooks = this.hooks.clone();
             let result = this.run(request, events, cancel).await;
+            if matches!(result, Err(CoreError::Cancelled))
+                && let Some(hooks) = hooks
+                    .as_deref()
+                    .filter(|hooks| hooks.has(HookEvent::Interrupt, Some("user")))
+            {
+                // Output is ignored; the turn stays cancelled.
+                let run = hooks.run(
+                    HookEvent::Interrupt,
+                    Some("user"),
+                    serde_json::json!({"source": "user", "reason": "stop", "via": "client"}),
+                );
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(30), run).await;
+            }
             if let Err(CoreError::Provider(message)) = &result {
                 let kind = crate::hooks::api_error_kind(message);
                 if let Some(hooks) = hooks

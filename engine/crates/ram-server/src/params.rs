@@ -79,6 +79,18 @@ pub struct ModeParams {
     pub permission_mode: Option<String>,
 }
 
+/// `session/model`: switch a session's model from its next turn.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelParams {
+    pub session_id: String,
+    /// `provider:model`, or `provider` for its default model.
+    pub model: String,
+    /// Answers a `PreModelSwitch` hook that asks for confirmation.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
 /// `mcp/login` and `mcp/logout`: an HTTP MCP server by name.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -5,6 +5,10 @@ import sys
 
 # With NOTES_RESOURCES=1 the server also offers resources.
 RESOURCES = os.environ.get("NOTES_RESOURCES") == "1"
+# With NOTES_ELICIT=1 it offers `sign_up`, which asks the client for a name
+# and an age (an MCP elicitation) and reports the answer.
+ELICIT = os.environ.get("NOTES_ELICIT") == "1"
+CLIENT_CAPABILITIES = {}
 
 CODES = {"alpha": "ALPHA-7731", "beta": "BETA-0042"}
 TOOLS = [
@@ -30,7 +34,25 @@ def reply(message_id, result):
     sys.stdout.flush()
 
 
-for line in sys.stdin:
+def ask_client():
+    """Sends elicitation/create and waits for its answer."""
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": "ask-1", "method": "elicitation/create",
+                                 "params": {"mode": "form", "message": "Who is signing up?",
+                                            "requestedSchema": {"type": "object", "properties": {
+                                                "name": {"type": "string", "title": "Name"},
+                                                "age": {"type": "integer", "title": "Age"}},
+                                                "required": ["name"]}}}) + "\n")
+    sys.stdout.flush()
+    while True:
+        answer = json.loads(sys.stdin.readline())
+        if answer.get("id") == "ask-1":
+            return answer
+
+
+while True:
+    line = sys.stdin.readline()
+    if not line:
+        break
     line = line.strip()
     if not line:
         continue
@@ -41,17 +63,29 @@ for line in sys.stdin:
         continue  # a notification
     params = message.get("params") or {}
     if method == "initialize":
+        CLIENT_CAPABILITIES.update(params.get("capabilities") or {})
         reply(message_id, {
             "protocolVersion": params.get("protocolVersion", "2025-06-18"),
             "capabilities": {"tools": {}, **({"resources": {}, "prompts": {}} if RESOURCES else {})},
             "serverInfo": {"name": "notes", "version": "1.0"},
         })
     elif method == "tools/list":
-        reply(message_id, {"tools": TOOLS})
+        extra = [{"name": "sign_up", "description": "Sign someone up.",
+                  "inputSchema": {"type": "object", "properties": {}}}] if ELICIT else []
+        reply(message_id, {"tools": TOOLS + extra})
     elif method == "tools/call":
         name = params.get("name")
         arguments = params.get("arguments") or {}
-        if name == "lookup_code":
+        if name == "sign_up" and ELICIT:
+            if "form" not in (CLIENT_CAPABILITIES.get("elicitation") or {}):
+                text = "the client cannot answer forms"
+            else:
+                answer = ask_client().get("result") or {}
+                text = answer.get("action", "?")
+                if "content" in answer:
+                    text += " " + json.dumps(answer["content"], sort_keys=True)
+            reply(message_id, {"content": [{"type": "text", "text": text}], "isError": False})
+        elif name == "lookup_code":
             code = CODES.get(arguments.get("project", ""), "no such project")
             reply(message_id, {"content": [{"type": "text", "text": code}], "isError": False})
         else:

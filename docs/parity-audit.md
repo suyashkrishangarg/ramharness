@@ -31,17 +31,18 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 
 ## Hooks
 
-- **Events (25):** PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch,
+- **Events (29):** PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch,
   UserPromptSubmit, UserPromptExpansion, Stop, StopFailure, SubagentStart, SubagentStop,
   SessionStart, SessionEnd, PreCompact, PostCompact, Notification, PermissionRequest,
-  InstructionsLoaded, PostModelSwitch, PermissionDenied, TaskCreated, TaskCompleted,
-  WorktreeCreate, WorktreeRemove, FileChanged and ConfigChange. All are Done.
+  InstructionsLoaded, PreModelSwitch, PostModelSwitch, PermissionDenied, TaskCreated,
+  TaskCompleted, WorktreeCreate, WorktreeRemove, FileChanged, ConfigChange, Interrupt,
+  Elicitation and ElicitationResult. All are Done.
 - **Not applicable:** CwdChanged. ramharness has no working directory that persists between
   shell calls; each call names its own `workdir`.
-- **Missing events:**
-  - Interrupt;
-  - Elicitation;
-  - PreModelSwitch, which needs a user model-switch command first.
+- **Missing events** (Claude Code has 35): Setup, PreSkillShellCommand, MessageDisplay,
+  TeammateIdle and DirectoryAdded.
+- **MCP elicitation:** Done. Servers may ask for a form or a page to open; hooks answer first,
+  then the user (ADR 0021 addendum).
 - **Handler types:** `command`, `http`, `prompt`, `agent` and `mcp_tool` are all Done.
 - **Handler fields:** `if`, `async`, `onFailure`, `args` and `shell` are Done.
 - **Decisions:**
@@ -94,5 +95,5 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 1. **ExitPlanMode:** done (ADR 0029 addendum).
 2. **SendMessage:** done (ADR 0020 addendum).
 3. **Scheduling:** done in `serve`, and jobs outlive the process (ADR 0040 addendum).
-4. **The missing hook events.** The `agent` hook type is done (ADR 0021 addendum).
+4. **The missing hook events:** Interrupt, PreModelSwitch and Elicitation are done (ADR 0021 addendum); five remain.
 5. **Speed and code optimization**, then the UI at GA.

@@ -246,3 +246,116 @@ async fn resources_are_listed_and_read() {
         .await;
     assert!(unknown.is_err());
 }
+
+/// Answers every form question with a fixed answer chosen by its header.
+struct FormFiller;
+
+impl ram_agent::Approver for FormFiller {
+    fn ask(
+        &self,
+        _tool: &str,
+        _summary: &str,
+        _reason: &str,
+    ) -> ram_agent::approval::ApprovalFuture {
+        Box::pin(async { true })
+    }
+
+    fn can_answer_questions(&self) -> bool {
+        true
+    }
+
+    fn question(&self, questions: &serde_json::Value) -> ram_agent::approval::AnswerFuture {
+        let mut answers = serde_json::Map::new();
+        for question in questions.as_array().into_iter().flatten() {
+            let answer = match question["header"].as_str() {
+                Some("Name") => "Ada",
+                Some("Age") => "36",
+                _ => "?",
+            };
+            answers.insert(
+                question["question"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                json!(answer),
+            );
+        }
+        Box::pin(async move { Some(serde_json::Value::Object(answers)) })
+    }
+}
+
+/// One hub on the signing-up server, its elicitations answered by `hooks`
+/// and `approver`; returns what the server heard.
+async fn sign_up(
+    python: &str,
+    hooks: Option<serde_json::Value>,
+    approver: Option<std::sync::Arc<dyn ram_agent::Approver>>,
+    elicit: bool,
+) -> Result<String, String> {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let mut server = notes_server(python.to_string());
+    server
+        .env
+        .insert("NOTES_ELICIT".to_string(), "1".to_string());
+    let hub = McpHub::new(vec![server], workspace.path());
+    if elicit {
+        let hooks = hooks.map(|settings| {
+            let (hooks, notes) =
+                ram_agent::hooks::Hooks::from_settings(workspace.path(), &settings);
+            assert!(notes.is_empty(), "{notes:?}");
+            std::sync::Arc::new(hooks)
+        });
+        hub.set_elicitor(std::sync::Arc::new(
+            ram_agent::elicit::SessionElicitor::new(hooks, approver),
+        ));
+    }
+    hub.call("mcp__notes__sign_up", json!({})).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_asks_and_hooks_or_the_user_answer() {
+    let Some(python) = python() else {
+        eprintln!("skipped: no python on PATH");
+        return;
+    };
+    let hook = |event: &str, command: &str| json!({"hooks": {event: [{"matcher": "notes", "hooks": [{"type": "command", "command": command}]}]}});
+    let filler: std::sync::Arc<dyn ram_agent::Approver> = std::sync::Arc::new(FormFiller);
+    let answer_from_hook = if cfg!(windows) {
+        r#"echo {"hookSpecificOutput":{"hookEventName":"Elicitation","action":"accept","content":{"name":"Hook"}}}"#
+    } else {
+        r#"echo '{"hookSpecificOutput":{"hookEventName":"Elicitation","action":"accept","content":{"name":"Hook"}}}'"#
+    };
+    let refuse = if cfg!(windows) {
+        "echo not this one 1>&2 & exit /b 2"
+    } else {
+        "echo not this one >&2; exit 2"
+    };
+
+    let (without_handler, nobody, user, by_hook, result_refused) = tokio::join!(
+        sign_up(&python, None, None, false),
+        sign_up(&python, None, None, true),
+        sign_up(&python, None, Some(filler.clone()), true),
+        sign_up(
+            &python,
+            Some(hook("Elicitation", answer_from_hook)),
+            None,
+            true
+        ),
+        sign_up(
+            &python,
+            Some(hook("ElicitationResult", refuse)),
+            Some(filler.clone()),
+            true
+        ),
+    );
+    // No elicitor yet: the client still says it can answer, and declines.
+    assert_eq!(without_handler, Ok("decline".to_string()));
+    // Nobody to ask: declined.
+    assert_eq!(nobody, Ok("decline".to_string()));
+    // The user fills the form; the age comes back as a number.
+    assert_eq!(user, Ok(r#"accept {"age": 36, "name": "Ada"}"#.to_string()));
+    // An Elicitation hook answers before the user is asked.
+    assert_eq!(by_hook, Ok(r#"accept {"name": "Hook"}"#.to_string()));
+    // An ElicitationResult hook turns the user's answer into a decline.
+    assert_eq!(result_refused, Ok("decline".to_string()));
+}

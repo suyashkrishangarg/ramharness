@@ -284,6 +284,10 @@ pub struct Server {
     broadcaster: Arc<BroadcastHub>,
     /// Each open session's mode, changed by `session/mode`.
     modes: std::sync::Mutex<std::collections::HashMap<String, Arc<ram_agent::mode::ModeSwitch>>>,
+    /// Each open session's model switch (`session/model`).
+    models: std::sync::Mutex<
+        std::collections::HashMap<String, Arc<ram_agent::model_switch::ModelSwitch>>,
+    >,
     /// Each open session's scheduled prompts, run by its timer.
     schedules:
         std::sync::Mutex<std::collections::HashMap<String, Arc<ram_agent::schedule::Schedules>>>,
@@ -299,6 +303,7 @@ impl Server {
             approvals: Arc::new(ram_policy::ApprovalRegistry::new()),
             broadcaster: Arc::new(BroadcastHub::new()),
             modes: std::sync::Mutex::default(),
+            models: std::sync::Mutex::default(),
             schedules: std::sync::Mutex::default(),
         })
     }
@@ -358,6 +363,7 @@ impl Server {
             "session/prompt" => self.session_prompt(params, notifier).await,
             "session/cancel" => self.session_cancel(params).await,
             "session/mode" => self.session_mode(params).await,
+            "session/model" => self.session_model(params).await,
             "session/end" => self.session_end(params).await,
             "session/events" => self.session_events(params).await,
             "mcp/list" => Ok(self.mcp_list()),
@@ -776,6 +782,10 @@ impl Server {
             .remove(&params.session_id)
             .ok_or_else(|| ServerError::SessionNotFound(params.session_id.clone()))?;
         self.lock_modes().remove(&params.session_id);
+        self.models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&params.session_id);
         self.schedules
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -799,6 +809,37 @@ impl Server {
     /// applies from the next turn, which tells the model in a logged note.
     /// A client may not give a session more permissions than the server
     /// was started with.
+    /// `session/model`: the session answers with `model` (`provider:model`)
+    /// from its next turn, unless a `PreModelSwitch` hook refuses.
+    async fn session_model(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: crate::params::ModelParams = decode(params)?;
+        if !self.registry.contains(&params.session_id) {
+            return Err(ServerError::SessionNotFound(params.session_id));
+        }
+        let switch = self
+            .models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&params.session_id)
+            .cloned()
+            .ok_or_else(|| {
+                ServerError::InvalidParams(format!(
+                    "session {} cannot change its model",
+                    params.session_id
+                ))
+            })?;
+        let client = ProviderSpec::parse_route(&params.model)?.chat_client()?;
+        let from = switch.current();
+        let to = switch
+            .switch(client, &params.model, params.confirm)
+            .await
+            .map_err(ServerError::InvalidParams)?;
+        let result = json!({"session_id": params.session_id, "from_model": from, "model": to});
+        self.broadcaster
+            .broadcast(&params.session_id, "session/model", result.clone());
+        Ok(result)
+    }
+
     async fn session_mode(&self, params: Option<Value>) -> Result<Value, ServerError> {
         let params: crate::params::ModeParams = decode(params)?;
         if !self.registry.contains(&params.session_id) {
@@ -1034,6 +1075,7 @@ impl Server {
         logged_mode: Option<ram_agent::mode::Mode>,
     ) -> Result<Arc<dyn TurnProvider>, ServerError> {
         let switch = Arc::new(ram_agent::mode::ModeSwitch::default());
+        let models = Arc::new(ram_agent::model_switch::ModelSwitch::default());
         let schedules = Arc::new(ram_agent::schedule::Schedules::persisted(
             self.config.root.join(session_id).join(SCHEDULES_FILE),
         ));
@@ -1069,6 +1111,7 @@ impl Server {
             mode: Some(switch.clone()),
             logged_mode,
             schedules: Some(schedules.clone()),
+            model_switch: Some(models.clone()),
             approver: match &self.config.approver {
                 Some(handle) => Some(handle.0.clone()),
                 None if self.config.client_approvals => {
@@ -1083,6 +1126,10 @@ impl Server {
         };
         let provider = spec.build_for(&self.config.workspace, &options)?;
         self.lock_modes().insert(session_id.to_string(), switch);
+        self.models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(session_id.to_string(), models);
         self.schedules
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

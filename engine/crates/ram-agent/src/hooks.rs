@@ -114,10 +114,23 @@ pub enum HookEvent {
     /// `skills`). Settings apply to new sessions; plain stdout or
     /// `additionalContext` reaches the model, and a block is reported.
     ConfigChange,
+    /// When a cancellation ends the turn (matcher: `source`, here `user`);
+    /// output is ignored.
+    Interrupt,
+    /// Before a user-requested model switch (`session/model`; matcher: the
+    /// new `provider:model`). Exit 2, `decision: block` or a `deny` refuses
+    /// it; `ask` needs the request's `confirm: true`. A timeout refuses it.
+    PreModelSwitch,
+    /// When an MCP server asks the user for input (matcher: the server).
+    /// `hookSpecificOutput.action` and `content` answer it; exit 2 declines.
+    Elicitation,
+    /// After the user answered an MCP elicitation, before the answer is
+    /// sent (matcher: the server); it can replace or decline the answer.
+    ElicitationResult,
 }
 
 impl HookEvent {
-    pub const ALL: [HookEvent; 25] = [
+    pub const ALL: [HookEvent; 29] = [
         HookEvent::PreToolUse,
         HookEvent::PostToolUse,
         HookEvent::UserPromptSubmit,
@@ -143,6 +156,10 @@ impl HookEvent {
         HookEvent::WorktreeRemove,
         HookEvent::FileChanged,
         HookEvent::ConfigChange,
+        HookEvent::Interrupt,
+        HookEvent::PreModelSwitch,
+        HookEvent::Elicitation,
+        HookEvent::ElicitationResult,
     ];
 
     pub fn name(self) -> &'static str {
@@ -172,6 +189,10 @@ impl HookEvent {
             HookEvent::WorktreeRemove => "WorktreeRemove",
             HookEvent::FileChanged => "FileChanged",
             HookEvent::ConfigChange => "ConfigChange",
+            HookEvent::Interrupt => "Interrupt",
+            HookEvent::PreModelSwitch => "PreModelSwitch",
+            HookEvent::Elicitation => "Elicitation",
+            HookEvent::ElicitationResult => "ElicitationResult",
         }
     }
 
@@ -196,6 +217,10 @@ impl HookEvent {
                 | HookEvent::PermissionDenied
                 | HookEvent::FileChanged
                 | HookEvent::ConfigChange
+                | HookEvent::Interrupt
+                | HookEvent::PreModelSwitch
+                | HookEvent::Elicitation
+                | HookEvent::ElicitationResult
         )
     }
 }
@@ -440,6 +465,8 @@ pub struct HookOutcome {
     pub updated_input: Option<Value>,
     /// A `PermissionDenied` hook's `retry: true`: the model may try again.
     pub retry: bool,
+    /// An `Elicitation` or `ElicitationResult` answer: `{action, content}`.
+    pub elicitation: Option<Value>,
 }
 
 /// What a `PreToolUse` hook said about asking the user.
@@ -790,6 +817,8 @@ impl Hooks {
             | HookEvent::PermissionDenied
             | HookEvent::TaskCreated
             | HookEvent::TaskCompleted
+            | HookEvent::Elicitation
+            | HookEvent::ElicitationResult
             | HookEvent::PreCompact
             | HookEvent::PostCompact
             | HookEvent::Notification
@@ -809,7 +838,9 @@ impl Hooks {
             | HookEvent::WorktreeCreate
             | HookEvent::WorktreeRemove
             | HookEvent::FileChanged
-            | HookEvent::ConfigChange => false,
+            | HookEvent::ConfigChange
+            | HookEvent::Interrupt
+            | HookEvent::PreModelSwitch => false,
         });
         self.subagent = true;
         self
@@ -1002,7 +1033,7 @@ impl Hooks {
                                 outcome.blocked = Some(reason_or(&reason, event));
                                 return outcome;
                             }
-                            if event == HookEvent::PreToolUse {
+                            if matches!(event, HookEvent::PreToolUse | HookEvent::PreModelSwitch) {
                                 let said = answer
                                     .pointer("/hookSpecificOutput/permissionDecision")
                                     .and_then(Value::as_str)
@@ -1019,9 +1050,10 @@ impl Hooks {
                                     }
                                     _ => {}
                                 }
-                                if let Some(updated) = answer
-                                    .pointer("/hookSpecificOutput/updatedInput")
-                                    .filter(|value| value.is_object())
+                                if event == HookEvent::PreToolUse
+                                    && let Some(updated) = answer
+                                        .pointer("/hookSpecificOutput/updatedInput")
+                                        .filter(|value| value.is_object())
                                 {
                                     if let Some(object) = input.as_object_mut() {
                                         object.insert("tool_input".to_string(), updated.clone());
@@ -1029,6 +1061,24 @@ impl Hooks {
                                     stdin = input.to_string();
                                     outcome.updated_input = Some(updated.clone());
                                 }
+                            }
+                            if matches!(
+                                event,
+                                HookEvent::Elicitation | HookEvent::ElicitationResult
+                            ) && let Some(action) = answer
+                                .pointer("/hookSpecificOutput/action")
+                                .and_then(Value::as_str)
+                                .filter(|a| matches!(*a, "accept" | "decline" | "cancel"))
+                            {
+                                let mut said = json!({ "action": action });
+                                if action == "accept"
+                                    && let Some(content) =
+                                        answer.pointer("/hookSpecificOutput/content")
+                                {
+                                    said["content"] = content.clone();
+                                }
+                                outcome.elicitation = Some(said);
+                                return outcome;
                             }
                             if answer.pointer("/hookSpecificOutput/retry")
                                 == Some(&Value::Bool(true))
@@ -1068,7 +1118,9 @@ impl Hooks {
                     }
                 }
                 Err(err) => {
-                    if command.block_on_failure || event == HookEvent::WorktreeCreate {
+                    if command.block_on_failure
+                        || matches!(event, HookEvent::WorktreeCreate | HookEvent::PreModelSwitch)
+                    {
                         outcome.blocked = Some(format!(
                             "a {} hook did not run: {err}",
                             self.event_name(event)
@@ -1357,7 +1409,7 @@ fn blocked_by(answer: &Value, event: HookEvent) -> Option<String> {
             .unwrap_or_default()
             .to_string()
     };
-    if event == HookEvent::PreToolUse
+    if matches!(event, HookEvent::PreToolUse | HookEvent::PreModelSwitch)
         && answer
             .pointer("/hookSpecificOutput/permissionDecision")
             .and_then(Value::as_str)

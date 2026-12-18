@@ -430,3 +430,45 @@ calls a tool of a connected MCP server in a command's place.
   - `watch::tests::changes_are_seen_once_as_add_change_and_unlink`;
   - live with Gemini 3.5 flash lite: the model quoted `[FileChanged hook] WATCHER-7 saw add
     notes.txt` after writing the file.
+
+## Addendum, 19 December 2026: Interrupt, PreModelSwitch, Elicitation and ElicitationResult
+
+- **Interrupt.**
+  - **When:** a turn ends because the user cancelled it.
+  - **Matcher:** the source; ramharness sends `user`.
+  - **Input:** `{source, reason, via}`, sent as `{"user", "stop", "client"}`.
+  - **Output:** ignored. The hook has 30 seconds.
+  - Subagents do not run it.
+- **A model switch in a running session.** A `serve` client sends `session/model` with
+  `{session_id, model, confirm}`, where `model` is a route such as `gemini:gemini-3.5-flash-lite`.
+  The next turn uses the new model, and the switch is broadcast as `{session_id, from_model, model}`.
+- **PreModelSwitch.**
+  - **Matcher:** the target model.
+  - **Input:** `{from_model, to_model, requested_model, source}`, with `source` set to `sdk`.
+  - **Blocking:** exit code 2, `permissionDecision: deny`, `decision: block`, a hook that fails to
+    run, or a timeout refuses the switch.
+  - **Asking:** `permissionDecision: ask` refuses until the request is repeated with `confirm: true`.
+- **MCP elicitation.** The MCP client now advertises form and URL elicitation. A server's
+  `elicitation/create` goes to the session's elicitor (`ram-agent/src/elicit.rs`), which tries
+  these in order:
+  1. **Elicitation hooks.**
+     - **Matcher:** the server name.
+     - **Input:** `{mcp_server_name, message, mode, url, elicitation_id, requested_schema}`.
+     - `hookSpecificOutput.action` (`accept`, `decline` or `cancel`) with `content` answers.
+     - Exit code 2 declines.
+  2. **The user.**
+     - In form mode, one question per schema field, through `ask_user`. Boolean, integer and
+       number answers are converted. No answer means `cancel`.
+     - In URL mode, a yes or no on opening the page.
+     - With nobody to ask, the request is declined.
+  3. **ElicitationResult hooks.**
+     - **Input:** `{mcp_server_name, action, mode, elicitation_id, content}`.
+     - They may replace the answer the same way; exit code 2 makes it a decline.
+- **Subagents.** A subagent's MCP servers answer through the subagent's hooks, then the
+  parent's approver, which subagents share.
+- **Verified:**
+  - `interrupt_hooks_hear_a_cancelled_turn` (mutation-checked);
+  - `pre_model_switch_hooks_refuse_or_ask_and_an_allowed_switch_answers_next_turn`
+    (mutation-checked twice);
+  - `a_server_asks_and_hooks_or_the_user_answer`, against a real stdio server that sends
+    `elicitation/create` (mutation-checked twice).

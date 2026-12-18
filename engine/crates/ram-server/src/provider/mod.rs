@@ -446,8 +446,11 @@ impl ProviderSpec {
         for note in skipped {
             eprintln!("ramharness: MCP server skipped: {note}");
         }
+        let mut mcp_hub = None;
         if !servers.is_empty() {
-            agent = agent.with_external_tools(Arc::new(ram_mcp::McpHub::new(servers, &root)));
+            let hub = ram_mcp::McpHub::new(servers, &root);
+            mcp_hub = Some(hub.clone());
+            agent = agent.with_external_tools(Arc::new(hub));
         }
         if kind == ProfileKind::Standard {
             // Network follows the session's switch, or the policy decides
@@ -577,6 +580,21 @@ impl ProviderSpec {
         agent = agent
             .with_approver(options.approver.clone())
             .with_mode(switch);
+        if let Some(models) = options
+            .model_switch
+            .clone()
+            .filter(|_| !options.is_subagent)
+        {
+            agent = agent.with_model_switch(models);
+        }
+        // MCP servers' elicitations go through the session's hooks, then
+        // its user (ADR 0021 addendum).
+        if let Some(hub) = mcp_hub {
+            hub.set_elicitor(Arc::new(ram_agent::elicit::SessionElicitor::new(
+                agent.hooks(),
+                options.approver.clone(),
+            )));
+        }
         Ok(Arc::new(agent))
     }
 }
@@ -765,6 +783,9 @@ pub struct AgentOptions {
     /// The session's scheduled prompts (`cron_create`); the server runs
     /// them, so only `serve` sets it. Never for a subagent.
     pub schedules: Option<Arc<ram_agent::schedule::Schedules>>,
+    /// The session's model switch (`session/model`); kept by the server.
+    /// Never for a subagent.
+    pub model_switch: Option<Arc<ram_agent::model_switch::ModelSwitch>>,
 }
 
 /// Where a session's subagents live.
