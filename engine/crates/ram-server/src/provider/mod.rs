@@ -493,6 +493,11 @@ impl ProviderSpec {
                 )));
             }
         }
+        if let Some(schedules) = options.schedules.as_ref().filter(|_| !options.is_subagent) {
+            agent = agent.with_external_tools(Arc::new(ram_agent::schedule::ScheduleTools::new(
+                schedules.clone(),
+            )));
+        }
         if options.monitors && !options.is_subagent {
             let (specs, notes) = ram_agent::monitors::discover(&root, home.as_deref());
             for note in notes {
@@ -754,6 +759,9 @@ pub struct AgentOptions {
     /// The mode a resumed session's log last stated; the first turn notes
     /// a difference from `plan` and `permission_mode`.
     pub logged_mode: Option<ram_agent::mode::Mode>,
+    /// The session's scheduled prompts (`cron_create`); the server runs
+    /// them, so only `serve` sets it. Never for a subagent.
+    pub schedules: Option<Arc<ram_agent::schedule::Schedules>>,
 }
 
 /// Where a session's subagents live.

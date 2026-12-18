@@ -30,6 +30,7 @@ pub mod provider;
 pub mod registry;
 pub mod rewind;
 pub mod routing_config;
+pub mod schedule;
 pub mod server;
 pub mod subagent;
 pub mod transport;

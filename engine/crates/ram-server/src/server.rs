@@ -284,6 +284,9 @@ pub struct Server {
     broadcaster: Arc<BroadcastHub>,
     /// Each open session's mode, changed by `session/mode`.
     modes: std::sync::Mutex<std::collections::HashMap<String, Arc<ram_agent::mode::ModeSwitch>>>,
+    /// Each open session's scheduled prompts, run by its timer.
+    schedules:
+        std::sync::Mutex<std::collections::HashMap<String, Arc<ram_agent::schedule::Schedules>>>,
 }
 
 impl Server {
@@ -296,6 +299,7 @@ impl Server {
             approvals: Arc::new(ram_policy::ApprovalRegistry::new()),
             broadcaster: Arc::new(BroadcastHub::new()),
             modes: std::sync::Mutex::default(),
+            schedules: std::sync::Mutex::default(),
         })
     }
 
@@ -739,6 +743,10 @@ impl Server {
             .remove(&params.session_id)
             .ok_or_else(|| ServerError::SessionNotFound(params.session_id.clone()))?;
         self.lock_modes().remove(&params.session_id);
+        self.schedules
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&params.session_id);
         handle.shutdown().await?;
         Ok(json!({ "session_id": params.session_id, "ended": true }))
     }
@@ -993,6 +1001,7 @@ impl Server {
         logged_mode: Option<ram_agent::mode::Mode>,
     ) -> Result<Arc<dyn TurnProvider>, ServerError> {
         let switch = Arc::new(ram_agent::mode::ModeSwitch::default());
+        let schedules = Arc::new(ram_agent::schedule::Schedules::default());
         let spec = match name {
             Some(name) if name != self.config.provider.name() => {
                 ProviderSpec::parse(name, self.config.model.as_deref())?
@@ -1024,6 +1033,7 @@ impl Server {
             monitors: self.config.monitors,
             mode: Some(switch.clone()),
             logged_mode,
+            schedules: Some(schedules.clone()),
             approver: match &self.config.approver {
                 Some(handle) => Some(handle.0.clone()),
                 None if self.config.client_approvals => {
@@ -1038,6 +1048,10 @@ impl Server {
         };
         let provider = spec.build_for(&self.config.workspace, &options)?;
         self.lock_modes().insert(session_id.to_string(), switch);
+        self.schedules
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(session_id.to_string(), schedules);
         Ok(provider)
     }
 
@@ -1053,7 +1067,24 @@ impl Server {
             .with_agent_id(agent_id)
             .with_log_history(history);
         match SessionActor::spawn(config) {
-            Ok(handle) => Ok(Arc::new(handle)),
+            Ok(handle) => {
+                let handle = Arc::new(handle);
+                let schedules = self
+                    .schedules
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .get(session_id)
+                    .cloned();
+                if let Some(schedules) = schedules {
+                    crate::schedule::start(
+                        session_id.to_string(),
+                        Arc::downgrade(&handle),
+                        schedules,
+                        self.broadcaster.clone(),
+                    );
+                }
+                Ok(handle)
+            }
             Err(CoreError::SessionAlreadyOpen(id)) => Err(ServerError::SessionExists(id)),
             Err(err) => Err(ServerError::Core(err)),
         }
@@ -1066,7 +1097,7 @@ fn provider_name(config: &ServerConfig, requested: Option<&str>) -> String {
         .unwrap_or_else(|| config.provider.name().to_string())
 }
 
-fn event_json(event: &EventEnvelope) -> Value {
+pub(crate) fn event_json(event: &EventEnvelope) -> Value {
     json!({
         "seq": event.seq,
         "kind": event.kind,

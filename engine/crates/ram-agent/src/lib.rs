@@ -37,6 +37,7 @@ pub mod plan_exit;
 pub mod plugins;
 pub mod profile;
 pub mod route;
+pub mod schedule;
 pub mod skills;
 pub mod todo;
 pub mod variant;

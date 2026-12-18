@@ -92,6 +92,7 @@ impl Subagents {
         // A child has its own switch, set from the parent's at each call.
         options.mode = None;
         options.logged_mode = None;
+        options.schedules = None;
         let agents = ram_agent::agents::discover(&workspace, user_home().as_deref());
         Self {
             spec,
