@@ -1301,3 +1301,86 @@ async fn monitor_output_reaches_the_model_as_a_logged_note() {
                 .is_some_and(|text| text.contains("build 42 is green"))
     }));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn post_model_switch_hooks_hear_a_change_of_answering_model() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    std::fs::write(workspace.path().join("a.txt"), "alpha\n").expect("seed");
+    let save = if cfg!(windows) {
+        "findstr \"^\" > switch.json & echo the fallback model is weaker: double-check edits"
+    } else {
+        "cat > switch.json; echo the fallback model is weaker: double-check edits"
+    };
+    let settings = json!({"hooks": {"PostModelSwitch": [
+        {"matcher": "backup:.*", "hooks": [{"type": "command", "command": save}]}
+    ]}});
+    let (hooks, notes) = Hooks::from_settings(workspace.path(), &settings);
+    assert!(notes.is_empty(), "{notes:?}");
+    let shells = ShellInventory::discover();
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(
+            workspace.path(),
+            workspace_policy(workspace.path(), &shells),
+            Arc::new(LocalBackend::new()),
+        )
+        .expect("dispatcher"),
+    );
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let from = |model: &str, reply: ModelReply| ModelReply {
+        model: Some(model.to_string()),
+        ..reply
+    };
+    let read = || ModelReply {
+        tool_calls: vec![call("r", "read", r#"{"path":"a.txt"}"#)],
+        ..ModelReply::default()
+    };
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(vec![
+            from("main:big", read()),
+            from("main:big", read()),
+            from("backup:small", read()),
+            from("backup:small", text_reply("done")),
+        ])),
+        requests: requests.clone(),
+    };
+    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile).with_hooks(hooks);
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("switch"),
+    )
+    .expect("spawn");
+    let summary = session
+        .prompt("read it a few times")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(summary.status, TurnStatus::Completed, "{}", summary.message);
+    let saved = std::fs::read_to_string(workspace.path().join("switch.json")).expect("saved");
+    let input: serde_json::Value = serde_json::from_str(saved.trim()).expect("json");
+    assert_eq!(input["from_model"], "main:big");
+    assert_eq!(input["to_model"], "backup:small");
+    assert_eq!(input["source"], "auto");
+    let requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let has_note = |index: usize| {
+        requests[index].messages.iter().any(|m| {
+            m.content
+                .contains("[PostModelSwitch hook] the fallback model is weaker")
+        })
+    };
+    // Only after the switch, and once.
+    assert!(!has_note(2));
+    assert!(has_note(3));
+    let count = requests[3]
+        .messages
+        .iter()
+        .filter(|m| m.content.contains("[PostModelSwitch hook]"))
+        .count();
+    assert_eq!(count, 1);
+}

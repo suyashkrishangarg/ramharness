@@ -12,7 +12,7 @@
 //! `allowedEnvVars`). Events: PreToolUse, PostToolUse, PostToolUseFailure,
 //! PostToolBatch, PermissionRequest (`hookSpecificOutput.decision.behavior`
 //! `allow` or `deny`, answering in the user's place), UserPromptSubmit,
-//! Stop, StopFailure, UserPromptExpansion, InstructionsLoaded, SubagentStart, SubagentStop, SessionStart, SessionEnd, PreCompact,
+//! Stop, StopFailure, UserPromptExpansion, InstructionsLoaded, PostModelSwitch, SubagentStart, SubagentStop, SessionStart, SessionEnd, PreCompact,
 //! PostCompact and Notification.
 //!
 //! A command gets one JSON object on stdin and answers with its exit code:
@@ -82,10 +82,14 @@ pub enum HookEvent {
     /// memory) was read at session start; output is ignored. Matched on
     /// `load_reason`.
     InstructionsLoaded,
+    /// After the answering model changed (a fallback or an escalation);
+    /// plain stdout or `additionalContext` reaches the model. Matched on
+    /// the new model (`provider:model`).
+    PostModelSwitch,
 }
 
 impl HookEvent {
-    pub const ALL: [HookEvent; 17] = [
+    pub const ALL: [HookEvent; 18] = [
         HookEvent::PreToolUse,
         HookEvent::PostToolUse,
         HookEvent::UserPromptSubmit,
@@ -103,6 +107,7 @@ impl HookEvent {
         HookEvent::StopFailure,
         HookEvent::UserPromptExpansion,
         HookEvent::InstructionsLoaded,
+        HookEvent::PostModelSwitch,
     ];
 
     pub fn name(self) -> &'static str {
@@ -124,6 +129,7 @@ impl HookEvent {
             HookEvent::StopFailure => "StopFailure",
             HookEvent::UserPromptExpansion => "UserPromptExpansion",
             HookEvent::InstructionsLoaded => "InstructionsLoaded",
+            HookEvent::PostModelSwitch => "PostModelSwitch",
         }
     }
 
@@ -144,6 +150,7 @@ impl HookEvent {
                 | HookEvent::StopFailure
                 | HookEvent::UserPromptExpansion
                 | HookEvent::InstructionsLoaded
+                | HookEvent::PostModelSwitch
         )
     }
 }
@@ -683,7 +690,8 @@ impl Hooks {
             | HookEvent::SessionEnd
             | HookEvent::StopFailure
             | HookEvent::UserPromptExpansion
-            | HookEvent::InstructionsLoaded => false,
+            | HookEvent::InstructionsLoaded
+            | HookEvent::PostModelSwitch => false,
         });
         self.subagent = true;
         self
@@ -886,7 +894,9 @@ impl Hooks {
                         _ => {
                             if matches!(
                                 event,
-                                HookEvent::UserPromptSubmit | HookEvent::SessionStart
+                                HookEvent::UserPromptSubmit
+                                    | HookEvent::SessionStart
+                                    | HookEvent::PostModelSwitch
                             ) && !stdout.is_empty()
                             {
                                 outcome.context.push(stdout.to_string());

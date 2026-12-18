@@ -310,3 +310,16 @@ calls a tool of a connected MCP server in a command's place.
   - Unit test: `updatedInput` is read for allow and dropped for deny.
   - Live, NIM Super VL, `--permission-mode read-only`: the hook approved `todo.txt`, and the file
     was written as `drafts/todo.txt`.
+
+## Addendum, 18 December 2026: PostModelSwitch
+
+- **PostModelSwitch** runs once a different model has answered: after a fallback route takes over or
+  after escalation (`--escalate-to`). The matcher is the new model's label. Input:
+  `{from_model, to_model, requested_model: null, source: "auto"}`; `requested_model` stays null until
+  a user model-switch command exists, which is also why PreModelSwitch is not built yet.
+- It fires after the answer, not when the switch is attempted, so a switch whose new route fails
+  (rate limit, queue) runs no hook. Plain stdout is added to the model's context before the next call,
+  logged as a `context.note` like other hook feedback.
+- Verified by `post_model_switch_hooks_hear_a_change_of_answering_model`. A live escalation from
+  Gemini flash lite reached the switch point, but both fallback routes tried (OpenRouter GLM free: 429;
+  NIM Super VL: queued) never answered, so the hook correctly stayed silent.

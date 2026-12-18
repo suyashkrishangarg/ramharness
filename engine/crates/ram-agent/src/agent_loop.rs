@@ -112,6 +112,9 @@ pub struct AgentLoop {
     jobs: Arc<crate::jobs::Jobs>,
     /// Set once SessionStart hooks have run; shared like `jobs`.
     session_started: Arc<std::sync::atomic::AtomicBool>,
+    /// The model that answered last (`provider:model`), and context
+    /// `PostModelSwitch` hooks added for the next step.
+    model_state: Arc<std::sync::Mutex<ModelState>>,
     /// The session's switchable mode (plan, permissions); read as each
     /// turn starts.
     mode: Option<Arc<crate::mode::ModeSwitch>>,
@@ -181,6 +184,7 @@ impl AgentLoop {
             hooks: None,
             jobs: Arc::new(crate::jobs::Jobs::default()),
             session_started: Arc::default(),
+            model_state: Arc::default(),
             mode: None,
             mode_note: None,
         }
@@ -317,6 +321,42 @@ impl AgentLoop {
 
     fn hooks_for(&self, event: HookEvent, tool: Option<&str>) -> Option<&Hooks> {
         self.hooks.as_deref().filter(|hooks| hooks.has(event, tool))
+    }
+
+    /// Notes which model answered; a change from the last one (a fallback,
+    /// an escalation, a resumed session on another model) runs
+    /// `PostModelSwitch` hooks, whose context the next step reads.
+    async fn model_answered(&self, answered: &str) {
+        let previous = {
+            let mut state = self
+                .model_state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.last.replace(answered.to_string())
+        };
+        let Some(previous) = previous.filter(|previous| previous != answered) else {
+            return;
+        };
+        let Some(hooks) = self.hooks_for(HookEvent::PostModelSwitch, Some(answered)) else {
+            return;
+        };
+        let outcome = hooks
+            .run(
+                HookEvent::PostModelSwitch,
+                Some(answered),
+                serde_json::json!({
+                    "from_model": previous,
+                    "to_model": answered,
+                    "requested_model": Value::Null,
+                    "source": "auto",
+                }),
+            )
+            .await;
+        self.model_state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .notes
+            .extend(outcome.context);
     }
 
     /// Logs a hook's text and adds it to the conversation as a user message.
@@ -754,6 +794,23 @@ impl AgentLoop {
             if let Some(text) = self.monitors.as_ref().and_then(|m| m.take_output()) {
                 note("monitor", text, &mut messages, &events, &cancel).await?;
             }
+            let switch_notes = std::mem::take(
+                &mut self
+                    .model_state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .notes,
+            );
+            for text in switch_notes {
+                self.hook_feedback(
+                    HookEvent::PostModelSwitch,
+                    &text,
+                    &mut messages,
+                    &events,
+                    &cancel,
+                )
+                .await?;
+            }
             let item_id = format!("msg-{step}");
             let mut overflow_retried = false;
             let reply = loop {
@@ -806,6 +863,11 @@ impl AgentLoop {
             };
             last_input = reply.usage.input_tokens;
             total.add(reply.usage);
+            let answered = reply
+                .model
+                .clone()
+                .unwrap_or_else(|| crate::route::label(client.as_ref()));
+            self.model_answered(&answered).await;
             emit(
                 &events,
                 &cancel,
@@ -1991,6 +2053,13 @@ impl TurnProvider for AgentLoop {
             }
         })
     }
+}
+
+/// The session's last answering model and pending switch notes.
+#[derive(Debug, Default)]
+struct ModelState {
+    last: Option<String>,
+    notes: Vec<String>,
 }
 
 /// State that lasts one turn: the repeated-call guard and whether the
