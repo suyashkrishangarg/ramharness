@@ -1384,3 +1384,112 @@ async fn post_model_switch_hooks_hear_a_change_of_answering_model() {
         .count();
     assert_eq!(count, 1);
 }
+
+/// Plays the session's model and, for hook requests, an `agent` hook's
+/// judge that reads status.txt before it answers.
+struct LookingJudge {
+    script: ScriptedModel,
+    hook_tools: Arc<Mutex<Vec<Vec<String>>>>,
+}
+
+impl ModelClient for LookingJudge {
+    fn name(&self) -> &str {
+        "scripted"
+    }
+
+    fn model(&self) -> &str {
+        "script"
+    }
+
+    fn complete(
+        &self,
+        request: ModelRequest,
+        stream: StreamTarget,
+        cancel: CancellationToken,
+    ) -> ModelFuture {
+        if !request.messages[0]
+            .content
+            .starts_with("You check one step")
+        {
+            return self.script.complete(request, stream, cancel);
+        }
+        self.hook_tools
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(request.tools.iter().map(|t| t.name.clone()).collect());
+        let last = request.messages.last();
+        let reply = if last.is_none_or(|m| m.tool_call_id.is_none()) {
+            ModelReply {
+                tool_calls: vec![call("h1", "read", r#"{"path":"status.txt"}"#)],
+                ..ModelReply::default()
+            }
+        } else if last.is_some_and(|m| m.content.contains("BROKEN")) {
+            text_reply(r#"{"ok": false, "reason": "status.txt still says BROKEN"}"#)
+        } else {
+            text_reply(r#"{"ok": true}"#)
+        };
+        Box::pin(async move { Ok(reply) })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_hook_reads_the_workspace_before_its_verdict() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    std::fs::write(workspace.path().join("status.txt"), "BROKEN\n").expect("seed");
+    let settings = json!({"hooks": {"Stop": [{"hooks": [{"type": "agent",
+        "prompt": "Check status.txt: the work is done only when it no longer says BROKEN."}]}]}});
+    let (hooks, notes) = Hooks::from_settings(workspace.path(), &settings);
+    assert!(notes.is_empty(), "{notes:?}");
+    let shells = ShellInventory::discover();
+    let mut policy = workspace_policy(workspace.path(), &shells);
+    policy.allow_unconfined = true;
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+            .expect("dispatcher"),
+    );
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let hook_tools = Arc::new(Mutex::new(Vec::new()));
+    let model = LookingJudge {
+        script: ScriptedModel {
+            replies: Mutex::new(VecDeque::from(vec![
+                text_reply("done"),
+                ModelReply {
+                    tool_calls: vec![call(
+                        "w1",
+                        "edit",
+                        r#"{"path":"status.txt","old_string":"BROKEN","new_string":"FIXED"}"#,
+                    )],
+                    ..ModelReply::default()
+                },
+                text_reply("fixed"),
+            ])),
+            requests: Arc::new(Mutex::new(Vec::new())),
+        },
+        hook_tools: hook_tools.clone(),
+    };
+    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile).with_hooks(hooks);
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("agent-hook"),
+    )
+    .expect("spawn");
+    let summary = session
+        .prompt("fix it")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(summary.status, TurnStatus::Completed, "{}", summary.message);
+    assert_eq!(summary.message, "fixed");
+    let hook_tools = hook_tools
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    // Two Stop checks, each a look then a verdict; only read-only tools.
+    assert_eq!(hook_tools.len(), 4, "{hook_tools:?}");
+    let mut offered = hook_tools[0].clone();
+    offered.sort();
+    assert_eq!(offered, ["glob", "grep", "list_dir", "read"]);
+}

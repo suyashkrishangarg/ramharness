@@ -323,3 +323,21 @@ calls a tool of a connected MCP server in a command's place.
 - Verified by `post_model_switch_hooks_hear_a_change_of_answering_model`. A live escalation from
   Gemini flash lite reached the switch point, but both fallback routes tried (OpenRouter GLM free: 429;
   NIM Super VL: queued) never answered, so the hook correctly stayed silent.
+
+## Addendum, 19 December 2026: `agent` hooks
+
+- **`type: "agent"`** works like `prompt`, with one difference: the judge may first check the
+  workspace with `read`, `grep`, `glob` and `list_dir`, which change nothing.
+  - It answers `{"ok": true}`, or `{"ok": false, "reason": …}`, which blocks like exit 2.
+  - It makes at most 12 model calls. The last call offers no tools, so the model has to answer.
+  - The default timeout is 60 s, as in Claude Code.
+  - Any other tool a judge asks for is refused.
+  - The tools run through the session's own dispatcher, with its sandbox policy.
+- **Verified:**
+  - In `an_agent_hook_reads_the_workspace_before_its_verdict`, a Stop hook reads `status.txt`,
+    blocks while it says BROKEN, and lets the turn end once the agent has fixed it. It is
+    mutation-checked: without the tools the hook cannot look, and the turn ends early.
+  - The bad-entry test now covers an `agent` hook without a prompt.
+- **Live:** with Gemini 3.5 flash lite, the task said to write 41 to `answer.txt`. The Stop agent hook
+  read the file and blocked with "contains 41 instead of the required number 42". The model fixed
+  the file, and the turn completed.

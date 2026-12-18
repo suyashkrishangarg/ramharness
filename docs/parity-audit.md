@@ -42,7 +42,7 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
   - CwdChanged, FileChanged and ConfigChange;
   - Elicitation;
   - PreModelSwitch, which needs a user model-switch command first.
-- **Handler types:** `command`, `http`, `prompt` and `mcp_tool` are Done. `agent` is **Missing**.
+- **Handler types:** `command`, `http`, `prompt`, `agent` and `mcp_tool` are all Done.
 - **Handler fields:** `if`, `async`, `onFailure`, `args` and `shell` are Done.
 - **Decisions:**
   - allow, ask, deny and `updatedInput` are Done.
@@ -92,5 +92,5 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 1. **ExitPlanMode:** done (ADR 0029 addendum).
 2. **SendMessage:** done (ADR 0020 addendum).
 3. **Scheduling:** done in `serve` (ADR 0040); schedules that outlive the process are still open.
-4. **The `agent` hook type and the missing hook events.**
+4. **The missing hook events.** The `agent` hook type is done (ADR 0021 addendum).
 5. **Speed and code optimization**, then the UI at GA.

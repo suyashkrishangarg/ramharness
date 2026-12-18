@@ -178,6 +178,8 @@ struct HookCommand {
     http: Option<HttpHook>,
     /// A `prompt` hook's text: a model judges the event.
     prompt: Option<String>,
+    /// An `agent` hook: the judge may read the workspace with tools first.
+    agent: bool,
     timeout: Duration,
     /// Extra environment: a plugin's `CLAUDE_PLUGIN_ROOT` and friends.
     env: Vec<(String, String)>,
@@ -421,7 +423,23 @@ pub struct Hooks {
 
 /// The model client `prompt` hooks ask.
 #[derive(Clone)]
-struct Judge(std::sync::Arc<dyn crate::model::ModelClient>);
+struct Judge(
+    std::sync::Arc<dyn crate::model::ModelClient>,
+    /// What an `agent` hook may use; without it an `agent` hook only asks.
+    Option<std::sync::Arc<JudgeTools>>,
+);
+
+/// The read-only tools an `agent` hook's judge may call.
+struct JudgeTools {
+    dispatcher: std::sync::Arc<ram_tools::ToolDispatcher>,
+    schemas: Vec<crate::model::ToolSchema>,
+}
+
+/// The tools an `agent` hook may call: they read and change nothing.
+pub const AGENT_TOOLS: [&str; 4] = ["read", "grep", "glob", "list_dir"];
+
+/// The most model calls one `agent` hook makes.
+const AGENT_MAX_STEPS: usize = 12;
 
 impl std::fmt::Debug for Judge {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -435,8 +453,15 @@ condition and the event's JSON. Answer with JSON only: {\"ok\": true} when the c
 met or does not apply, or {\"ok\": false, \"reason\": \"what is wrong or still to do\"} when \
 it is not.";
 
+/// Added for an `agent` hook: it may look before it answers.
+const AGENT_JUDGE: &str = " You may first check the workspace with the read, grep, glob and \
+list_dir tools; they change nothing. Then answer with the JSON.";
+
 /// The default time a `prompt` hook may take.
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The default time an `agent` hook may take, as in Claude Code.
+const AGENT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The default time a command may run.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -570,8 +595,8 @@ impl Hooks {
                     };
                     let (command, http, prompt) = match kind {
                         "command" if !text("command").is_empty() => (text("command"), None, None),
-                        "prompt" if !text("prompt").is_empty() => (
-                            format!("prompt: {}", text("prompt")),
+                        "prompt" | "agent" if !text("prompt").is_empty() => (
+                            format!("{kind}: {}", text("prompt")),
                             None,
                             Some(text("prompt")),
                         ),
@@ -606,7 +631,7 @@ impl Hooks {
                         }
                         _ => {
                             notes.push(format!(
-                                "{name}: a hook needs type \"command\" with a command, \"http\" with an http(s) url, \"prompt\" with a prompt, or \"mcp_tool\" with a server and tool"
+                                "{name}: a hook needs type \"command\" with a command, \"http\" with an http(s) url, \"prompt\" or \"agent\" with a prompt, or \"mcp_tool\" with a server and tool"
                             ));
                             continue;
                         }
@@ -615,7 +640,9 @@ impl Hooks {
                         .get("timeout")
                         .and_then(Value::as_u64)
                         .map(Duration::from_secs)
-                        .unwrap_or(if prompt.is_some() {
+                        .unwrap_or(if kind == "agent" {
+                            AGENT_TIMEOUT
+                        } else if prompt.is_some() {
                             PROMPT_TIMEOUT
                         } else {
                             DEFAULT_TIMEOUT
@@ -647,6 +674,7 @@ impl Hooks {
                         command,
                         http,
                         prompt,
+                        agent: kind == "agent",
                         timeout,
                         env: env.to_vec(),
                         condition,
@@ -697,9 +725,31 @@ impl Hooks {
         self
     }
 
+    /// Lets `agent` hooks read the workspace through `dispatcher`, with the
+    /// read-only tools among `schemas`. Call after [`Self::with_judge`].
+    pub fn with_judge_tools(
+        mut self,
+        dispatcher: std::sync::Arc<ram_tools::ToolDispatcher>,
+        schemas: &[crate::model::ToolSchema],
+    ) -> Self {
+        let tools = std::sync::Arc::new(JudgeTools {
+            dispatcher,
+            schemas: schemas
+                .iter()
+                .filter(|schema| AGENT_TOOLS.contains(&schema.name.as_str()))
+                .cloned()
+                .collect(),
+        });
+        if let Some(Judge(_, slot)) = &mut self.judge {
+            *slot = Some(tools);
+        }
+        self
+    }
+
     /// The model `prompt` hooks ask.
     pub fn with_judge(mut self, client: std::sync::Arc<dyn crate::model::ModelClient>) -> Self {
-        self.judge = Some(Judge(client));
+        let tools = self.judge.take().and_then(|Judge(_, tools)| tools);
+        self.judge = Some(Judge(client, tools));
         self
     }
 
@@ -813,7 +863,14 @@ impl Hooks {
                 (_, _, Some(mcp)) => run_mcp(&self.tools, mcp, command.timeout, &stdin).await,
                 (Some(http), _, None) => run_http(http, command.timeout, &stdin).await,
                 (None, Some(prompt), None) => {
-                    run_prompt(self.judge.as_ref(), prompt, command.timeout, &stdin).await
+                    run_prompt(
+                        self.judge.as_ref(),
+                        prompt,
+                        command.agent,
+                        command.timeout,
+                        &stdin,
+                    )
+                    .await
                 }
                 (None, None, None) => run_command(command, &self.cwd, &stdin).await,
             };
@@ -1018,36 +1075,78 @@ fn expand_allowed(value: &str, allowed: &[String]) -> String {
 async fn run_prompt(
     judge: Option<&Judge>,
     prompt: &str,
+    agent: bool,
     timeout: Duration,
     input: &str,
 ) -> std::io::Result<(Option<i32>, String, String)> {
-    let Some(Judge(client)) = judge else {
+    let Some(Judge(client, tools)) = judge else {
         return Err(std::io::Error::other("no model to ask for prompt hooks"));
     };
+    let tools = tools.as_deref().filter(|_| agent);
     let text = if prompt.contains("$ARGUMENTS") {
         prompt.replace("$ARGUMENTS", input)
     } else {
         format!("{prompt}\n\nEvent: {input}")
     };
+    let mut messages = vec![
+        crate::model::ChatMessage::system(if tools.is_some() {
+            format!("{JUDGE_PROMPT}{AGENT_JUDGE}")
+        } else {
+            JUDGE_PROMPT.to_string()
+        }),
+        crate::model::ChatMessage::user(text),
+    ];
     let (sink, mut drain) = tokio::sync::mpsc::channel(64);
     let drainer = tokio::spawn(async move { while drain.recv().await.is_some() {} });
-    let reply = tokio::time::timeout(
-        timeout,
-        client.complete(
-            crate::model::ModelRequest {
-                messages: vec![
-                    crate::model::ChatMessage::system(JUDGE_PROMPT.to_string()),
-                    crate::model::ChatMessage::user(text),
-                ],
-                tools: Vec::new(),
-            },
-            crate::model::StreamTarget {
-                events: sink,
-                item_id: "hook".to_string(),
-            },
-            tokio_util::sync::CancellationToken::new(),
-        ),
-    )
+    let reply = tokio::time::timeout(timeout, async {
+        for step in 1..=AGENT_MAX_STEPS {
+            // The last call offers no tools, so the model has to answer.
+            let offered = tools
+                .filter(|_| step < AGENT_MAX_STEPS)
+                .map(|tools| tools.schemas.clone())
+                .unwrap_or_default();
+            let reply = client
+                .complete(
+                    crate::model::ModelRequest {
+                        messages: messages.clone(),
+                        tools: offered,
+                    },
+                    crate::model::StreamTarget {
+                        events: sink.clone(),
+                        item_id: "hook".to_string(),
+                    },
+                    tokio_util::sync::CancellationToken::new(),
+                )
+                .await?;
+            let Some(tools) = tools.filter(|_| !reply.tool_calls.is_empty()) else {
+                return Ok(reply);
+            };
+            messages.push(crate::model::ChatMessage::assistant(
+                reply.text.clone(),
+                reply.tool_calls.clone(),
+            ));
+            for call in &reply.tool_calls {
+                let output = if AGENT_TOOLS.contains(&call.name.as_str()) {
+                    let dispatcher = tools.dispatcher.clone();
+                    let arguments = serde_json::from_str(&call.arguments).unwrap_or(Value::Null);
+                    let call =
+                        ram_tools::ToolCall::new(call.id.clone(), call.name.clone(), arguments);
+                    tokio::task::spawn_blocking(move || dispatcher.run(&call).output)
+                        .await
+                        .unwrap_or_else(|err| format!("the tool failed: {err}"))
+                } else {
+                    format!(
+                        "unknown_tool: a hook may only use {}.",
+                        AGENT_TOOLS.join(", ")
+                    )
+                };
+                messages.push(crate::model::ChatMessage::tool(call.id.clone(), output));
+            }
+        }
+        Err(ram_core::CoreError::Provider(
+            "the hook's model kept calling tools".to_string(),
+        ))
+    })
     .await;
     drainer.abort();
     let reply = match reply {
@@ -1507,7 +1606,7 @@ mod tests {
             &json!({"hooks": {
                 "TeammateIdle": [{"hooks": [{"command": "x"}]}],
                 "PreToolUse": [{"matcher": "(", "hooks": [{"command": "x"}]},
-                               {"hooks": [{"type": "agent", "prompt": "p"}]}]
+                               {"hooks": [{"type": "agent"}]}]
             }}),
         );
         assert!(hooks.is_empty());

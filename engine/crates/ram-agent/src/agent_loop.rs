@@ -204,7 +204,9 @@ impl AgentLoop {
 
     /// Runs the user's hooks; an empty set is dropped.
     pub fn with_hooks(mut self, hooks: Hooks) -> Self {
-        let mut hooks = hooks.with_judge(self.client.clone());
+        let mut hooks = hooks
+            .with_judge(self.client.clone())
+            .with_judge_tools(self.dispatcher.clone(), &self.profile.tools);
         for tools in &self.external {
             hooks.add_tools(tools.clone());
         }
