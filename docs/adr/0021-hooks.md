@@ -472,3 +472,40 @@ calls a tool of a connected MCP server in a command's place.
     (mutation-checked twice);
   - `a_server_asks_and_hooks_or_the_user_answer`, against a real stdio server that sends
     `elicitation/create` (mutation-checked twice).
+
+## Addendum, 19 December 2026: `` !`command` `` in slash commands, and PreSkillShellCommand
+
+- **Shell lines in commands.** A slash command's body may hold `` !`command` `` lines, as in
+  Claude Code.
+  - **When they run:** when the command is used, at the start of its turn.
+  - **How they run:** as the session's own shell calls (`bash`, `pwsh` or `cmd`, whichever the
+    profile has). They go through PreToolUse hooks, the policy, approvals and the sandbox, just
+    as the model's calls do.
+  - **Output:** one logged note before the prompt, so a resumed session sees the same text.
+  - **Arguments:** the lines are taken from the file as written. `$ARGUMENTS` is never put into
+    them, so typed arguments cannot become shell.
+  - **Plumbing:** the server expands the command and queues its lines in the session's
+    `PromptShell`. The loop takes the job whose prompt matches the turn's prompt.
+- **Trust.**
+  - A command from the home folder, or from a plugin the user installed, may always run its lines.
+  - A workspace command may run them only in a trusted workspace. Otherwise the lines stay text,
+    and the prompt says they were not run.
+- **PreSkillShellCommand.**
+  - **When:** before each line runs.
+  - **Matcher:** `Bash` or `PowerShell`.
+  - **Input:** `{tool_name, tool_input: {command}, tool_use_id, command_name, command_source,
+    invoked_by}`.
+  - **Blocking:** exit code 2, `decision: block` or `permissionDecision: deny` blocks the line.
+    The note then says "not run: a PreSkillShellCommand hook blocked it: <reason>". It cannot
+    allow anything the policy would not.
+  - Subagents do not run it, since slash commands come from the user.
+- Hook events: 30.
+- **Not done yet:** `` !`command` `` in skills (SKILL.md). Skills reach the model as a tool's
+  answer, after the turn has started.
+- **Verified:**
+  - `command_shell_lines_run_before_the_prompt_unless_blocked_or_untrusted` (mutation-checked
+    three times: the trust gate, the hook, and running at all);
+  - `shell_lines_are_found_as_written`;
+  - live with Gemini 3.5 flash lite and the snapshot off: `/files` with
+    `` !`Get-ChildItem -Name -File` `` ran in the MXC sandbox as `command-shell-1`, and the model
+    named both files without a tool call.

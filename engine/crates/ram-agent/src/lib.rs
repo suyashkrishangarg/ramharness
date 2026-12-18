@@ -38,6 +38,7 @@ pub mod output_style;
 pub mod plan_exit;
 pub mod plugins;
 pub mod profile;
+pub mod prompt_shell;
 pub mod route;
 pub mod schedule;
 pub mod skills;

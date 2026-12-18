@@ -288,6 +288,10 @@ pub struct Server {
     models: std::sync::Mutex<
         std::collections::HashMap<String, Arc<ram_agent::model_switch::ModelSwitch>>,
     >,
+    /// Each open session's queue of slash-command shell lines.
+    prompt_shells: std::sync::Mutex<
+        std::collections::HashMap<String, Arc<ram_agent::prompt_shell::PromptShell>>,
+    >,
     /// Each open session's scheduled prompts, run by its timer.
     schedules:
         std::sync::Mutex<std::collections::HashMap<String, Arc<ram_agent::schedule::Schedules>>>,
@@ -304,6 +308,7 @@ impl Server {
             broadcaster: Arc::new(BroadcastHub::new()),
             modes: std::sync::Mutex::default(),
             models: std::sync::Mutex::default(),
+            prompt_shells: std::sync::Mutex::default(),
             schedules: std::sync::Mutex::default(),
         })
     }
@@ -718,8 +723,37 @@ impl Server {
                 .expansion(&params.prompt)
             {
                 Some(expansion) => {
-                    self.prompt_expansion_hooks(expansion, home.as_deref())
-                        .await?
+                    let shell = expansion.shell.clone();
+                    let (name, source) = (expansion.name.clone(), expansion.source);
+                    // A workspace's commands run shell only in a trusted
+                    // workspace; the user's own and plugins' always may.
+                    let may_run = !expansion.from_workspace
+                        || self.config.trust == ram_policy::ProjectTrust::Trusted;
+                    let mut prompt = self
+                        .prompt_expansion_hooks(expansion, home.as_deref())
+                        .await?;
+                    if !shell.is_empty() && !may_run {
+                        prompt.push_str(
+                            "\n\n[The !`...` shell commands of this command were not run: \
+                             the workspace is not trusted.]",
+                        );
+                    } else if !shell.is_empty() {
+                        let queue = self
+                            .prompt_shells
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .get(&params.session_id)
+                            .cloned();
+                        if let Some(queue) = queue {
+                            queue.push(ram_agent::prompt_shell::Job {
+                                prompt: prompt.clone(),
+                                commands: shell,
+                                command_name: name,
+                                command_source: source.to_string(),
+                            });
+                        }
+                    }
+                    prompt
                 }
                 None => params.prompt,
             };
@@ -783,6 +817,10 @@ impl Server {
             .ok_or_else(|| ServerError::SessionNotFound(params.session_id.clone()))?;
         self.lock_modes().remove(&params.session_id);
         self.models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&params.session_id);
+        self.prompt_shells
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&params.session_id);
@@ -1076,6 +1114,7 @@ impl Server {
     ) -> Result<Arc<dyn TurnProvider>, ServerError> {
         let switch = Arc::new(ram_agent::mode::ModeSwitch::default());
         let models = Arc::new(ram_agent::model_switch::ModelSwitch::default());
+        let prompt_shell = Arc::new(ram_agent::prompt_shell::PromptShell::default());
         let schedules = Arc::new(ram_agent::schedule::Schedules::persisted(
             self.config.root.join(session_id).join(SCHEDULES_FILE),
         ));
@@ -1112,6 +1151,7 @@ impl Server {
             logged_mode,
             schedules: Some(schedules.clone()),
             model_switch: Some(models.clone()),
+            prompt_shell: Some(prompt_shell.clone()),
             approver: match &self.config.approver {
                 Some(handle) => Some(handle.0.clone()),
                 None if self.config.client_approvals => {
@@ -1130,6 +1170,10 @@ impl Server {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(session_id.to_string(), models);
+        self.prompt_shells
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(session_id.to_string(), prompt_shell);
         self.schedules
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

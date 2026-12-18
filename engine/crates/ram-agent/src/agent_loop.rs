@@ -120,6 +120,8 @@ pub struct AgentLoop {
     mode: Option<Arc<crate::mode::ModeSwitch>>,
     /// A user-requested model (`session/model`), read as each turn starts.
     model_switch: Option<Arc<crate::model_switch::ModelSwitch>>,
+    /// Slash commands' `` !`command` `` lines, handed over by the server.
+    prompt_shell: Option<Arc<crate::prompt_shell::PromptShell>>,
     /// The mode note this turn logs first, when the mode changed.
     mode_note: Option<(crate::mode::Mode, String)>,
     /// The turn's profile without plan mode, kept while plan mode is on so
@@ -192,6 +194,7 @@ impl AgentLoop {
             model_state: Arc::default(),
             mode: None,
             model_switch: None,
+            prompt_shell: None,
             mode_note: None,
             unplanned: None,
         }
@@ -418,6 +421,89 @@ impl AgentLoop {
 
     /// Lets `session/model` change the model from the next turn. Call after
     /// [`Self::with_hooks`]: the switch asks the session's hooks.
+    /// Runs the `` !`command` `` lines the server queues for a turn.
+    pub fn with_prompt_shell(mut self, shell: Arc<crate::prompt_shell::PromptShell>) -> Self {
+        self.prompt_shell = Some(shell);
+        self
+    }
+
+    /// A slash command's `` !`command` `` lines, run as this session's own
+    /// shell calls (hooks, policy, approvals, sandbox); returns the note the
+    /// model reads before the prompt.
+    async fn prompt_shell_outputs(
+        &self,
+        job: crate::prompt_shell::Job,
+        guards: &mut TurnGuards,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<String, CoreError> {
+        let mut text = format!(
+            "[Output of the shell commands in /{}, run before this prompt]",
+            job.command_name
+        );
+        let shell = ["bash", "pwsh", "cmd"].into_iter().find(|name| {
+            self.profile.offers(name) && self.profile.tools.iter().any(|tool| tool.name == *name)
+        });
+        let Some(shell) = shell else {
+            text.push_str("\n(This profile has no shell tool, so they were not run.)");
+            return Ok(text);
+        };
+        let hook_tool = if shell == "pwsh" {
+            "PowerShell"
+        } else {
+            "Bash"
+        };
+        for (index, command) in job.commands.iter().enumerate() {
+            text.push_str(&format!("\n\n$ {command}\n"));
+            let id = format!("command-shell-{}", index + 1);
+            if let Some(hooks) = self.hooks_for(HookEvent::PreSkillShellCommand, Some(hook_tool)) {
+                let outcome = hooks
+                    .run(
+                        HookEvent::PreSkillShellCommand,
+                        Some(hook_tool),
+                        serde_json::json!({
+                            "tool_name": hook_tool,
+                            "tool_input": {"command": command},
+                            "tool_use_id": id,
+                            "command_name": job.command_name,
+                            "command_source": job.command_source,
+                            "invoked_by": "user",
+                        }),
+                    )
+                    .await;
+                if let Some(reason) = outcome.blocked {
+                    text.push_str(&format!(
+                        "(not run: a PreSkillShellCommand hook blocked it: {reason})"
+                    ));
+                    continue;
+                }
+            }
+            let call = ModelToolCall {
+                id: id.clone(),
+                name: shell.to_string(),
+                arguments: serde_json::json!({ "command": command }).to_string(),
+                extra: None,
+            };
+            let outputs = self
+                .run_tools(
+                    std::slice::from_ref(&call),
+                    &[None],
+                    None,
+                    guards,
+                    events,
+                    cancel,
+                )
+                .await?;
+            let output = outputs
+                .into_iter()
+                .find(|(call_id, _)| *call_id == id)
+                .map(|(_, output)| output)
+                .unwrap_or_default();
+            text.push_str(output.replace("\r\n", "\n").trim_end());
+        }
+        Ok(text)
+    }
+
     pub fn with_model_switch(mut self, switch: Arc<crate::model_switch::ModelSwitch>) -> Self {
         switch.attach(
             crate::route::label(self.client.as_ref()),
@@ -786,6 +872,18 @@ impl AgentLoop {
                 }
                 note("mcp_prompt", text, &mut messages, &events, &cancel).await?;
             }
+        }
+        // A slash command's `!`command`` lines run first; their output is
+        // one logged note before the prompt, so a resumed session sees it.
+        if let Some(job) = self
+            .prompt_shell
+            .as_ref()
+            .and_then(|shell| shell.take(&request.prompt))
+        {
+            let text = self
+                .prompt_shell_outputs(job, &mut guards, &events, &cancel)
+                .await?;
+            note("command_shell", text, &mut messages, &events, &cancel).await?;
         }
         for (index, raw) in crate::mention::mentions(&request.prompt)
             .into_iter()

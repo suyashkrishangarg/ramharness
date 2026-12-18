@@ -11,8 +11,13 @@
 //! the arguments appended. Optional YAML-style frontmatter may give a
 //! `description`, which `ramharness commands` lists.
 //!
-//! A command is only text sent as the prompt: it runs nothing itself, so a
-//! workspace's commands need no trust decision (unlike hooks or MCP servers).
+//! `` !`command` `` in a body runs that shell command when the command is
+//! used, and its output is put before the prompt (Claude Code's injected
+//! shell). The commands are taken from the file as written: arguments are
+//! never put into them. They run as the session's own shell calls, through
+//! its PreSkillShellCommand and PreToolUse hooks, policy, approvals and
+//! sandbox. A workspace's commands run them only in a trusted workspace;
+//! otherwise a command is only text, which needs no trust decision.
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -69,6 +74,8 @@ pub struct Command {
     pub description: String,
     pub body: String,
     pub file: PathBuf,
+    /// Found in the workspace (not the home folder or a plugin).
+    pub from_workspace: bool,
 }
 
 /// The commands of a workspace.
@@ -86,7 +93,8 @@ impl Commands {
                 let mut found = Vec::new();
                 collect(&root.join(dir), "", &mut found, 0);
                 found.sort_by(|left, right| left.name.cmp(&right.name));
-                for command in found {
+                for mut command in found {
+                    command.from_workspace = root == workspace;
                     if !commands.iter().any(|known| known.name == command.name) {
                         commands.push(command);
                     }
@@ -129,6 +137,7 @@ impl Commands {
                         name,
                         body: content,
                         file: plugin.root.join(".claude-plugin").join("plugin.json"),
+                        from_workspace: false,
                     }),
                 }
             }
@@ -180,6 +189,8 @@ impl Commands {
         Some(Expansion {
             name: name.to_string(),
             args: args.trim().to_string(),
+            shell: shell_commands(body),
+            from_workspace: self.get(name).is_some_and(|command| command.from_workspace),
             source: if self.get(name).is_some() {
                 "custom"
             } else {
@@ -198,6 +209,28 @@ pub struct Expansion {
     /// `custom` (a command file) or `builtin`.
     pub source: &'static str,
     pub prompt: String,
+    /// The body's `` !`command` `` shell commands, as written.
+    pub shell: Vec<String>,
+    /// The command came from the workspace's own folders.
+    pub from_workspace: bool,
+}
+
+/// The `` !`command` `` shell commands in a body, in order.
+pub fn shell_commands(body: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut rest = body;
+    while let Some(start) = rest.find("!`") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find('`') else {
+            break;
+        };
+        let command = after[..end].trim();
+        if !command.is_empty() && !command.contains('\n') {
+            found.push(command.to_string());
+        }
+        rest = &after[end + 1..];
+    }
+    found
 }
 
 /// Puts the arguments into a body.
@@ -269,6 +302,7 @@ fn collect(dir: &Path, prefix: &str, out: &mut Vec<Command>, depth: usize) {
             description: description.unwrap_or_else(|| first_line(&body)),
             body,
             file: path,
+            from_workspace: false,
         });
     }
 }
@@ -368,6 +402,15 @@ mod tests {
             "Costs  and $x; see $0."
         );
         assert_eq!(fill("Pay $ARGUMENTS now", "$10"), "Pay $10 now");
+    }
+
+    #[test]
+    fn shell_lines_are_found_as_written() {
+        assert_eq!(
+            shell_commands("a !`git status` b `code` !`` c !`echo x`, !`unclosed"),
+            vec!["git status".to_string(), "echo x".to_string()]
+        );
+        assert!(shell_commands("no shell here").is_empty());
     }
 
     #[test]

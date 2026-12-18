@@ -127,10 +127,14 @@ pub enum HookEvent {
     /// After the user answered an MCP elicitation, before the answer is
     /// sent (matcher: the server); it can replace or decline the answer.
     ElicitationResult,
+    /// Before a slash command's `` !`command` `` runs (matcher: the shell,
+    /// `Bash` or `PowerShell`). It can only block: exit 2, `decision:
+    /// block` or `permissionDecision: deny`.
+    PreSkillShellCommand,
 }
 
 impl HookEvent {
-    pub const ALL: [HookEvent; 29] = [
+    pub const ALL: [HookEvent; 30] = [
         HookEvent::PreToolUse,
         HookEvent::PostToolUse,
         HookEvent::UserPromptSubmit,
@@ -160,6 +164,7 @@ impl HookEvent {
         HookEvent::PreModelSwitch,
         HookEvent::Elicitation,
         HookEvent::ElicitationResult,
+        HookEvent::PreSkillShellCommand,
     ];
 
     pub fn name(self) -> &'static str {
@@ -193,6 +198,7 @@ impl HookEvent {
             HookEvent::PreModelSwitch => "PreModelSwitch",
             HookEvent::Elicitation => "Elicitation",
             HookEvent::ElicitationResult => "ElicitationResult",
+            HookEvent::PreSkillShellCommand => "PreSkillShellCommand",
         }
     }
 
@@ -221,6 +227,7 @@ impl HookEvent {
                 | HookEvent::PreModelSwitch
                 | HookEvent::Elicitation
                 | HookEvent::ElicitationResult
+                | HookEvent::PreSkillShellCommand
         )
     }
 }
@@ -840,7 +847,8 @@ impl Hooks {
             | HookEvent::FileChanged
             | HookEvent::ConfigChange
             | HookEvent::Interrupt
-            | HookEvent::PreModelSwitch => false,
+            | HookEvent::PreModelSwitch
+            | HookEvent::PreSkillShellCommand => false,
         });
         self.subagent = true;
         self
@@ -1409,11 +1417,13 @@ fn blocked_by(answer: &Value, event: HookEvent) -> Option<String> {
             .unwrap_or_default()
             .to_string()
     };
-    if matches!(event, HookEvent::PreToolUse | HookEvent::PreModelSwitch)
-        && answer
-            .pointer("/hookSpecificOutput/permissionDecision")
-            .and_then(Value::as_str)
-            == Some("deny")
+    if matches!(
+        event,
+        HookEvent::PreToolUse | HookEvent::PreModelSwitch | HookEvent::PreSkillShellCommand
+    ) && answer
+        .pointer("/hookSpecificOutput/permissionDecision")
+        .and_then(Value::as_str)
+        == Some("deny")
     {
         return Some(text("/hookSpecificOutput/permissionDecisionReason"));
     }

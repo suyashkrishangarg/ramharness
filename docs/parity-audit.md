@@ -31,16 +31,17 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 
 ## Hooks
 
-- **Events (29):** PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch,
+- **Events (30):** PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch,
   UserPromptSubmit, UserPromptExpansion, Stop, StopFailure, SubagentStart, SubagentStop,
   SessionStart, SessionEnd, PreCompact, PostCompact, Notification, PermissionRequest,
   InstructionsLoaded, PreModelSwitch, PostModelSwitch, PermissionDenied, TaskCreated,
   TaskCompleted, WorktreeCreate, WorktreeRemove, FileChanged, ConfigChange, Interrupt,
-  Elicitation and ElicitationResult. All are Done.
+  Elicitation, ElicitationResult and PreSkillShellCommand (30). All are Done.
 - **Not applicable:** CwdChanged. ramharness has no working directory that persists between
   shell calls; each call names its own `workdir`.
-- **Missing events** (Claude Code has 35): Setup, PreSkillShellCommand, MessageDisplay,
-  TeammateIdle and DirectoryAdded.
+- **Missing events** (Claude Code has 35): Setup, MessageDisplay, TeammateIdle (needs agent
+  teams) and DirectoryAdded (needs `/add-dir`).
+- **`` !`command` `` in slash commands:** Done (ADR 0021 addendum). In skills: Missing.
 - **MCP elicitation:** Done. Servers may ask for a form or a page to open; hooks answer first,
   then the user (ADR 0021 addendum).
 - **Handler types:** `command`, `http`, `prompt`, `agent` and `mcp_tool` are all Done.

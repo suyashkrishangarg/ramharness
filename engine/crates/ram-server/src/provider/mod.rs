@@ -593,6 +593,13 @@ impl ProviderSpec {
         {
             agent = agent.with_model_switch(models);
         }
+        if let Some(shell) = options
+            .prompt_shell
+            .clone()
+            .filter(|_| !options.is_subagent)
+        {
+            agent = agent.with_prompt_shell(shell);
+        }
         // MCP servers' elicitations go through the session's hooks, then
         // its user (ADR 0021 addendum).
         if let Some(hub) = mcp_hub {
@@ -792,6 +799,9 @@ pub struct AgentOptions {
     /// The session's model switch (`session/model`); kept by the server.
     /// Never for a subagent.
     pub model_switch: Option<Arc<ram_agent::model_switch::ModelSwitch>>,
+    /// Slash commands' `` !`command` `` lines for the session's turns; kept
+    /// by the server. Never for a subagent.
+    pub prompt_shell: Option<Arc<ram_agent::prompt_shell::PromptShell>>,
 }
 
 /// Where a session's subagents live.
