@@ -135,3 +135,81 @@ async fn a_scheduled_prompt_runs_as_its_own_turn_and_clients_see_it() {
         .await;
     assert!(jobs.is_ok());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_outlives_its_server_and_runs_when_the_next_one_starts() {
+    let base_url = model_server(|body| {
+        if body.contains("[scheduled job-1] LATER: report") {
+            text("ran after the restart")
+        } else if body.contains("\"role\":\"tool\"") {
+            text("set")
+        } else {
+            tool_call(
+                "cron_create",
+                json!({"delay_seconds": 2, "prompt": "LATER: report"}),
+            )
+        }
+    });
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("work");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let spec = ProviderSpec::Chat {
+        name: "compatible",
+        base_url,
+        model: "test-model".to_string(),
+        key_env: None,
+        key_required: false,
+    };
+    let config = ServerConfig::new(temp.path().join("root"), &workspace).with_provider(spec);
+    let first = Server::new(config.clone()).expect("server");
+    first
+        .handle(
+            "session/start",
+            Some(json!({"session_id": "s"})),
+            &NullNotifier,
+        )
+        .await
+        .expect("start");
+    let set = first
+        .handle(
+            "session/prompt",
+            Some(json!({"session_id": "s", "prompt": "SET: schedule it"})),
+            &NullNotifier,
+        )
+        .await
+        .expect("prompt");
+    assert_eq!(set["message"], "set", "{set}");
+    first
+        .handle(
+            "session/end",
+            Some(json!({"session_id": "s"})),
+            &NullNotifier,
+        )
+        .await
+        .expect("end");
+    drop(first);
+    let file = temp.path().join("root/s/schedules.json");
+    assert!(file.exists(), "the job was not saved");
+
+    let second = Arc::new(Server::new(config).expect("server"));
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    second.broadcaster().register("s", "watcher", tx);
+    let (resumed, failed) = second.resume_scheduled().await;
+    assert_eq!(resumed, vec!["s".to_string()]);
+    assert!(failed.is_empty(), "{failed:?}");
+    let completed = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let message = rx.recv().await.expect("broadcast");
+            let event = &message["params"]["event"];
+            if event["kind"] == "turn.completed" {
+                return event["payload"]["message"].clone();
+            }
+        }
+    })
+    .await
+    .expect("the job ran within 15 s of the restart");
+    assert_eq!(completed, "ran after the restart");
+    assert!(!file.exists(), "a fired one-shot job stays in the file");
+    let (again, _) = second.resume_scheduled().await;
+    assert!(again.is_empty(), "{again:?}");
+}

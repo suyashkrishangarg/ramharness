@@ -26,7 +26,7 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 | EnterPlanMode / ExitPlanMode | `--plan`, `session/mode`, `exit_plan_mode` with approval (ADR 0029 addendum) | Done |
 | EnterWorktree / ExitWorktree | `--worktree` flag only | **Partial** |
 | Monitor (stream a background command) | plugin monitors only | **Partial** |
-| CronCreate / CronList / CronDelete, wakeups | `cron_create`, `cron_list`, `cron_delete` in `serve` (ADR 0040) | Done |
+| CronCreate / CronList / CronDelete, wakeups | `cron_create`, `cron_list`, `cron_delete` in `serve`, kept across restarts (ADR 0040) | Done |
 | Image input | `view_image`, `--vision` | Done |
 
 ## Hooks
@@ -91,6 +91,6 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 
 1. **ExitPlanMode:** done (ADR 0029 addendum).
 2. **SendMessage:** done (ADR 0020 addendum).
-3. **Scheduling:** done in `serve` (ADR 0040); schedules that outlive the process are still open.
+3. **Scheduling:** done in `serve`, and jobs outlive the process (ADR 0040 addendum).
 4. **The missing hook events.** The `agent` hook type is done (ADR 0021 addendum).
 5. **Speed and code optimization**, then the UI at GA.

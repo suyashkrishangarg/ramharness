@@ -568,6 +568,39 @@ impl Server {
         }))
     }
 
+    /// Resumes every session under the root that has scheduled jobs and is
+    /// not open, so its jobs run (`serve` calls it as it starts). Returns
+    /// the sessions resumed, and the reason for each that could not be.
+    pub async fn resume_scheduled(&self) -> (Vec<String>, Vec<String>) {
+        let mut resumed = Vec::new();
+        let mut failed = Vec::new();
+        let Ok(entries) = std::fs::read_dir(&self.config.root) else {
+            return (resumed, failed);
+        };
+        let mut sessions: Vec<String> = entries
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                ram_agent::schedule::Schedules::file_has_jobs(&entry.path().join(SCHEDULES_FILE))
+                    && has_segments(&entry.path())
+            })
+            .filter_map(|entry| entry.file_name().to_str().map(str::to_string))
+            .collect();
+        sessions.sort();
+        for session_id in sessions {
+            if self.registry.contains(&session_id) {
+                continue;
+            }
+            match self
+                .session_resume(Some(json!({ "session_id": session_id })))
+                .await
+            {
+                Ok(_) => resumed.push(session_id),
+                Err(err) => failed.push(format!("{session_id}: {err}")),
+            }
+        }
+        (resumed, failed)
+    }
+
     async fn session_resume(&self, params: Option<Value>) -> Result<Value, ServerError> {
         let params: SessionParams = decode(params)?;
         validate_session_id(&params.session_id)
@@ -1001,7 +1034,9 @@ impl Server {
         logged_mode: Option<ram_agent::mode::Mode>,
     ) -> Result<Arc<dyn TurnProvider>, ServerError> {
         let switch = Arc::new(ram_agent::mode::ModeSwitch::default());
-        let schedules = Arc::new(ram_agent::schedule::Schedules::default());
+        let schedules = Arc::new(ram_agent::schedule::Schedules::persisted(
+            self.config.root.join(session_id).join(SCHEDULES_FILE),
+        ));
         let spec = match name {
             Some(name) if name != self.config.provider.name() => {
                 ProviderSpec::parse(name, self.config.model.as_deref())?
@@ -1107,6 +1142,9 @@ pub(crate) fn event_json(event: &EventEnvelope) -> Value {
 }
 
 /// Whether a session directory already holds durable segments.
+/// A session's scheduled jobs, beside its log (ADR 0040).
+pub const SCHEDULES_FILE: &str = "schedules.json";
+
 fn has_segments(session_dir: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(session_dir) else {
         return false;

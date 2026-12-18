@@ -56,3 +56,26 @@ ramharness had no way to say "check this again in ten minutes" or "every weekday
   sees. It is mutation-checked: without the timer, it times out.
 - **Live:** `serve --stdio` with Gemini 3.5 flash lite. The model scheduled a 10 s job and replied
   "scheduled". The job fired as `[scheduled job-1] …` and created the file it asked for.
+
+## Addendum, 19 December 2026: jobs that outlive the process
+
+- **Where jobs are kept.** A session the server opens keeps its jobs in
+  `<root>/<session>/schedules.json`, beside its log. The file is rewritten, through a temporary
+  file and a rename, after every create, delete and firing. An empty list removes it.
+- **Restarts.**
+  - Resuming a session (`session/resume`) loads its jobs, and its timer starts.
+  - `serve` resumes, as it starts, every session under its root whose file holds a job, so the
+    jobs run with no client attached. This is how Cowork's scheduled tasks behave.
+  - A job whose time passed while no process ran fires once. A recurring job then moves to its
+    next time, within its 7-day lifetime.
+  - Ids continue (`job-3` after `job-2`).
+- **`session/end` keeps the file.** Ending a session closes it in this process; its jobs wait
+  for the next `serve`. To stop a job, delete it with `cron_delete`.
+- **Verified:**
+  - `persisted_jobs_come_back_and_a_missed_one_fires_once` (unit test);
+  - `a_job_outlives_its_server_and_runs_when_the_next_one_starts`: one server makes the job and
+    ends, and a second server on the same root resumes the session and runs it.
+  - Both are mutation-checked: with saving off, both fail.
+  - **Live** with Gemini 3.5 flash lite: `serve --stdio` scheduled a 20 s job and exited. A new
+    `serve` with no client printed "resumed 1 session(s) with scheduled jobs: live", ran the job
+    (it wrote `after.txt`), and removed the file.

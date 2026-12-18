@@ -1658,6 +1658,18 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         config = config.with_auth_token(token);
     }
     let server = std::sync::Arc::new(Server::new(config)?);
+    // Scheduled jobs outlive the process: their sessions run again here.
+    let (resumed, failed) = server.resume_scheduled().await;
+    if !resumed.is_empty() {
+        eprintln!(
+            "ramharness: resumed {} session(s) with scheduled jobs: {}",
+            resumed.len(),
+            resumed.join(", ")
+        );
+    }
+    for failure in failed {
+        eprintln!("ramharness: could not resume a scheduled session: {failure}");
+    }
     if let Some(addr) = args.tcp {
         ram_server::transport::serve_tcp_addr(server, addr).await?;
     } else if let Some(addr) = args.http {
