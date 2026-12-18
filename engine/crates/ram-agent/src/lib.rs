@@ -41,6 +41,7 @@ pub mod schedule;
 pub mod skills;
 pub mod todo;
 pub mod variant;
+pub mod watch;
 
 pub use agent_loop::AgentLoop;
 pub use approval::Approver;

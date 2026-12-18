@@ -365,6 +365,49 @@ impl AgentLoop {
             .extend(outcome.context);
     }
 
+    /// Runs `FileChanged` and `ConfigChange` hooks for what changed since
+    /// the last step; their context reaches the model before this step.
+    async fn watched_changes(
+        &self,
+        messages: &mut Vec<ChatMessage>,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<(), CoreError> {
+        let Some(hooks) = self.hooks.clone().filter(|hooks| {
+            hooks.has(HookEvent::FileChanged, None) || hooks.has(HookEvent::ConfigChange, None)
+        }) else {
+            return Ok(());
+        };
+        for change in hooks.watched_changes() {
+            let path = change.path.to_string_lossy().into_owned();
+            let (event, input) = match change.kind {
+                crate::watch::Kind::File => (
+                    HookEvent::FileChanged,
+                    serde_json::json!({ "file_path": path, "event": change.event }),
+                ),
+                crate::watch::Kind::Config(source) => (
+                    HookEvent::ConfigChange,
+                    serde_json::json!({ "source": source, "file_path": path }),
+                ),
+            };
+            if !hooks.has(event, Some(&change.key)) {
+                continue;
+            }
+            let outcome = hooks.run(event, Some(&change.key), input).await;
+            if let Some(reason) = outcome.blocked {
+                eprintln!(
+                    "ramharness: a {} hook objected to {path}: {reason} (settings apply to new sessions)",
+                    event.name()
+                );
+            }
+            for text in outcome.context {
+                self.hook_feedback(event, &text, messages, events, cancel)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Logs a hook's text and adds it to the conversation as a user message.
     async fn hook_feedback(
         &self,
@@ -824,6 +867,8 @@ impl AgentLoop {
             if let Some(text) = self.monitors.as_ref().and_then(|m| m.take_output()) {
                 note("monitor", text, &mut messages, &events, &cancel).await?;
             }
+            self.watched_changes(&mut messages, &events, &cancel)
+                .await?;
             let switch_notes = std::mem::take(
                 &mut self
                     .model_state

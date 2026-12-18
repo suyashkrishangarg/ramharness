@@ -105,10 +105,19 @@ pub enum HookEvent {
     /// removes a WorktreeCreate hook's folder; after git's own removal it
     /// only hears about it. Output is ignored.
     WorktreeRemove,
+    /// Before a model step, when a file the matcher names (`.env|.envrc`,
+    /// relative to the workspace) was added, changed or removed since the
+    /// last step; plain stdout or `additionalContext` reaches the model.
+    FileChanged,
+    /// Before a model step, when a settings file or skills folder changed
+    /// (matcher: `user_settings`, `project_settings`, `local_settings` or
+    /// `skills`). Settings apply to new sessions; plain stdout or
+    /// `additionalContext` reaches the model, and a block is reported.
+    ConfigChange,
 }
 
 impl HookEvent {
-    pub const ALL: [HookEvent; 23] = [
+    pub const ALL: [HookEvent; 25] = [
         HookEvent::PreToolUse,
         HookEvent::PostToolUse,
         HookEvent::UserPromptSubmit,
@@ -132,6 +141,8 @@ impl HookEvent {
         HookEvent::TaskCompleted,
         HookEvent::WorktreeCreate,
         HookEvent::WorktreeRemove,
+        HookEvent::FileChanged,
+        HookEvent::ConfigChange,
     ];
 
     pub fn name(self) -> &'static str {
@@ -159,6 +170,8 @@ impl HookEvent {
             HookEvent::TaskCompleted => "TaskCompleted",
             HookEvent::WorktreeCreate => "WorktreeCreate",
             HookEvent::WorktreeRemove => "WorktreeRemove",
+            HookEvent::FileChanged => "FileChanged",
+            HookEvent::ConfigChange => "ConfigChange",
         }
     }
 
@@ -181,6 +194,8 @@ impl HookEvent {
                 | HookEvent::InstructionsLoaded
                 | HookEvent::PostModelSwitch
                 | HookEvent::PermissionDenied
+                | HookEvent::FileChanged
+                | HookEvent::ConfigChange
         )
     }
 }
@@ -451,6 +466,9 @@ pub struct Hooks {
     judge: Option<Judge>,
     /// What `mcp_tool` hooks call.
     tools: HookTools,
+    /// The files `FileChanged` and `ConfigChange` hooks watch; shared by
+    /// the session's clones.
+    watch: std::sync::Arc<crate::watch::Watch>,
 }
 
 /// The model client `prompt` hooks ask.
@@ -524,6 +542,7 @@ impl Hooks {
             agent_type: None,
             judge: None,
             tools: HookTools::default(),
+            watch: Default::default(),
         };
         for file in files {
             let Ok(text) = std::fs::read_to_string(&file) else {
@@ -541,6 +560,7 @@ impl Hooks {
                 Err(err) => notes.push(format!("{}: not valid JSON ({err})", file.display())),
             }
         }
+        let watch_home = home;
         // Plugin hooks: the plugin's variables expanded in the commands and
         // set in the process's environment.
         for plugin in crate::plugins::discover(home) {
@@ -555,7 +575,36 @@ impl Hooks {
                 );
             }
         }
+        hooks.start_watch(watch_home);
         (hooks, notes)
+    }
+
+    /// Notes the state of what `FileChanged` and `ConfigChange` hooks watch.
+    fn start_watch(&mut self, home: Option<&Path>) {
+        let files: Vec<String> = self
+            .describe()
+            .into_iter()
+            .filter(|(event, ..)| *event == HookEvent::FileChanged.name())
+            .filter_map(|(_, matcher, ..)| matcher)
+            .flat_map(|matcher| {
+                matcher
+                    .split('|')
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let config = self.has(HookEvent::ConfigChange, None);
+        self.watch = std::sync::Arc::new(crate::watch::Watch::new(&self.cwd, home, &files, config));
+    }
+
+    /// What changed among the watched files since the last call.
+    pub fn watched_changes(&self) -> Vec<crate::watch::Change> {
+        if self.watch.is_empty() {
+            return Vec::new();
+        }
+        self.watch.changes()
     }
 
     /// Hooks from one settings object; returns notes on entries it skipped.
@@ -567,8 +616,10 @@ impl Hooks {
             agent_type: None,
             judge: None,
             tools: HookTools::default(),
+            watch: Default::default(),
         };
         let notes = hooks.add_settings(settings);
+        hooks.start_watch(None);
         (hooks, notes)
     }
 
@@ -756,7 +807,9 @@ impl Hooks {
             | HookEvent::InstructionsLoaded
             | HookEvent::PostModelSwitch
             | HookEvent::WorktreeCreate
-            | HookEvent::WorktreeRemove => false,
+            | HookEvent::WorktreeRemove
+            | HookEvent::FileChanged
+            | HookEvent::ConfigChange => false,
         });
         self.subagent = true;
         self
@@ -1005,6 +1058,8 @@ impl Hooks {
                                     | HookEvent::PostModelSwitch
                                     | HookEvent::PermissionDenied
                                     | HookEvent::WorktreeCreate
+                                    | HookEvent::FileChanged
+                                    | HookEvent::ConfigChange
                             ) && !stdout.is_empty()
                             {
                                 outcome.context.push(stdout.to_string());

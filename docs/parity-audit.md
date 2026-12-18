@@ -31,14 +31,15 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 
 ## Hooks
 
-- **Events (23):** PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch,
+- **Events (25):** PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch,
   UserPromptSubmit, UserPromptExpansion, Stop, StopFailure, SubagentStart, SubagentStop,
   SessionStart, SessionEnd, PreCompact, PostCompact, Notification, PermissionRequest,
   InstructionsLoaded, PostModelSwitch, PermissionDenied, TaskCreated, TaskCompleted,
-  WorktreeCreate and WorktreeRemove. All are Done.
+  WorktreeCreate, WorktreeRemove, FileChanged and ConfigChange. All are Done.
+- **Not applicable:** CwdChanged. ramharness has no working directory that persists between
+  shell calls; each call names its own `workdir`.
 - **Missing events:**
   - Interrupt;
-  - CwdChanged, FileChanged and ConfigChange;
   - Elicitation;
   - PreModelSwitch, which needs a user model-switch command first.
 - **Handler types:** `command`, `http`, `prompt`, `agent` and `mcp_tool` are all Done.

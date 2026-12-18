@@ -400,3 +400,33 @@ calls a tool of a connected MCP server in a command's place.
   - live with Gemini 3.5 flash lite: `run --worktree` with a WorktreeCreate hook. The agent
     wrote `hello.txt` in the hook's folder, the worktree was kept with that change, and the
     workspace was untouched.
+
+## Addendum, 19 December 2026: FileChanged and ConfigChange
+
+- **How changes are seen.** When a session's hooks load, it notes the modification time and size
+  of each watched path. Before every model step it compares them again, so it needs a few `stat`
+  calls and no watcher thread (`ram-agent/src/watch.rs`). Each change runs its hooks once.
+  - A change made during a step is heard before the next step.
+  - A change made between turns is heard at the next turn's first step.
+- **FileChanged.**
+  - **Matcher:** the files to watch, `|`-separated, relative to the workspace (for example
+    `.env|.envrc`). The names are taken literally.
+  - **Input:** `{file_path, event}`, where `event` is `add`, `change` or `unlink`.
+  - **Output:** plain stdout or `additionalContext` reaches the model as `[FileChanged hook] …`.
+- **ConfigChange.**
+  - **Watches** `settings.json` and `settings.local.json` under `.ramharness` and `.claude`,
+    in the workspace and in the user's home, plus the skills folders there.
+  - **Matcher:** `user_settings`, `project_settings`, `local_settings` or `skills`.
+  - **Input:** `{source, file_path}`.
+  - **Output:** context reaches the model.
+  - **Blocking:** ramharness reads settings when a session starts, so there is no change in the
+    running session to stop. A block is reported to the user, and the new settings still apply
+    to new sessions.
+- **CwdChanged has no counterpart.** No working directory persists between shell calls; each
+  call names its own `workdir`.
+- Subagents do not run these hooks, since the parent's steps hear the changes.
+- **Verified:**
+  - `file_and_config_change_hooks_tell_the_next_step_what_changed` (mutation-checked);
+  - `watch::tests::changes_are_seen_once_as_add_change_and_unlink`;
+  - live with Gemini 3.5 flash lite: the model quoted `[FileChanged hook] WATCHER-7 saw add
+    notes.txt` after writing the file.

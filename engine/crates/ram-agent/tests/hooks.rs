@@ -1699,3 +1699,110 @@ async fn task_hooks_hear_new_and_completed_tasks_and_can_refuse_a_completion() {
         "{created}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn file_and_config_change_hooks_tell_the_next_step_what_changed() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    std::fs::write(
+        workspace.path().join("said.py"),
+        "import json,os,sys\nd=json.load(sys.stdin)\nprint(d['hook_event_name'], d.get('event') or d.get('source'), os.path.basename(d['file_path']))\n",
+    )
+    .expect("script");
+    let hook = json!([{"hooks": [{"type": "command", "command": python, "args": ["said.py"]}]}]);
+    let settings = json!({"hooks": {
+        "FileChanged": [{"matcher": "notes.txt|other.txt", "hooks": hook[0]["hooks"]}],
+        "ConfigChange": [{"matcher": "local_settings", "hooks": hook[0]["hooks"]}]
+    }});
+    let (hooks, notes) = Hooks::from_settings(workspace.path(), &settings);
+    assert!(notes.is_empty(), "{notes:?}");
+    let shells = ShellInventory::discover();
+    let mut policy = workspace_policy(workspace.path(), &shells);
+    policy.allow_unconfined = true;
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+            .expect("dispatcher"),
+    );
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(vec![
+            ModelReply {
+                tool_calls: vec![call(
+                    "w1",
+                    "write",
+                    r#"{"path":"notes.txt","content":"hi"}"#,
+                )],
+                ..ModelReply::default()
+            },
+            ModelReply {
+                tool_calls: vec![call(
+                    "w2",
+                    "write",
+                    r#"{"path":"other-name.txt","content":"x"}"#,
+                )],
+                ..ModelReply::default()
+            },
+            text_reply("first turn done"),
+            text_reply("second turn done"),
+        ])),
+        requests: requests.clone(),
+    };
+    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile).with_hooks(hooks);
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("watch"),
+    )
+    .expect("spawn");
+    let summary = session
+        .prompt("write notes")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    assert_eq!(summary.status, TurnStatus::Completed, "{}", summary.message);
+    // Settings changed between turns, by someone else.
+    std::fs::create_dir_all(workspace.path().join(".claude")).expect("mkdir");
+    std::fs::write(
+        workspace.path().join(".claude/settings.local.json"),
+        r#"{"model":"other"}"#,
+    )
+    .expect("settings");
+    let summary = session
+        .prompt("again")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(summary.status, TurnStatus::Completed, "{}", summary.message);
+    let requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let said = |index: usize, text: &str| {
+        requests[index]
+            .messages
+            .iter()
+            .filter(|m| m.content.contains(text))
+            .count()
+    };
+    let added = "[FileChanged hook] FileChanged add notes.txt";
+    assert_eq!(
+        said(0, added),
+        0,
+        "nothing had changed before the first step"
+    );
+    assert_eq!(said(1, added), 1, "the step after the write hears of it");
+    assert_eq!(said(2, added), 1, "and is told only once");
+    assert_eq!(said(2, "other-name.txt\n"), 0);
+    let config = "[ConfigChange hook] ConfigChange local_settings settings.local.json";
+    assert_eq!(said(2, config), 0);
+    assert_eq!(
+        said(3, config),
+        1,
+        "the next turn hears the settings changed"
+    );
+}
