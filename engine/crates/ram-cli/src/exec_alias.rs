@@ -105,6 +105,7 @@ pub(crate) async fn run(cli: ExecCli) -> anyhow::Result<()> {
         worktree: cli.worktree.then(String::new),
         variant: cli.variant.clone(),
         allow_network: cli.allow_network,
+        add_dirs: Vec::new(),
         vision: false,
         plan: false,
         tools: super::ToolArgs::default(),

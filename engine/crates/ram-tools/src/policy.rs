@@ -18,6 +18,32 @@ use crate::shell::ShellInventory;
 /// Windows uses MXC's ProcessContainer requirements: the system root is
 /// read-only, the workspace is writable, and the environment is a verbatim
 /// block with the user profile redirected into the workspace.
+/// Makes `dir` writable as the workspace is: its `.git/config` and
+/// `.git/hooks` read-only, and its `.env` files and startup files denied
+/// (`--add-dir`).
+pub fn with_added_root(mut policy: SandboxPolicy, dir: &Path) -> SandboxPolicy {
+    let canonical = dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    if !policy.writable_roots.contains(&canonical) {
+        policy.writable_roots.push(canonical.clone());
+    }
+    let (git_rules, denied): (Vec<PathBuf>, Vec<PathBuf>) =
+        ProtectedPaths::with_home(&canonical, None)
+            .all_denied_paths()
+            .into_iter()
+            .partition(|path| is_git_config_or_hooks(path) && path.exists());
+    let denied: Vec<PathBuf> = denied
+        .into_iter()
+        .filter(|path| !policy.denied_paths.contains(path))
+        .collect();
+    policy = policy.with_denied_paths(denied);
+    for path in git_rules {
+        if !policy.readonly_roots.contains(&path) {
+            policy = policy.with_readonly_root(path);
+        }
+    }
+    policy
+}
+
 pub fn workspace_policy(workspace: &Path, shells: &ShellInventory) -> SandboxPolicy {
     let canonical = dunce::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
     let mut policy = base_policy(&canonical);

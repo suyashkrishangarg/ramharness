@@ -343,6 +343,19 @@ impl Profile {
         self
     }
 
+    /// Tells the model about folders added to the workspace (`--add-dir`).
+    pub fn with_added_dirs(mut self, dirs: &[std::path::PathBuf]) -> Self {
+        if !dirs.is_empty() {
+            let list: Vec<String> = dirs.iter().map(|dir| dir.display().to_string()).collect();
+            self.system_prompt.push_str(&format!(
+                "\n\nThese folders were added to the workspace: you may also read and write in \
+                 them, with absolute paths: {}.",
+                list.join(", ")
+            ));
+        }
+        self
+    }
+
     /// Appends a workspace snapshot ([`crate::snapshot`]) to the system
     /// prompt.
     pub fn with_snapshot(mut self, snapshot: &str) -> Self {

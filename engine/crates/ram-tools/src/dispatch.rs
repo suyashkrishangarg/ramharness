@@ -268,6 +268,26 @@ impl ToolDispatcher {
         })
     }
 
+    /// Adds folders to the workspace (`--add-dir`): the file tools may use
+    /// them, sandboxed commands may write them, and their git internals,
+    /// `.env` and startup files are protected as the workspace's are.
+    pub fn with_added_dirs(mut self, dirs: &[PathBuf]) -> Result<Self, ToolFailure> {
+        self.workspace = self.workspace.with_added(dirs)?;
+        let added = self.workspace.added().to_vec();
+        self.protected = ProtectedPaths::new(self.workspace.root()).with_added(&added);
+        for dir in &added {
+            self.policy = crate::policy::with_added_root(self.policy.clone(), dir);
+        }
+        self.policy.validate().map_err(|error| {
+            ToolFailure::new(
+                ToolErrorCode::Backend,
+                format!("sandbox policy is invalid: {error}"),
+                "Check the added folders, then retry.",
+            )
+        })?;
+        Ok(self)
+    }
+
     pub fn with_limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
         self

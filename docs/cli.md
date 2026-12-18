@@ -63,6 +63,7 @@ the session.
 | `--allow-network` | let shell commands use the network and turn on `web_fetch` and `web_search` (ADR 0026) |
 | `--plugin-dir DIR` | load the Claude Code plugin in DIR for this run (any command; repeatable; ADR 0032) |
 | `--vision` | offer `view_image` to any model (ADR 0028) |
+| `--add-dir DIR` | also read and write DIR besides the workspace; its git internals, `.env` and startup files stay protected; repeatable (ADR 0045) |
 | `--allowed-tools ENTRIES` | allow rules for this run, in settings syntax (`Read,Bash(git log:*)`); repeatable |
 | `--disallowed-tools ENTRIES` | a bare name (`Bash`, `apply_patch`, `web_fetch`) leaves the tool out and denies it; `Bash(rm:*)` denies matching calls; repeatable |
 | `--append-system-prompt TEXT` | text added to the end of the system prompt |

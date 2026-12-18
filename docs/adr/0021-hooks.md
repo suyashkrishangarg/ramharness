@@ -509,3 +509,11 @@ calls a tool of a connected MCP server in a command's place.
   - live with Gemini 3.5 flash lite and the snapshot off: `/files` with
     `` !`Get-ChildItem -Name -File` `` ran in the MXC sandbox as `command-shell-1`, and the model
     named both files without a tool call.
+
+## Addendum, 19 December 2026: DirectoryAdded
+
+- **When:** once at the session's first turn, for each folder given with `--add-dir`.
+- **Input:** `{directory, source: "add_dir"}`.
+- **Output:** plain stdout or `additionalContext` reaches the model. It cannot block.
+- **Details** are in ADR 0045.
+- Hook events: 31.

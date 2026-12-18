@@ -134,6 +134,8 @@ pub struct ServerConfig {
     pub client_approvals: bool,
     /// Sandboxed commands and `web_fetch` may use the network.
     pub allow_network: bool,
+    /// Folders added to the workspace (`--add-dir`).
+    pub added_dirs: Vec<PathBuf>,
     /// Offer `view_image` whatever the model's name says.
     pub vision: bool,
     /// Sessions plan instead of acting (`--plan`).
@@ -162,6 +164,7 @@ impl ServerConfig {
             monitors: false,
             client_approvals: false,
             allow_network: false,
+            added_dirs: Vec::new(),
             vision: false,
             plan: false,
             overrides: crate::provider::SessionOverrides::default(),
@@ -190,6 +193,12 @@ impl ServerConfig {
     /// Lets sandboxed commands and `web_fetch` use the network.
     pub fn with_network(mut self, allow: bool) -> Self {
         self.allow_network = allow;
+        self
+    }
+
+    /// Adds folders the sessions may read and write besides the workspace.
+    pub fn with_added_dirs(mut self, dirs: Vec<PathBuf>) -> Self {
+        self.added_dirs = dirs;
         self
     }
 
@@ -1137,6 +1146,7 @@ impl Server {
             routing: self.config.routing.clone(),
             variant: self.config.variant.clone(),
             allow_network: self.config.allow_network,
+            added_dirs: self.config.added_dirs.clone(),
             vision: self.config.vision,
             plan: self.config.plan,
             overrides: self.config.overrides.clone(),

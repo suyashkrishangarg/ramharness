@@ -31,16 +31,16 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 
 ## Hooks
 
-- **Events (30):** PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch,
+- **Events (31):** PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch,
   UserPromptSubmit, UserPromptExpansion, Stop, StopFailure, SubagentStart, SubagentStop,
   SessionStart, SessionEnd, PreCompact, PostCompact, Notification, PermissionRequest,
   InstructionsLoaded, PreModelSwitch, PostModelSwitch, PermissionDenied, TaskCreated,
   TaskCompleted, WorktreeCreate, WorktreeRemove, FileChanged, ConfigChange, Interrupt,
-  Elicitation, ElicitationResult and PreSkillShellCommand (30). All are Done.
+  Elicitation, ElicitationResult, PreSkillShellCommand and DirectoryAdded (31). All are Done.
 - **Not applicable:** CwdChanged. ramharness has no working directory that persists between
   shell calls; each call names its own `workdir`.
-- **Missing events** (Claude Code has 35): Setup, MessageDisplay, TeammateIdle (needs agent
-  teams) and DirectoryAdded (needs `/add-dir`).
+- **Missing events** (Claude Code has 35): Setup, MessageDisplay and TeammateIdle (needs agent
+  teams).
 - **`` !`command` `` in slash commands:** Done (ADR 0021 addendum). In skills: Missing.
 - **MCP elicitation:** Done. Servers may ask for a form or a page to open; hooks answer first,
   then the user (ADR 0021 addendum).
@@ -71,8 +71,9 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
   - the interactive terminal UI, `ramharness chat`, with a status line and Claude Code's keys;
   - the slash commands `/model`, `/clear`, `/context`, `/cost`, `/mode`, `/plan`, `/status`
     and `/help`.
+- **Done:** `--add-dir` (ADR 0045).
 - **Missing:**
-  - `/export` and `/add-dir`;
+  - `/export`, and `/add-dir` during a session;
   - a custom status-line command;
   - typing ahead while a turn runs;
   - persisted input history;

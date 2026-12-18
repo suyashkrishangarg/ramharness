@@ -791,6 +791,30 @@ impl AgentLoop {
                     .await?;
                 }
             }
+            if let Some(hooks) = self.hooks_for(HookEvent::DirectoryAdded, None) {
+                for dir in self.dispatcher.workspace().added() {
+                    let outcome = hooks
+                        .run(
+                            HookEvent::DirectoryAdded,
+                            None,
+                            serde_json::json!({
+                                "directory": dir.to_string_lossy(),
+                                "source": "add_dir",
+                            }),
+                        )
+                        .await;
+                    for context in outcome.context {
+                        self.hook_feedback(
+                            HookEvent::DirectoryAdded,
+                            &context,
+                            &mut messages,
+                            &events,
+                            &cancel,
+                        )
+                        .await?;
+                    }
+                }
+            }
         }
         // `/compact [focus]` summarizes the conversation so far and ends the
         // turn; the prompt stays after the summary, as in any compaction.

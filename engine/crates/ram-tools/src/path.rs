@@ -60,10 +60,12 @@ impl PathFailure {
     }
 }
 
-/// The workspace root every file tool is confined to.
+/// The workspace root every file tool is confined to, and any folders
+/// added to it (`--add-dir`). Relative paths are relative to the root.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workspace {
     root: PathBuf,
+    added: Vec<PathBuf>,
 }
 
 impl Workspace {
@@ -84,11 +86,36 @@ impl Workspace {
                 "Point the session at a directory.",
             ));
         }
-        Ok(Self { root })
+        Ok(Self {
+            root,
+            added: Vec::new(),
+        })
+    }
+
+    /// Adds folders the file tools may also use; each must be an existing
+    /// directory.
+    pub fn with_added(mut self, dirs: &[PathBuf]) -> Result<Self, ToolFailure> {
+        for dir in dirs {
+            let added = Self::new(dir)?.root;
+            if added != self.root && !self.added.contains(&added) {
+                self.added.push(added);
+            }
+        }
+        Ok(self)
     }
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The folders added to the workspace, canonical.
+    pub fn added(&self) -> &[PathBuf] {
+        &self.added
+    }
+
+    /// Whether `path` is inside the root or an added folder.
+    fn contains(&self, path: &Path) -> bool {
+        path_is_within(path, &self.root) || self.added.iter().any(|dir| path_is_within(path, dir))
     }
 
     /// Resolves `raw` to an absolute, canonical path inside the workspace.
@@ -105,7 +132,7 @@ impl Workspace {
         };
         let normalized = normalize_lexically(&absolute);
         let resolved = canonicalize_best_effort(&normalized);
-        if !path_is_within(&resolved, &self.root) {
+        if !self.contains(&resolved) {
             return Err(PathFailure::outside(resolved));
         }
         Ok(resolved)
@@ -156,7 +183,7 @@ impl Workspace {
             ));
         };
         let resolved = canonicalize_best_effort(parent).join(name);
-        if !path_is_within(&resolved, &self.root) {
+        if !self.contains(&resolved) {
             return Err(PathFailure::outside(resolved));
         }
         Ok(resolved)
@@ -251,6 +278,8 @@ const STARTUP_FILES: &[&str] = &[
 pub struct ProtectedPaths {
     workspace: PathBuf,
     home: Option<PathBuf>,
+    /// Folders added to the workspace: protected as the workspace is.
+    added: Vec<PathBuf>,
 }
 
 impl ProtectedPaths {
@@ -258,6 +287,7 @@ impl ProtectedPaths {
         Self {
             workspace: workspace.into(),
             home: home_dir(),
+            added: Vec::new(),
         }
     }
 
@@ -265,7 +295,15 @@ impl ProtectedPaths {
         Self {
             workspace: workspace.into(),
             home,
+            added: Vec::new(),
         }
+    }
+
+    /// Protects the git internals, `.env` files and the like in `dirs` as
+    /// in the workspace.
+    pub fn with_added(mut self, dirs: &[PathBuf]) -> Self {
+        self.added.extend(dirs.iter().cloned());
+        self
     }
 
     pub fn is_protected(&self, path: &Path) -> bool {
@@ -282,6 +320,11 @@ impl ProtectedPaths {
         }
         if let Some(relative) = relative_components(path, &self.workspace) {
             return workspace_protected(&relative);
+        }
+        for dir in &self.added {
+            if let Some(relative) = relative_components(path, dir) {
+                return workspace_protected(&relative);
+            }
         }
         if let Some(relative) = self
             .home

@@ -131,10 +131,14 @@ pub enum HookEvent {
     /// `Bash` or `PowerShell`). It can only block: exit 2, `decision:
     /// block` or `permissionDecision: deny`.
     PreSkillShellCommand,
+    /// When a folder is added to the workspace (`--add-dir`), at the
+    /// session's first turn: `{directory, source}`. Context reaches the
+    /// model; it cannot block (the folder was added by the user).
+    DirectoryAdded,
 }
 
 impl HookEvent {
-    pub const ALL: [HookEvent; 30] = [
+    pub const ALL: [HookEvent; 31] = [
         HookEvent::PreToolUse,
         HookEvent::PostToolUse,
         HookEvent::UserPromptSubmit,
@@ -165,6 +169,7 @@ impl HookEvent {
         HookEvent::Elicitation,
         HookEvent::ElicitationResult,
         HookEvent::PreSkillShellCommand,
+        HookEvent::DirectoryAdded,
     ];
 
     pub fn name(self) -> &'static str {
@@ -199,6 +204,7 @@ impl HookEvent {
             HookEvent::Elicitation => "Elicitation",
             HookEvent::ElicitationResult => "ElicitationResult",
             HookEvent::PreSkillShellCommand => "PreSkillShellCommand",
+            HookEvent::DirectoryAdded => "DirectoryAdded",
         }
     }
 
@@ -848,7 +854,8 @@ impl Hooks {
             | HookEvent::ConfigChange
             | HookEvent::Interrupt
             | HookEvent::PreModelSwitch
-            | HookEvent::PreSkillShellCommand => false,
+            | HookEvent::PreSkillShellCommand
+            | HookEvent::DirectoryAdded => false,
         });
         self.subagent = true;
         self
@@ -1118,6 +1125,7 @@ impl Hooks {
                                     | HookEvent::WorktreeCreate
                                     | HookEvent::FileChanged
                                     | HookEvent::ConfigChange
+                                    | HookEvent::DirectoryAdded
                             ) && !stdout.is_empty()
                             {
                                 outcome.context.push(stdout.to_string());

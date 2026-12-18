@@ -352,6 +352,15 @@ impl ProviderSpec {
             options.allow_network,
             options.sandbox_root.as_deref(),
         )
+        .and_then(|(dispatcher, shells)| {
+            if options.added_dirs.is_empty() {
+                return Ok((dispatcher, shells));
+            }
+            let dispatcher = dispatcher
+                .with_added_dirs(&options.added_dirs)
+                .map_err(|failure| format!("--add-dir: {}", failure.render()))?;
+            Ok((dispatcher, shells))
+        })
         .map_err(|reason| ProviderError::Setup {
             provider: name.to_string(),
             reason,
@@ -389,6 +398,7 @@ impl ProviderSpec {
             }
         }
         let mut profile = profile
+            .with_added_dirs(dispatcher.workspace().added())
             .with_project_memory(&root)
             .with_skills(ram_agent::skills::Skills::discover(&root, home.as_deref()))
             .with_vision(vision);
@@ -802,6 +812,8 @@ pub struct AgentOptions {
     /// Slash commands' `` !`command` `` lines for the session's turns; kept
     /// by the server. Never for a subagent.
     pub prompt_shell: Option<Arc<ram_agent::prompt_shell::PromptShell>>,
+    /// Folders added to the workspace (`--add-dir`).
+    pub added_dirs: Vec<PathBuf>,
 }
 
 /// Where a session's subagents live.

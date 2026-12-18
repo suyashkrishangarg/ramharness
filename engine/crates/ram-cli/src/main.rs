@@ -321,6 +321,11 @@ struct RunArgs {
     #[arg(long)]
     workspace: Option<PathBuf>,
 
+    /// Also read and write this folder besides the workspace; repeatable.
+    /// Its git internals, `.env` and startup files stay protected.
+    #[arg(long = "add-dir", value_name = "DIR")]
+    add_dirs: Vec<PathBuf>,
+
     /// Work in a new git worktree made from HEAD, on branch
     /// `ramharness/<NAME>` (default: the session id). An unchanged worktree is
     /// removed at the end; a changed one is kept and reported.
@@ -1050,6 +1055,7 @@ fn server_for(
             .with_checkpoints(!args.no_checkpoints)
             .with_monitors(true)
             .with_network(args.allow_network)
+            .with_added_dirs(args.add_dirs.clone())
             .with_vision(args.vision)
             .with_plan_mode(args.plan)
             .with_overrides(args.tools.overrides()?),

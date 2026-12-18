@@ -437,3 +437,66 @@ fn a_notebook_reads_as_cells_and_a_cell_is_edited_after_reading() {
     assert!(again.output.contains("print(7 * 6)"), "{}", again.output);
     assert!(!again.output.contains(">>> output:"), "{}", again.output);
 }
+
+#[test]
+fn an_added_folder_is_usable_and_protected_like_the_workspace() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let other = tempfile::tempdir().expect("other");
+    let outside = tempfile::tempdir().expect("outside");
+    write(&other, "lib/notes.txt", "shared notes\n");
+    write(&other, ".env", "SECRET=value\n");
+    write(&other, ".git/config", "[core]\n");
+    write(&outside, "x.txt", "x\n");
+    let tools = dispatcher(&temp)
+        .with_added_dirs(&[other.path().to_path_buf()])
+        .expect("added");
+    let other_root = dunce::canonicalize(other.path()).expect("canonical");
+    let path = |relative: &str| other_root.join(relative).display().to_string();
+
+    let read = tools.run(&ToolCall::new(
+        "c1",
+        "read",
+        json!({ "path": path("lib/notes.txt") }),
+    ));
+    assert!(read.ok, "{}", read.output);
+    assert!(read.output.contains("shared notes"));
+    let wrote = tools.run(&ToolCall::new(
+        "c2",
+        "write",
+        json!({ "path": path("lib/new.txt"), "content": "made here\n" }),
+    ));
+    assert!(wrote.ok, "{}", wrote.output);
+    assert_eq!(
+        std::fs::read_to_string(other_root.join("lib/new.txt")).expect("written"),
+        "made here\n"
+    );
+
+    for protected in [".env", ".git/config"] {
+        let read = tools.run(&ToolCall::new(
+            "c3",
+            "read",
+            json!({ "path": path(protected) }),
+        ));
+        assert!(!read.ok, "{protected} must stay protected: {}", read.output);
+        assert_eq!(read.failure.expect("failure").code, ToolErrorCode::Denied);
+    }
+    let elsewhere = dunce::canonicalize(outside.path())
+        .expect("canonical")
+        .join("x.txt");
+    let read = tools.run(&ToolCall::new(
+        "c4",
+        "read",
+        json!({ "path": elsewhere.display().to_string() }),
+    ));
+    assert!(!read.ok, "a folder not added stays out: {}", read.output);
+
+    let policy = tools.policy();
+    assert!(policy.writable_roots.contains(&other_root));
+    assert!(policy.denied_paths.contains(&other_root.join(".env")));
+    assert!(
+        tools
+            .with_added_dirs(&[temp.path().join("no-such-folder")])
+            .is_err(),
+        "a missing folder is refused"
+    );
+}
