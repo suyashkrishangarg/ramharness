@@ -861,6 +861,14 @@ pub fn agent_dispatcher(
         .filter_map(ram_agent::plugins::Plugin::bin_dir)
         .collect();
     policy = ram_tools::policy::with_path_dirs(policy, &bins);
+    // A skill's scripts sit beside its instructions: commands may read the
+    // skill folders outside the workspace, never write them.
+    for root in ram_agent::skills::home_skill_roots(user_home().as_deref()) {
+        let root = crate::rewind::canonical(&root);
+        if !policy.readonly_roots.contains(&root) {
+            policy = policy.with_readonly_root(root);
+        }
+    }
     let mxc = MxcBackend::new();
     let backend: Arc<dyn SandboxBackend> = if mxc.available() {
         Arc::new(mxc)

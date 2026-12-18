@@ -8,6 +8,12 @@
 //! Skills are found in `.ramharness/skills`, `.claude/skills` and
 //! `.agents/skills`, in the workspace first and then in the home folder; a
 //! workspace skill wins over a home skill with the same name.
+//!
+//! Built-in skills come last: `docx`, `xlsx`, `pptx` and `pdf` make and read
+//! documents with Python's standard library (Cowork's document skills). They
+//! ship inside the binary and are written to `~/.ramharness/builtin-skills`
+//! when missing or out of date; a skill of the same name replaces one.
+//! `RAMHARNESS_NO_BUILTIN_SKILLS=1` turns them off.
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -93,6 +99,16 @@ impl Skills {
                 }
             }
         }
+        if let Some(home) = home
+            && std::env::var_os(NO_BUILTIN_ENV).is_none()
+        {
+            for skill in builtin(home) {
+                if skills.len() < MAX_SKILLS && !skills.iter().any(|known| known.name == skill.name)
+                {
+                    skills.push(skill);
+                }
+            }
+        }
         Self { skills }
     }
 
@@ -140,6 +156,128 @@ impl Skills {
             Some(file) => bundled_file(skill, file),
         }
     }
+}
+
+/// The folders outside the workspace that hold skills: the home skill
+/// folders, the built-in skills and plugin skills. Commands may read them,
+/// so a skill's scripts run where they are.
+pub fn home_skill_roots(home: Option<&Path>) -> Vec<PathBuf> {
+    let Some(home) = home else {
+        return Vec::new();
+    };
+    let mut roots: Vec<PathBuf> = SKILL_DIRS.iter().map(|dir| home.join(dir)).collect();
+    if std::env::var_os(NO_BUILTIN_ENV).is_none() {
+        // Written now if missing, so the folder exists to be granted.
+        builtin(home);
+        roots.push(home.join(".ramharness").join("builtin-skills"));
+    }
+    for plugin in crate::plugins::discover(Some(home)) {
+        roots.extend(plugin.skill_dirs());
+    }
+    roots.retain(|root| root.is_dir());
+    roots.dedup();
+    roots
+}
+
+/// Set to turn the built-in skills off.
+pub const NO_BUILTIN_ENV: &str = "RAMHARNESS_NO_BUILTIN_SKILLS";
+
+/// The built-in skills' files, by skill: (path in the skill folder, text).
+type BuiltinSkill = (&'static str, &'static [(&'static str, &'static str)]);
+
+const BUILTIN: &[BuiltinSkill] = &[
+    (
+        "docx",
+        &[
+            ("SKILL.md", include_str!("../builtin-skills/docx/SKILL.md")),
+            (
+                "make_docx.py",
+                include_str!("../builtin-skills/docx/make_docx.py"),
+            ),
+            (
+                "read_docx.py",
+                include_str!("../builtin-skills/docx/read_docx.py"),
+            ),
+        ],
+    ),
+    (
+        "xlsx",
+        &[
+            ("SKILL.md", include_str!("../builtin-skills/xlsx/SKILL.md")),
+            (
+                "make_xlsx.py",
+                include_str!("../builtin-skills/xlsx/make_xlsx.py"),
+            ),
+            (
+                "read_xlsx.py",
+                include_str!("../builtin-skills/xlsx/read_xlsx.py"),
+            ),
+        ],
+    ),
+    (
+        "pptx",
+        &[
+            ("SKILL.md", include_str!("../builtin-skills/pptx/SKILL.md")),
+            (
+                "make_pptx.py",
+                include_str!("../builtin-skills/pptx/make_pptx.py"),
+            ),
+            (
+                "read_pptx.py",
+                include_str!("../builtin-skills/pptx/read_pptx.py"),
+            ),
+        ],
+    ),
+    (
+        "pdf",
+        &[
+            ("SKILL.md", include_str!("../builtin-skills/pdf/SKILL.md")),
+            (
+                "make_pdf.py",
+                include_str!("../builtin-skills/pdf/make_pdf.py"),
+            ),
+            (
+                "pdf_tool.py",
+                include_str!("../builtin-skills/pdf/pdf_tool.py"),
+            ),
+        ],
+    ),
+];
+
+/// Writes the built-in skills under `home` when missing or changed, and
+/// loads them. A skill that cannot be written is left out.
+fn builtin(home: &Path) -> Vec<Skill> {
+    let base = home.join(".ramharness").join("builtin-skills");
+    let mut found = Vec::new();
+    for (name, files) in BUILTIN {
+        let dir = base.join(name);
+        let stamp = files
+            .iter()
+            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, (path, text)| {
+                path.bytes().chain(text.bytes()).fold(hash, |hash, byte| {
+                    (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+                })
+            });
+        let stamp = format!("{stamp:016x}");
+        let stamp_file = dir.join(".stamp");
+        if std::fs::read_to_string(&stamp_file).ok().as_deref() != Some(stamp.as_str()) {
+            let written = std::fs::create_dir_all(&dir).and_then(|()| {
+                for (path, text) in *files {
+                    std::fs::write(dir.join(path), text)?;
+                }
+                std::fs::write(&stamp_file, &stamp)
+            });
+            if let Err(err) = written {
+                eprintln!(
+                    "ramharness: built-in skill {name} not written to {}: {err}",
+                    dir.display()
+                );
+                continue;
+            }
+        }
+        found.extend(load(&dir));
+    }
+    found
 }
 
 /// The `skill` tool's schema.
@@ -257,10 +395,17 @@ fn instructions(skill: &Skill) -> String {
     let body = split_front_matter(&text).map_or(text.as_str(), |(_, body)| body);
     let mut files: Vec<String> = Vec::new();
     collect_files(&skill.dir, &skill.dir, &mut files, 0);
-    files.retain(|file| file != "SKILL.md");
+    files.retain(|file| file != "SKILL.md" && !file.starts_with('.'));
     files.sort();
     let body = crate::plugins::expand(body.trim(), &skill.vars);
-    let mut answer = format!("# Skill: {}\n\n{}", skill.name, body);
+    let mut answer = format!(
+        "# Skill: {}\nFolder: {}\n\n{}",
+        skill.name,
+        dunce_canonical(&skill.dir)
+            .unwrap_or_else(|| skill.dir.clone())
+            .display(),
+        body
+    );
     if !files.is_empty() {
         answer.push_str(&format!(
             "\n\nFiles bundled with this skill (load one with `skill` and `file`): {}",
@@ -393,6 +538,7 @@ mod tests {
             .list()
             .iter()
             .map(|skill| (skill.name.as_str(), skill.description.as_str()))
+            .filter(|(name, _)| !BUILTIN.iter().any(|(builtin, _)| builtin == name))
             .collect();
         assert_eq!(
             listed,
@@ -417,7 +563,8 @@ mod tests {
 
         let body = skills.answer(&json!({"name": "report"}));
         assert!(
-            body.starts_with("# Skill: report\n\nUse the template."),
+            body.starts_with("# Skill: report\nFolder: ")
+                && body.contains("report\n\nUse the template."),
             "{body}"
         );
         assert!(body.contains("template.md"), "{body}");
@@ -442,5 +589,61 @@ mod tests {
                 .answer(&json!({"name": "nope"}))
                 .starts_with("unknown_skill")
         );
+    }
+
+    #[test]
+    fn builtin_document_skills_are_written_to_home_and_yield_to_a_skill_of_the_same_name() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let home = tempfile::tempdir().expect("home");
+        let skills = Skills::discover(workspace.path(), Some(home.path()));
+        let names: Vec<&str> = skills.list().iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, vec!["docx", "xlsx", "pptx", "pdf"]);
+        let script = home
+            .path()
+            .join(".ramharness/builtin-skills/docx/make_docx.py");
+        assert!(script.is_file());
+        let answer = skills.answer(&json!({"name": "xlsx"}));
+        assert!(answer.contains("make_xlsx.py, read_xlsx.py"), "{answer}");
+        assert!(!answer.contains(".stamp"), "{answer}");
+        let file = skills.answer(&json!({"name": "pdf", "file": "make_pdf.py"}));
+        assert!(file.starts_with("#!/usr/bin/env python3"), "{file}");
+
+        // A changed copy is put back; an unchanged one is left alone.
+        std::fs::write(&script, "broken").expect("write");
+        Skills::discover(workspace.path(), Some(home.path()));
+        assert_eq!(
+            std::fs::read_to_string(&script).expect("read"),
+            "broken",
+            "the stamp still matches, so the copy is trusted"
+        );
+        std::fs::write(
+            home.path().join(".ramharness/builtin-skills/docx/.stamp"),
+            "old",
+        )
+        .expect("write");
+        Skills::discover(workspace.path(), Some(home.path()));
+        assert!(
+            std::fs::read_to_string(&script)
+                .expect("read")
+                .contains("def main")
+        );
+
+        write_skill(
+            workspace.path(),
+            ".claude/skills",
+            "docx",
+            "---\nname: docx\ndescription: my own docx skill\n---\nMine.\n",
+        );
+        let skills = Skills::discover(workspace.path(), Some(home.path()));
+        let roots = home_skill_roots(Some(home.path()));
+        assert_eq!(
+            roots,
+            vec![home.path().join(".ramharness").join("builtin-skills")],
+            "only folders that exist are granted"
+        );
+        assert!(home_skill_roots(None).is_empty());
+        let docx: Vec<&Skill> = skills.list().iter().filter(|s| s.name == "docx").collect();
+        assert_eq!(docx.len(), 1);
+        assert_eq!(docx[0].description, "my own docx skill");
     }
 }

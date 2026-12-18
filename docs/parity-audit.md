@@ -80,12 +80,13 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 
 ## Cowork-style features (knowledge work)
 
+- **Done:**
+  - scheduled and recurring tasks that outlive the process (ADR 0040);
+  - document skills for Word, Excel, PowerPoint and PDF, built in, with no extra packages
+    (ADR 0041).
 - **Missing:**
-  - scheduled and recurring tasks;
-  - document skills for Word, Excel, PowerPoint and PDF;
   - a connector directory;
   - computer and browser use.
-- **Available today:** these can come through plugins and MCP, but nothing ships built in.
 
 ## Order of work from here
 
