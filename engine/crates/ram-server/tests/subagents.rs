@@ -362,3 +362,143 @@ async fn a_custom_agent_type_gets_its_prompt_and_only_its_tools() {
         .expect("final request");
     assert!(last.contains("found it in a.txt"), "{last}");
 }
+
+fn tool_call(name: &str, arguments: serde_json::Value) -> String {
+    sse(&[
+        serde_json::json!({"choices":[{"delta":{"tool_calls":[{"index": 0, "id": "call_0", "type": "function",
+            "function": {"name": name, "arguments": arguments.to_string()}}]}}]})
+        .to_string(),
+        r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#.to_string(),
+    ])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn send_message_continues_a_finished_subagent_with_its_history() {
+    let (base_url, bodies) = model_server(|body| {
+        let parent = body.contains("PARENT");
+        if !parent && body.contains("FOLLOWUP") {
+            // The continued child: it remembers only if its history came back.
+            text(if body.contains("CHILD-C") {
+                "remembered 5150"
+            } else {
+                "no memory"
+            })
+        } else if !parent {
+            text("noted")
+        } else if body.contains("remembered 5150") || body.contains("no memory") {
+            text("done")
+        } else if body.contains("\"role\":\"tool\"") {
+            tool_call(
+                "send_message",
+                serde_json::json!({"to": "parent-task-1", "message": "FOLLOWUP: which code?"}),
+            )
+        } else {
+            tool_call(
+                "task",
+                serde_json::json!({"description": "hold", "prompt": "CHILD-C: the code is 5150"}),
+            )
+        }
+    });
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("work");
+    let root = temp.path().join("sessions");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let spec = ProviderSpec::Chat {
+        name: "compatible",
+        base_url,
+        model: "test-model".to_string(),
+        key_env: None,
+        key_required: false,
+    };
+    let options = AgentOptions {
+        profile: "standard".to_string(),
+        subagents: Some(SubagentHome {
+            root: root.clone(),
+            parent: "parent".to_string(),
+        }),
+        ..AgentOptions::default()
+    };
+    let provider = spec.build_for(&workspace, &options).expect("provider");
+    let session =
+        SessionActor::spawn(SessionConfig::new(&root, provider).with_session_id("parent"))
+            .expect("session");
+    let summary = tokio::time::timeout(Duration::from_secs(60), async {
+        session
+            .prompt("PARENT: hand over a code, then ask")
+            .await?
+            .wait()
+            .await
+    })
+    .await
+    .expect("in time")
+    .expect("turn");
+    session.shutdown().await.expect("shutdown");
+
+    assert_eq!(summary.status, TurnStatus::Completed, "{}", summary.message);
+    assert_eq!(summary.message, "done");
+    let bodies: Vec<String> = bodies.try_iter().collect();
+    let last = bodies.last().expect("requests");
+    assert!(last.contains("remembered 5150"), "{last}");
+    assert!(last.contains("[subagent session parent-task-1]"), "{last}");
+    // The follow-up went to the same child, not a new one.
+    assert!(!root.join("parent-task-2").exists());
+    let log = ram_core::history_from_log(&root, "parent-task-1").expect("child log");
+    assert_eq!(
+        log.messages
+            .iter()
+            .filter(|m| format!("{m:?}").contains("FOLLOWUP"))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn send_message_refuses_a_session_that_is_not_its_child() {
+    let (base_url, bodies) = model_server(|body| {
+        if body.contains("\"role\":\"tool\"") {
+            text("done")
+        } else {
+            tool_call(
+                "send_message",
+                serde_json::json!({"to": "other-task-1", "message": "hi"}),
+            )
+        }
+    });
+    let temp = tempfile::tempdir().expect("tempdir");
+    let workspace = temp.path().join("work");
+    let root = temp.path().join("sessions");
+    std::fs::create_dir_all(root.join("other-task-1")).expect("someone else's session");
+    std::fs::create_dir_all(&workspace).expect("workspace");
+    let spec = ProviderSpec::Chat {
+        name: "compatible",
+        base_url,
+        model: "test-model".to_string(),
+        key_env: None,
+        key_required: false,
+    };
+    let options = AgentOptions {
+        profile: "standard".to_string(),
+        subagents: Some(SubagentHome {
+            root: root.clone(),
+            parent: "parent".to_string(),
+        }),
+        ..AgentOptions::default()
+    };
+    let provider = spec.build_for(&workspace, &options).expect("provider");
+    let session =
+        SessionActor::spawn(SessionConfig::new(&root, provider).with_session_id("parent"))
+            .expect("session");
+    let summary = tokio::time::timeout(Duration::from_secs(60), async {
+        session.prompt("PARENT: poke").await?.wait().await
+    })
+    .await
+    .expect("in time")
+    .expect("turn");
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(summary.status, TurnStatus::Completed);
+    let last = bodies.try_iter().last().expect("requests");
+    assert!(
+        last.contains("no subagent \\\"other-task-1\\\" of this session"),
+        "{last}"
+    );
+}

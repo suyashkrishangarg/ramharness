@@ -9,6 +9,10 @@
 //!
 //! Children cannot start subagents. Several `task` calls in one step run in
 //! parallel.
+//!
+//! `send_message` (Claude Code's SendMessage) continues a finished child: its
+//! session is reopened from its own log, so it keeps everything it read and
+//! did, and the message is its next prompt.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -35,6 +39,17 @@ use ram_agent::agents::AgentDef;
 /// The tool name.
 pub const TASK_TOOL: &str = "task";
 
+/// Continues a finished subagent.
+pub const SEND_TOOL: &str = "send_message";
+
+/// How a child was started, so a later message runs it the same way.
+#[derive(Clone)]
+struct Child {
+    spec: ProviderSpec,
+    options: AgentOptions,
+    workspace: PathBuf,
+}
+
 /// Opens every child's prompt. Small models otherwise end with "found it"
 /// and leave the finding out, and the parent then guesses (ADR 0020).
 pub const BRIEF: &str = "You are a subagent. Your final reply is the only thing the agent that \
@@ -58,6 +73,8 @@ pub struct Subagents {
     /// The parent's mode: a child starts in the parent's current plan and
     /// permission mode.
     mode: Arc<ram_agent::mode::ModeSwitch>,
+    /// Children started by this process, by session id.
+    children: Arc<std::sync::Mutex<std::collections::HashMap<String, Child>>>,
 }
 
 impl Subagents {
@@ -85,7 +102,115 @@ impl Subagents {
             next: Arc::new(AtomicU32::new(1)),
             agents: Arc::new(agents),
             mode,
+            children: Arc::default(),
         }
+    }
+
+    /// `send_message`: the child's next turn, from its own log.
+    fn send(&self, arguments: &Value) -> ExternalCallFuture {
+        let text = |key: &str| {
+            arguments
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let (to, message) = (text("to"), text("message"));
+        let own = format!("{}-task-", self.parent);
+        if message.is_empty() {
+            return Box::pin(async { Err("invalid_arguments: `message` is empty.".to_string()) });
+        }
+        if !to.starts_with(&own) || to.contains(['/', '\\']) || !self.root.join(&to).is_dir() {
+            let error = format!(
+                "invalid_arguments: no subagent {to:?} of this session.\nRemedy: use the id from \
+                 a task result's last line, `[subagent session {own}N]`."
+            );
+            return Box::pin(async move { Err(error) });
+        }
+        let known = self
+            .children
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&to)
+            .cloned();
+        let Child {
+            spec,
+            mut options,
+            workspace,
+        } = known.unwrap_or_else(|| Child {
+            spec: self.spec.clone(),
+            options: self.options.clone(),
+            workspace: self.workspace.clone(),
+        });
+        // A worktree the child left unchanged was removed: go on in the workspace.
+        let workspace = if workspace.is_dir() {
+            workspace
+        } else {
+            self.workspace.clone()
+        };
+        let mode = self.mode.mode();
+        options.plan = mode.plan;
+        options.permission_mode = mode.permission;
+        let root = self.root.clone();
+        Box::pin(async move {
+            let history = {
+                let (root, to) = (root.clone(), to.clone());
+                tokio::task::spawn_blocking(move || ram_core::history_from_log(&root, &to))
+                    .await
+                    .map_err(|err| format!("subagent_failed: {err}"))?
+                    .map_err(|err| format!("subagent_failed: {err}"))?
+            };
+            let provider = spec
+                .build_for(&workspace, &options)
+                .map_err(|err| format!("subagent_failed: {err}"))?;
+            let session = SessionActor::spawn(
+                SessionConfig::new(&root, provider)
+                    .with_session_id(to.clone())
+                    .with_agent_id("subagent")
+                    .with_log_history(history),
+            )
+            .map_err(|err| match err {
+                ram_core::CoreError::SessionAlreadyOpen(_) => format!(
+                    "subagent_busy: {to} is still running.\nRemedy: wait for its result \
+                     (job_output for a background task), then send the message."
+                ),
+                err => format!("subagent_failed: {err}"),
+            })?;
+            let outcome = run_once(session, message).await;
+            tool_result(outcome, &to, "")
+        })
+    }
+}
+
+/// Runs one prompt in a child session, then closes it.
+async fn run_once(
+    session: ram_core::SessionHandle,
+    prompt: String,
+) -> Result<ram_core::TurnSummary, ram_core::CoreError> {
+    let outcome = match session.prompt(prompt).await {
+        Ok(turn) => turn.wait().await,
+        Err(err) => Err(err),
+    };
+    let _ = session.shutdown().await;
+    outcome
+}
+
+/// A child's outcome as the tool's result, with the footer that names the
+/// session (and its worktree).
+fn tool_result(
+    outcome: Result<ram_core::TurnSummary, ram_core::CoreError>,
+    session_id: &str,
+    tree_note: &str,
+) -> Result<String, String> {
+    let summary = outcome.map_err(|err| format!("subagent_failed: {err}{tree_note}"))?;
+    let footer = format!("\n\n[subagent session {session_id}{tree_note}]");
+    match summary.status {
+        TurnStatus::Completed => Ok(format!("{}{footer}", summary.message)),
+        status => Err(format!(
+            "subagent_failed: the subagent's turn ended as {status:?}: {}{footer}",
+            summary.message
+        )),
     }
 }
 
@@ -228,14 +353,36 @@ fn schema(agents: &[AgentDef]) -> ToolSchema {
     ram_agent::jobs::with_background(schema, "subagent")
 }
 
+/// The `send_message` schema.
+fn send_schema() -> ToolSchema {
+    ToolSchema {
+        name: SEND_TOOL.to_string(),
+        description: "Continue a subagent that finished: it keeps everything it read and did, \
+                      and `message` is its next instruction. Use it for a follow-up on the same \
+                      work (a correction, the next step, a question about its result) instead of \
+                      starting a new task that would begin from nothing. `to` is the id on the \
+                      last line of the task result."
+            .to_string(),
+        parameters: json!({
+            "type": "object",
+            "properties": {
+                "to": {"type": "string", "description": "The subagent session id, as `[subagent session ID]` gave it."},
+                "message": {"type": "string", "description": "The next instruction or question."}
+            },
+            "required": ["to", "message"],
+            "additionalProperties": false
+        }),
+    }
+}
+
 impl ExternalTools for Subagents {
     fn schemas(&self) -> ExternalSchemasFuture<'_> {
-        let schema = schema(&self.agents);
-        Box::pin(async move { vec![schema] })
+        let schemas = vec![schema(&self.agents), send_schema()];
+        Box::pin(async move { schemas })
     }
 
     fn handles(&self, name: &str) -> bool {
-        name == TASK_TOOL
+        name == TASK_TOOL || name == SEND_TOOL
     }
 
     /// The child's own calls go through the policy; the delegation itself
@@ -248,7 +395,10 @@ impl ExternalTools for Subagents {
         SUBAGENT_TIMEOUT
     }
 
-    fn call(&self, _name: &str, arguments: Value) -> ExternalCallFuture {
+    fn call(&self, name: &str, arguments: Value) -> ExternalCallFuture {
+        if name == SEND_TOOL {
+            return self.send(&arguments);
+        }
         let prompt = arguments
             .get("prompt")
             .and_then(Value::as_str)
@@ -314,6 +464,7 @@ impl ExternalTools for Subagents {
         options.permission_mode = mode.permission;
         let workspace = self.workspace.clone();
         let root = self.root.clone();
+        let children = self.children.clone();
         Box::pin(async move {
             if prompt.is_empty() {
                 return Err("invalid_arguments: `prompt` is required.".to_string());
@@ -347,17 +498,24 @@ impl ExternalTools for Subagents {
             let provider = spec
                 .build_for(&child_workspace, &options)
                 .map_err(|err| format!("subagent_failed: {err}"))?;
+            children
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(
+                    session_id.clone(),
+                    Child {
+                        spec: spec.clone(),
+                        options: options.clone(),
+                        workspace: child_workspace.clone(),
+                    },
+                );
             let session = SessionActor::spawn(
                 SessionConfig::new(&root, provider)
                     .with_session_id(session_id.clone())
                     .with_agent_id("subagent"),
             )
             .map_err(|err| format!("subagent_failed: {err}"))?;
-            let outcome = match session.prompt(format!("{BRIEF}{prompt}")).await {
-                Ok(turn) => turn.wait().await,
-                Err(err) => Err(err),
-            };
-            let _ = session.shutdown().await;
+            let outcome = run_once(session, format!("{BRIEF}{prompt}")).await;
             let tree_note = match worktree {
                 Some(tree) => tokio::task::spawn_blocking(move || tree.finish())
                     .await
@@ -365,15 +523,7 @@ impl ExternalTools for Subagents {
                     .unwrap_or_default(),
                 None => String::new(),
             };
-            let summary = outcome.map_err(|err| format!("subagent_failed: {err}{tree_note}"))?;
-            let footer = format!("\n\n[subagent session {session_id}{tree_note}]");
-            match summary.status {
-                TurnStatus::Completed => Ok(format!("{}{footer}", summary.message)),
-                status => Err(format!(
-                    "subagent_failed: the subagent's turn ended as {status:?}: {}{footer}",
-                    summary.message
-                )),
-            }
+            tool_result(outcome, &session_id, &tree_note)
         })
     }
 }

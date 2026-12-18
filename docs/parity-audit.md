@@ -16,7 +16,7 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 | WebFetch, WebSearch | `web_fetch`, `web_search` | Done |
 | TodoWrite | `todo_write` | Done |
 | Agent/Task (subagents, custom agents) | `task`, `.claude/agents` | Done |
-| SendMessage (continue a finished subagent) | none | **Missing** |
+| SendMessage (continue a finished subagent) | `send_message` (ADR 0020 addendum) | Done |
 | Skill | `skill` | Done |
 | AskUserQuestion | `ask_user` | Done |
 | Background Bash, output and stop | `run_in_background`, `job_output`, `job_stop` | Done |
@@ -90,7 +90,7 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 ## Order of work from here
 
 1. **ExitPlanMode:** done (ADR 0029 addendum).
-2. **SendMessage:** continue a finished subagent with its context intact.
+2. **SendMessage:** done (ADR 0020 addendum).
 3. **Scheduling:** `/loop`-style wakeups and cron tasks, in `serve`.
 4. **The `agent` hook type and the missing hook events.**
 5. **Speed and code optimization**, then the UI at GA.

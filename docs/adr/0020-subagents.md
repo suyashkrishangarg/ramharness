@@ -121,3 +121,21 @@ parent's names `test-model`; `bad_configs_are_refused` covers a bad `models` rou
 **Live, NIM.** A workspace agent `counter` with `model: qwen/qwen4-35b-a3b` under a Super VL
 parent: the parent's log records `nim:nvidia/nemotron-3.5-super-vl-120b-a12b`, the child's
 (`-task-1`) records `nim:qwen/qwen4-35b-a3b`, and the answer (3 files) was correct.
+
+## Addendum, 18 December 2026: `send_message`
+
+- **The tool.** Claude Code's SendMessage: `send_message {to, message}` continues a subagent that
+  finished. A task result already ends with `[subagent session ID]`; that ID is `to`.
+- **How it runs.** The child's session is reopened from its own log, so the child keeps everything
+  it read and did. `message` becomes its next prompt, without the subagent brief. The child runs with
+  what it was started with: route, agent type and options. Children from before a parent resume run
+  as general agents. A child whose unchanged worktree was removed continues in the workspace. The
+  parent's current plan and permission mode apply.
+- **Limits:**
+  - Only the parent's own children (`<parent>-task-N`) can be addressed; any other id is
+    `invalid_arguments`.
+  - A child still running (a background task) is `subagent_busy`; read it with `job_output` first.
+- **Verified:**
+  - `send_message_continues_a_finished_subagent_with_its_history` (mutation-checked: without the
+    log history the child does not remember);
+  - `send_message_refuses_a_session_that_is_not_its_child`.
