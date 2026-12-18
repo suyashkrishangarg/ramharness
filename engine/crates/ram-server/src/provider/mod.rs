@@ -395,6 +395,12 @@ impl ProviderSpec {
         if let Some(window) = context_window {
             profile = profile.with_context_window(window);
         }
+        // What the workspace holds, so the model need not spend its first
+        // steps looking (ADR 0043). Git runs only in a trusted workspace.
+        if kind == ProfileKind::Standard && ram_agent::snapshot::enabled() {
+            let trusted = options.trust == ram_policy::ProjectTrust::Trusted;
+            profile = profile.with_snapshot(&ram_agent::snapshot::take(&root, trusted));
+        }
         if cfg!(windows) && dispatcher.backend_name() == "mxc" {
             // Git Bash cannot start inside an MXC ProcessContainer (ADR 0007).
             profile = profile.without_tool("bash");

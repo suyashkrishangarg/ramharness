@@ -1,0 +1,58 @@
+# ADR 0043: A workspace snapshot in the system prompt
+
+Status: Accepted, 19 December 2026
+
+## Context
+
+A turn's time is mostly model round trips. On Gemini 3.5 flash lite each step takes one to two
+seconds, while tools take milliseconds: a measured run had `read`, `glob` and `edit` at about
+3 ms each, a shell call at 83 ms and a checkpoint at 181 ms in a debug build. Models often spend
+their first step or two on orientation (`glob *`, `git status`). Claude Code avoids this by giving
+the date and a git status snapshot at session start.
+
+## Decision
+
+The standard profile's system prompt ends with a snapshot taken when the session starts
+(`ram-agent/src/snapshot.rs`):
+
+- today's date;
+- the top-level entries, sorted, with folders marked `/`, at most 40 shown;
+  `.git`, `node_modules`, `target`, `__pycache__`, `.venv` and `venv` are left out;
+- in a trusted workspace only, git output:
+  - the branch;
+  - up to 20 `git status --porcelain` lines;
+  - the last three commits.
+
+The snapshot is taken once, so the prompt stays the same for the whole session and its cache
+prefix holds. Rules for running git:
+
+- **Trusted workspaces only.** A repository's config can name programs that git runs.
+- **Settings turned off:** `core.fsmonitor` and `core.untrackedCache`. git also runs with
+  `--no-optional-locks`.
+- **Timeout:** each git command has 1.5 seconds, then is killed and left out.
+
+Setting `RAMHARNESS_NO_SNAPSHOT=1` turns the snapshot off.
+
+## Measurements
+
+These are A/B runs on Gemini 3.5 flash lite in a six-file Python workspace, with the same prompt
+and fresh state for each run.
+
+| Task | Runs | Steps with | Steps without | Input tokens with | Input tokens without |
+|---|---|---|---|---|---|
+| Fix a bug, then run a check | 4 + 4 | 16 | 43 | 54k | 168k |
+| Add docstrings | 4 + 4 | 36 | 37 | 137k | 138k |
+| Find where a class is defined | 2 + 2 | 4 | 4 | 13k | 13k |
+| **Total** | | **56** | **84** | **204k** | **319k** |
+
+- **The bug fix:** 4 steps in every run with the snapshot. Without it, the model looked around and
+  sometimes went on to rewrite the tests: 5 to 17 steps.
+- **Docstrings:** no change. Its extra steps are test runs the model chose to make in both arms.
+- **Sample size:** the sample is small and the model is noisy. The claim is fewer orientation
+  steps, not a fixed percentage.
+
+## Verified
+
+- `snapshot::tests::entries_are_listed_sorted_with_folders_marked_and_noise_skipped`;
+- `snapshot::tests::a_repository_shows_its_branch_changes_and_commits`, mutation-checked:
+  skipping git fails it.

@@ -41,6 +41,7 @@ pub mod profile;
 pub mod route;
 pub mod schedule;
 pub mod skills;
+pub mod snapshot;
 pub mod todo;
 pub mod variant;
 pub mod watch;

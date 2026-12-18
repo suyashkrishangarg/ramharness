@@ -343,6 +343,16 @@ impl Profile {
         self
     }
 
+    /// Appends a workspace snapshot ([`crate::snapshot`]) to the system
+    /// prompt.
+    pub fn with_snapshot(mut self, snapshot: &str) -> Self {
+        if !snapshot.is_empty() {
+            self.system_prompt.push_str("\n\n");
+            self.system_prompt.push_str(snapshot.trim_end());
+        }
+        self
+    }
+
     /// Removes a tool, for example `bash` when the sandbox cannot start it.
     pub fn without_tool(mut self, tool: &str) -> Self {
         if self.tools.len() > 1 {

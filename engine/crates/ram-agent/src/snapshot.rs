@@ -1,0 +1,204 @@
+//! A short picture of the workspace at session start: the date, the
+//! top-level entries and, in a trusted workspace, the git branch, changes
+//! and recent commits.
+//!
+//! Without it a model spends its first step or two listing files and running
+//! `git status`; each step is a model round trip of one to two seconds on a
+//! fast cloud model. The text is taken once per session, so the system prompt
+//! stays the same from step to step and keeps its prompt-cache hits.
+
+use std::path::Path;
+use std::process::Command;
+use std::process::Stdio;
+use std::time::Duration;
+use std::time::Instant;
+
+/// Set to `1` to leave the snapshot out.
+pub const NO_SNAPSHOT_ENV: &str = "RAMHARNESS_NO_SNAPSHOT";
+
+const MAX_ENTRIES: usize = 40;
+const MAX_STATUS_LINES: usize = 20;
+const GIT_TIMEOUT: Duration = Duration::from_millis(1500);
+
+/// Folders that are noise at the top level: build output and caches.
+const SKIPPED: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    "__pycache__",
+    ".venv",
+    "venv",
+];
+
+/// Whether the snapshot is on (it is unless [`NO_SNAPSHOT_ENV`] is `1`).
+pub fn enabled() -> bool {
+    std::env::var(NO_SNAPSHOT_ENV).map_or(true, |value| value != "1")
+}
+
+/// The snapshot text. `git` runs only when `run_git` is set: a workspace's
+/// git config can name programs that git runs (ADR 0043).
+pub fn take(workspace: &Path, run_git: bool) -> String {
+    let mut out = format!(
+        "Workspace snapshot, taken when this session started (it is not updated):\n- Date: {}\n",
+        chrono::Local::now().format("%Y-%m-%d")
+    );
+    out.push_str(&entries(workspace));
+    if run_git && let Some(git) = git(workspace) {
+        out.push_str(&git);
+    }
+    out
+}
+
+fn entries(workspace: &Path) -> String {
+    let Ok(read) = std::fs::read_dir(workspace) else {
+        return String::new();
+    };
+    let mut names: Vec<String> = read
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if SKIPPED.contains(&name.as_str()) {
+                return None;
+            }
+            let dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            Some(if dir { format!("{name}/") } else { name })
+        })
+        .collect();
+    if names.is_empty() {
+        return "- Top-level entries: none (the workspace is empty)\n".to_string();
+    }
+    names.sort_by_key(|name| name.to_lowercase());
+    let total = names.len();
+    names.truncate(MAX_ENTRIES);
+    let more = if total > MAX_ENTRIES {
+        format!(", and {} more", total - MAX_ENTRIES)
+    } else {
+        String::new()
+    };
+    format!(
+        "- Top-level entries ({total}): {}{more}\n",
+        names.join(", ")
+    )
+}
+
+fn git(workspace: &Path) -> Option<String> {
+    let branch = run_git(workspace, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+    let mut out = format!("- Git branch: {}\n", branch.trim());
+    let status = run_git(
+        workspace,
+        &["status", "--porcelain", "--untracked-files=normal"],
+    )
+    .unwrap_or_default();
+    let lines: Vec<&str> = status.lines().filter(|line| !line.is_empty()).collect();
+    if lines.is_empty() {
+        out.push_str("- Git status: clean\n");
+    } else {
+        out.push_str(&format!("- Git status ({} changed):\n", lines.len()));
+        for line in lines.iter().take(MAX_STATUS_LINES) {
+            out.push_str(&format!("  {line}\n"));
+        }
+        if lines.len() > MAX_STATUS_LINES {
+            out.push_str(&format!("  ... {} more\n", lines.len() - MAX_STATUS_LINES));
+        }
+    }
+    if let Some(log) = run_git(workspace, &["log", "--oneline", "-n", "3"])
+        && !log.trim().is_empty()
+    {
+        out.push_str("- Recent commits:\n");
+        for line in log.lines() {
+            out.push_str(&format!("  {line}\n"));
+        }
+    }
+    Some(out)
+}
+
+/// Runs git with its program-running settings turned off; `None` on any
+/// failure or after [`GIT_TIMEOUT`].
+fn run_git(workspace: &Path, args: &[&str]) -> Option<String> {
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(workspace)
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.untrackedCache=false",
+        ])
+        .arg("--no-optional-locks")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) | Err(_) => return None,
+            Ok(None) if started.elapsed() > GIT_TIMEOUT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+        }
+    }
+    let mut text = String::new();
+    std::io::Read::read_to_string(child.stdout.as_mut()?, &mut text).ok()?;
+    Some(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[allow(clippy::expect_used)] // a test: a failed setup should panic
+    fn entries_are_listed_sorted_with_folders_marked_and_noise_skipped() {
+        let dir = tempfile::tempdir().expect("dir");
+        std::fs::write(dir.path().join("b.txt"), "").expect("file");
+        std::fs::create_dir(dir.path().join("Src")).expect("dir");
+        std::fs::create_dir(dir.path().join("node_modules")).expect("dir");
+        let text = take(dir.path(), false);
+        assert!(text.contains("- Date: "), "{text}");
+        assert!(
+            text.contains("- Top-level entries (2): b.txt, Src/\n"),
+            "{text}"
+        );
+        assert!(!text.contains("Git"), "{text}");
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)] // a test: a failed setup should panic
+    fn a_repository_shows_its_branch_changes_and_commits() {
+        let dir = tempfile::tempdir().expect("dir");
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .arg("-C")
+                .arg(dir.path())
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(args)
+                .output()
+                .ok()
+                .filter(|output| output.status.success())
+        };
+        if git(&["init", "-q", "-b", "trunk"]).is_none() {
+            eprintln!("skipped: no git");
+            return;
+        }
+        std::fs::write(dir.path().join("a.txt"), "1").expect("file");
+        git(&["add", "a.txt"]).expect("add");
+        git(&["commit", "-q", "-m", "first commit"]).expect("commit");
+        std::fs::write(dir.path().join("a.txt"), "2").expect("file");
+        std::fs::write(dir.path().join("new.txt"), "").expect("file");
+        let text = take(dir.path(), true);
+        assert!(text.contains("- Git branch: trunk\n"), "{text}");
+        assert!(
+            text.contains("- Git status (2 changed):\n   M a.txt\n  ?? new.txt\n"),
+            "{text}"
+        );
+        assert!(text.contains("first commit"), "{text}");
+        assert!(!take(dir.path(), false).contains("Git"));
+    }
+}
