@@ -1,0 +1,113 @@
+[
+  {
+    "name": "github",
+    "title": "GitHub",
+    "category": "code",
+    "description": "Repositories, issues, pull requests and Actions, through GitHub's hosted server.",
+    "url": "https://api.githubcopilot.com/mcp/",
+    "auth": "oauth",
+    "docs": "https://docs.github.com/en/copilot/how-tos/provide-context/use-mcp-in-your-ide/set-up-the-github-mcp-server"
+  },
+  {
+    "name": "notion",
+    "title": "Notion",
+    "category": "knowledge",
+    "description": "Search, read and edit pages and databases in a Notion workspace.",
+    "url": "https://mcp.notion.com/mcp",
+    "auth": "oauth",
+    "docs": "https://developers.notion.com/docs/get-started-with-mcp"
+  },
+  {
+    "name": "linear",
+    "title": "Linear",
+    "category": "planning",
+    "description": "Find, create and update Linear issues, projects and comments.",
+    "url": "https://mcp.linear.app/mcp",
+    "auth": "oauth",
+    "docs": "https://linear.app/docs/mcp"
+  },
+  {
+    "name": "sentry",
+    "title": "Sentry",
+    "category": "code",
+    "description": "Look up Sentry errors, issues and releases while debugging.",
+    "url": "https://mcp.sentry.dev/mcp",
+    "auth": "oauth",
+    "docs": "https://docs.sentry.io/ai/mcp/"
+  },
+  {
+    "name": "huggingface",
+    "title": "Hugging Face",
+    "category": "research",
+    "description": "Search models, datasets, papers and Spaces on the Hugging Face Hub.",
+    "url": "https://huggingface.co/mcp?login",
+    "auth": "oauth",
+    "docs": "https://github.com/huggingface/hf-mcp-server"
+  },
+  {
+    "name": "context7",
+    "title": "Context7",
+    "category": "code",
+    "description": "Current documentation and examples for libraries and frameworks.",
+    "url": "https://mcp.context7.com/mcp",
+    "auth": "none",
+    "note": "Works without a key at a lower rate limit; for more, add the header CONTEXT7_API_KEY: ${CONTEXT7_API_KEY}.",
+    "docs": "https://github.com/upstash/context7"
+  },
+  {
+    "name": "playwright",
+    "title": "Playwright browser",
+    "category": "browser",
+    "description": "Drive a real browser: open pages, click, type, read and take screenshots.",
+    "command": "npx",
+    "args": ["-y", "@playwright/mcp@latest"],
+    "requires": "npx",
+    "auth": "none",
+    "note": "If it reports a missing browser, run `npx playwright install` once.",
+    "docs": "https://playwright.dev/docs/getting-started-mcp"
+  },
+  {
+    "name": "filesystem",
+    "title": "Filesystem",
+    "category": "files",
+    "description": "Read and write files in folders you choose, outside the workspace.",
+    "command": "npx",
+    "args": ["-y", "@modelcontextprotocol/server-filesystem", "{path}"],
+    "requires": "npx",
+    "auth": "none",
+    "docs": "https://github.com/modelcontextprotocol/servers"
+  },
+  {
+    "name": "memory",
+    "title": "Memory graph",
+    "category": "knowledge",
+    "description": "A persistent knowledge graph of people, projects and facts across sessions.",
+    "command": "npx",
+    "args": ["-y", "@modelcontextprotocol/server-memory"],
+    "requires": "npx",
+    "auth": "none",
+    "docs": "https://github.com/modelcontextprotocol/servers"
+  },
+  {
+    "name": "fetch",
+    "title": "Web fetch",
+    "category": "research",
+    "description": "Fetch a web page and convert it to Markdown.",
+    "command": "uvx",
+    "args": ["mcp-server-fetch"],
+    "requires": "uvx",
+    "auth": "none",
+    "docs": "https://github.com/modelcontextprotocol/servers"
+  },
+  {
+    "name": "git",
+    "title": "Git",
+    "category": "code",
+    "description": "Read, search and change a git repository you choose.",
+    "command": "uvx",
+    "args": ["mcp-server-git", "--repository", "{path}"],
+    "requires": "uvx",
+    "auth": "none",
+    "docs": "https://github.com/modelcontextprotocol/servers"
+  }
+]

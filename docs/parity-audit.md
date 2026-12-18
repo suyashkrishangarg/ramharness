@@ -83,10 +83,11 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 - **Done:**
   - scheduled and recurring tasks that outlive the process (ADR 0040);
   - document skills for Word, Excel, PowerPoint and PDF, built in, with no extra packages
-    (ADR 0041).
+    (ADR 0041);
+  - a connector directory, `ramharness connectors` (ADR 0042). Its Playwright entry gives
+    browser use.
 - **Missing:**
-  - a connector directory;
-  - computer and browser use.
+  - desktop computer use.
 
 ## Order of work from here
 

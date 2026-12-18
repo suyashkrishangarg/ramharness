@@ -669,6 +669,74 @@ fn mcp_add_and_remove_edit_the_home_file_only() {
 }
 
 #[test]
+fn connectors_are_listed_added_by_name_and_marked_added() {
+    let home = tempfile::tempdir().expect("home");
+    let workspace = tempfile::tempdir().expect("workspace");
+    let run = |args: &[&str]| {
+        ramharness()
+            .env("RAMHARNESS_USER_HOME", home.path())
+            .current_dir(workspace.path())
+            .args(args)
+            .output()
+            .expect("run")
+    };
+    let listed = |run: &dyn Fn(&[&str]) -> std::process::Output| {
+        let out = run(&["connectors", "--json"]);
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).expect("json")
+    };
+    let before = listed(&run);
+    assert!(before.as_array().expect("array").len() >= 10);
+    assert!(
+        before
+            .as_array()
+            .expect("array")
+            .iter()
+            .all(|c| c["added"] == false)
+    );
+
+    let linear = run(&["connectors", "add", "linear"]);
+    assert!(linear.status.success(), "{linear:?}");
+    assert!(String::from_utf8_lossy(&linear.stdout).contains("ramharness mcp login linear"));
+    let no_path = run(&["connectors", "add", "git"]);
+    assert!(!no_path.status.success(), "git needs --path");
+    let folder = workspace.path().to_string_lossy().into_owned();
+    assert!(
+        run(&["connectors", "add", "git", "--path", &folder])
+            .status
+            .success()
+    );
+    assert!(
+        !run(&["connectors", "add", "no-such-connector"])
+            .status
+            .success()
+    );
+
+    let file = home.path().join(".ramharness/mcp.json");
+    let config: Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).expect("file")).expect("json");
+    assert_eq!(
+        config["mcpServers"]["linear"]["url"],
+        "https://mcp.linear.app/mcp"
+    );
+    assert_eq!(config["mcpServers"]["git"]["command"], "uvx");
+    assert_eq!(config["mcpServers"]["git"]["args"][2], json!(folder));
+    let after = listed(&run);
+    let added: Vec<&str> = after
+        .as_array()
+        .expect("array")
+        .iter()
+        .filter(|c| c["added"] == true)
+        .filter_map(|c| c["name"].as_str())
+        .collect();
+    assert_eq!(added, vec!["linear", "git"]);
+
+    assert!(run(&["connectors", "remove", "git"]).status.success());
+    let shown = run(&["connectors", "show", "notion"]);
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("https://mcp.notion.com/mcp"));
+}
+
+#[test]
 fn a_slash_command_prompt_is_expanded_before_the_turn() {
     let home = tempfile::tempdir().expect("home");
     let workspace = tempfile::tempdir().expect("workspace");

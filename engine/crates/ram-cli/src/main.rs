@@ -130,6 +130,8 @@ enum Command {
     /// List the MCP servers a session in this workspace starts, and the
     /// entries it skips.
     Mcp(McpArgs),
+    /// The connector directory: well-known MCP servers to add by name.
+    Connectors(ConnectorsArgs),
 
     /// List the hooks a session in this workspace runs.
     Hooks(ListArgs),
@@ -160,6 +162,29 @@ struct McpArgs {
     action: Option<McpAction>,
     #[command(flatten)]
     list: ListArgs,
+}
+
+#[derive(Debug, clap::Args)]
+struct ConnectorsArgs {
+    #[command(subcommand)]
+    action: Option<ConnectorAction>,
+    #[command(flatten)]
+    list: ListArgs,
+}
+
+#[derive(Debug, clap::Subcommand)]
+enum ConnectorAction {
+    /// Show one connector: what it does, how it connects, what it needs.
+    Show { name: String },
+    /// Add a connector to ~/.ramharness/mcp.json.
+    Add {
+        name: String,
+        /// The folder a connector works on (`filesystem`, `git`).
+        #[arg(long)]
+        path: Option<PathBuf>,
+    },
+    /// Remove a connector from ~/.ramharness/mcp.json.
+    Remove { name: String },
 }
 
 #[derive(Debug, clap::Subcommand)]
@@ -735,6 +760,7 @@ fn main() -> std::process::ExitCode {
                 Some(McpAction::Logout { name, list }) => mcp_logout(&name, &list)?,
                 Some(action) => edit_mcp(action)?,
             },
+            Command::Connectors(args) => connectors(args)?,
             Command::Hooks(args) => list_hooks(&args)?,
             Command::Commands(args) => list_commands(&args)?,
             Command::Agents(args) => list_agents(&args)?,
@@ -1161,6 +1187,150 @@ fn mcp_logout(name: &str, args: &ListArgs) -> anyhow::Result<()> {
 /// Adds or removes a server in the user's `~/.ramharness/mcp.json`, keeping
 /// the file's other entries and fields. Workspace files are never written:
 /// they are the project's to edit.
+/// Whether `program` is on PATH (with Windows' executable extensions).
+fn on_path(program: &str) -> bool {
+    let Some(paths) = std::env::var_os("PATH") else {
+        return false;
+    };
+    let names: Vec<String> = if cfg!(windows) {
+        ["", ".exe", ".cmd", ".bat"]
+            .iter()
+            .map(|ext| format!("{program}{ext}"))
+            .collect()
+    } else {
+        vec![program.to_string()]
+    };
+    std::env::split_paths(&paths).any(|dir| names.iter().any(|name| dir.join(name).is_file()))
+}
+
+fn connectors(args: ConnectorsArgs) -> anyhow::Result<()> {
+    use ram_mcp::directory;
+    let find = |name: &str| {
+        directory::find(name).ok_or_else(|| {
+            let names: Vec<String> = directory::catalog().into_iter().map(|c| c.name).collect();
+            anyhow::anyhow!(
+                "no connector {name:?}; the directory has: {}",
+                names.join(", ")
+            )
+        })
+    };
+    match args.action {
+        None => {
+            let workspace = list_workspace(&args.list)?;
+            let home = ram_server::provider::user_home();
+            let (servers, _) = ram_mcp::discover(&workspace, home.as_deref(), true);
+            let added = |name: &str| servers.iter().any(|server| server.name == name);
+            let catalog = directory::catalog();
+            if args.list.json {
+                let list: Vec<Value> = catalog
+                    .iter()
+                    .map(|c| {
+                        json!({
+                            "name": c.name, "title": c.title, "category": c.category,
+                            "description": c.description, "auth": c.auth,
+                            "transport": if c.url.is_some() { "http" } else { "stdio" },
+                            "requires": c.requires, "docs": c.docs, "added": added(&c.name),
+                        })
+                    })
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&list)?);
+            } else {
+                for c in &catalog {
+                    println!(
+                        "{:<12} {:<10} {}{}",
+                        c.name,
+                        c.category,
+                        c.description,
+                        if added(&c.name) { "  [added]" } else { "" }
+                    );
+                }
+                println!("\nAdd one with `ramharness connectors add <name>`; details with `show`.");
+            }
+        }
+        Some(ConnectorAction::Show { name }) => {
+            let c = find(&name)?;
+            println!("{} ({})\n{}", c.title, c.name, c.description);
+            match (&c.url, &c.command) {
+                (Some(url), _) => println!("connects to: {url} (Streamable HTTP)"),
+                (None, Some(command)) => println!("runs: {command} {}", c.args.join(" ")),
+                (None, None) => {}
+            }
+            println!(
+                "sign-in: {}",
+                if c.auth == "oauth" {
+                    "OAuth, with `ramharness mcp login`"
+                } else {
+                    "none"
+                }
+            );
+            if let Some(program) = &c.requires {
+                let found = if on_path(program) {
+                    "found"
+                } else {
+                    "not found on PATH"
+                };
+                println!("needs: {program} ({found})");
+            }
+            if let Some(note) = &c.note {
+                println!("note: {note}");
+            }
+            println!("docs: {}", c.docs);
+        }
+        Some(ConnectorAction::Add { name, path }) => {
+            let c = find(&name)?;
+            let path = match path {
+                Some(path) => Some(
+                    std::path::absolute(&path)
+                        .map_err(|err| anyhow::anyhow!("--path {}: {err}", path.display()))?,
+                ),
+                None => None,
+            };
+            if let Some(path) = &path
+                && !path.is_dir()
+            {
+                anyhow::bail!("--path {} is not a folder", path.display());
+            }
+            let shown = path.as_ref().map(|p| p.to_string_lossy().into_owned());
+            let entry = c
+                .entry(shown.as_deref())
+                .map_err(|err| anyhow::anyhow!(err))?;
+            let command: Vec<String> = match entry.get("command").and_then(Value::as_str) {
+                Some(program) => std::iter::once(program.to_string())
+                    .chain(
+                        entry["args"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string),
+                    )
+                    .collect(),
+                None => Vec::new(),
+            };
+            edit_mcp(McpAction::Add {
+                name: c.name.clone(),
+                url: c.url.clone(),
+                headers: Vec::new(),
+                env: Vec::new(),
+                command,
+            })?;
+            if let Some(program) = &c.requires
+                && !on_path(program)
+            {
+                eprintln!("ramharness: note: {name} runs `{program}`, which is not on PATH yet");
+            }
+            if c.auth == "oauth" {
+                println!("next: sign in with `ramharness mcp login {name}`");
+            }
+            if let Some(note) = &c.note {
+                println!("note: {note}");
+            }
+        }
+        Some(ConnectorAction::Remove { name }) => edit_mcp(McpAction::Remove { name })?,
+    }
+    Ok(())
+}
+
 fn edit_mcp(action: McpAction) -> anyhow::Result<()> {
     let home = ram_server::provider::user_home()
         .ok_or_else(|| anyhow::anyhow!("no home folder (set RAMHARNESS_USER_HOME)"))?;
