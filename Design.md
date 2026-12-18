@@ -47,17 +47,25 @@ colour alone; every state also has a symbol or a word.
 
 | Key | Idle | While a turn runs |
 |---|---|---|
-| Enter | send (a line ending in `\` continues instead) | — |
+| Enter | send (a line ending in `\` continues instead) | queue the prompt; it is sent when the turn ends |
 | Shift+Enter, Alt+Enter, Ctrl+J | new line | — |
-| Esc | clear the editor | interrupt the turn |
-| Ctrl+C | clear the editor; on an empty editor, press twice to exit | interrupt the turn |
+| Esc | clear the editor | interrupt the turn; queued prompts go back into the editor, unsent |
+| Ctrl+C | clear the editor; on an empty editor, press twice to exit | interrupt the turn, as Esc |
 | Ctrl+D | exit on an empty editor | — |
-| Up / Down | history (on the first / last row) | — |
-| Tab | complete a slash command | — |
-| Shift+Tab | toggle plan mode | — |
-| ← → Home End, Ctrl+A/E/U/W | edit | — |
+| Up / Down | history (on the first / last row) | the same |
+| Tab | complete a slash command | the same |
+| Shift+Tab | toggle plan mode | the same |
+| ← → Home End, Ctrl+A/E/U/W | edit | the same |
 
 Pasted text, newlines included, goes into the editor as typed (bracketed paste).
+
+**Typing ahead.** While a turn runs, the editor stays under the spinner. Each prompt queued
+with Enter is shown dim (`queued: ...`) and sent in order when the turn ends. A local command
+in the queue (`/cost`) is answered at once, and the next prompt starts the next turn.
+
+**History.** What is typed is kept in `<root>/chat_history.jsonl`, one
+`{"workspace", "text"}` line per entry. A new chat loads the last 500 entries typed in the same
+workspace. Past 10,000 lines the file is cut back to the last 5,000.
 
 ## Slash commands
 
@@ -72,9 +80,28 @@ Pasted text, newlines included, goes into the editor as typed (bracketed paste).
 | `/cost` | tokens used, by model |
 | `/context` | the context size at the last step |
 | `/status` | session id, workspace, model, mode |
+| `/export [file]` | write the conversation as plain text to `file`, relative to the workspace (default `conversation-<date-time>.txt`) |
 
 Any other `/name` goes to the session as a prompt, so the engine's commands work unchanged:
 `/review`, `/init`, `/compact` and custom commands.
+
+## Status line command
+
+As in Claude Code, a `statusLine` setting replaces the status line with a command's output:
+
+```json
+{ "statusLine": { "type": "command", "command": "~/.ramharness/statusline.sh" } }
+```
+
+- It is read from the files hooks read: `.ramharness/settings.json` and `settings.local.json`
+  in the home folder, then in the workspace when the workspace is trusted. The last one wins.
+- The command runs in the workspace with the platform's shell (`cmd /D /S /C` on Windows,
+  `sh -c` elsewhere). It gets JSON on stdin: `session_id`, `cwd`, `model {id, display_name}`,
+  `workspace {current_dir, project_dir}`, `version`, `mode`, `plan`, `context_tokens` and
+  `usage`.
+- Its first non-empty line of output is the status line. A failure, an empty output, or a run
+  longer than 2 seconds leaves the built-in line.
+- It runs at start, after each turn, and after `/model`, `/mode`, `/plan` and `/clear`.
 
 ## Questions from the engine
 
@@ -83,7 +110,8 @@ Any other `/name` goes to the session as a prompt, so the engine's commands work
   answer is written to the scrollback.
 - **`ask_user` questions** are shown one at a time with numbered options. Typing a number
   picks an option, and several numbers (`1,3`) pick several where the question allows it. Any
-  other text is a free answer. Esc cancels the questions.
+  other text is a free answer. Esc cancels the questions. Text typed ahead is set aside while
+  the questions use the editor, and put back after.
 
 ## Accessibility
 
@@ -96,9 +124,6 @@ Any other `/name` goes to the session as a prompt, so the engine's commands work
 
 These are left for later:
 
-- typing ahead while a turn runs;
-- persisted history;
-- a custom status-line command;
 - image paste;
 - `/resume` picker (use `--resume` / `--continue`);
 - vim keys.

@@ -6,6 +6,8 @@
 //! the UI's [`ui::Action`]s into server calls.
 
 mod editor;
+mod history;
+mod status_line;
 mod style;
 pub(crate) mod ui;
 
@@ -40,6 +42,8 @@ pub(crate) enum UiEvent {
     Note(String),
     Error(String),
     Model(String),
+    /// The `statusLine` command's output (`None`: the built-in line).
+    Status(Option<String>),
     InputClosed,
 }
 
@@ -101,6 +105,67 @@ impl ram_agent::Approver for ChannelApprover {
     }
 }
 
+/// The `statusLine` command and what it is run with.
+#[derive(Clone)]
+pub(crate) struct StatusLine {
+    pub(crate) command: String,
+    pub(crate) cwd: PathBuf,
+}
+
+impl StatusLine {
+    /// Runs the command in the background; its line comes back as
+    /// [`UiEvent::Status`].
+    fn refresh<W: Write>(&self, ui: &Ui<W>, tx: &Sender) {
+        let input = status_input(ui);
+        let (line, tx) = (self.clone(), tx.clone());
+        tokio::spawn(async move {
+            let status = status_line::run(&line.command, &line.cwd, &input).await;
+            let _ = tx.send(UiEvent::Status(status));
+        });
+    }
+}
+
+/// What the `statusLine` command gets on stdin: Claude Code's fields, and
+/// ramharness's own (`mode`, `plan`, `usage`).
+fn status_input<W: Write>(ui: &Ui<W>) -> Value {
+    let info = &ui.info;
+    let model = info.model.as_str();
+    let display = model.split_once(':').map_or(model, |(_, name)| name);
+    json!({
+        "hook_event_name": "Status",
+        "session_id": info.session,
+        "cwd": info.workspace,
+        "model": {"id": model, "display_name": display},
+        "workspace": {"current_dir": info.workspace, "project_dir": info.workspace},
+        "version": env!("CARGO_PKG_VERSION"),
+        "mode": info.mode,
+        "plan": info.plan,
+        "context_tokens": ui.context_tokens(),
+        "usage": ui.usage_json(),
+    })
+}
+
+/// Writes `/export`'s text: `path` is relative to the workspace, and an
+/// empty one gets a dated name.
+fn export(workspace: &str, path: &str, text: &str) -> Result<PathBuf, String> {
+    let name = if path.is_empty() {
+        format!(
+            "conversation-{}.txt",
+            chrono::Local::now().format("%Y-%m-%d-%H%M%S")
+        )
+    } else {
+        path.to_string()
+    };
+    let file = std::path::Path::new(workspace).join(name);
+    if let Some(parent) = file.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    }
+    std::fs::write(&file, text).map_err(|err| format!("{}: {err}", file.display()))?;
+    Ok(file)
+}
+
 /// The UI loop: runs until the user leaves or input ends; returns the
 /// session id in use at the end (`/clear` starts new ones).
 pub(crate) async fn run_loop<W: Write>(
@@ -110,13 +175,23 @@ pub(crate) async fn run_loop<W: Write>(
     tx: Sender,
     mut rx: mpsc::UnboundedReceiver<UiEvent>,
     first_prompt: Option<String>,
+    status_line: Option<StatusLine>,
 ) -> String {
     let mut ticker = tokio::time::interval(Duration::from_millis(120));
+    if let Some(line) = &status_line {
+        line.refresh(ui, &tx);
+    }
     let mut pending = match first_prompt {
         Some(prompt) => ui.send(prompt),
         None => Vec::new(),
     };
     loop {
+        let refresh = pending.iter().any(|action| {
+            matches!(
+                action,
+                Action::Model(_) | Action::Mode(_) | Action::Plan(_) | Action::Clear
+            )
+        });
         for action in pending.drain(..) {
             match action {
                 Action::Prompt(prompt) => {
@@ -191,7 +266,14 @@ pub(crate) async fn run_loop<W: Write>(
                 Action::Plan(on) => {
                     set_mode(&server, &session_id, json!({"plan": on}), ui).await;
                 }
+                Action::Export { path, text } => match export(&ui.info.workspace, &path, &text) {
+                    Ok(file) => ui.note(&format!("conversation saved to {}", file.display())),
+                    Err(err) => ui.error(&format!("/export: {err}")),
+                },
             }
+        }
+        if refresh && let Some(line) = &status_line {
+            line.refresh(ui, &tx);
         }
         let event = tokio::select! {
             event = rx.recv() => event,
@@ -218,7 +300,13 @@ pub(crate) async fn run_loop<W: Write>(
                 Vec::new()
             }
             UiEvent::TurnDone(outcome) => {
-                ui.turn_done(outcome);
+                if let Some(line) = &status_line {
+                    line.refresh(ui, &tx);
+                }
+                ui.turn_done(outcome)
+            }
+            UiEvent::Status(status) => {
+                ui.set_status(status);
                 Vec::new()
             }
             UiEvent::Ask(ask) => {
@@ -446,13 +534,33 @@ pub(crate) async fn chat(mut args: crate::RunArgs) -> anyhow::Result<()> {
             }
         }
     });
-    let mut ui = Ui::new(std::io::stdout(), color, cols, info).with_commands(names);
+    let trusted = server.config().trust == ram_policy::ProjectTrust::Trusted;
+    let status_line =
+        status_line::command(&workspace, home.as_deref(), trusted).map(|command| StatusLine {
+            command,
+            cwd: workspace.clone(),
+        });
+    let mut ui = Ui::new(std::io::stdout(), color, cols, info)
+        .with_commands(names)
+        .with_history(
+            root.join("chat_history.jsonl"),
+            workspace.display().to_string(),
+        );
     ui.start(&format!("· {} · {}", workspace.display(), session_id));
     let first = args
         .prompt
         .clone()
         .filter(|prompt| !prompt.trim().is_empty());
-    let session_id = run_loop(server.clone(), session_id, &mut ui, tx, rx, first).await;
+    let session_id = run_loop(
+        server.clone(),
+        session_id,
+        &mut ui,
+        tx,
+        rx,
+        first,
+        status_line,
+    )
+    .await;
     ui.finish();
     drop(guard);
     let _ = server

@@ -138,7 +138,7 @@ fn enter_sends_while_shift_enter_and_a_backslash_add_lines() {
         vec![Action::Prompt("one\ntwo\nthree".to_string())]
     );
     assert!(ui.running());
-    // While it runs, Esc interrupts and typing is ignored.
+    // While it runs, typing goes to the editor and Esc interrupts.
     assert_eq!(press(&mut ui, typed("x")), vec![]);
     assert_eq!(
         press(&mut ui, vec![key(KeyCode::Esc)]),
@@ -307,6 +307,115 @@ async fn approvals_need_y_or_n_and_questions_take_numbers_or_text() {
 }
 
 #[test]
+fn prompts_typed_during_a_turn_are_queued_and_sent_after_it() {
+    let mut ui = ui();
+    ui.send("go".to_string());
+    let mut keys = typed("/cost");
+    keys.push(key(KeyCode::Enter));
+    keys.extend(typed("second"));
+    keys.push(key(KeyCode::Enter));
+    keys.extend(typed("draft"));
+    assert_eq!(press(&mut ui, keys), vec![]);
+    assert!(ui.running());
+    // The local command is answered, then the prompt starts the next turn.
+    assert_eq!(
+        ui.turn_done(Ok(json!({}))),
+        vec![Action::Prompt("second".to_string())]
+    );
+    assert!(ui.running());
+    // An interrupt puts what is queued back in the editor, unsent.
+    let mut keys = vec![key(KeyCode::Backspace); 5];
+    keys.extend(typed("third"));
+    keys.push(key(KeyCode::Enter));
+    keys.extend(typed("fourth"));
+    press(&mut ui, keys);
+    assert_eq!(
+        press(&mut ui, vec![key(KeyCode::Esc)]),
+        vec![Action::Cancel]
+    );
+    assert_eq!(ui.turn_done(Ok(json!({}))), vec![]);
+    assert!(!ui.running());
+    let shown = screen(ui);
+    assert!(shown.contains("no model calls yet"), "{shown}");
+    assert!(shown.contains("> second\n"), "{shown}");
+    assert!(
+        shown.ends_with("> third\n  fourth\n  echo · sandbox-only · /help"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn queued_prompts_show_under_the_spinner() {
+    let mut ui = ui();
+    ui.send("go".to_string());
+    let mut keys = typed("next one");
+    keys.push(key(KeyCode::Enter));
+    keys.extend(typed("draft"));
+    press(&mut ui, keys);
+    let shown = screen(ui);
+    assert!(
+        shown.ends_with("esc to interrupt\n  queued: next one\n> draft"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn history_is_kept_across_sessions_per_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("chat_history.jsonl");
+    let mut first = ui().with_history(file.clone(), "/w".to_string());
+    let mut keys = typed("earlier prompt");
+    keys.push(key(KeyCode::Enter));
+    press(&mut first, keys);
+    first.turn_done(Ok(json!({})));
+    let mut other = ui().with_history(file.clone(), "/elsewhere".to_string());
+    assert_eq!(
+        press(&mut other, vec![key(KeyCode::Up), key(KeyCode::Enter)]),
+        vec![]
+    );
+    let mut next = ui().with_history(file, "/w".to_string());
+    assert_eq!(
+        press(&mut next, vec![key(KeyCode::Up), key(KeyCode::Enter)]),
+        vec![Action::Prompt("earlier prompt".to_string())]
+    );
+}
+
+#[test]
+fn export_gives_the_conversation_as_plain_text() {
+    let mut ui = Ui::new(Vec::new(), true, 80, Info::default());
+    ui.send("go".to_string());
+    ui.event(&json!({"kind": "item.delta", "payload": {"item_id": "m", "delta": "**done**\n"}}));
+    ui.turn_done(Ok(json!({})));
+    let actions = ui.send("/export notes/chat.txt".to_string());
+    let [Action::Export { path, text }] = actions.as_slice() else {
+        panic!("{actions:?}");
+    };
+    assert_eq!(path, "notes/chat.txt");
+    assert!(text.contains("> go\n"), "{text}");
+    assert!(text.contains("● done\n"), "{text}");
+    assert!(!text.contains('\x1b'), "{text:?}");
+    let workspace = tempfile::tempdir().unwrap();
+    let written = super::export(&workspace.path().display().to_string(), path, text).unwrap();
+    assert_eq!(std::fs::read_to_string(written).unwrap(), *text);
+    let named = super::export(&workspace.path().display().to_string(), "", "x").unwrap();
+    assert!(
+        named
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("conversation-")
+    );
+}
+
+#[test]
+fn a_custom_status_replaces_the_built_in_line() {
+    let mut ui = ui();
+    ui.set_status(Some("main · 3 files changed".to_string()));
+    let shown = screen(ui);
+    assert!(shown.ends_with("  main · 3 files changed"), "{shown}");
+}
+
+#[test]
 fn chat_takes_an_optional_prompt_and_run_still_needs_one() {
     let cli = crate::parse_cli(["ramharness", "chat", "--provider", "echo"]).expect("chat parses");
     assert!(matches!(cli.command, crate::Command::Chat(args) if args.prompt.is_none()));
@@ -374,6 +483,10 @@ async fn the_loop_runs_turns_on_a_real_server_until_ctrl_d() {
             tx,
             rx,
             Some("first prompt".to_string()),
+            Some(super::StatusLine {
+                command: "echo custom status".to_string(),
+                cwd: workspace.path().to_path_buf(),
+            }),
         ),
     )
     .await
@@ -387,6 +500,7 @@ async fn the_loop_runs_turns_on_a_real_server_until_ctrl_d() {
         "> second prompt\n",
         "● echo: second prompt\n",
         "new session ",
+        "custom status",
     ] {
         assert!(
             shown.contains(expected),
@@ -456,6 +570,7 @@ async fn live_gemini_turn_shows_tools_text_and_usage() {
             tx,
             rx,
             Some("Read notes.txt and tell me the code word.".to_string()),
+            None,
         ),
     )
     .await

@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = { workspace = true }
+chrono = { workspace = true }
 clap = { workspace = true }
 crossterm = { workspace = true }
 codex-arg0 = { workspace = true }
@@ -27,7 +28,7 @@ ram-protocol = { workspace = true }
 ram-rag = { workspace = true }
 ram-server = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 unicode-width = { workspace = true }
 webbrowser = { workspace = true }
 

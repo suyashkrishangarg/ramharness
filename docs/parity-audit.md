@@ -69,14 +69,13 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
   - `--allowed-tools`, `--disallowed-tools`, `--append-system-prompt` and `--max-steps`.
 - **Done (v1, ADR 0044):**
   - the interactive terminal UI, `ramharness chat`, with a status line and Claude Code's keys;
-  - the slash commands `/model`, `/clear`, `/context`, `/cost`, `/mode`, `/plan`, `/status`
-    and `/help`.
+  - the slash commands `/model`, `/clear`, `/context`, `/cost`, `/mode`, `/plan`, `/status`,
+    `/export` and `/help`;
+  - typing ahead while a turn runs, input history kept across sessions, and the `statusLine`
+    setting (Design.md).
 - **Done:** `--add-dir` (ADR 0045).
 - **Missing:**
-  - `/export`, and `/add-dir` during a session;
-  - a custom status-line command;
-  - typing ahead while a turn runs;
-  - persisted input history;
+  - `/add-dir` during a session;
   - image paste.
 
 ## Where ramharness goes further

@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::io::Write;
+use std::path::PathBuf;
 use std::time::Instant;
 
 use crossterm::event::KeyCode;
@@ -26,6 +27,7 @@ use super::style::Markdown;
 use super::style::RED;
 use super::style::YELLOW;
 use super::style::paint;
+use super::style::plain;
 use super::style::rows;
 use super::style::truncate;
 use super::style::width;
@@ -40,6 +42,12 @@ pub enum Action {
     Model(String),
     Mode(String),
     Plan(bool),
+    /// Write the conversation's text to `path` (relative to the workspace;
+    /// empty for a name the controller picks).
+    Export {
+        path: String,
+        text: String,
+    },
 }
 
 /// A question from the engine, with where its answer goes.
@@ -79,6 +87,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/cost", "tokens used, by model"),
     ("/context", "the context size at the last step"),
     ("/status", "session, workspace, model and mode"),
+    ("/export", "save the conversation as text: /export [file]"),
 ];
 
 const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -114,6 +123,16 @@ pub struct Ui<W: Write> {
     context: u64,
     /// Engine commands for completion (`/review`, custom commands).
     extra_commands: Vec<String>,
+    /// Prompts typed while a turn ran, sent one by one when it ends.
+    queued: VecDeque<String>,
+    /// What was typed before questions took the editor, put back after.
+    stashed: Option<String>,
+    /// The conversation as plain text, for `/export`.
+    transcript: Vec<String>,
+    /// The `statusLine` command's last output.
+    custom_status: Option<String>,
+    /// Where typed entries are kept across sessions, and the workspace key.
+    history_file: Option<(PathBuf, String)>,
 }
 
 impl<W: Write> Ui<W> {
@@ -138,6 +157,32 @@ impl<W: Write> Ui<W> {
             usage: BTreeMap::new(),
             context: 0,
             extra_commands: Vec::new(),
+            queued: VecDeque::new(),
+            stashed: None,
+            transcript: Vec::new(),
+            custom_status: None,
+            history_file: None,
+        }
+    }
+
+    /// Loads the history typed earlier in this workspace, and keeps what
+    /// is typed from now on in `file`.
+    pub fn with_history(mut self, file: PathBuf, workspace: String) -> Self {
+        self.editor
+            .set_history(super::history::load(&file, &workspace));
+        self.history_file = Some((file, workspace));
+        self
+    }
+
+    /// Replaces the status line (the `statusLine` command's output).
+    pub fn set_status(&mut self, status: Option<String>) {
+        self.custom_status = status;
+        self.redraw();
+    }
+
+    fn remember(&self, text: &str) {
+        if let Some((file, workspace)) = &self.history_file {
+            super::history::append(file, workspace, text);
         }
     }
 
@@ -149,6 +194,23 @@ impl<W: Write> Ui<W> {
     #[cfg(test)]
     pub fn into_inner(self) -> W {
         self.out
+    }
+
+    /// The context size at the last model step.
+    pub fn context_tokens(&self) -> u64 {
+        self.context
+    }
+
+    /// Calls and tokens by model.
+    pub fn usage_json(&self) -> Value {
+        let mut out = serde_json::Map::new();
+        for (model, (calls, total)) in &self.usage {
+            out.insert(
+                model.clone(),
+                json!({"calls": calls, "total_tokens": total}),
+            );
+        }
+        Value::Object(out)
     }
 
     pub fn running(&self) -> bool {
@@ -259,7 +321,13 @@ impl<W: Write> Ui<W> {
                     paint(c, CYAN, SPINNER[self.frame % SPINNER.len()]),
                     paint(c, DIM, &format!("Working… {seconds}s · esc to interrupt"))
                 ));
-                (lines, None)
+                for prompt in &self.queued {
+                    let first = prompt.lines().next().unwrap_or("");
+                    let line = truncate(&format!("  queued: {first}"), self.cols - 1);
+                    lines.push(paint(c, DIM, &line));
+                }
+                let (row, col) = self.editor_lines(&mut lines);
+                (lines, Some((row, col)))
             }
             Phase::Idle => {
                 let (row, col) = self.editor_lines(&mut lines);
@@ -287,6 +355,9 @@ impl<W: Write> Ui<W> {
     }
 
     fn status(&self) -> String {
+        if let Some(custom) = &self.custom_status {
+            return truncate(custom, self.cols.saturating_sub(3));
+        }
         let mut parts = vec![
             if self.info.model.is_empty() {
                 "model ?".to_string()
@@ -349,6 +420,7 @@ impl<W: Write> Ui<W> {
 
     /// Writes finished lines to the scrollback, above the live area.
     fn commit(&mut self, lines: &[String]) {
+        self.transcript.extend(lines.iter().map(|line| plain(line)));
         self.clear_live();
         for line in lines {
             // Raw mode: a bare newline would keep the column.
@@ -404,9 +476,6 @@ impl<W: Write> Ui<W> {
     // ---- input ----
 
     pub fn paste(&mut self, text: &str) {
-        if self.running() && self.asks.is_empty() {
-            return;
-        }
         self.editor.insert_str(text);
         self.redraw();
     }
@@ -423,11 +492,33 @@ impl<W: Write> Ui<W> {
             return self.ask_key(key, ctrl);
         }
         if self.running() {
-            return match key.code {
-                KeyCode::Esc => vec![Action::Cancel],
-                KeyCode::Char('c') if ctrl => vec![Action::Cancel],
-                _ => Vec::new(),
-            };
+            // Typing goes on while a turn runs; Enter queues the prompt.
+            let plain_enter = key.code == KeyCode::Enter
+                && !key
+                    .modifiers
+                    .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT)
+                && !self.editor.text().ends_with('\\');
+            match key.code {
+                KeyCode::Esc => {
+                    self.unqueue();
+                    return vec![Action::Cancel];
+                }
+                KeyCode::Char('c') if ctrl => {
+                    self.unqueue();
+                    return vec![Action::Cancel];
+                }
+                KeyCode::Char('d') if ctrl => return Vec::new(),
+                KeyCode::Enter if plain_enter => {
+                    let text = self.editor.take();
+                    if !text.trim().is_empty() {
+                        self.remember(&text);
+                        self.queued.push_back(text);
+                    }
+                    self.redraw();
+                    return Vec::new();
+                }
+                _ => {}
+            }
         }
         if !(key.code == KeyCode::Char('c') && ctrl) {
             self.ctrl_c_armed = false;
@@ -449,6 +540,7 @@ impl<W: Write> Ui<W> {
                     self.editor.insert('\n');
                 } else {
                     let text = self.editor.take();
+                    self.remember(&text);
                     actions = self.submit(text);
                 }
             }
@@ -568,6 +660,13 @@ impl<W: Write> Ui<W> {
                 return Vec::new();
             }
             "/clear" => return vec![Action::Clear],
+            "/export" => {
+                let text = self.transcript.join("\n") + "\n";
+                return vec![Action::Export {
+                    path: rest.to_string(),
+                    text,
+                }];
+            }
             "/plan" => return vec![Action::Plan(!self.info.plan)],
             "/model" if rest.is_empty() => {
                 let model = self.info.model.clone();
@@ -634,6 +733,11 @@ impl<W: Write> Ui<W> {
     // ---- questions ----
 
     pub fn ask(&mut self, ask: Ask) {
+        if matches!(ask, Ask::Questions { .. }) && self.stashed.is_none() && !self.editor.is_empty()
+        {
+            self.stashed = Some(self.editor.text().to_string());
+            self.editor.clear();
+        }
         self.asks.push_back(ask);
         self.redraw();
     }
@@ -649,6 +753,7 @@ impl<W: Write> Ui<W> {
                 Ask::Questions { reply, .. } => {
                     let _ = reply.send(None);
                     self.editor.clear();
+                    self.unstash();
                     self.note("questions cancelled");
                 }
             }
@@ -751,6 +856,7 @@ impl<W: Write> Ui<W> {
             && let Some(Ask::Questions { answers, reply, .. }) = self.asks.pop_front()
         {
             let _ = reply.send(Some(Value::Object(answers)));
+            self.unstash();
         }
         let line = format!(
             "  {} {asked} {}",
@@ -883,8 +989,34 @@ impl<W: Write> Ui<W> {
         self.markdown.reset();
     }
 
-    /// The turn ended: `Ok` with its result, or the error.
-    pub fn turn_done(&mut self, outcome: Result<Value, String>) {
+    /// Puts text stashed for questions back in the editor.
+    fn unstash(&mut self) {
+        if !self
+            .asks
+            .iter()
+            .any(|ask| matches!(ask, Ask::Questions { .. }))
+            && let Some(text) = self.stashed.take()
+        {
+            self.editor.set(&text);
+        }
+    }
+
+    /// An interrupt puts queued prompts back in the editor, unsent.
+    fn unqueue(&mut self) {
+        if self.queued.is_empty() {
+            return;
+        }
+        let mut parts: Vec<String> = self.queued.drain(..).collect();
+        if !self.editor.is_empty() {
+            parts.push(self.editor.text().to_string());
+        }
+        self.editor.set(&parts.join("\n"));
+    }
+
+    /// The turn ended: `Ok` with its result, or the error. Returns what
+    /// the queued prompts ask for: they are submitted in order until one
+    /// starts a turn.
+    pub fn turn_done(&mut self, outcome: Result<Value, String>) -> Vec<Action> {
         self.end_message();
         self.phase = Phase::Idle;
         match outcome {
@@ -895,7 +1027,17 @@ impl<W: Write> Ui<W> {
             }
             Err(error) => self.error(&error),
         }
+        let mut actions = Vec::new();
+        while !self.running()
+            && let Some(next) = self.queued.pop_front()
+        {
+            actions.extend(self.submit(next));
+            if actions.contains(&Action::Exit) {
+                break;
+            }
+        }
         self.redraw();
+        actions
     }
 
     /// Leaves the terminal tidy: the live area is erased.

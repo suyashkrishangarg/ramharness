@@ -54,13 +54,34 @@ Phases.md §3.1a allows a TUI before engine GA.
   code with synthetic keys, and the real-terminal layer is about 40 lines: raw mode, the
   key-reading thread, and the guard that restores the terminal.
 
+## Addendum (19 December 2026): typing ahead, history, `/export`, `statusLine`
+
+- **Typing ahead.** While a turn runs, keys go to the editor. Enter queues the prompt, and
+  `Ui::turn_done` returns the queued prompts' actions: it submits them in order until one starts
+  a turn. Esc and Ctrl+C put the queue back in the editor, so an interrupt never sends
+  something the user may no longer want.
+- **History** is kept in `<root>/chat_history.jsonl`, keyed by workspace (`chat/history.rs`).
+- **`/export [file]`** is a UI action that carries the conversation as plain text. The UI keeps
+  every committed line with its escape codes removed, and the controller writes the file
+  relative to the workspace.
+- **`statusLine`** (`chat/status_line.rs`) is read from the hook settings files. A workspace's
+  setting is read only when the workspace is trusted, because the setting runs a command. The
+  command runs through `ram_agent::hooks::shell_process`, now public, with a 2 s timeout and
+  `kill_on_drop`.
+- **Verified:**
+  - Tests: `prompts_typed_during_a_turn_are_queued_and_sent_after_it`,
+    `queued_prompts_show_under_the_spinner`, `history_is_kept_across_sessions_per_workspace`,
+    `export_gives_the_conversation_as_plain_text` and `a_custom_status_replaces_the_built_in_line`.
+  - The end-to-end loop runs a real `echo custom status` command. `status_line.rs` tests cover
+    settings precedence, the first output line, failure, and the JSON on stdin.
+  - Mutation checks: dropping the queue, the history write, the custom status, or the escape
+    stripping each fails its test.
+  - The live Gemini test still passes.
+
 ## Not in v1
 
 These are listed in Design.md, along with the reasons:
 
-- typing ahead while a turn runs;
-- persisted history;
-- a status-line command;
 - image paste;
 - a `/resume` picker;
 - vim keys;

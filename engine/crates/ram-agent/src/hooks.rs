@@ -1506,8 +1506,9 @@ async fn run_command(
     }
 }
 
-/// The command in the platform's shell: `cmd` on Windows, `sh` elsewhere.
-fn shell_process(command: &str) -> tokio::process::Command {
+/// A shell process that runs `command` as hooks do: `cmd /D /S /C` on Windows,
+/// `sh -c` elsewhere.
+pub fn shell_process(command: &str) -> tokio::process::Command {
     #[cfg(windows)]
     {
         // `/S` strips the outer quotes and runs the rest as written; Rust's

@@ -83,10 +83,13 @@ takes the same options as `run`, except `--json` and `--worktree`, and the promp
 - **Keys:**
   - Enter sends; Shift+Enter or Ctrl+J adds a line;
   - Esc interrupts a turn;
+  - Enter during a turn queues the prompt for when it ends;
+  - Up and Down walk the history, which is kept per workspace across sessions;
   - Shift+Tab toggles plan mode;
   - Ctrl+D exits.
 - **Commands:** `/model provider:model`, `/mode`, `/plan`, `/cost`, `/context`, `/status`,
-  `/clear`, `/help` and `/exit`.
+  `/export [file]`, `/clear`, `/help` and `/exit`.
+- A `statusLine` command in the settings files replaces the status line (Design.md).
 - Any other `/command` goes to the session, so `/review`, `/init`, `/compact` and custom
   commands work as they do in `run`.
 - On exit it prints the `--resume` line for the session.

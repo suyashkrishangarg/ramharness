@@ -20,6 +20,12 @@ impl Editor {
         self.text.is_empty()
     }
 
+    /// Starts the history with entries from earlier sessions, oldest first.
+    pub fn set_history(&mut self, history: Vec<String>) {
+        self.history = history;
+        self.browsing = None;
+    }
+
     pub fn clear(&mut self) {
         self.text.clear();
         self.cursor = 0;
