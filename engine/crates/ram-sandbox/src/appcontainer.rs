@@ -20,8 +20,8 @@ use windows_sys::Win32::Foundation::{
     SetHandleInformation, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW,
-    GetSecurityInfo, NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT, SE_WINDOW_OBJECT, SetEntriesInAclW,
+    ACCESS_MODE, ConvertSidToStringSidW, EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW,
+    GetSecurityInfo, NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS, SE_FILE_OBJECT, SE_WINDOW_OBJECT, SetEntriesInAclW,
     SetNamedSecurityInfoW, SetSecurityInfo, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::{
@@ -179,6 +179,12 @@ impl AppContainerProfile {
 
 impl Drop for AppContainerProfile {
     fn drop(&mut self) {
+        if self.owned && !self.sid.is_null() {
+            // The window station and desktop outlive the profile: an entry
+            // left there for a deleted SID stays until sign-out, and many runs
+            // with fresh profiles pile them up.
+            AppContainerAcl::revoke_window_station_and_desktop(self.sid);
+        }
         if !self.sid.is_null() {
             unsafe { FreeSid(self.sid) };
             self.sid = std::ptr::null_mut();
@@ -305,18 +311,100 @@ impl AppContainerAcl {
         unsafe {
             let hwinsta = GetProcessWindowStation();
             if !hwinsta.is_null() {
-                let _ = grant_handle_access(hwinsta, sid, 0x0000_037F);
+                let _ = set_handle_access(hwinsta, sid, 0x0000_037F, GRANT_ACCESS);
             }
             let hdesk = GetThreadDesktop(GetCurrentThreadId());
             if !hdesk.is_null() {
-                let _ = grant_handle_access(hdesk, sid, 0x0000_01FF);
+                let _ = set_handle_access(hdesk, sid, 0x0000_01FF, GRANT_ACCESS);
             }
         }
         Ok(())
     }
+
+    /// Whether the current window station's DACL has an entry for the SID
+    /// written as `sid` (`S-1-15-2-…`). For checks and `doctor`.
+    pub fn window_station_lists(sid: &str) -> io::Result<bool> {
+        use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
+        use windows_sys::Win32::Security::{
+            ACE_HEADER, ACL_SIZE_INFORMATION, AclSizeInformation, EqualSid, GetAce,
+            GetAclInformation,
+        };
+        let wide = to_wide(sid);
+        let mut psid: PSID = std::ptr::null_mut();
+        if unsafe { ConvertStringSidToSidW(wide.as_ptr(), &mut psid) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        let ret = unsafe {
+            GetSecurityInfo(
+                GetProcessWindowStation(),
+                SE_WINDOW_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut dacl,
+                std::ptr::null_mut(),
+                &mut sd,
+            )
+        };
+        if ret != ERROR_SUCCESS {
+            unsafe { LocalFree(psid as _) };
+            return Err(io::Error::from_raw_os_error(ret as i32));
+        }
+        let mut found = false;
+        let mut info: ACL_SIZE_INFORMATION = unsafe { std::mem::zeroed() };
+        let size = u32::try_from(std::mem::size_of::<ACL_SIZE_INFORMATION>()).unwrap_or(0);
+        if !dacl.is_null()
+            && unsafe {
+                GetAclInformation(dacl, (&raw mut info).cast(), size, AclSizeInformation)
+            } != 0
+        {
+            for i in 0..info.AceCount {
+                let mut ace: *mut std::ffi::c_void = std::ptr::null_mut();
+                if unsafe { GetAce(dacl, i, &mut ace) } == 0 {
+                    continue;
+                }
+                // Every ACCESS_ALLOWED/DENIED ACE is a header, a mask, then the SID.
+                let ace_sid = unsafe {
+                    ace.cast::<u8>()
+                        .add(std::mem::size_of::<ACE_HEADER>() + std::mem::size_of::<u32>())
+                };
+                if unsafe { EqualSid(ace_sid.cast(), psid) } != 0 {
+                    found = true;
+                    break;
+                }
+            }
+        }
+        unsafe {
+            LocalFree(sd as _);
+            LocalFree(psid as _);
+        }
+        Ok(found)
+    }
+
+    /// Removes what [`Self::grant_window_station_and_desktop`] added for `sid`.
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
+    pub fn revoke_window_station_and_desktop(sid: PSID) {
+        unsafe {
+            let hwinsta = GetProcessWindowStation();
+            if !hwinsta.is_null() {
+                let _ = set_handle_access(hwinsta, sid, 0, REVOKE_ACCESS);
+            }
+            let hdesk = GetThreadDesktop(GetCurrentThreadId());
+            if !hdesk.is_null() {
+                let _ = set_handle_access(hdesk, sid, 0, REVOKE_ACCESS);
+            }
+        }
+    }
 }
 
-unsafe fn grant_handle_access(handle: HANDLE, sid: PSID, permissions: u32) -> io::Result<()> {
+unsafe fn set_handle_access(
+    handle: HANDLE,
+    sid: PSID,
+    permissions: u32,
+    mode: ACCESS_MODE,
+) -> io::Result<()> {
     let mut old_dacl: *mut ACL = std::ptr::null_mut();
     let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
 
@@ -338,7 +426,7 @@ unsafe fn grant_handle_access(handle: HANDLE, sid: PSID, permissions: u32) -> io
 
     let mut explicit: EXPLICIT_ACCESS_W = unsafe { std::mem::zeroed() };
     explicit.grfAccessPermissions = permissions;
-    explicit.grfAccessMode = GRANT_ACCESS;
+    explicit.grfAccessMode = mode;
     explicit.grfInheritance = 0;
     explicit.Trustee = TRUSTEE_W {
         pMultipleTrustee: std::ptr::null_mut(),

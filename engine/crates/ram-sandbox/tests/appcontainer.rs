@@ -323,3 +323,15 @@ fn appcontainer_output_reaches_the_tap_while_the_command_runs() {
     );
     assert!(token.tapped().unwrap_or_default().contains("tap-late"));
 }
+
+#[test]
+fn a_deleted_profile_leaves_no_entry_on_the_window_station() {
+    use ram_sandbox::{AppContainerAcl, AppContainerProfile};
+    let name = format!("ramharness_test_winsta_{}", std::process::id());
+    let profile = AppContainerProfile::create_or_open(&name, "ramharness test").expect("profile");
+    let sid = profile.sid_string().to_string();
+    AppContainerAcl::grant_window_station_and_desktop(profile.sid()).expect("grant");
+    assert!(AppContainerAcl::window_station_lists(&sid).expect("read"), "granted");
+    drop(profile);
+    assert!(!AppContainerAcl::window_station_lists(&sid).expect("read"), "still listed after drop");
+}
