@@ -341,3 +341,21 @@ calls a tool of a connected MCP server in a command's place.
 - **Live:** with Gemini 3.5 flash lite, the task said to write 41 to `answer.txt`. The Stop agent hook
   read the file and blocked with "contains 41 instead of the required number 42". The model fixed
   the file, and the turn completed.
+
+## Addendum, 19 December 2026: PermissionDenied
+
+- **PermissionDenied** runs after a tool call is denied for any of these reasons:
+  - a policy rule;
+  - the user said no;
+  - a PermissionRequest hook said no;
+  - nobody could approve.
+
+  It does not run for a PreToolUse block, which is a hook's own decision. The matcher is the tool
+  name, and subagents run it too.
+- **Input:** `{tool_name, tool_input, tool_use_id, reason}`.
+- **Output:**
+  - plain stdout or `hookSpecificOutput.additionalContext` is added to the denial the model reads,
+    as `[PermissionDenied hook] …`;
+  - `hookSpecificOutput.retry: true` replaces the "do not retry" remedy with "A PermissionDenied
+    hook says you may retry this call."
+- **Verified:** `permission_denied_hooks_hear_the_denial_and_can_allow_a_retry` (mutation-checked).

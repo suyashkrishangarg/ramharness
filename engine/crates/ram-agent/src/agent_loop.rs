@@ -1368,6 +1368,10 @@ impl AgentLoop {
                 )),
             )
         };
+        let denial = match denial {
+            Some(text) => Some(self.permission_denied(call, &decision.reason, text).await),
+            None => None,
+        };
         emit(
             events,
             cancel,
@@ -1380,6 +1384,38 @@ impl AgentLoop {
         )
         .await?;
         Ok(denial)
+    }
+
+    /// Runs `PermissionDenied` hooks on a denial and returns its text as the
+    /// model will read it: their context added, and with `retry` the
+    /// "do not retry" remedy replaced.
+    async fn permission_denied(&self, call: &ModelToolCall, reason: &str, text: String) -> String {
+        let Some(hooks) = self.hooks_for(HookEvent::PermissionDenied, Some(&call.name)) else {
+            return text;
+        };
+        let arguments = serde_json::from_str::<Value>(&call.arguments).unwrap_or(Value::Null);
+        let outcome = hooks
+            .run(
+                HookEvent::PermissionDenied,
+                Some(&call.name),
+                serde_json::json!({
+                    "tool_name": call.name,
+                    "tool_input": arguments,
+                    "tool_use_id": call.id,
+                    "reason": reason,
+                }),
+            )
+            .await;
+        let mut text = if outcome.retry {
+            let head = text.split("\nRemedy:").next().unwrap_or(&text).to_string();
+            format!("{head}\nA PermissionDenied hook says you may retry this call.")
+        } else {
+            text
+        };
+        for context in outcome.context {
+            text.push_str(&format!("\n[PermissionDenied hook] {context}"));
+        }
+        text
     }
 
     /// The text of a denial the policy makes outright (no approval could

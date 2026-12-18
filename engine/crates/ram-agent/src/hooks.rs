@@ -86,10 +86,15 @@ pub enum HookEvent {
     /// plain stdout or `additionalContext` reaches the model. Matched on
     /// the new model (`provider:model`).
     PostModelSwitch,
+    /// After a tool call was denied (by the policy, the user, a
+    /// PermissionRequest hook, or because nobody could approve); plain
+    /// stdout or `additionalContext` reaches the model with the denial, and
+    /// `retry: true` tells it it may try again. Matched on the tool name.
+    PermissionDenied,
 }
 
 impl HookEvent {
-    pub const ALL: [HookEvent; 18] = [
+    pub const ALL: [HookEvent; 19] = [
         HookEvent::PreToolUse,
         HookEvent::PostToolUse,
         HookEvent::UserPromptSubmit,
@@ -108,6 +113,7 @@ impl HookEvent {
         HookEvent::UserPromptExpansion,
         HookEvent::InstructionsLoaded,
         HookEvent::PostModelSwitch,
+        HookEvent::PermissionDenied,
     ];
 
     pub fn name(self) -> &'static str {
@@ -130,6 +136,7 @@ impl HookEvent {
             HookEvent::UserPromptExpansion => "UserPromptExpansion",
             HookEvent::InstructionsLoaded => "InstructionsLoaded",
             HookEvent::PostModelSwitch => "PostModelSwitch",
+            HookEvent::PermissionDenied => "PermissionDenied",
         }
     }
 
@@ -151,6 +158,7 @@ impl HookEvent {
                 | HookEvent::UserPromptExpansion
                 | HookEvent::InstructionsLoaded
                 | HookEvent::PostModelSwitch
+                | HookEvent::PermissionDenied
         )
     }
 }
@@ -393,6 +401,8 @@ pub struct HookOutcome {
     /// A `PreToolUse` `updatedInput`: the call's new arguments. Later hooks
     /// see them, and the last one wins.
     pub updated_input: Option<Value>,
+    /// A `PermissionDenied` hook's `retry: true`: the model may try again.
+    pub retry: bool,
 }
 
 /// What a `PreToolUse` hook said about asking the user.
@@ -704,6 +714,7 @@ impl Hooks {
             | HookEvent::PostToolUseFailure
             | HookEvent::PostToolBatch
             | HookEvent::PermissionRequest
+            | HookEvent::PermissionDenied
             | HookEvent::PreCompact
             | HookEvent::PostCompact
             | HookEvent::Notification
@@ -940,6 +951,11 @@ impl Hooks {
                                     outcome.updated_input = Some(updated.clone());
                                 }
                             }
+                            if answer.pointer("/hookSpecificOutput/retry")
+                                == Some(&Value::Bool(true))
+                            {
+                                outcome.retry = true;
+                            }
                             if let Some(context) = answer
                                 .pointer("/hookSpecificOutput/additionalContext")
                                 .and_then(Value::as_str)
@@ -954,6 +970,7 @@ impl Hooks {
                                 HookEvent::UserPromptSubmit
                                     | HookEvent::SessionStart
                                     | HookEvent::PostModelSwitch
+                                    | HookEvent::PermissionDenied
                             ) && !stdout.is_empty()
                             {
                                 outcome.context.push(stdout.to_string());

@@ -1493,3 +1493,106 @@ async fn an_agent_hook_reads_the_workspace_before_its_verdict() {
     offered.sort();
     assert_eq!(offered, ["glob", "grep", "list_dir", "read"]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn permission_denied_hooks_hear_the_denial_and_can_allow_a_retry() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    // Logs what it heard; for drafts/ it says a retry is fine.
+    let script = "import json,sys\n\
+e=json.load(sys.stdin)\n\
+open('heard.jsonl','a').write(json.dumps(e)+'\\n')\n\
+print(json.dumps({'hookSpecificOutput':{'hookEventName':'PermissionDenied','retry':True,'additionalContext':'ask the user to switch to workspace-write'}}) if 'drafts/' in e['tool_input']['path'] else 'writes outside drafts/ stay denied')\n";
+    std::fs::write(workspace.path().join("denied.py"), script).expect("script");
+    let settings = json!({"hooks": {"PermissionDenied": [{"matcher": "write", "hooks": [
+        {"type": "command", "command": python, "args": ["denied.py"]}
+    ]}]}});
+    let (hooks, notes) = Hooks::from_settings(workspace.path(), &settings);
+    assert!(notes.is_empty(), "{notes:?}");
+    let shells = ShellInventory::discover();
+    let mut policy = workspace_policy(workspace.path(), &shells);
+    policy.allow_unconfined = true;
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+            .expect("dispatcher"),
+    );
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(vec![
+            ModelReply {
+                tool_calls: vec![
+                    call("w1", "write", r#"{"path":"drafts/a.txt","content":"a"}"#),
+                    call("w2", "write", r#"{"path":"b.txt","content":"b"}"#),
+                ],
+                ..ModelReply::default()
+            },
+            text_reply("done"),
+        ])),
+        requests: requests.clone(),
+    };
+    let engine = ram_policy::PolicyEngine::new(
+        ram_policy::PolicyConfig::new(workspace.path(), ram_policy::PermissionMode::ReadOnly)
+            .with_sandboxed(true),
+    )
+    .expect("policy");
+    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile)
+        .with_hooks(hooks)
+        .with_policy(
+            Arc::new(engine),
+            Some(Arc::new(ram_agent::approval::FixedApprover(false))),
+        );
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("denied"),
+    )
+    .expect("spawn");
+    let summary = session
+        .prompt("write them")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(summary.status, TurnStatus::Completed, "{}", summary.message);
+    let requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let result = |id: &str| {
+        requests[1]
+            .messages
+            .iter()
+            .find(|m| m.tool_call_id.as_deref() == Some(id))
+            .map(|m| m.content.clone())
+            .expect("result")
+    };
+    let drafts = result("w1");
+    assert!(
+        drafts.starts_with("denied: the user did not approve"),
+        "{drafts}"
+    );
+    assert!(
+        drafts.contains("A PermissionDenied hook says you may retry"),
+        "{drafts}"
+    );
+    assert!(!drafts.contains("do not retry"), "{drafts}");
+    assert!(
+        drafts.contains("[PermissionDenied hook] ask the user to switch"),
+        "{drafts}"
+    );
+    let other = result("w2");
+    assert!(other.contains("do not retry"), "{other}");
+    assert!(
+        other.contains("[PermissionDenied hook] writes outside drafts/ stay denied"),
+        "{other}"
+    );
+    let heard = std::fs::read_to_string(workspace.path().join("heard.jsonl")).expect("heard");
+    assert_eq!(heard.lines().count(), 2);
+    assert!(
+        heard.contains("\"hook_event_name\": \"PermissionDenied\""),
+        "{heard}"
+    );
+    assert!(heard.contains("\"tool_use_id\": \"w1\""), "{heard}");
+}

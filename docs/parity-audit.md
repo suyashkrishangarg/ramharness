@@ -36,7 +36,7 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
   SessionStart, SessionEnd, PreCompact, PostCompact, Notification, PermissionRequest,
   InstructionsLoaded and PostModelSwitch. All are Done.
 - **Missing events:**
-  - PermissionDenied and Interrupt;
+  - Interrupt (PermissionDenied is done);
   - TaskCreated and TaskCompleted;
   - WorktreeCreate and WorktreeRemove;
   - CwdChanged, FileChanged and ConfigChange;
