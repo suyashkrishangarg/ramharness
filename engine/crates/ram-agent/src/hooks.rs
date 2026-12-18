@@ -97,10 +97,18 @@ pub enum HookEvent {
     /// When `todo_write` marks a task completed; exit 2 (or a block)
     /// refuses the list, for checks such as "the tests must pass first".
     TaskCompleted,
+    /// In place of git when a worktree is made (`--worktree`, or a task's
+    /// `isolation: "worktree"`): gets `name`, prints the absolute path of
+    /// the folder it made. Any failure fails the creation.
+    WorktreeCreate,
+    /// When an unchanged worktree is removed: gets `worktree_path`. It
+    /// removes a WorktreeCreate hook's folder; after git's own removal it
+    /// only hears about it. Output is ignored.
+    WorktreeRemove,
 }
 
 impl HookEvent {
-    pub const ALL: [HookEvent; 21] = [
+    pub const ALL: [HookEvent; 23] = [
         HookEvent::PreToolUse,
         HookEvent::PostToolUse,
         HookEvent::UserPromptSubmit,
@@ -122,6 +130,8 @@ impl HookEvent {
         HookEvent::PermissionDenied,
         HookEvent::TaskCreated,
         HookEvent::TaskCompleted,
+        HookEvent::WorktreeCreate,
+        HookEvent::WorktreeRemove,
     ];
 
     pub fn name(self) -> &'static str {
@@ -147,6 +157,8 @@ impl HookEvent {
             HookEvent::PermissionDenied => "PermissionDenied",
             HookEvent::TaskCreated => "TaskCreated",
             HookEvent::TaskCompleted => "TaskCompleted",
+            HookEvent::WorktreeCreate => "WorktreeCreate",
+            HookEvent::WorktreeRemove => "WorktreeRemove",
         }
     }
 
@@ -742,7 +754,9 @@ impl Hooks {
             | HookEvent::StopFailure
             | HookEvent::UserPromptExpansion
             | HookEvent::InstructionsLoaded
-            | HookEvent::PostModelSwitch => false,
+            | HookEvent::PostModelSwitch
+            | HookEvent::WorktreeCreate
+            | HookEvent::WorktreeRemove => false,
         });
         self.subagent = true;
         self
@@ -904,7 +918,7 @@ impl Hooks {
                         return outcome;
                     }
                     if code != Some(0) {
-                        if command.block_on_failure {
+                        if command.block_on_failure || event == HookEvent::WorktreeCreate {
                             outcome.blocked = Some(format!(
                                 "a {} hook failed ({}): {}",
                                 self.event_name(event),
@@ -968,6 +982,13 @@ impl Hooks {
                             {
                                 outcome.retry = true;
                             }
+                            if event == HookEvent::WorktreeCreate
+                                && let Some(path) = answer
+                                    .pointer("/hookSpecificOutput/worktreePath")
+                                    .and_then(Value::as_str)
+                            {
+                                outcome.context.push(path.trim().to_string());
+                            }
                             if let Some(context) = answer
                                 .pointer("/hookSpecificOutput/additionalContext")
                                 .and_then(Value::as_str)
@@ -983,6 +1004,7 @@ impl Hooks {
                                     | HookEvent::SessionStart
                                     | HookEvent::PostModelSwitch
                                     | HookEvent::PermissionDenied
+                                    | HookEvent::WorktreeCreate
                             ) && !stdout.is_empty()
                             {
                                 outcome.context.push(stdout.to_string());
@@ -991,7 +1013,7 @@ impl Hooks {
                     }
                 }
                 Err(err) => {
-                    if command.block_on_failure {
+                    if command.block_on_failure || event == HookEvent::WorktreeCreate {
                         outcome.blocked = Some(format!(
                             "a {} hook did not run: {err}",
                             self.event_name(event)

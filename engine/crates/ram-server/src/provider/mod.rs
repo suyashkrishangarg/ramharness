@@ -513,6 +513,8 @@ impl ProviderSpec {
         for note in notes {
             eprintln!("ramharness: hooks: {note}");
         }
+        // The parent's own hooks: its subagents' worktrees use them.
+        let worktree_hooks = hooks.clone();
         agent = agent.with_hooks(if options.is_subagent {
             hooks
                 .for_subagent()
@@ -528,6 +530,7 @@ impl ProviderSpec {
                 switch.clone(),
                 home.root.clone(),
                 home.parent.clone(),
+                worktree_hooks,
             )));
         }
         if let Some(base) = &options.checkpoint_root {

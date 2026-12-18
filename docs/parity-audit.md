@@ -31,13 +31,13 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 
 ## Hooks
 
-- **Events (18):** PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch,
+- **Events (23):** PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch,
   UserPromptSubmit, UserPromptExpansion, Stop, StopFailure, SubagentStart, SubagentStop,
   SessionStart, SessionEnd, PreCompact, PostCompact, Notification, PermissionRequest,
-  InstructionsLoaded and PostModelSwitch. All are Done.
+  InstructionsLoaded, PostModelSwitch, PermissionDenied, TaskCreated, TaskCompleted,
+  WorktreeCreate and WorktreeRemove. All are Done.
 - **Missing events:**
-  - Interrupt (PermissionDenied is done);
-  - WorktreeCreate and WorktreeRemove;
+  - Interrupt;
   - CwdChanged, FileChanged and ConfigChange;
   - Elicitation;
   - PreModelSwitch, which needs a user model-switch command first.

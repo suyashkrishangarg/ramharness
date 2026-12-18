@@ -75,6 +75,8 @@ pub struct Subagents {
     mode: Arc<ram_agent::mode::ModeSwitch>,
     /// Children started by this process, by session id.
     children: Arc<std::sync::Mutex<std::collections::HashMap<String, Child>>>,
+    /// The parent's hooks, for `WorktreeCreate` and `WorktreeRemove`.
+    hooks: Arc<ram_agent::hooks::Hooks>,
 }
 
 impl Subagents {
@@ -85,6 +87,7 @@ impl Subagents {
         mode: Arc<ram_agent::mode::ModeSwitch>,
         root: PathBuf,
         parent: String,
+        hooks: ram_agent::hooks::Hooks,
     ) -> Self {
         let mut options = parent_options.clone();
         options.subagents = None;
@@ -104,6 +107,7 @@ impl Subagents {
             agents: Arc::new(agents),
             mode,
             children: Arc::default(),
+            hooks: Arc::new(hooks),
         }
     }
 
@@ -466,6 +470,7 @@ impl ExternalTools for Subagents {
         let workspace = self.workspace.clone();
         let root = self.root.clone();
         let children = self.children.clone();
+        let hooks = self.hooks.clone();
         Box::pin(async move {
             if prompt.is_empty() {
                 return Err("invalid_arguments: `prompt` is required.".to_string());
@@ -478,11 +483,8 @@ impl ExternalTools for Subagents {
                         root.join("worktrees"),
                         session_id.clone(),
                     );
-                    let made = tokio::task::spawn_blocking(move || {
-                        crate::worktree::create(&workspace, &parent, &name)
-                    })
-                    .await
-                    .map_err(|err| format!("subagent_failed: {err}"))?;
+                    let made =
+                        crate::worktree::create_with_hooks(&hooks, workspace, parent, name).await;
                     Some(made.map_err(|err| {
                         format!("worktree_failed: {err}.\nRemedy: run the task without isolation.")
                     })?)
@@ -518,10 +520,7 @@ impl ExternalTools for Subagents {
             .map_err(|err| format!("subagent_failed: {err}"))?;
             let outcome = run_once(session, format!("{BRIEF}{prompt}")).await;
             let tree_note = match worktree {
-                Some(tree) => tokio::task::spawn_blocking(move || tree.finish())
-                    .await
-                    .map(|note| format!("; {note}"))
-                    .unwrap_or_default(),
+                Some(tree) => format!("; {}", tree.finish_with_hooks(&hooks).await),
                 None => String::new(),
             };
             tool_result(outcome, &session_id, &tree_note)

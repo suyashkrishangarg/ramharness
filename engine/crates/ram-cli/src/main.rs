@@ -859,20 +859,36 @@ async fn run_turn(mut args: RunArgs) -> anyhow::Result<Value> {
             {
                 anyhow::bail!("--worktree NAME may hold only letters, digits, '-' and '_'");
             }
-            let tree = ram_server::worktree::create(&workspace, &root.join("worktrees"), &name)
-                .map_err(|err| anyhow::anyhow!("--worktree: {err}"))?;
-            eprintln!(
-                "ramharness: working in worktree {} (branch {})",
-                tree.path.display(),
-                tree.branch
+            // `run` trusts its workspace, so its hooks may make the worktree.
+            let (hooks, _) = ram_agent::hooks::Hooks::discover(
+                &workspace,
+                ram_server::provider::user_home().as_deref(),
+                true,
             );
-            Some(tree)
+            let tree = ram_server::worktree::create_with_hooks(
+                &hooks,
+                workspace.clone(),
+                root.join("worktrees"),
+                name,
+            )
+            .await
+            .map_err(|err| anyhow::anyhow!("--worktree: {err}"))?;
+            if tree.branch.is_empty() {
+                eprintln!("ramharness: working in worktree {}", tree.path.display());
+            } else {
+                eprintln!(
+                    "ramharness: working in worktree {} (branch {})",
+                    tree.path.display(),
+                    tree.branch
+                );
+            }
+            Some((tree, hooks))
         }
         None => None,
     };
     let workspace = worktree
         .as_ref()
-        .map_or(workspace, |tree| tree.workspace.clone());
+        .map_or(workspace, |(tree, _)| tree.workspace.clone());
     let Route {
         provider,
         routing,
@@ -960,8 +976,8 @@ async fn run_turn(mut args: RunArgs) -> anyhow::Result<Value> {
         .await;
     server.shutdown().await;
     let mut result = outcome?;
-    if let Some(tree) = worktree {
-        let note = tree.finish();
+    if let Some((tree, hooks)) = worktree {
+        let note = tree.finish_with_hooks(&hooks).await;
         eprintln!("ramharness: {note}");
         if let Some(object) = result.as_object_mut() {
             object.insert("worktree".to_string(), json!(note));

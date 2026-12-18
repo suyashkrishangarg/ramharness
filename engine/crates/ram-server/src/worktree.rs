@@ -5,10 +5,18 @@
 //! in the workspace are not in it. When the agent is done, a worktree with no
 //! changes and no new commits is removed with its branch; one with changes is
 //! kept, and its path and branch are reported.
+//!
+//! A `WorktreeCreate` hook replaces git: it gets the name and prints the
+//! folder it made. Such a folder is removed only by a `WorktreeRemove` hook,
+//! which also hears about git's own removals (ADR 0021).
 
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
+
+use ram_agent::hooks::HookEvent;
+use ram_agent::hooks::Hooks;
+use serde_json::json;
 
 /// A worktree made for one agent.
 #[derive(Debug, Clone)]
@@ -21,6 +29,8 @@ pub struct Worktree {
     pub branch: String,
     repo: PathBuf,
     base: String,
+    /// Made by a `WorktreeCreate` hook, not by git.
+    by_hook: bool,
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
@@ -73,6 +83,53 @@ pub fn create(workspace: &Path, parent: &Path, name: &str) -> Result<Worktree, S
         branch,
         repo,
         base,
+        by_hook: false,
+    })
+}
+
+/// Makes a worktree as [`create`] does, unless a `WorktreeCreate` hook
+/// makes it: then the hook's last line of output names the folder.
+pub async fn create_with_hooks(
+    hooks: &Hooks,
+    workspace: PathBuf,
+    parent: PathBuf,
+    name: String,
+) -> Result<Worktree, String> {
+    if !hooks.has(HookEvent::WorktreeCreate, None) {
+        return tokio::task::spawn_blocking(move || create(&workspace, &parent, &name))
+            .await
+            .map_err(|err| err.to_string())?;
+    }
+    let outcome = hooks
+        .run(HookEvent::WorktreeCreate, None, json!({ "name": name }))
+        .await;
+    if let Some(reason) = outcome.blocked {
+        return Err(format!("the WorktreeCreate hook failed: {reason}"));
+    }
+    let printed = outcome
+        .context
+        .last()
+        .and_then(|text| {
+            text.lines()
+                .rev()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+        })
+        .ok_or("the WorktreeCreate hook printed no path")?;
+    let path = PathBuf::from(printed);
+    if !path.is_absolute() || !path.is_dir() {
+        return Err(format!(
+            "the WorktreeCreate hook printed {printed:?}, which is not an existing absolute folder"
+        ));
+    }
+    let base = git(&path, &["rev-parse", "HEAD"]).unwrap_or_default();
+    Ok(Worktree {
+        workspace: path.clone(),
+        repo: path.clone(),
+        path,
+        branch: String::new(),
+        base,
+        by_hook: true,
     })
 }
 
@@ -104,10 +161,22 @@ impl Worktree {
     /// Returns one line for the user or the parent agent.
     pub fn finish(self) -> String {
         if self.changed() {
+            if self.by_hook {
+                return format!(
+                    "worktree kept with changes: {}. Review and merge it.",
+                    self.path.display()
+                );
+            }
             return format!(
                 "worktree kept with changes: {} (branch {}). Review and merge it, or remove it with `git worktree remove`.",
                 self.path.display(),
                 self.branch
+            );
+        }
+        if self.by_hook {
+            return format!(
+                "worktree had no changes but was kept: {} (a WorktreeCreate hook made it, and no WorktreeRemove hook removes it)",
+                self.path.display()
             );
         }
         let removed = git(
@@ -127,6 +196,50 @@ impl Worktree {
                 self.path.display()
             ),
         }
+    }
+}
+
+impl Worktree {
+    /// [`Self::finish`], with `WorktreeRemove` hooks: they remove an
+    /// unchanged worktree a hook made, and hear about git's removals.
+    pub async fn finish_with_hooks(self, hooks: &Hooks) -> String {
+        let removes = hooks.has(HookEvent::WorktreeRemove, None);
+        let path = self.path.clone();
+        if removes && self.by_hook {
+            let tree = self.clone();
+            let changed = tokio::task::spawn_blocking(move || tree.changed())
+                .await
+                .unwrap_or(true);
+            if !changed {
+                let outcome = hooks
+                    .run(
+                        HookEvent::WorktreeRemove,
+                        None,
+                        json!({ "worktree_path": path.to_string_lossy() }),
+                    )
+                    .await;
+                return match outcome.blocked {
+                    Some(reason) => format!(
+                        "worktree had no changes; the WorktreeRemove hook failed ({reason}): {}",
+                        path.display()
+                    ),
+                    None => "worktree removed by the WorktreeRemove hook: no changes".to_string(),
+                };
+            }
+        }
+        let note = tokio::task::spawn_blocking(move || self.finish())
+            .await
+            .unwrap_or_else(|err| format!("worktree not finished: {err}"));
+        if removes && note.starts_with("worktree removed") {
+            hooks
+                .run(
+                    HookEvent::WorktreeRemove,
+                    None,
+                    json!({ "worktree_path": path.to_string_lossy() }),
+                )
+                .await;
+        }
+        note
     }
 }
 

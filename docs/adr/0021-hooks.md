@@ -376,3 +376,27 @@ calls a tool of a connected MCP server in a command's place.
   - `changes_name_new_and_newly_completed_tasks_and_skip_refused_lists`.
 - **Bug fixed during the test:** the call being answered was its own "before", which hid every
   change.
+
+## Addendum, 19 December 2026: WorktreeCreate and WorktreeRemove
+
+- **WorktreeCreate** replaces git when a worktree is made, by `run --worktree` or by a task's
+  `isolation: "worktree"`.
+  - **Input:** `{name}`.
+  - **Output:** the last line of stdout (or `hookSpecificOutput.worktreePath`) is the absolute
+    path of the folder it made, and the agent works there. A path that is not an existing
+    absolute folder fails the creation.
+  - **Failure:** any non-zero exit, exit 2 or a hook that does not run fails the creation, as
+    if `onFailure: block` were set; git does not step in.
+- **WorktreeRemove** gets `{worktree_path}`; its output is ignored.
+  - For a hook-made worktree that is unchanged, the hook removes it. Without a WorktreeRemove
+    hook, such a folder is kept and reported.
+  - After git removes an unchanged worktree of its own, the hook only hears about it.
+  - A worktree with changes, or one where changes cannot be checked (not a git folder), is
+    kept, as before.
+- The hooks are the parent session's. Subagents do not run them for themselves, since worktrees
+  are made by the parent's `task` tool.
+- **Verified:**
+  - `ram-server/tests/worktree_hooks.rs`: three tests, two of them mutation-checked;
+  - live with Gemini 3.5 flash lite: `run --worktree` with a WorktreeCreate hook. The agent
+    wrote `hello.txt` in the hook's folder, the worktree was kept with that change, and the
+    workspace was untouched.
