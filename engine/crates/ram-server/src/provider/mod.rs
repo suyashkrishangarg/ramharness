@@ -486,6 +486,11 @@ impl ProviderSpec {
             {
                 agent = agent
                     .with_external_tools(Arc::new(ram_agent::ask::AskUser::new(approver.clone())));
+                // Offered only while plan mode is on (the tool checks).
+                agent = agent.with_external_tools(Arc::new(ram_agent::plan_exit::ExitPlan::new(
+                    switch.clone(),
+                    approver.clone(),
+                )));
             }
         }
         if options.monitors && !options.is_subagent {

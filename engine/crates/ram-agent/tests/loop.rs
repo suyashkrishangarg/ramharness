@@ -1498,3 +1498,124 @@ async fn a_deferred_tool_is_listed_then_loaded_by_tool_search_and_replays() {
     );
     assert!(ram_agent::deferred::loaded_in(&rebuilt, &deferral).contains("todo_write"));
 }
+
+/// One plan-mode turn: the model asks to leave plan mode, then edits.
+/// Returns the file afterwards, the requests and the switch's plan flag.
+#[allow(clippy::expect_used)] // a test helper: a failed setup should panic
+async fn plan_exit_turn(approve: bool) -> (String, Vec<ModelRequest>, bool, String) {
+    use ram_agent::mode::{Mode, ModeSwitch};
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    let target = workspace.path().join("note.txt");
+    std::fs::write(&target, "old").expect("seed");
+    let shells = ShellInventory::discover();
+    let mut policy = workspace_policy(workspace.path(), &shells);
+    policy.allow_unconfined = true;
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+            .expect("dispatcher"),
+    );
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(vec![
+            tools_reply(vec![call(
+                "x1",
+                "exit_plan_mode",
+                r#"{"plan":"1. Change old to new in note.txt."}"#,
+            )]),
+            tools_reply(vec![call(
+                "e1",
+                "edit",
+                r#"{"path":"note.txt","old_string":"old","new_string":"new"}"#,
+            )]),
+            text_reply("done"),
+        ])),
+        requests: requests.clone(),
+    };
+    let switch = Arc::new(ModeSwitch::new(
+        Mode {
+            plan: true,
+            permission: None,
+        },
+        None,
+    ));
+    let approver: Arc<dyn ram_agent::approval::Approver> =
+        Arc::new(ram_agent::approval::FixedApprover(approve));
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile)
+        .with_external_tools(Arc::new(ram_agent::plan_exit::ExitPlan::new(
+            switch.clone(),
+            approver,
+        )))
+        .with_mode(switch.clone());
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("px"),
+    )
+    .expect("spawn");
+    let summary = session
+        .prompt("plan, then do it")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(summary.status, TurnStatus::Completed, "{}", summary.message);
+    let history = ram_core::history_from_log(sessions.path(), "px").expect("history");
+    let requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    (
+        std::fs::read_to_string(&target).expect("file"),
+        requests,
+        switch.mode().plan,
+        format!("{:?}", history.messages),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_approved_plan_ends_plan_mode_and_the_same_turn_edits() {
+    let (file, requests, plan, logged) = plan_exit_turn(true).await;
+    let offers = |request: &ModelRequest, name: &str| request.tools.iter().any(|t| t.name == name);
+    assert!(offers(&requests[0], "exit_plan_mode"));
+    assert!(!offers(&requests[0], "edit"));
+    assert!(offers(&requests[1], "edit"), "edit is back after approval");
+    assert_eq!(file, "new");
+    assert!(!plan);
+    let last = &requests.last().expect("request").messages;
+    let x1 = last
+        .iter()
+        .find(|m| m.tool_call_id.as_deref() == Some("x1"))
+        .expect("x1 result");
+    assert!(
+        x1.content.starts_with("The user approved the plan"),
+        "{}",
+        x1.content
+    );
+    // The model read the mode note, and the log has it for a replay.
+    let note = "The user changed this session's mode: plan mode off";
+    assert!(last.iter().any(|m| m.content.starts_with(note)));
+    assert!(logged.contains(note), "the note is logged");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rejected_plan_keeps_plan_mode_and_changes_nothing() {
+    let (file, requests, plan, _logged) = plan_exit_turn(false).await;
+    assert_eq!(file, "old");
+    assert!(plan);
+    assert!(!requests[1].tools.iter().any(|t| t.name == "edit"));
+    let last = &requests.last().expect("request").messages;
+    let result = |id: &str| {
+        last.iter()
+            .find(|m| m.tool_call_id.as_deref() == Some(id))
+            .map(|m| m.content.clone())
+            .expect("result")
+    };
+    assert!(result("x1").starts_with("The user did not approve the plan"));
+    assert!(
+        result("e1").starts_with("unknown_tool: `edit`"),
+        "{}",
+        result("e1")
+    );
+}

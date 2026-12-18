@@ -120,6 +120,9 @@ pub struct AgentLoop {
     mode: Option<Arc<crate::mode::ModeSwitch>>,
     /// The mode note this turn logs first, when the mode changed.
     mode_note: Option<(crate::mode::Mode, String)>,
+    /// The turn's profile without plan mode, kept while plan mode is on so
+    /// an approved `exit_plan_mode` gives the editing tools back mid-turn.
+    unplanned: Option<Box<Profile>>,
 }
 
 /// What a plan-mode session answers to a call that would change something.
@@ -187,6 +190,7 @@ impl AgentLoop {
             model_state: Arc::default(),
             mode: None,
             mode_note: None,
+            unplanned: None,
         }
     }
 
@@ -502,7 +506,7 @@ impl AgentLoop {
     }
 
     async fn run(
-        self,
+        mut self,
         request: TurnRequest,
         events: TurnEventSender,
         cancel: CancellationToken,
@@ -790,6 +794,30 @@ impl AgentLoop {
                     }
                     compacted_at_bytes = Some(message_bytes(&messages));
                 }
+            }
+            // An approved `exit_plan_mode` turned plan mode off: the rest of
+            // the turn carries the plan out with the full tool set.
+            if self.profile.plan_mode
+                && let Some(switch) = self.mode.clone()
+                && !switch.mode().plan
+                && let Some(unplanned) = self.unplanned.take()
+            {
+                for tool in &unplanned.tools {
+                    if !tools.iter().any(|offered| offered.name == tool.name) {
+                        tools.push(tool.clone());
+                    }
+                }
+                self.profile = *unplanned;
+                let mode = switch.mode();
+                note(
+                    crate::mode::NOTE_SOURCE,
+                    mode.note(),
+                    &mut messages,
+                    &events,
+                    &cancel,
+                )
+                .await?;
+                switch.told(mode);
             }
             if let Some(text) = self.monitors.as_ref().and_then(|m| m.take_output()) {
                 note("monitor", text, &mut messages, &events, &cancel).await?;
@@ -1998,6 +2026,7 @@ impl TurnProvider for AgentLoop {
         let mut this = self.clone();
         if let Some(switch) = &self.mode {
             let (mode, policy, note) = switch.begin_turn();
+            this.unplanned = mode.plan.then(|| Box::new(this.profile.clone()));
             this.profile = this.profile.with_plan_mode(mode.plan);
             this.policy = policy;
             this.mode_note = note.map(|text| (mode, text));

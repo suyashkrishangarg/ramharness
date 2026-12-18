@@ -58,6 +58,18 @@ impl BroadcastHub {
     /// Broadcasts a JSON-RPC notification to every client attached to `session_id`.
     /// When `session_id` is empty, broadcasts to all attached clients across all sessions.
     pub fn broadcast(&self, session_id: &str, method: &str, params: Value) {
+        self.broadcast_except(session_id, method, params, None);
+    }
+
+    /// [`Self::broadcast`], skipping the client `except` (the one a
+    /// response or notification already went to directly).
+    pub fn broadcast_except(
+        &self,
+        session_id: &str,
+        method: &str,
+        params: Value,
+        except: Option<&str>,
+    ) {
         let notification = json!({
             "jsonrpc": ram_protocol::jsonrpc::JSONRPC_VERSION,
             "method": method,
@@ -67,12 +79,15 @@ impl BroadcastHub {
             .clients
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let send = |id: &String, tx: &ClientSender| {
+            except == Some(id.as_str()) || tx.send(notification.clone()).is_ok()
+        };
         if session_id.is_empty() {
             for list in map.values_mut() {
-                list.retain(|(_, tx)| tx.send(notification.clone()).is_ok());
+                list.retain(|(id, tx)| send(id, tx));
             }
         } else if let Some(list) = map.get_mut(session_id) {
-            list.retain(|(_, tx)| tx.send(notification.clone()).is_ok());
+            list.retain(|(id, tx)| send(id, tx));
         }
     }
 
@@ -83,5 +98,25 @@ impl BroadcastHub {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         map.get(session_id).map_or(0, std::vec::Vec::len)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_broadcast_skips_the_client_that_was_already_sent_it() {
+        let hub = BroadcastHub::default();
+        let (a_tx, mut a_rx) = mpsc::unbounded_channel();
+        let (b_tx, mut b_rx) = mpsc::unbounded_channel();
+        hub.register("s", "a", a_tx);
+        hub.register("s", "b", b_tx);
+        hub.broadcast_except("s", "event", json!({"n": 1}), Some("a"));
+        assert!(a_rx.try_recv().is_err(), "a got it directly already");
+        assert_eq!(b_rx.try_recv().expect("b")["params"]["n"], 1);
+        // Skipped, not dropped: `a` still gets the next broadcast.
+        hub.broadcast("s", "event", json!({"n": 2}));
+        assert_eq!(a_rx.try_recv().expect("a")["params"]["n"], 2);
     }
 }

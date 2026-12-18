@@ -90,3 +90,34 @@ Verified by:
   file and replied with a plan: change `w + h` to `w * h`, then check with
   `area(3, 4) == 12`. The file was unchanged. `run --resume --session-id ID "go ahead"` then
   made the edit and ran the check.
+
+## Addendum, 18 December 2026: `exit_plan_mode`
+
+- **The tool.** Claude Code's ExitPlanMode. It takes `plan` (Markdown) and is offered only while the
+  session is in plan mode and someone can approve: a terminal `run`, or a `serve` client. Subagents
+  never get it.
+- **Approval.** The user approves through the approver, like any other approval: on the terminal, or
+  as `approval/request` with `tool: "exit_plan_mode"` and the plan in the summary, cut at 4,000
+  characters.
+- **Approved.** The session's `ModeSwitch` turns plan mode off, keeping the permission mode. Before
+  its next model call the loop:
+  - gives back the editing tools;
+  - logs the mode note ("plan mode off");
+  - carries the plan out in the same turn.
+
+  A resumed session reads the same note.
+- **Rejected or unanswered.** Plan mode stays on, and the model is told to refine the plan or ask.
+- **Serve fix found on the way:**
+  - **Approvals:** on `serve --stdio` (and UDS), `session/attach` did not register the connection
+    for broadcasts. Approval requests and `ask_user` questions therefore reached no client, and
+    counted as denied. These connections now register on attach, as TCP connections did.
+  - **Duplicate events:** a client that prompts a session it is attached to was sent each event
+    twice, once directly and once by broadcast. The broadcast now skips that client.
+- **Verified:**
+  - `an_approved_plan_ends_plan_mode_and_the_same_turn_edits` and
+    `a_rejected_plan_keeps_plan_mode_and_changes_nothing`, mutation-checked;
+  - `a_stdio_client_that_attaches_receives_the_sessions_broadcasts`, mutation-checked;
+  - `a_broadcast_skips_the_client_that_was_already_sent_it`.
+  - **Live:** `serve --stdio --plan` with Gemini 3.5 flash lite. The model read the workspace and
+    sent its plan, a client approved it, the model edited the file in the same turn and checked it.
+    Each event arrived once.

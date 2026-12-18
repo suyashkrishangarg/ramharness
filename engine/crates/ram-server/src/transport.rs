@@ -58,12 +58,27 @@ use crate::server::Server;
 /// before the request returns.
 pub struct LineWriter {
     tx: mpsc::UnboundedSender<WriteJob>,
+    /// The connection's client id: what it registers under when it attaches
+    /// to a session, so its own prompt's events are not sent to it twice.
+    id: String,
 }
+
+/// Numbers connections that have no id of their own (stdio, UDS).
+static NEXT_CONNECTION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 type WriteJob = (String, tokio::sync::oneshot::Sender<Result<(), String>>);
 
 impl LineWriter {
-    pub fn new<W>(mut writer: W) -> Self
+    pub fn new<W>(writer: W) -> Self
+    where
+        W: AsyncWrite + Unpin + Send + 'static,
+    {
+        let n = NEXT_CONNECTION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self::with_id(writer, format!("conn-{n}"))
+    }
+
+    /// A writer whose connection is known as `id`.
+    pub fn with_id<W>(mut writer: W, id: impl Into<String>) -> Self
     where
         W: AsyncWrite + Unpin + Send + 'static,
     {
@@ -89,11 +104,19 @@ impl LineWriter {
                 }
             }
         });
-        Self { tx }
+        Self { tx, id: id.into() }
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
     }
 }
 
 impl Notifier for LineWriter {
+    fn client_id(&self) -> Option<&str> {
+        Some(&self.id)
+    }
+
     fn send(&self, value: Value) -> NotifyFuture<'_> {
         Box::pin(async move {
             let line = serde_json::to_string(&value)?;
@@ -158,10 +181,9 @@ async fn serve_tcp_connection(
     peer: SocketAddr,
 ) -> Result<(), ServerError> {
     let (reader, writer) = stream.into_split();
-    let line_writer = Arc::new(LineWriter::new(writer));
-    let writer_notify = line_writer.clone();
-
     let client_id = format!("tcp-{peer}");
+    let line_writer = Arc::new(LineWriter::with_id(writer, client_id.clone()));
+    let writer_notify = line_writer.clone();
     let (broadcast_tx, mut broadcast_rx) = mpsc::unbounded_channel::<Value>();
 
     let fwd = tokio::spawn(async move {
@@ -516,9 +538,31 @@ async fn run_requests(
     notifier: Arc<dyn Notifier>,
 ) -> Result<(), ServerError> {
     let mut tasks = JoinSet::new();
+    // Broadcasts (approval requests, `ask_user` questions, other clients'
+    // events) for the sessions this connection attached to, as on TCP.
+    let client_id = notifier.client_id().unwrap_or("stdio").to_string();
+    let client_id = client_id.as_str();
+    let (broadcast_tx, mut broadcast_rx) = mpsc::unbounded_channel::<Value>();
+    let forward = {
+        let notifier = notifier.clone();
+        tokio::spawn(async move {
+            while let Some(message) = broadcast_rx.recv().await {
+                if notifier.send(message).await.is_err() {
+                    break;
+                }
+            }
+        })
+    };
+    let mut attached = Vec::new();
     while let Some(line) = lines.recv().await {
         if line.trim().is_empty() {
             continue;
+        }
+        if let Some(session_id) = attach_target(&line) {
+            server
+                .broadcaster()
+                .register(&session_id, client_id, broadcast_tx.clone());
+            attached.push(session_id);
         }
         let server = server.clone();
         let notifier = notifier.clone();
@@ -535,8 +579,27 @@ async fn run_requests(
             eprintln!("ramharness: a request task failed: {err}");
         }
     }
+    for session_id in attached {
+        server.broadcaster().detach(&session_id, client_id);
+    }
+    forward.abort();
     server.shutdown().await;
     Ok(())
+}
+
+/// The session a `session/attach` line names, if the line is one.
+fn attach_target(line: &str) -> Option<String> {
+    let request: Value = serde_json::from_str(line).ok()?;
+    if request.get("method")?.as_str()? != "session/attach" {
+        return None;
+    }
+    Some(
+        request
+            .get("params")?
+            .get("session_id")?
+            .as_str()?
+            .to_string(),
+    )
 }
 
 /// Handles one line and returns the response value, if the request needs one.
@@ -773,6 +836,49 @@ mod tests {
         .expect("response");
         assert_eq!(response["id"], "a");
         assert_eq!(response["error"]["code"], error_codes::INVALID_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn a_stdio_client_that_attaches_receives_the_sessions_broadcasts() {
+        use tokio::io::AsyncBufReadExt;
+        use tokio::io::AsyncWriteExt;
+        let (_temp, server) = test_server().await;
+        server
+            .handle(
+                "session/start",
+                Some(json!({"session_id": "s"})),
+                &NullNotifier,
+            )
+            .await
+            .expect("start");
+        let (mut client_in, server_in) = tokio::io::duplex(4096);
+        let (server_out, client_out) = tokio::io::duplex(4096);
+        let notifier: Arc<dyn Notifier> = Arc::new(LineWriter::new(server_out));
+        tokio::spawn(connection_loop(server.clone(), server_in, notifier));
+        let mut lines = tokio::io::BufReader::new(client_out).lines();
+        client_in
+            .write_all(
+                b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"session/attach\",\"params\":{\"session_id\":\"s\"}}\n",
+            )
+            .await
+            .expect("write");
+        let reply: Value =
+            serde_json::from_str(&lines.next_line().await.expect("read").expect("line"))
+                .expect("json");
+        assert_eq!(reply["result"]["attached"], true, "{reply}");
+        server
+            .broadcaster()
+            .broadcast("s", "approval/request", json!({"approval_id": 7}));
+        let message: Value = serde_json::from_str(
+            &tokio::time::timeout(std::time::Duration::from_secs(5), lines.next_line())
+                .await
+                .expect("a broadcast within 5 s")
+                .expect("read")
+                .expect("line"),
+        )
+        .expect("json");
+        assert_eq!(message["method"], "approval/request");
+        assert_eq!(message["params"]["approval_id"], 7);
     }
 
     #[tokio::test]

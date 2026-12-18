@@ -331,7 +331,13 @@ fn a_deleted_profile_leaves_no_entry_on_the_window_station() {
     let profile = AppContainerProfile::create_or_open(&name, "ramharness test").expect("profile");
     let sid = profile.sid_string().to_string();
     AppContainerAcl::grant_window_station_and_desktop(profile.sid()).expect("grant");
-    assert!(AppContainerAcl::window_station_lists(&sid).expect("read"), "granted");
+    assert!(
+        AppContainerAcl::window_station_lists(&sid).expect("read"),
+        "granted"
+    );
     drop(profile);
-    assert!(!AppContainerAcl::window_station_lists(&sid).expect("read"), "still listed after drop");
+    assert!(
+        !AppContainerAcl::window_station_lists(&sid).expect("read"),
+        "still listed after drop"
+    );
 }

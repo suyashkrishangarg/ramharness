@@ -63,6 +63,12 @@ pub trait Notifier: Send + Sync {
     /// Writes one complete JSON value as one line.
     fn send(&self, value: Value) -> NotifyFuture<'_>;
 
+    /// The connection's client id, when it has one: a session's broadcasts
+    /// skip it for what it was already sent directly.
+    fn client_id(&self) -> Option<&str> {
+        None
+    }
+
     /// Writes a JSON-RPC notification.
     fn notify(&self, method: &str, params: Value) -> NotifyFuture<'_> {
         let notification = ram_protocol::jsonrpc::JsonRpcNotification {
@@ -692,8 +698,12 @@ impl Server {
                 "event": event_json(&event),
             });
             notifier.notify("event", event_payload.clone()).await?;
-            self.broadcaster
-                .broadcast(&params.session_id, "event", event_payload);
+            self.broadcaster.broadcast_except(
+                &params.session_id,
+                "event",
+                event_payload,
+                notifier.client_id(),
+            );
             let status = match event.kind.as_str() {
                 kinds::TURN_COMPLETED => "completed",
                 kinds::TURN_FAILED => "failed",

@@ -23,7 +23,7 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 | ToolSearch (deferred tools) | `tool_search` | Done |
 | MCP resources | `list_mcp_resources`, `read_mcp_resource` | Done |
 | LSP | `lsp`, diagnostics after edits | Done |
-| EnterPlanMode / ExitPlanMode | `--plan`, `session/mode`; no model-callable exit with approval | **Partial** |
+| EnterPlanMode / ExitPlanMode | `--plan`, `session/mode`, `exit_plan_mode` with approval (ADR 0029 addendum) | Done |
 | EnterWorktree / ExitWorktree | `--worktree` flag only | **Partial** |
 | Monitor (stream a background command) | plugin monitors only | **Partial** |
 | CronCreate / ScheduleWakeup (`/loop`, scheduled tasks) | none | **Missing** |
@@ -89,8 +89,7 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 
 ## Order of work from here
 
-1. **ExitPlanMode:** the model proposes its plan, the user approves, and the same turn carries on
-   with edits allowed.
+1. **ExitPlanMode:** done (ADR 0029 addendum).
 2. **SendMessage:** continue a finished subagent with its context intact.
 3. **Scheduling:** `/loop`-style wakeups and cron tasks, in `serve`.
 4. **The `agent` hook type and the missing hook events.**

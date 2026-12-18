@@ -33,6 +33,7 @@ pub mod model;
 pub mod monitors;
 pub mod openai;
 pub mod output_style;
+pub mod plan_exit;
 pub mod plugins;
 pub mod profile;
 pub mod route;

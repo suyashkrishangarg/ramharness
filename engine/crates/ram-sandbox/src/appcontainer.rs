@@ -21,8 +21,9 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Security::Authorization::{
     ACCESS_MODE, ConvertSidToStringSidW, EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW,
-    GetSecurityInfo, NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS, SE_FILE_OBJECT, SE_WINDOW_OBJECT, SetEntriesInAclW,
-    SetNamedSecurityInfoW, SetSecurityInfo, TRUSTEE_IS_SID, TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
+    GetSecurityInfo, NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS, SE_FILE_OBJECT, SE_WINDOW_OBJECT,
+    SetEntriesInAclW, SetNamedSecurityInfoW, SetSecurityInfo, TRUSTEE_IS_SID,
+    TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::{
     ACL, CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, FreeSid, OBJECT_INHERIT_ACE,
@@ -356,9 +357,8 @@ impl AppContainerAcl {
         let mut info: ACL_SIZE_INFORMATION = unsafe { std::mem::zeroed() };
         let size = u32::try_from(std::mem::size_of::<ACL_SIZE_INFORMATION>()).unwrap_or(0);
         if !dacl.is_null()
-            && unsafe {
-                GetAclInformation(dacl, (&raw mut info).cast(), size, AclSizeInformation)
-            } != 0
+            && unsafe { GetAclInformation(dacl, (&raw mut info).cast(), size, AclSizeInformation) }
+                != 0
         {
             for i in 0..info.AceCount {
                 let mut ace: *mut std::ffi::c_void = std::ptr::null_mut();
