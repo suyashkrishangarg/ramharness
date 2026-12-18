@@ -56,3 +56,16 @@ and fresh state for each run.
 - `snapshot::tests::entries_are_listed_sorted_with_folders_marked_and_noise_skipped`;
 - `snapshot::tests::a_repository_shows_its_branch_changes_and_commits`, mutation-checked:
   skipping git fails it.
+
+## Related finding: Gemini prompt caching
+
+Gemini's OpenAI-compatible endpoint, which ramharness uses, does not report cache hits, so the
+`[meter]` line shows `0 cached` on every step. The cache is still used:
+
+- A 42,894-token prompt was sent through the compatible endpoint and then through the native
+  `generateContent` endpoint. The native call reported 38,878 tokens cached, so the compatible
+  call had filled the cache.
+- Repeated calls on the compatible endpoint were no slower than on the native one: 1.3 s against
+  1.5 to 1.7 s.
+
+A native Gemini client would correct the meter but not the speed, so none was built.

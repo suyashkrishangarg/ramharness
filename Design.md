@@ -1,0 +1,104 @@
+# Design: the terminal UI (`ramharness chat`)
+
+Status: v1, 19 December 2026. Phases.md §3.1a allows a TUI before engine GA; this file comes first,
+as §2 requires before UI work.
+
+## Principles
+
+- **Inline, not full screen.** The conversation is written to the terminal's normal scrollback,
+  so it can be scrolled, searched and copied with the terminal's own tools. Only a small *live
+  area* at the bottom is redrawn: the prompt editor, a spinner, a question, and the status line.
+- **The engine is the server.** The UI is one more client of `ram_server::Server`. It uses the
+  methods `serve` offers (`session/prompt`, `session/cancel`, `session/mode`, `session/model`),
+  so the terminal can do nothing that a `serve` client cannot.
+- **Testable without a terminal.** The UI core takes events (keys, server events, approvals) and
+  writes to any `Write`. Tests drive it with synthetic keys and the `echo` provider. Only the
+  thin shell around it touches the real terminal (raw mode, the key-reading thread).
+- **Keys follow Claude Code** where they exist there, so users can carry their habits over.
+
+## Layout
+
+```
+● Read(calc.py)                          tool call: name in bold, the main argument
+  └  def add(a,b):  (+1 lines)           its result: first line, dim
+● Fixed `add`; it now returns a + b.     the model's text, lightly styled Markdown
+                                         (blank line between blocks)
+> fix the tests too▌                     editor, multi-line, `>` on its first row
+  gemini:gemini-3.5-flash-lite · workspace-write · ctx 13.6k · 41k tokens   status line, dim
+```
+
+While a turn runs, the editor is replaced by the partial line being streamed and a spinner:
+`✻ Working… 4s · esc to interrupt`.
+
+## Colour
+
+Only the 16 ANSI colours, so the terminal's theme decides the actual shades. Nothing depends on
+colour alone; every state also has a symbol or a word.
+
+- **Tool name:** bold.
+- **Tool result:** dim.
+- **Failed or denied result:** red, with the word "denied" or "failed".
+- **Code:** cyan, both fenced blocks and inline spans.
+- **Headings:** bold.
+- **Questions:** yellow `?`.
+- `NO_COLOR` turns styling off.
+
+## Keys
+
+| Key | Idle | While a turn runs |
+|---|---|---|
+| Enter | send (a line ending in `\` continues instead) | — |
+| Shift+Enter, Alt+Enter, Ctrl+J | new line | — |
+| Esc | clear the editor | interrupt the turn |
+| Ctrl+C | clear the editor; on an empty editor, press twice to exit | interrupt the turn |
+| Ctrl+D | exit on an empty editor | — |
+| Up / Down | history (on the first / last row) | — |
+| Tab | complete a slash command | — |
+| Shift+Tab | toggle plan mode | — |
+| ← → Home End, Ctrl+A/E/U/W | edit | — |
+
+Pasted text, newlines included, goes into the editor as typed (bracketed paste).
+
+## Slash commands
+
+| Command | What it does |
+|---|---|
+| `/help` | list keys and commands |
+| `/exit`, `/quit` | leave |
+| `/clear` | end this session and start a new one |
+| `/model [route]` | show the model, or switch it from the next turn (`session/model`, PreModelSwitch hooks) |
+| `/mode [mode]` | show the mode, or set `read-only`, `workspace-write`, `danger-full-access` or `sandbox-only` |
+| `/plan` | toggle plan mode |
+| `/cost` | tokens used, by model |
+| `/context` | the context size at the last step |
+| `/status` | session id, workspace, model, mode |
+
+Any other `/name` goes to the session as a prompt, so the engine's commands work unchanged:
+`/review`, `/init`, `/compact` and custom commands.
+
+## Questions from the engine
+
+- **Approvals.** The live area shows `? Allow <tool>: <summary>` with the reason, and waits for
+  `y` or `n` (Esc means no). Enter does nothing, so a stray key cannot approve a command. The
+  answer is written to the scrollback.
+- **`ask_user` questions** are shown one at a time with numbered options. Typing a number
+  picks an option, and several numbers (`1,3`) pick several where the question allows it. Any
+  other text is a free answer. Esc cancels the questions.
+
+## Accessibility
+
+- Everything is plain text in the scrollback, so screen readers read the conversation as it is
+  written.
+- No meaning depends on colour or animation. The spinner only adds to the elapsed seconds.
+- `NO_COLOR` is honoured.
+
+## Not in v1
+
+These are left for later:
+
+- typing ahead while a turn runs;
+- persisted history;
+- a custom status-line command;
+- image paste;
+- `/resume` picker (use `--resume` / `--continue`);
+- vim keys.

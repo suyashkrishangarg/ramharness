@@ -80,7 +80,7 @@ pub(crate) async fn run(cli: ExecCli) -> anyhow::Result<()> {
     let prompt = prompt(cli.prompt.as_deref())?;
     let ephemeral = cli.ephemeral.then(ephemeral_root).transpose()?;
     let args = RunArgs {
-        prompt,
+        prompt: Some(prompt),
         json: cli.json,
         session_id: None,
         resume: false,

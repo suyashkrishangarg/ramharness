@@ -31,6 +31,7 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
+mod chat;
 mod exec_alias;
 mod recent;
 
@@ -60,6 +61,10 @@ struct TopCli {
 enum Command {
     /// Run one prompt through the engine runtime and stream its events.
     Run(RunArgs),
+
+    /// Talk with the agent in an interactive terminal UI (Design.md). Takes
+    /// the same options as `run`; the prompt is optional.
+    Chat(RunArgs),
 
     /// Serve the JSON-RPC control plane on stdio or a Unix domain socket.
     Serve(ServeArgs),
@@ -240,8 +245,9 @@ struct ListArgs {
 
 #[derive(Debug, clap::Args)]
 struct RunArgs {
-    /// Prompt to run.
-    prompt: String,
+    /// Prompt to run (`chat`: an optional first prompt).
+    #[arg(required = true)]
+    prompt: Option<String>,
 
     /// Emit one JSON object per line (NDJSON) instead of text.
     #[arg(long)]
@@ -712,7 +718,7 @@ fn main() -> std::process::ExitCode {
     // clap owns usage errors: help and version print to stdout and exit 0,
     // a malformed command line prints to stderr and exits 2. Both match the
     // documented codes, so parsing happens before the engine starts.
-    let top_cli = match TopCli::try_parse() {
+    let top_cli = match parse_cli(std::env::args_os()) {
         Ok(cli) => cli,
         Err(err) => return clap_exit(&err),
     };
@@ -720,6 +726,7 @@ fn main() -> std::process::ExitCode {
     let result = arg0_dispatch_or_else(|arg0_paths: Arg0DispatchPaths| async move {
         match top_cli.command {
             Command::Run(args) => run(args).await?,
+            Command::Chat(args) => chat::chat(args).await?,
             Command::Serve(args) => serve(args).await?,
             Command::Version { json } => version(json)?,
             Command::Doctor(args) => doctor(args)?,
@@ -777,6 +784,21 @@ fn main() -> std::process::ExitCode {
             std::process::ExitCode::from(exit_code(&err))
         }
     }
+}
+
+/// Parses the command line; `chat`'s prompt is optional.
+fn parse_cli<I, T>(args: I) -> Result<TopCli, clap::Error>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString> + Clone,
+{
+    use clap::CommandFactory;
+    use clap::FromArgMatches;
+    let command = TopCli::command().mut_subcommand("chat", |chat| {
+        chat.mut_arg("prompt", |prompt| prompt.required(false))
+    });
+    let matches = command.try_get_matches_from(args)?;
+    TopCli::from_arg_matches(&matches)
 }
 
 fn clap_exit(err: &clap::Error) -> std::process::ExitCode {
@@ -915,39 +937,12 @@ async fn run_turn(mut args: RunArgs) -> anyhow::Result<Value> {
     let workspace = worktree
         .as_ref()
         .map_or(workspace, |(tree, _)| tree.workspace.clone());
-    let Route {
-        provider,
-        routing,
-        variant,
-    } = args.routing.route(
-        args.provider.as_deref(),
-        args.model.as_deref(),
-        args.variant.as_deref(),
-        args.default_provider.unwrap_or("echo"),
-    )?;
-    let mode = permission_mode(args.permission_mode.as_deref())?;
     // Ask on the terminal only when someone is there to answer: the
     // permission mode's questions, or an `ask` rule from settings.
     let approver: Option<std::sync::Arc<dyn ram_agent::Approver>> = (!args.json
         && std::io::IsTerminal::is_terminal(&std::io::stdin()))
     .then(|| std::sync::Arc::new(ram_agent::approval::TerminalApprover) as _);
-    let server = Server::new(
-        ServerConfig::new(root, workspace)
-            .with_provider(provider)
-            .with_profile(args.profile.clone())
-            .with_context_window(args.context_window)
-            .with_permissions(mode, approver)
-            // Starting `run` in a folder is the trust decision (see ServerConfig::trust).
-            .with_trust(ram_policy::ProjectTrust::Trusted)
-            .with_routing(routing)
-            .with_variant(variant)
-            .with_checkpoints(!args.no_checkpoints)
-            .with_monitors(true)
-            .with_network(args.allow_network)
-            .with_vision(args.vision)
-            .with_plan_mode(args.plan)
-            .with_overrides(args.tools.overrides()?),
-    )?;
+    let server = server_for(&args, root, workspace, approver)?;
     let printer = Printer::new(args.json);
 
     let session_id = if args.resume {
@@ -989,7 +984,7 @@ async fn run_turn(mut args: RunArgs) -> anyhow::Result<Value> {
     let outcome = server
         .handle(
             "session/prompt",
-            Some(json!({ "session_id": session_id, "prompt": args.prompt })),
+            Some(json!({ "session_id": session_id, "prompt": args.prompt.clone().unwrap_or_default() })),
             &printer,
         )
         .await;
@@ -1021,6 +1016,44 @@ async fn run_turn(mut args: RunArgs) -> anyhow::Result<Value> {
         );
     }
     Ok(result)
+}
+
+/// The server `run` and `chat` use: the route, permission mode and
+/// options from the command line, for a workspace `run` was started in
+/// (starting there is the trust decision; see ServerConfig::trust).
+fn server_for(
+    args: &RunArgs,
+    root: PathBuf,
+    workspace: PathBuf,
+    approver: Option<std::sync::Arc<dyn ram_agent::Approver>>,
+) -> anyhow::Result<Server> {
+    let Route {
+        provider,
+        routing,
+        variant,
+    } = args.routing.route(
+        args.provider.as_deref(),
+        args.model.as_deref(),
+        args.variant.as_deref(),
+        args.default_provider.unwrap_or("echo"),
+    )?;
+    let mode = permission_mode(args.permission_mode.as_deref())?;
+    Ok(Server::new(
+        ServerConfig::new(root, workspace)
+            .with_provider(provider)
+            .with_profile(args.profile.clone())
+            .with_context_window(args.context_window)
+            .with_permissions(mode, approver)
+            .with_trust(ram_policy::ProjectTrust::Trusted)
+            .with_routing(routing)
+            .with_variant(variant)
+            .with_checkpoints(!args.no_checkpoints)
+            .with_monitors(true)
+            .with_network(args.allow_network)
+            .with_vision(args.vision)
+            .with_plan_mode(args.plan)
+            .with_overrides(args.tools.overrides()?),
+    )?)
 }
 
 fn list_workspace(args: &ListArgs) -> anyhow::Result<PathBuf> {
@@ -2429,7 +2462,7 @@ mod tests {
         .expect("ramharness run must parse");
         match cli.command {
             Command::Run(args) => {
-                assert_eq!(args.prompt, "hello");
+                assert_eq!(args.prompt.as_deref(), Some("hello"));
                 assert!(args.json);
                 assert!(args.resume);
                 assert_eq!(args.session_id.as_deref(), Some("s1"));

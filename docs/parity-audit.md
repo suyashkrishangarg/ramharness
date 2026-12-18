@@ -66,10 +66,16 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
     `--worktree`;
   - `serve` (JSON-RPC: `session/*`, approvals, `ask/question`, MCP login, `session/teleport`);
   - `--allowed-tools`, `--disallowed-tools`, `--append-system-prompt` and `--max-steps`.
+- **Done (v1, ADR 0044):**
+  - the interactive terminal UI, `ramharness chat`, with a status line and Claude Code's keys;
+  - the slash commands `/model`, `/clear`, `/context`, `/cost`, `/mode`, `/plan`, `/status`
+    and `/help`.
 - **Missing:**
-  - an interactive terminal UI, the status line and keybindings;
-  - built-in slash commands that need a UI (`/model`, `/clear`, `/context`, `/cost`, `/export`,
-    `/add-dir`). UI work waits for engine GA.
+  - `/export` and `/add-dir`;
+  - a custom status-line command;
+  - typing ahead while a turn runs;
+  - persisted input history;
+  - image paste.
 
 ## Where ramharness goes further
 
@@ -96,4 +102,4 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 2. **SendMessage:** done (ADR 0020 addendum).
 3. **Scheduling:** done in `serve`, and jobs outlive the process (ADR 0040 addendum).
 4. **The missing hook events:** Interrupt, PreModelSwitch and Elicitation are done (ADR 0021 addendum); five remain.
-5. **Speed and code optimization**, then the UI at GA.
+5. **Speed:** a workspace snapshot cuts orientation steps (ADR 0043). **The terminal UI** v1 is done (ADR 0044).

@@ -313,6 +313,7 @@ codex-workload-identity = { path = "workload-identity" }
 codex-windows-sandbox = { path = "windows-sandbox-rs" }
 codex-windows-sandbox-test-support = { path = "windows-sandbox-rs/tests/support" }
 core_test_support = { path = "core/tests/common" }
+crossterm = { version = "0.29", features = ["bracketed-paste"] }
 
 # External
 age = "0.12.1"

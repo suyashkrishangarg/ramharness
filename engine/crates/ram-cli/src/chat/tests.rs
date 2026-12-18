@@ -1,0 +1,469 @@
+#![allow(clippy::expect_used, clippy::unwrap_used)] // tests: a failed setup should panic
+
+use std::sync::Arc;
+
+use crossterm::event::KeyCode;
+use crossterm::event::KeyEvent;
+use crossterm::event::KeyModifiers;
+use pretty_assertions::assert_eq;
+use serde_json::Value;
+use serde_json::json;
+use tokio::sync::mpsc;
+use tokio::sync::oneshot;
+
+use super::UiEvent;
+use super::ui::Action;
+use super::ui::Ask;
+use super::ui::Info;
+use super::ui::Ui;
+
+fn key(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+fn ctrl(c: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
+}
+
+fn typed(text: &str) -> Vec<KeyEvent> {
+    text.chars().map(|c| key(KeyCode::Char(c))).collect()
+}
+
+fn ui() -> Ui<Vec<u8>> {
+    Ui::new(
+        Vec::new(),
+        false,
+        80,
+        Info {
+            session: "s1".to_string(),
+            workspace: "/w".to_string(),
+            model: "echo".to_string(),
+            mode: "sandbox-only".to_string(),
+            plan: false,
+        },
+    )
+}
+
+/// What an 80-column terminal would show after these bytes: a small
+/// emulator of the sequences the UI writes (cursor up and right, erase to
+/// the end of the screen, colours ignored), with wrapping.
+fn screen(ui: Ui<Vec<u8>>) -> String {
+    use unicode_width::UnicodeWidthChar;
+    const COLS: usize = 80;
+    let raw = String::from_utf8(ui.into_inner()).unwrap();
+    let mut rows: Vec<Vec<char>> = vec![Vec::new()];
+    let (mut row, mut col) = (0usize, 0usize);
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\x1b' => {
+                if chars.next() != Some('[') {
+                    continue;
+                }
+                let mut arg = String::new();
+                let mut command = ' ';
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        command = c;
+                        break;
+                    }
+                    arg.push(c);
+                }
+                let n: usize = arg.parse().unwrap_or(1);
+                match command {
+                    'A' => row = row.saturating_sub(n),
+                    'C' => col = (col + n).min(COLS),
+                    'J' => {
+                        rows[row].truncate(col);
+                        rows.truncate(row + 1);
+                    }
+                    _ => {}
+                }
+            }
+            '\r' => col = 0,
+            '\n' => {
+                row += 1;
+                if rows.len() <= row {
+                    rows.push(Vec::new());
+                }
+            }
+            c => {
+                let w = c.width().unwrap_or(0);
+                if col + w > COLS {
+                    row += 1;
+                    col = 0;
+                    if rows.len() <= row {
+                        rows.push(Vec::new());
+                    }
+                }
+                let line = &mut rows[row];
+                while line.len() < col + w {
+                    line.push(' ');
+                }
+                line[col] = c;
+                if w == 2 {
+                    line[col + 1] = '\0';
+                }
+                col += w;
+            }
+        }
+    }
+    rows.iter()
+        .map(|line| {
+            line.iter()
+                .filter(|c| **c != '\0')
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn press(ui: &mut Ui<Vec<u8>>, keys: Vec<KeyEvent>) -> Vec<Action> {
+    keys.into_iter().flat_map(|k| ui.key(k)).collect()
+}
+
+#[test]
+fn enter_sends_while_shift_enter_and_a_backslash_add_lines() {
+    let mut ui = ui();
+    let mut keys = typed("one");
+    keys.push(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+    keys.extend(typed("two\\"));
+    keys.push(key(KeyCode::Enter));
+    keys.extend(typed("three"));
+    keys.push(key(KeyCode::Enter));
+    assert_eq!(
+        press(&mut ui, keys),
+        vec![Action::Prompt("one\ntwo\nthree".to_string())]
+    );
+    assert!(ui.running());
+    // While it runs, Esc interrupts and typing is ignored.
+    assert_eq!(press(&mut ui, typed("x")), vec![]);
+    assert_eq!(
+        press(&mut ui, vec![key(KeyCode::Esc)]),
+        vec![Action::Cancel]
+    );
+    ui.turn_done(Ok(json!({})));
+    assert!(!ui.running());
+    let shown = screen(ui);
+    assert!(shown.contains("> one\n  two\n  three\n"), "{shown}");
+}
+
+#[test]
+fn local_commands_answer_without_a_turn() {
+    let mut ui = ui();
+    let mut keys = typed("/st");
+    keys.push(key(KeyCode::Tab));
+    keys.push(key(KeyCode::Enter));
+    keys.extend(typed("/model gemini:gemini-3.5-flash-lite"));
+    keys.push(key(KeyCode::Enter));
+    keys.push(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT));
+    keys.extend(typed("/mode read-only"));
+    keys.push(key(KeyCode::Enter));
+    let actions = press(&mut ui, keys);
+    assert_eq!(
+        actions,
+        vec![
+            Action::Model("gemini:gemini-3.5-flash-lite".to_string()),
+            Action::Plan(true),
+            Action::Mode("read-only".to_string()),
+        ]
+    );
+    assert!(!ui.running());
+    let shown = screen(ui);
+    assert!(shown.contains("session s1\n"), "{shown}");
+    assert!(shown.contains("workspace /w\n"), "{shown}");
+}
+
+#[test]
+fn ctrl_c_clears_then_exits_on_the_second_press() {
+    let mut ui = ui();
+    let mut keys = typed("draft");
+    keys.push(ctrl('c'));
+    assert_eq!(press(&mut ui, keys), vec![]);
+    assert_eq!(press(&mut ui, vec![ctrl('c')]), vec![]);
+    assert_eq!(press(&mut ui, vec![ctrl('c')]), vec![Action::Exit]);
+    assert!(screen(ui).contains("press ctrl+c again to exit"));
+}
+
+#[test]
+fn streamed_text_and_tools_are_written_as_blocks() {
+    let mut ui = ui();
+    ui.send("go".to_string());
+    let event = |kind: &str, payload: Value| json!({"kind": kind, "payload": payload});
+    ui.event(&event(
+        "item.started",
+        json!({"item_id": "r", "item_type": "reasoning"}),
+    ));
+    ui.event(&event(
+        "item.delta",
+        json!({"item_id": "r", "delta": "secret thoughts\n"}),
+    ));
+    ui.event(&event(
+        "item.started",
+        json!({"item_id": "m", "item_type": "message"}),
+    ));
+    ui.event(&event(
+        "item.delta",
+        json!({"item_id": "m", "delta": "Hel"}),
+    ));
+    ui.event(&event(
+        "item.delta",
+        json!({"item_id": "m", "delta": "lo **there**\n- a `b`\nlast"}),
+    ));
+    ui.event(&event(
+        "tool.started",
+        json!({"tool": "read", "arguments": {"path": "calc.py"}}),
+    ));
+    ui.event(&event(
+        "tool.completed",
+        json!({"tool": "read", "output": "line one\nline two\n[meter] step 1"}),
+    ));
+    ui.event(&event(
+        "tool.denied",
+        json!({"tool": "pwsh", "output": "denied: not in the workspace"}),
+    ));
+    ui.event(&event(
+        "model.call",
+        json!({"model": "gemini:x", "usage": {"input_tokens": 1500, "total_tokens": 1600}}),
+    ));
+    ui.turn_done(Ok(json!({})));
+    let mut keys = typed("/cost");
+    keys.push(key(KeyCode::Enter));
+    press(&mut ui, keys);
+    let shown = screen(ui);
+    assert!(!shown.contains("secret"), "{shown}");
+    for expected in [
+        "● Hello there\n  • a b\n  last\n",
+        "● read(calc.py)\n  └  line one (+1 lines)\n",
+        "  └  denied: not in the workspace\n",
+        "gemini:x: 1 calls, 1.6k tokens",
+    ] {
+        assert!(
+            shown.contains(expected),
+            "missing {expected:?} in:\n{shown}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn approvals_need_y_or_n_and_questions_take_numbers_or_text() {
+    let mut ui = ui();
+    ui.send("go".to_string());
+    let (reply, mut answer) = oneshot::channel();
+    ui.ask(Ask::Approval {
+        tool: "pwsh".to_string(),
+        summary: "rm -r build".to_string(),
+        reason: "outside the rules".to_string(),
+        reply,
+    });
+    // Enter and other keys do not answer.
+    press(&mut ui, vec![key(KeyCode::Enter), key(KeyCode::Char('x'))]);
+    assert_eq!(answer.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+    press(&mut ui, vec![key(KeyCode::Char('y'))]);
+    assert_eq!(answer.await, Ok(true));
+
+    let (reply, answer) = oneshot::channel();
+    ui.ask(Ask::Questions {
+        list: vec![
+            json!({"question": "Which color?", "options": [{"label": "red"}, {"label": "blue"}]}),
+            json!({"question": "Which sizes?", "multiSelect": true,
+                   "options": [{"label": "S"}, {"label": "M"}, {"label": "L"}]}),
+            json!({"question": "Anything else?", "options": []}),
+        ],
+        index: 0,
+        answers: serde_json::Map::new(),
+        reply,
+    });
+    let mut keys = typed("2");
+    keys.push(key(KeyCode::Enter));
+    keys.extend(typed("1, 3"));
+    keys.push(key(KeyCode::Enter));
+    keys.extend(typed("gift wrap"));
+    keys.push(key(KeyCode::Enter));
+    press(&mut ui, keys);
+    assert_eq!(
+        answer.await,
+        Ok(Some(json!({
+            "Which color?": "blue",
+            "Which sizes?": ["S", "L"],
+            "Anything else?": "gift wrap",
+        })))
+    );
+
+    let (reply, answer) = oneshot::channel();
+    ui.ask(Ask::Approval {
+        tool: "write".to_string(),
+        summary: "a.txt".to_string(),
+        reason: String::new(),
+        reply,
+    });
+    press(&mut ui, vec![key(KeyCode::Esc)]);
+    assert_eq!(answer.await, Ok(false));
+    let shown = screen(ui);
+    assert!(shown.contains("pwsh: allowed"), "{shown}");
+    assert!(shown.contains("write: not allowed"), "{shown}");
+}
+
+#[test]
+fn chat_takes_an_optional_prompt_and_run_still_needs_one() {
+    let cli = crate::parse_cli(["ramharness", "chat", "--provider", "echo"]).expect("chat parses");
+    assert!(matches!(cli.command, crate::Command::Chat(args) if args.prompt.is_none()));
+    let err = crate::parse_cli(["ramharness", "run"]).expect_err("run needs a prompt");
+    assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+}
+
+/// The whole loop against a real server with the echo provider: a first
+/// prompt, a typed one, `/clear`, and Ctrl+D.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_loop_runs_turns_on_a_real_server_until_ctrl_d() {
+    let root = tempfile::tempdir().expect("root");
+    let workspace = tempfile::tempdir().expect("workspace");
+    let cli = crate::parse_cli([
+        "ramharness",
+        "chat",
+        "--provider",
+        "echo",
+        "--no-checkpoints",
+    ])
+    .expect("parses");
+    let crate::Command::Chat(args) = cli.command else {
+        panic!("not chat");
+    };
+    let (tx, rx) = mpsc::unbounded_channel();
+    let server = Arc::new(
+        crate::server_for(
+            &args,
+            root.path().to_path_buf(),
+            workspace.path().to_path_buf(),
+            Some(Arc::new(super::ChannelApprover(tx.clone()))),
+        )
+        .expect("server"),
+    );
+    let info = server
+        .handle("session/start", Some(json!({})), &ram_server::NullNotifier)
+        .await
+        .expect("start");
+    let first = info["session_id"].as_str().unwrap().to_string();
+    let mut ui = ui();
+
+    // Keys arrive once the first turn is done, as a person would type.
+    let keys = tx.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        let mut script = typed("second prompt");
+        script.push(key(KeyCode::Enter));
+        for k in script {
+            let _ = keys.send(UiEvent::Key(k));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        let mut script = typed("/clear");
+        script.push(key(KeyCode::Enter));
+        script.push(ctrl('d'));
+        for k in script {
+            let _ = keys.send(UiEvent::Key(k));
+        }
+    });
+    let last = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        super::run_loop(
+            server.clone(),
+            first.clone(),
+            &mut ui,
+            tx,
+            rx,
+            Some("first prompt".to_string()),
+        ),
+    )
+    .await
+    .expect("the loop ends");
+    assert_ne!(last, first, "/clear starts a new session");
+    server.shutdown().await;
+    let shown = screen(ui);
+    for expected in [
+        "> first prompt\n",
+        "● echo: first prompt\n",
+        "> second prompt\n",
+        "● echo: second prompt\n",
+        "new session ",
+    ] {
+        assert!(
+            shown.contains(expected),
+            "missing {expected:?} in:\n{shown}"
+        );
+    }
+}
+
+/// Live: one Gemini turn through the loop. Needs `GEMINI_API_KEY`; run with
+/// `cargo test -p ramharness-cli live_gemini -- --ignored --nocapture`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "calls Gemini; needs GEMINI_API_KEY"]
+async fn live_gemini_turn_shows_tools_text_and_usage() {
+    let root = tempfile::tempdir().expect("root");
+    let workspace = tempfile::tempdir().expect("workspace");
+    std::fs::write(
+        workspace.path().join("notes.txt"),
+        "the code word is PELICAN-42\n",
+    )
+    .expect("seed");
+    let cli = crate::parse_cli([
+        "ramharness",
+        "chat",
+        "--provider",
+        "gemini",
+        "--model",
+        "gemini-3.5-flash-lite",
+        "--no-checkpoints",
+    ])
+    .expect("parses");
+    let crate::Command::Chat(args) = cli.command else {
+        panic!("not chat");
+    };
+    let (tx, rx) = mpsc::unbounded_channel();
+    let server = Arc::new(
+        crate::server_for(
+            &args,
+            root.path().to_path_buf(),
+            workspace.path().to_path_buf(),
+            Some(Arc::new(super::ChannelApprover(tx.clone()))),
+        )
+        .expect("server"),
+    );
+    let info = server
+        .handle("session/start", Some(json!({})), &ram_server::NullNotifier)
+        .await
+        .expect("start");
+    let session = info["session_id"].as_str().unwrap().to_string();
+    let mut ui = ui();
+    let keys = tx.clone();
+    // Ctrl+D is ignored while the turn runs; send it each second until the
+    // loop, idle again, takes it and ends (and its receiver is gone).
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            if keys.send(UiEvent::Key(ctrl('d'))).is_err() {
+                return;
+            }
+        }
+    });
+    tokio::time::timeout(
+        std::time::Duration::from_secs(90),
+        super::run_loop(
+            server.clone(),
+            session,
+            &mut ui,
+            tx,
+            rx,
+            Some("Read notes.txt and tell me the code word.".to_string()),
+        ),
+    )
+    .await
+    .expect("the loop ends");
+    server.shutdown().await;
+    let shown = screen(ui);
+    eprintln!("{shown}");
+    assert!(shown.contains("● read(notes.txt)"), "{shown}");
+    assert!(shown.contains("PELICAN-42"), "{shown}");
+    assert!(shown.contains("gemini:gemini-3.5-flash-lite · "), "{shown}");
+}

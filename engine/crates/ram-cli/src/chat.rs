@@ -1,0 +1,471 @@
+//! `ramharness chat`: the interactive terminal UI (Design.md).
+//!
+//! The UI core ([`ui::Ui`]) is driven by one channel of [`UiEvent`]s: keys
+//! from a reading thread, the session's events, the end of each turn, and
+//! questions from the engine. This module owns the real terminal and turns
+//! the UI's [`ui::Action`]s into server calls.
+
+mod editor;
+mod style;
+pub(crate) mod ui;
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use ram_server::Notifier;
+use ram_server::NotifyFuture;
+use ram_server::NullNotifier;
+use ram_server::Server;
+use serde_json::Value;
+use serde_json::json;
+use tokio::sync::mpsc;
+use tokio::sync::oneshot;
+
+use ui::Action;
+use ui::Ask;
+use ui::Info;
+use ui::Ui;
+
+/// Everything the UI reacts to.
+pub(crate) enum UiEvent {
+    Key(crossterm::event::KeyEvent),
+    Paste(String),
+    Resize(usize),
+    /// One session event (`{kind, payload}`).
+    Event(Value),
+    TurnDone(Result<Value, String>),
+    Ask(Ask),
+    Note(String),
+    Error(String),
+    Model(String),
+    InputClosed,
+}
+
+type Sender = mpsc::UnboundedSender<UiEvent>;
+
+/// Forwards a turn's events to the UI.
+struct ChannelNotifier(Sender);
+
+impl Notifier for ChannelNotifier {
+    fn send(&self, _value: Value) -> NotifyFuture<'_> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn notify(&self, method: &str, params: Value) -> NotifyFuture<'_> {
+        if method == "event" {
+            let _ = self.0.send(UiEvent::Event(params["event"].clone()));
+        }
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// Puts the engine's approvals and `ask_user` questions to the UI.
+pub(crate) struct ChannelApprover(pub(crate) Sender);
+
+impl ram_agent::Approver for ChannelApprover {
+    fn ask(&self, tool: &str, summary: &str, reason: &str) -> ram_agent::approval::ApprovalFuture {
+        let (reply, answer) = oneshot::channel();
+        let sent = self.0.send(UiEvent::Ask(Ask::Approval {
+            tool: tool.to_string(),
+            summary: summary.to_string(),
+            reason: reason.to_string(),
+            reply,
+        }));
+        Box::pin(async move { sent.is_ok() && answer.await.unwrap_or(false) })
+    }
+
+    fn can_answer_questions(&self) -> bool {
+        true
+    }
+
+    fn question(&self, questions: &Value) -> ram_agent::approval::AnswerFuture {
+        let (reply, answer) = oneshot::channel();
+        let list = questions.as_array().cloned().unwrap_or_default();
+        if list.is_empty() {
+            return Box::pin(async { None });
+        }
+        let sent = self.0.send(UiEvent::Ask(Ask::Questions {
+            list,
+            index: 0,
+            answers: serde_json::Map::new(),
+            reply,
+        }));
+        Box::pin(async move {
+            if sent.is_err() {
+                return None;
+            }
+            answer.await.ok().flatten()
+        })
+    }
+}
+
+/// The UI loop: runs until the user leaves or input ends; returns the
+/// session id in use at the end (`/clear` starts new ones).
+pub(crate) async fn run_loop<W: Write>(
+    server: Arc<Server>,
+    mut session_id: String,
+    ui: &mut Ui<W>,
+    tx: Sender,
+    mut rx: mpsc::UnboundedReceiver<UiEvent>,
+    first_prompt: Option<String>,
+) -> String {
+    let mut ticker = tokio::time::interval(Duration::from_millis(120));
+    let mut pending = match first_prompt {
+        Some(prompt) => ui.send(prompt),
+        None => Vec::new(),
+    };
+    loop {
+        for action in pending.drain(..) {
+            match action {
+                Action::Prompt(prompt) => {
+                    let (server, tx, session_id) = (server.clone(), tx.clone(), session_id.clone());
+                    tokio::spawn(async move {
+                        let notifier = ChannelNotifier(tx.clone());
+                        let outcome = server
+                            .handle(
+                                "session/prompt",
+                                Some(json!({"session_id": session_id, "prompt": prompt})),
+                                &notifier,
+                            )
+                            .await
+                            .map_err(|err| err.to_string());
+                        let _ = tx.send(UiEvent::TurnDone(outcome));
+                    });
+                }
+                Action::Cancel => {
+                    let (server, session_id) = (server.clone(), session_id.clone());
+                    tokio::spawn(async move {
+                        let _ = server
+                            .handle(
+                                "session/cancel",
+                                Some(json!({"session_id": session_id})),
+                                &NullNotifier,
+                            )
+                            .await;
+                    });
+                }
+                Action::Exit => {
+                    if ui.running() {
+                        let _ = server
+                            .handle(
+                                "session/cancel",
+                                Some(json!({"session_id": session_id})),
+                                &NullNotifier,
+                            )
+                            .await;
+                    }
+                    return session_id;
+                }
+                Action::Clear => {
+                    let _ = server
+                        .handle(
+                            "session/end",
+                            Some(json!({"session_id": session_id})),
+                            &NullNotifier,
+                        )
+                        .await;
+                    match server
+                        .handle("session/start", Some(json!({})), &NullNotifier)
+                        .await
+                    {
+                        Ok(info) => {
+                            session_id =
+                                info["session_id"].as_str().unwrap_or_default().to_string();
+                            ui.info.session = session_id.clone();
+                            ui.note(&format!("new session {session_id}"));
+                        }
+                        Err(err) => {
+                            ui.error(&format!("could not start a new session: {err}"));
+                            return session_id;
+                        }
+                    }
+                }
+                Action::Model(route) => {
+                    switch_model(&server, &session_id, &route, false, &tx, ui).await;
+                }
+                Action::Mode(mode) => {
+                    set_mode(&server, &session_id, json!({"permission_mode": mode}), ui).await;
+                }
+                Action::Plan(on) => {
+                    set_mode(&server, &session_id, json!({"plan": on}), ui).await;
+                }
+            }
+        }
+        let event = tokio::select! {
+            event = rx.recv() => event,
+            _ = ticker.tick() => {
+                ui.tick();
+                continue;
+            }
+        };
+        let Some(event) = event else {
+            return session_id;
+        };
+        pending = match event {
+            UiEvent::Key(key) => ui.key(key),
+            UiEvent::Paste(text) => {
+                ui.paste(&text);
+                Vec::new()
+            }
+            UiEvent::Resize(cols) => {
+                ui.resize(cols);
+                Vec::new()
+            }
+            UiEvent::Event(event) => {
+                ui.event(&event);
+                Vec::new()
+            }
+            UiEvent::TurnDone(outcome) => {
+                ui.turn_done(outcome);
+                Vec::new()
+            }
+            UiEvent::Ask(ask) => {
+                ui.ask(ask);
+                Vec::new()
+            }
+            UiEvent::Note(text) => {
+                ui.note(&text);
+                Vec::new()
+            }
+            UiEvent::Error(text) => {
+                ui.error(&text);
+                Vec::new()
+            }
+            UiEvent::Model(model) => {
+                ui.info.model = model;
+                ui.tick();
+                Vec::new()
+            }
+            UiEvent::InputClosed => vec![Action::Exit],
+        };
+    }
+}
+
+async fn set_mode<W: Write>(server: &Server, session_id: &str, change: Value, ui: &mut Ui<W>) {
+    let mut params = change;
+    params["session_id"] = json!(session_id);
+    match server
+        .handle("session/mode", Some(params), &NullNotifier)
+        .await
+    {
+        Ok(result) => {
+            ui.info.plan = result["plan"].as_bool().unwrap_or(false);
+            ui.info.mode = result["permission_mode"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let plan = if ui.info.plan { ", plan mode" } else { "" };
+            let mode = ui.info.mode.clone();
+            ui.note(&format!("mode: {mode}{plan}"));
+        }
+        Err(err) => ui.error(&err.to_string()),
+    }
+}
+
+/// Switches the model; a PreModelSwitch hook that asks puts a yes/no to
+/// the user, and a yes repeats the request with `confirm`.
+async fn switch_model<W: Write>(
+    server: &Arc<Server>,
+    session_id: &str,
+    route: &str,
+    confirm: bool,
+    tx: &Sender,
+    ui: &mut Ui<W>,
+) {
+    let params = json!({"session_id": session_id, "model": route, "confirm": confirm});
+    match server
+        .handle("session/model", Some(params), &NullNotifier)
+        .await
+    {
+        Ok(result) => {
+            let to = result["model"].as_str().unwrap_or(route).to_string();
+            ui.info.model = to.clone();
+            ui.note(&format!("model: {to} (from the next turn)"));
+        }
+        Err(err) if err.to_string().contains("confirm: true") => {
+            let (reply, answer) = oneshot::channel();
+            ui.ask(Ask::Approval {
+                tool: "model switch".to_string(),
+                summary: route.to_string(),
+                reason: err.to_string(),
+                reply,
+            });
+            let (server, tx, session_id, route) = (
+                server.clone(),
+                tx.clone(),
+                session_id.to_string(),
+                route.to_string(),
+            );
+            tokio::spawn(async move {
+                if answer.await != Ok(true) {
+                    return;
+                }
+                let params = json!({"session_id": session_id, "model": route, "confirm": true});
+                let event = match server
+                    .handle("session/model", Some(params), &NullNotifier)
+                    .await
+                {
+                    Ok(result) => {
+                        let to = result["model"].as_str().unwrap_or(&route).to_string();
+                        let _ = tx.send(UiEvent::Model(to.clone()));
+                        UiEvent::Note(format!("model: {to} (from the next turn)"))
+                    }
+                    Err(err) => UiEvent::Error(err.to_string()),
+                };
+                let _ = tx.send(event);
+            });
+        }
+        Err(err) => ui.error(&err.to_string()),
+    }
+}
+
+/// Leaves raw mode and bracketed paste however the UI ends.
+struct TerminalGuard;
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
+        let _ = crossterm::terminal::disable_raw_mode();
+    }
+}
+
+/// `ramharness chat`.
+pub(crate) async fn chat(mut args: crate::RunArgs) -> anyhow::Result<()> {
+    use std::io::IsTerminal;
+    if args.json {
+        anyhow::bail!("chat is interactive; for JSON output use `ramharness run --json`");
+    }
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        anyhow::bail!("chat needs a terminal; in scripts use `ramharness run`");
+    }
+    if args.worktree.is_some() {
+        anyhow::bail!("chat does not take --worktree yet; use `ramharness run --worktree`");
+    }
+    let root = crate::session_root(args.root.take())?;
+    let workspace: PathBuf = match args.workspace.take() {
+        Some(workspace) => workspace,
+        None => std::env::current_dir()?,
+    };
+    if args.continue_last {
+        let last = crate::recent::last(&root, &workspace).ok_or_else(|| {
+            anyhow::anyhow!("--continue: no earlier session in {}", workspace.display())
+        })?;
+        args.session_id = Some(last);
+        args.resume = true;
+    }
+    let (tx, rx) = mpsc::unbounded_channel();
+    let approver: Arc<dyn ram_agent::Approver> = Arc::new(ChannelApprover(tx.clone()));
+    let server = Arc::new(crate::server_for(
+        &args,
+        root.clone(),
+        workspace.clone(),
+        Some(approver),
+    )?);
+    let (session_id, provider) = if args.resume {
+        let session_id = args
+            .session_id
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("--resume needs --session-id"))?;
+        let info = server
+            .handle(
+                "session/resume",
+                Some(json!({"session_id": session_id})),
+                &NullNotifier,
+            )
+            .await?;
+        (
+            session_id,
+            info["provider"].as_str().unwrap_or("").to_string(),
+        )
+    } else {
+        let mut params = serde_json::Map::new();
+        if let Some(session_id) = &args.session_id {
+            params.insert("session_id".to_string(), json!(session_id));
+        }
+        let info = server
+            .handle("session/start", Some(Value::Object(params)), &NullNotifier)
+            .await?;
+        let session_id = info["session_id"]
+            .as_str()
+            .ok_or_else(|| anyhow::anyhow!("server returned no session id"))?
+            .to_string();
+        (
+            session_id,
+            info["provider"].as_str().unwrap_or("").to_string(),
+        )
+    };
+    if let Err(err) = crate::recent::record(&root, &workspace, &session_id) {
+        eprintln!("ramharness: could not note the session for --continue: {err}");
+    }
+    let home = ram_server::provider::user_home();
+    let commands = ram_agent::commands::Commands::discover(&workspace, home.as_deref());
+    let names: Vec<String> = commands
+        .list()
+        .iter()
+        .map(|command| format!("/{}", command.name))
+        .chain(
+            ram_agent::commands::BUILT_IN
+                .iter()
+                .map(|built_in| format!("/{}", built_in.name)),
+        )
+        .collect();
+    let info = Info {
+        session: session_id.clone(),
+        workspace: workspace.display().to_string(),
+        model: match &args.model {
+            Some(model) => format!("{provider}:{model}"),
+            None => provider.clone(),
+        },
+        mode: args
+            .permission_mode
+            .clone()
+            .unwrap_or_else(|| "sandbox-only".to_string()),
+        plan: args.plan,
+    };
+    let color = std::env::var_os("NO_COLOR").is_none();
+    let cols = crossterm::terminal::size().map_or(80, |(cols, _)| usize::from(cols));
+
+    crossterm::terminal::enable_raw_mode()?;
+    let guard = TerminalGuard;
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
+    let keys = tx.clone();
+    std::thread::spawn(move || {
+        loop {
+            let event = match crossterm::event::read() {
+                Ok(crossterm::event::Event::Key(key)) => UiEvent::Key(key),
+                Ok(crossterm::event::Event::Paste(text)) => UiEvent::Paste(text),
+                Ok(crossterm::event::Event::Resize(cols, _)) => UiEvent::Resize(usize::from(cols)),
+                Ok(_) => continue,
+                Err(_) => UiEvent::InputClosed,
+            };
+            let closed = matches!(event, UiEvent::InputClosed);
+            if keys.send(event).is_err() || closed {
+                return;
+            }
+        }
+    });
+    let mut ui = Ui::new(std::io::stdout(), color, cols, info).with_commands(names);
+    ui.start(&format!("· {} · {}", workspace.display(), session_id));
+    let first = args
+        .prompt
+        .clone()
+        .filter(|prompt| !prompt.trim().is_empty());
+    let session_id = run_loop(server.clone(), session_id, &mut ui, tx, rx, first).await;
+    ui.finish();
+    drop(guard);
+    let _ = server
+        .handle(
+            "session/end",
+            Some(json!({"session_id": session_id})),
+            &NullNotifier,
+        )
+        .await;
+    server.shutdown().await;
+    eprintln!("Resume this session: ramharness chat --resume --session-id {session_id}");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,984 @@
+//! The terminal UI's core: it takes keys, server events and questions, and
+//! writes the conversation inline, redrawing only a small live area at the
+//! bottom (Design.md). It never touches the real terminal, so tests drive
+//! it with synthetic keys and read what it wrote.
+
+use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::collections::VecDeque;
+use std::io::Write;
+use std::time::Instant;
+
+use crossterm::event::KeyCode;
+use crossterm::event::KeyEvent;
+use crossterm::event::KeyEventKind;
+use crossterm::event::KeyModifiers;
+use serde_json::Value;
+use serde_json::json;
+use tokio::sync::oneshot;
+
+use super::editor::Editor;
+use super::style::BOLD;
+use super::style::CYAN;
+use super::style::DIM;
+use super::style::GREEN;
+use super::style::Markdown;
+use super::style::RED;
+use super::style::YELLOW;
+use super::style::paint;
+use super::style::rows;
+use super::style::truncate;
+use super::style::width;
+
+/// What the UI asks its controller to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    Prompt(String),
+    Cancel,
+    Exit,
+    Clear,
+    Model(String),
+    Mode(String),
+    Plan(bool),
+}
+
+/// A question from the engine, with where its answer goes.
+pub enum Ask {
+    Approval {
+        tool: String,
+        summary: String,
+        reason: String,
+        reply: oneshot::Sender<bool>,
+    },
+    Questions {
+        list: Vec<Value>,
+        index: usize,
+        answers: serde_json::Map<String, Value>,
+        reply: oneshot::Sender<Option<Value>>,
+    },
+}
+
+/// What the status line and `/status` show.
+#[derive(Debug, Clone, Default)]
+pub struct Info {
+    pub session: String,
+    pub workspace: String,
+    pub model: String,
+    pub mode: String,
+    pub plan: bool,
+}
+
+const COMMANDS: &[(&str, &str)] = &[
+    ("/help", "keys and commands"),
+    ("/exit", "leave"),
+    ("/quit", "leave"),
+    ("/clear", "start a new session"),
+    ("/model", "show or switch the model: /model provider:model"),
+    ("/mode", "show or set the permission mode"),
+    ("/plan", "toggle plan mode"),
+    ("/cost", "tokens used, by model"),
+    ("/context", "the context size at the last step"),
+    ("/status", "session, workspace, model and mode"),
+];
+
+const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+enum Phase {
+    Idle,
+    Running { since: Instant },
+}
+
+pub struct Ui<W: Write> {
+    out: W,
+    color: bool,
+    cols: usize,
+    editor: Editor,
+    phase: Phase,
+    asks: VecDeque<Ask>,
+    /// The streamed text not yet ended by a newline.
+    partial: String,
+    /// Whether the current message has printed its first line.
+    message_started: bool,
+    markdown: Markdown,
+    /// Item ids and their type (`message`, `reasoning`).
+    items: HashMap<String, String>,
+    /// Rows the live area takes, and the row the cursor is on within it.
+    live_rows: usize,
+    live_cursor_row: usize,
+    /// A one-line hint under the editor ("press Ctrl+C again to exit").
+    notice: Option<String>,
+    ctrl_c_armed: bool,
+    frame: usize,
+    pub info: Info,
+    usage: BTreeMap<String, (u64, u64)>,
+    context: u64,
+    /// Engine commands for completion (`/review`, custom commands).
+    extra_commands: Vec<String>,
+}
+
+impl<W: Write> Ui<W> {
+    pub fn new(out: W, color: bool, cols: usize, info: Info) -> Self {
+        Self {
+            out,
+            color,
+            cols: cols.max(20),
+            editor: Editor::default(),
+            phase: Phase::Idle,
+            asks: VecDeque::new(),
+            partial: String::new(),
+            message_started: false,
+            markdown: Markdown::default(),
+            items: HashMap::new(),
+            live_rows: 0,
+            live_cursor_row: 0,
+            notice: None,
+            ctrl_c_armed: false,
+            frame: 0,
+            info,
+            usage: BTreeMap::new(),
+            context: 0,
+            extra_commands: Vec::new(),
+        }
+    }
+
+    pub fn with_commands(mut self, commands: Vec<String>) -> Self {
+        self.extra_commands = commands;
+        self
+    }
+
+    #[cfg(test)]
+    pub fn into_inner(self) -> W {
+        self.out
+    }
+
+    pub fn running(&self) -> bool {
+        matches!(self.phase, Phase::Running { .. })
+    }
+
+    // ---- drawing ----
+
+    fn write(&mut self, text: &str) {
+        let _ = self.out.write_all(text.as_bytes());
+    }
+
+    fn flush(&mut self) {
+        let _ = self.out.flush();
+    }
+
+    /// Erases the live area, leaving the cursor where it started.
+    fn clear_live(&mut self) {
+        if self.live_rows == 0 {
+            return;
+        }
+        if self.live_cursor_row > 0 {
+            self.write(&format!("\x1b[{}A", self.live_cursor_row));
+        }
+        self.write("\r\x1b[J");
+        self.live_rows = 0;
+        self.live_cursor_row = 0;
+    }
+
+    /// The live area's lines, and the cursor's (line, column) when it
+    /// belongs in the editor.
+    fn live_lines(&self) -> (Vec<String>, Option<(usize, usize)>) {
+        let c = self.color;
+        let mut lines = Vec::new();
+        if let Some(ask) = self.asks.front() {
+            match ask {
+                Ask::Approval {
+                    tool,
+                    summary,
+                    reason,
+                    ..
+                } => {
+                    lines.push(format!(
+                        "{} Allow {}: {}",
+                        paint(c, YELLOW, "?"),
+                        paint(c, BOLD, tool),
+                        truncate(summary, self.cols.saturating_sub(12 + width(tool)))
+                    ));
+                    if !reason.is_empty() {
+                        lines.push(paint(
+                            c,
+                            DIM,
+                            &format!("  {}", truncate(reason, self.cols - 3)),
+                        ));
+                    }
+                    lines.push(format!(
+                        "  {} yes   {} no",
+                        paint(c, BOLD, "y"),
+                        paint(c, BOLD, "n")
+                    ));
+                    return (lines, None);
+                }
+                Ask::Questions { list, index, .. } => {
+                    let question = &list[*index];
+                    let multi = question["multiSelect"].as_bool().unwrap_or(false);
+                    lines.push(format!(
+                        "{} {}",
+                        paint(c, YELLOW, "?"),
+                        question["question"].as_str().unwrap_or("")
+                    ));
+                    for (n, option) in question["options"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .enumerate()
+                    {
+                        let label = option["label"].as_str().unwrap_or("");
+                        let description = option["description"].as_str().unwrap_or("");
+                        let line = if description.is_empty() {
+                            format!("  {}. {label}", n + 1)
+                        } else {
+                            format!("  {}. {label} — {description}", n + 1)
+                        };
+                        lines.push(truncate(&line, self.cols - 1));
+                    }
+                    let hint = if multi {
+                        "  numbers (1,3) pick options, or type an answer · esc to cancel"
+                    } else {
+                        "  a number picks an option, or type an answer · esc to cancel"
+                    };
+                    lines.push(paint(c, DIM, hint));
+                    let (row, col) = self.editor_lines(&mut lines);
+                    return (lines, Some((row, col)));
+                }
+            }
+        }
+        match self.phase {
+            Phase::Running { since } => {
+                if !self.partial.is_empty() {
+                    let lead = if self.message_started { "  " } else { "● " };
+                    let mut md = Markdown::default();
+                    md.in_fence_from(&self.markdown);
+                    lines.push(format!("{lead}{}", md.line(c, &self.partial)));
+                }
+                let seconds = since.elapsed().as_secs();
+                lines.push(format!(
+                    "{} {}",
+                    paint(c, CYAN, SPINNER[self.frame % SPINNER.len()]),
+                    paint(c, DIM, &format!("Working… {seconds}s · esc to interrupt"))
+                ));
+                (lines, None)
+            }
+            Phase::Idle => {
+                let (row, col) = self.editor_lines(&mut lines);
+                if let Some(notice) = &self.notice {
+                    lines.push(paint(c, YELLOW, &format!("  {notice}")));
+                } else {
+                    lines.push(paint(c, DIM, &format!("  {}", self.status())));
+                }
+                (lines, Some((row, col)))
+            }
+        }
+    }
+
+    /// Adds the editor's rows; returns the cursor's line and column.
+    fn editor_lines(&self, lines: &mut Vec<String>) -> (usize, usize) {
+        let first = lines.len();
+        for (n, line) in self.editor.text().split('\n').enumerate() {
+            let lead = if n == 0 { "> " } else { "  " };
+            lines.push(format!("{}{line}", paint(self.color, BOLD, lead)));
+        }
+        let (row, col) = self.editor.cursor_position();
+        let line = self.editor.text().split('\n').nth(row).unwrap_or("");
+        let col_width: usize = width(&line.chars().take(col).collect::<String>());
+        (first + row, 2 + col_width)
+    }
+
+    fn status(&self) -> String {
+        let mut parts = vec![
+            if self.info.model.is_empty() {
+                "model ?".to_string()
+            } else {
+                self.info.model.clone()
+            },
+            self.info.mode.clone(),
+        ];
+        if self.info.plan {
+            parts.push("plan mode (shift+tab)".to_string());
+        }
+        if self.context > 0 {
+            parts.push(format!("ctx {}", tokens(self.context)));
+        }
+        let total: u64 = self.usage.values().map(|(_, t)| t).sum();
+        if total > 0 {
+            parts.push(format!("{} tokens", tokens(total)));
+        }
+        parts.push("/help".to_string());
+        truncate(&parts.join(" · "), self.cols.saturating_sub(3))
+    }
+
+    /// Draws the live area at the cursor (which is at the start of a row).
+    fn draw_live(&mut self) {
+        let (lines, cursor) = self.live_lines();
+        let cols = self.cols;
+        let mut physical = Vec::with_capacity(lines.len());
+        for line in &lines {
+            physical.push(rows(line, cols));
+        }
+        let total: usize = physical.iter().sum();
+        let text = lines.join("\r\n");
+        self.write(&text);
+        // The cursor is now at the end of the last row.
+        let mut at_row = total - 1;
+        if let Some((line, col)) = cursor {
+            let before: usize = physical[..line].iter().sum();
+            let row = before + col / cols;
+            let column = col % cols;
+            if at_row > row {
+                self.write(&format!("\x1b[{}A", at_row - row));
+            }
+            // `ESC[0C` moves one column in many terminals: column 0 is `\r` alone.
+            if column > 0 {
+                self.write(&format!("\r\x1b[{column}C"));
+            } else {
+                self.write("\r");
+            }
+            at_row = row;
+        }
+        self.live_rows = total;
+        self.live_cursor_row = at_row;
+        self.flush();
+    }
+
+    fn redraw(&mut self) {
+        self.clear_live();
+        self.draw_live();
+    }
+
+    /// Writes finished lines to the scrollback, above the live area.
+    fn commit(&mut self, lines: &[String]) {
+        self.clear_live();
+        for line in lines {
+            // Raw mode: a bare newline would keep the column.
+            self.write(&line.replace('\n', "\r\n"));
+            self.write("\r\n");
+        }
+        self.draw_live();
+    }
+
+    /// Shows text from the controller (a command's answer, an error).
+    pub fn note(&mut self, text: &str) {
+        let lines: Vec<String> = text
+            .lines()
+            .map(|line| paint(self.color, DIM, &format!("  {line}")))
+            .collect();
+        self.commit(&lines);
+    }
+
+    pub fn error(&mut self, text: &str) {
+        let line = paint(self.color, RED, &format!("  ✗ {text}"));
+        self.commit(&[line]);
+    }
+
+    pub fn start(&mut self, banner: &str) {
+        let lines = vec![
+            format!(
+                "{} {}",
+                paint(self.color, BOLD, "ramharness"),
+                paint(self.color, DIM, banner)
+            ),
+            paint(
+                self.color,
+                DIM,
+                "  enter to send · shift+enter for a new line · /help for commands · ctrl+d to exit",
+            ),
+            String::new(),
+        ];
+        self.commit(&lines);
+    }
+
+    pub fn resize(&mut self, cols: usize) {
+        self.cols = cols.max(20);
+        self.redraw();
+    }
+
+    pub fn tick(&mut self) {
+        if self.running() && self.asks.is_empty() {
+            self.frame += 1;
+            self.redraw();
+        }
+    }
+
+    // ---- input ----
+
+    pub fn paste(&mut self, text: &str) {
+        if self.running() && self.asks.is_empty() {
+            return;
+        }
+        self.editor.insert_str(text);
+        self.redraw();
+    }
+
+    pub fn key(&mut self, key: KeyEvent) -> Vec<Action> {
+        if key.kind == KeyEventKind::Release {
+            return Vec::new();
+        }
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if ctrl_c_or(key, ctrl) && !self.asks.is_empty() {
+            return self.answer_escape();
+        }
+        if !self.asks.is_empty() {
+            return self.ask_key(key, ctrl);
+        }
+        if self.running() {
+            return match key.code {
+                KeyCode::Esc => vec![Action::Cancel],
+                KeyCode::Char('c') if ctrl => vec![Action::Cancel],
+                _ => Vec::new(),
+            };
+        }
+        if !(key.code == KeyCode::Char('c') && ctrl) {
+            self.ctrl_c_armed = false;
+            self.notice = None;
+        }
+        let mut actions = Vec::new();
+        match key.code {
+            KeyCode::Enter
+                if key
+                    .modifiers
+                    .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT) =>
+            {
+                self.editor.insert('\n');
+            }
+            KeyCode::Char('j') if ctrl => self.editor.insert('\n'),
+            KeyCode::Enter => {
+                if self.editor.text().ends_with('\\') {
+                    self.editor.backspace();
+                    self.editor.insert('\n');
+                } else {
+                    let text = self.editor.take();
+                    actions = self.submit(text);
+                }
+            }
+            KeyCode::Char('c') if ctrl => {
+                if !self.editor.is_empty() {
+                    self.editor.clear();
+                } else if self.ctrl_c_armed {
+                    actions.push(Action::Exit);
+                } else {
+                    self.ctrl_c_armed = true;
+                    self.notice = Some("press ctrl+c again to exit".to_string());
+                }
+            }
+            KeyCode::Char('d') if ctrl => {
+                if self.editor.is_empty() {
+                    actions.push(Action::Exit);
+                } else {
+                    self.editor.delete();
+                }
+            }
+            KeyCode::Char('a') if ctrl => self.editor.home(),
+            KeyCode::Char('e') if ctrl => self.editor.end(),
+            KeyCode::Char('u') if ctrl => self.editor.kill_to_line_start(),
+            KeyCode::Char('w') if ctrl => self.editor.delete_word_back(),
+            KeyCode::Char(c) if !ctrl => self.editor.insert(c),
+            KeyCode::Backspace => self.editor.backspace(),
+            KeyCode::Delete => self.editor.delete(),
+            KeyCode::Left => self.editor.left(),
+            KeyCode::Right => self.editor.right(),
+            KeyCode::Home => self.editor.home(),
+            KeyCode::End => self.editor.end(),
+            KeyCode::Up => self.editor.up(),
+            KeyCode::Down => self.editor.down(),
+            KeyCode::Esc => self.editor.clear(),
+            KeyCode::Tab => self.complete(),
+            KeyCode::BackTab => actions.push(Action::Plan(!self.info.plan)),
+            _ => {}
+        }
+        self.redraw();
+        actions
+    }
+
+    fn complete(&mut self) {
+        let text = self.editor.text().to_string();
+        if !text.starts_with('/') || text.contains(char::is_whitespace) {
+            return;
+        }
+        let mut names: Vec<String> = COMMANDS
+            .iter()
+            .map(|(name, _)| (*name).to_string())
+            .chain(self.extra_commands.iter().cloned())
+            .filter(|name| name.starts_with(&text))
+            .collect();
+        names.sort();
+        names.dedup();
+        match names.as_slice() {
+            [] => {}
+            [only] => self.editor.set(&format!("{only} ")),
+            many => {
+                let common = common_prefix(many);
+                if common.len() > text.len() {
+                    self.editor.set(&common);
+                } else {
+                    let line = paint(self.color, DIM, &format!("  {}", many.join("  ")));
+                    self.commit(&[line]);
+                }
+            }
+        }
+    }
+
+    /// Sends `text` as if it was typed and Enter pressed.
+    pub fn send(&mut self, text: String) -> Vec<Action> {
+        let actions = self.submit(text);
+        self.redraw();
+        actions
+    }
+
+    /// Handles what was typed: a local command, or a prompt for the session.
+    fn submit(&mut self, text: String) -> Vec<Action> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        let (command, rest) = match trimmed.split_once(char::is_whitespace) {
+            Some((command, rest)) => (command, rest.trim()),
+            None => (trimmed, ""),
+        };
+        let echo = paint(
+            self.color,
+            BOLD,
+            &format!("> {}", text.replace('\n', "\n  ")),
+        );
+        match command {
+            "/exit" | "/quit" => return vec![Action::Exit],
+            "/help" => {
+                let mut lines = vec![String::new()];
+                for (name, what) in COMMANDS {
+                    lines.push(format!(
+                        "  {}  {}",
+                        paint(self.color, BOLD, &format!("{name:<9}")),
+                        what
+                    ));
+                }
+                if !self.extra_commands.is_empty() {
+                    lines.push(format!(
+                        "  {}  {}",
+                        paint(self.color, BOLD, &format!("{:<9}", "engine")),
+                        self.extra_commands.join(" ")
+                    ));
+                }
+                lines.push(paint(
+                    self.color,
+                    DIM,
+                    "  keys: enter send · shift+enter or ctrl+j new line · esc interrupt or clear · up/down history · tab complete · shift+tab plan mode · ctrl+d exit",
+                ));
+                self.commit(&lines);
+                return Vec::new();
+            }
+            "/clear" => return vec![Action::Clear],
+            "/plan" => return vec![Action::Plan(!self.info.plan)],
+            "/model" if rest.is_empty() => {
+                let model = self.info.model.clone();
+                self.note(&format!("model: {model}"));
+                return Vec::new();
+            }
+            "/model" => return vec![Action::Model(rest.to_string())],
+            "/mode" if rest.is_empty() => {
+                let mode = self.info.mode.clone();
+                self.note(&format!(
+                    "mode: {mode}{} (read-only, workspace-write, danger-full-access, sandbox-only)",
+                    if self.info.plan { ", plan" } else { "" }
+                ));
+                return Vec::new();
+            }
+            "/mode" => return vec![Action::Mode(rest.to_string())],
+            "/cost" => {
+                let text = if self.usage.is_empty() {
+                    "no model calls yet".to_string()
+                } else {
+                    self.usage
+                        .iter()
+                        .map(|(model, (calls, total))| {
+                            format!("{model}: {calls} calls, {} tokens", tokens(*total))
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                };
+                self.note(&text);
+                return Vec::new();
+            }
+            "/context" => {
+                let context = self.context;
+                self.note(&format!(
+                    "context at the last step: {} tokens",
+                    tokens(context)
+                ));
+                return Vec::new();
+            }
+            "/status" => {
+                let info = self.info.clone();
+                self.note(&format!(
+                    "session {}\nworkspace {}\nmodel {}\nmode {}{}",
+                    info.session,
+                    info.workspace,
+                    info.model,
+                    info.mode,
+                    if info.plan { ", plan" } else { "" }
+                ));
+                return Vec::new();
+            }
+            _ => {}
+        }
+        self.commit(&[String::new(), echo]);
+        self.phase = Phase::Running {
+            since: Instant::now(),
+        };
+        self.message_started = false;
+        self.partial.clear();
+        self.markdown.reset();
+        vec![Action::Prompt(text)]
+    }
+
+    // ---- questions ----
+
+    pub fn ask(&mut self, ask: Ask) {
+        self.asks.push_back(ask);
+        self.redraw();
+    }
+
+    fn answer_escape(&mut self) -> Vec<Action> {
+        if let Some(ask) = self.asks.pop_front() {
+            match ask {
+                Ask::Approval { tool, reply, .. } => {
+                    let _ = reply.send(false);
+                    let line = paint(self.color, RED, &format!("  └ {tool}: not allowed"));
+                    self.commit(&[line]);
+                }
+                Ask::Questions { reply, .. } => {
+                    let _ = reply.send(None);
+                    self.editor.clear();
+                    self.note("questions cancelled");
+                }
+            }
+        }
+        self.redraw();
+        Vec::new()
+    }
+
+    fn ask_key(&mut self, key: KeyEvent, ctrl: bool) -> Vec<Action> {
+        let Some(front) = self.asks.front_mut() else {
+            return Vec::new();
+        };
+        match front {
+            Ask::Approval { .. } => {
+                let allowed = match key.code {
+                    KeyCode::Char('y' | 'Y') => true,
+                    KeyCode::Char('n' | 'N') => false,
+                    _ => return Vec::new(),
+                };
+                if let Some(Ask::Approval { tool, reply, .. }) = self.asks.pop_front() {
+                    let _ = reply.send(allowed);
+                    let line = if allowed {
+                        paint(self.color, GREEN, &format!("  └ {tool}: allowed"))
+                    } else {
+                        paint(self.color, RED, &format!("  └ {tool}: not allowed"))
+                    };
+                    self.commit(&[line]);
+                }
+            }
+            Ask::Questions { .. } => match key.code {
+                KeyCode::Enter => {
+                    let text = self.editor.text().trim().to_string();
+                    if !text.is_empty() {
+                        self.editor.clear();
+                        self.answer_question(&text);
+                    }
+                }
+                KeyCode::Char(c) if !ctrl => self.editor.insert(c),
+                KeyCode::Backspace => self.editor.backspace(),
+                KeyCode::Left => self.editor.left(),
+                KeyCode::Right => self.editor.right(),
+                _ => {}
+            },
+        }
+        self.redraw();
+        Vec::new()
+    }
+
+    fn answer_question(&mut self, text: &str) {
+        let Some(Ask::Questions {
+            list,
+            index,
+            answers,
+            ..
+        }) = self.asks.front_mut()
+        else {
+            return;
+        };
+        let question = &list[*index];
+        let options: Vec<&str> = question["options"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|option| option["label"].as_str())
+            .collect();
+        let multi = question["multiSelect"].as_bool().unwrap_or(false);
+        let picked: Option<Vec<&str>> = text
+            .split(',')
+            .map(|part| {
+                part.trim()
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| n.checked_sub(1))
+                    .and_then(|n| options.get(n).copied())
+            })
+            .collect();
+        let answer = match picked {
+            Some(labels) if !labels.is_empty() && (multi || labels.len() == 1) => {
+                if multi {
+                    json!(labels)
+                } else {
+                    json!(labels[0])
+                }
+            }
+            _ => json!(text),
+        };
+        let shown = match &answer {
+            Value::Array(labels) => labels
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
+            other => other.as_str().unwrap_or_default().to_string(),
+        };
+        let asked = question["question"].as_str().unwrap_or("").to_string();
+        answers.insert(asked.clone(), answer);
+        *index += 1;
+        // The last answer takes the questions away before the redraw.
+        if *index >= list.len()
+            && let Some(Ask::Questions { answers, reply, .. }) = self.asks.pop_front()
+        {
+            let _ = reply.send(Some(Value::Object(answers)));
+        }
+        let line = format!(
+            "  {} {asked} {}",
+            paint(self.color, YELLOW, "?"),
+            paint(self.color, BOLD, &shown)
+        );
+        self.commit(&[line]);
+    }
+
+    // ---- engine events ----
+
+    /// One event from the session (`{kind, payload}`).
+    pub fn event(&mut self, event: &Value) {
+        let payload = &event["payload"];
+        match event["kind"].as_str().unwrap_or_default() {
+            ram_events::kinds::ITEM_STARTED => {
+                if let (Some(id), Some(kind)) =
+                    (payload["item_id"].as_str(), payload["item_type"].as_str())
+                {
+                    self.items.insert(id.to_string(), kind.to_string());
+                }
+            }
+            ram_events::kinds::ITEM_DELTA => {
+                let kind = payload["item_id"]
+                    .as_str()
+                    .and_then(|id| self.items.get(id))
+                    .map_or("message", String::as_str);
+                if kind != "message" {
+                    return;
+                }
+                if let Some(delta) = payload["delta"].as_str() {
+                    self.stream(delta);
+                }
+            }
+            ram_events::kinds::ITEM_COMPLETED => self.end_message(),
+            ram_events::kinds::TOOL_STARTED => {
+                self.end_message();
+                let tool = payload["tool"].as_str().unwrap_or("tool");
+                let summary = summarize(&payload["arguments"]);
+                let summary = truncate(&summary, self.cols.saturating_sub(width(tool) + 6));
+                let line = format!(
+                    "● {}{}",
+                    paint(self.color, BOLD, tool),
+                    if summary.is_empty() {
+                        String::new()
+                    } else {
+                        format!("({summary})")
+                    }
+                );
+                self.commit(&[String::new(), line]);
+            }
+            ram_events::kinds::TOOL_COMPLETED => {
+                let line = result_line(payload["output"].as_str().unwrap_or(""), self.cols);
+                let line = paint(self.color, DIM, &line);
+                self.commit(&[line]);
+            }
+            kind @ (ram_events::kinds::TOOL_FAILED
+            | ram_events::kinds::TOOL_DENIED
+            | ram_events::kinds::TOOL_INTERRUPTED) => {
+                let status = kind.trim_start_matches("tool.");
+                let output = payload["output"].as_str().unwrap_or("");
+                let first = output.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+                // Outputs often start with their status ("denied: ...").
+                let first = first
+                    .strip_prefix(status)
+                    .and_then(|rest| rest.strip_prefix(':'))
+                    .map_or(first, str::trim_start);
+                let line = truncate(&format!("  └  {status}: {first}"), self.cols - 1);
+                let line = paint(self.color, RED, &line);
+                self.commit(&[line]);
+            }
+            ram_events::kinds::MODEL_CALL => {
+                let model = payload["model"].as_str().unwrap_or("unknown").to_string();
+                let usage = &payload["usage"];
+                let entry = self.usage.entry(model.clone()).or_default();
+                entry.0 += 1;
+                entry.1 += usage["total_tokens"].as_u64().unwrap_or(0);
+                if let Some(input) = usage["input_tokens"].as_u64() {
+                    self.context = input;
+                }
+                self.info.model = model;
+            }
+            ram_events::kinds::CONTEXT_REDUCED => {
+                self.note("context reduced to fit the window");
+            }
+            ram_events::kinds::SYSTEM_NOTICE => {
+                if let Some(message) = payload["message"].as_str() {
+                    let message = truncate(message, self.cols.saturating_sub(4));
+                    self.note(&message);
+                }
+            }
+            ram_events::kinds::TURN_CANCELLED | ram_events::kinds::TURN_INTERRUPTED => {
+                self.end_message();
+                let line = paint(self.color, RED, "  └  interrupted");
+                self.commit(&[line]);
+            }
+            _ => {}
+        }
+    }
+
+    fn stream(&mut self, delta: &str) {
+        self.partial.push_str(delta);
+        let mut finished = Vec::new();
+        while let Some(newline) = self.partial.find('\n') {
+            let line: String = self.partial.drain(..=newline).collect();
+            let line = line.trim_end_matches(['\r', '\n']).to_string();
+            finished.push(line);
+        }
+        if finished.is_empty() {
+            self.redraw();
+            return;
+        }
+        let mut lines = Vec::new();
+        for line in finished {
+            if !self.message_started {
+                lines.push(String::new());
+            }
+            let lead = if self.message_started { "  " } else { "● " };
+            self.message_started = true;
+            lines.push(format!("{lead}{}", self.markdown.line(self.color, &line)));
+        }
+        self.commit(&lines);
+    }
+
+    fn end_message(&mut self) {
+        if !self.partial.is_empty() {
+            self.stream("\n");
+        }
+        self.message_started = false;
+        self.markdown.reset();
+    }
+
+    /// The turn ended: `Ok` with its result, or the error.
+    pub fn turn_done(&mut self, outcome: Result<Value, String>) {
+        self.end_message();
+        self.phase = Phase::Idle;
+        match outcome {
+            Ok(result) => {
+                if let Some(error) = result["error"].as_str() {
+                    self.error(error);
+                }
+            }
+            Err(error) => self.error(&error),
+        }
+        self.redraw();
+    }
+
+    /// Leaves the terminal tidy: the live area is erased.
+    pub fn finish(&mut self) {
+        self.clear_live();
+        self.flush();
+    }
+}
+
+fn ctrl_c_or(key: KeyEvent, ctrl: bool) -> bool {
+    key.code == KeyCode::Esc || (ctrl && key.code == KeyCode::Char('c'))
+}
+
+fn common_prefix(names: &[String]) -> String {
+    let first = &names[0];
+    let mut end = first.len();
+    for name in &names[1..] {
+        end = end.min(
+            first
+                .char_indices()
+                .zip(name.chars())
+                .find(|((_, a), b)| a != b)
+                .map_or(end.min(name.len()), |((i, _), _)| i),
+        );
+    }
+    first[..end].to_string()
+}
+
+/// `12.3k` style token counts.
+fn tokens(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1_000_000.0)
+    } else if n >= 1_000 {
+        format!("{:.1}k", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
+}
+
+/// The argument that says most about a tool call.
+pub fn summarize(arguments: &Value) -> String {
+    for key in [
+        "command",
+        "path",
+        "file_path",
+        "pattern",
+        "query",
+        "url",
+        "description",
+        "prompt",
+        "name",
+    ] {
+        if let Some(text) = arguments[key].as_str() {
+            let one_line = text.lines().next().unwrap_or("");
+            return if text.lines().count() > 1 {
+                format!("{one_line} …")
+            } else {
+                one_line.to_string()
+            };
+        }
+    }
+    match arguments {
+        Value::Object(map) if map.is_empty() => String::new(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// The dim line under a tool call: its output's first line, and how many
+/// more there are. `[meter]` lines are the model's, not the user's.
+pub fn result_line(output: &str, cols: usize) -> String {
+    let lines: Vec<&str> = output
+        .lines()
+        .filter(|line| !line.trim().is_empty() && !line.starts_with("[meter]"))
+        .collect();
+    let Some(first) = lines.first() else {
+        return "  └  (no output)".to_string();
+    };
+    let more = if lines.len() > 1 {
+        format!(" (+{} lines)", lines.len() - 1)
+    } else {
+        String::new()
+    };
+    let room = cols.saturating_sub(7 + width(&more));
+    format!("  └  {}{more}", truncate(first.trim_end(), room))
+}

@@ -74,6 +74,22 @@ the session.
 run ended uncleanly, resume repairs the log, reaps orphaned tool processes and
 starts idle with a system notice; see [Crash recovery](#crash-recovery).
 
+### `ramharness chat [PROMPT]`
+
+An interactive terminal session (ADR 0044; keys, commands and layout are in Design.md). It
+takes the same options as `run`, except `--json` and `--worktree`, and the prompt is optional.
+
+- **Keys:**
+  - Enter sends; Shift+Enter or Ctrl+J adds a line;
+  - Esc interrupts a turn;
+  - Shift+Tab toggles plan mode;
+  - Ctrl+D exits.
+- **Commands:** `/model provider:model`, `/mode`, `/plan`, `/cost`, `/context`, `/status`,
+  `/clear`, `/help` and `/exit`.
+- Any other `/command` goes to the session, so `/review`, `/init`, `/compact` and custom
+  commands work as they do in `run`.
+- On exit it prints the `--resume` line for the session.
+
 ### `ramharness serve`
 
 Serves the JSON-RPC control plane until stdin closes (`--stdio`, the default)
