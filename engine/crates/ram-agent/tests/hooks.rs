@@ -1596,3 +1596,106 @@ print(json.dumps({'hookSpecificOutput':{'hookEventName':'PermissionDenied','retr
     );
     assert!(heard.contains("\"tool_use_id\": \"w1\""), "{heard}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn task_hooks_hear_new_and_completed_tasks_and_can_refuse_a_completion() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    std::fs::write(
+        workspace.path().join("created.py"),
+        "import json,sys\nopen('created.txt','a').write(json.load(sys.stdin)['task_subject']+'\\n')\n",
+    )
+    .expect("script");
+    std::fs::write(
+        workspace.path().join("completed.py"),
+        "import os,sys\nif not os.path.exists('tests-passed'): sys.stderr.write('the tests have not passed yet'); sys.exit(2)\n",
+    )
+    .expect("script");
+    let settings = json!({"hooks": {
+        "TaskCreated": [{"hooks": [{"type": "command", "command": python, "args": ["created.py"]}]}],
+        "TaskCompleted": [{"hooks": [{"type": "command", "command": python, "args": ["completed.py"]}]}]
+    }});
+    let (hooks, notes) = Hooks::from_settings(workspace.path(), &settings);
+    assert!(notes.is_empty(), "{notes:?}");
+    let shells = ShellInventory::discover();
+    let mut policy = workspace_policy(workspace.path(), &shells);
+    policy.allow_unconfined = true;
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+            .expect("dispatcher"),
+    );
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let todo = |status: &str| {
+        format!(
+            r#"{{"todos":[{{"content":"write code","status":"completed"}},{{"content":"run tests","status":"{status}"}}]}}"#
+        )
+    };
+    let one = |id: &str, name: &str, arguments: &str| ModelReply {
+        tool_calls: vec![call(id, name, arguments)],
+        ..ModelReply::default()
+    };
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(vec![
+            one("t1", "todo_write", &todo("in_progress")),
+            one("t2", "todo_write", &todo("completed")),
+            one("w1", "write", r#"{"path":"tests-passed","content":"ok"}"#),
+            one("t3", "todo_write", &todo("completed")),
+            text_reply("done"),
+        ])),
+        requests: requests.clone(),
+    };
+    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile).with_hooks(hooks);
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("tasks"),
+    )
+    .expect("spawn");
+    let summary = session
+        .prompt("do it")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(summary.status, TurnStatus::Completed, "{}", summary.message);
+    let requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let result = |id: &str| {
+        requests
+            .last()
+            .expect("request")
+            .messages
+            .iter()
+            .find(|m| m.tool_call_id.as_deref() == Some(id))
+            .map(|m| m.content.clone())
+            .expect("result")
+    };
+    // "write code" was created already completed: the hook refused that too,
+    // so the first list was not saved either.
+    assert!(
+        result("t1").starts_with("blocked by a TaskCompleted hook: the tests have not passed yet"),
+        "{}",
+        result("t1")
+    );
+    assert!(
+        result("t2").starts_with("blocked by a TaskCompleted hook"),
+        "{}",
+        result("t2")
+    );
+    assert!(
+        result("t3").starts_with("Todo list saved: 2 items, 2 done"),
+        "{}",
+        result("t3")
+    );
+    // Each refused list was new again, so both tasks were announced each time.
+    let created = std::fs::read_to_string(workspace.path().join("created.txt")).expect("created");
+    assert_eq!(
+        created.lines().filter(|l| *l == "run tests").count(),
+        3,
+        "{created}"
+    );
+}

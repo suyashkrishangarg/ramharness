@@ -1061,7 +1061,11 @@ impl AgentLoop {
                     continue;
                 }
                 if call.name == crate::todo::TODO_TOOL && self.profile.allows(&call.name) {
-                    internal.push(Some(crate::todo::answer(&call.arguments)));
+                    let answer = match self.task_hooks(&messages, call).await {
+                        Some(refusal) => refusal,
+                        None => crate::todo::answer(&call.arguments),
+                    };
+                    internal.push(Some(answer));
                     continue;
                 }
                 if call.name == crate::skills::SKILL_TOOL && self.profile.allows(&call.name) {
@@ -1384,6 +1388,45 @@ impl AgentLoop {
         )
         .await?;
         Ok(denial)
+    }
+
+    /// Runs `TaskCreated` and `TaskCompleted` hooks for what a `todo_write`
+    /// call adds and completes. A block refuses the whole list: the
+    /// returned text is the call's result, and the earlier list stands.
+    async fn task_hooks(&self, messages: &[ChatMessage], call: &ModelToolCall) -> Option<String> {
+        let created_hooks = self.hooks_for(HookEvent::TaskCreated, None);
+        let completed_hooks = self.hooks_for(HookEvent::TaskCompleted, None);
+        if created_hooks.is_none() && completed_hooks.is_none() {
+            return None;
+        }
+        let crate::todo::Changes { created, completed } =
+            crate::todo::changes(messages, &call.id, &call.arguments)?;
+        for (event, hooks, tasks) in [
+            (HookEvent::TaskCreated, created_hooks, created),
+            (HookEvent::TaskCompleted, completed_hooks, completed),
+        ] {
+            let Some(hooks) = hooks else { continue };
+            for (number, subject) in tasks {
+                let outcome = hooks
+                    .run(
+                        event,
+                        None,
+                        serde_json::json!({
+                            "task_id": number.to_string(),
+                            "task_subject": subject,
+                        }),
+                    )
+                    .await;
+                if let Some(reason) = outcome.blocked {
+                    return Some(format!(
+                        "{}{} hook: {reason}\nThe list was not saved; the earlier list stands. Remedy: do what the hook asks, then send the list again.",
+                        crate::todo::BLOCKED_PREFIX,
+                        event.name().trim_start_matches("Task"),
+                    ));
+                }
+            }
+        }
+        None
     }
 
     /// Runs `PermissionDenied` hooks on a denial and returns its text as the

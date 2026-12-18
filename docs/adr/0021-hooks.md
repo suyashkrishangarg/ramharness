@@ -359,3 +359,20 @@ calls a tool of a connected MCP server in a command's place.
   - `hookSpecificOutput.retry: true` replaces the "do not retry" remedy with "A PermissionDenied
     hook says you may retry this call."
 - **Verified:** `permission_denied_hooks_hear_the_denial_and_can_allow_a_retry` (mutation-checked).
+
+## Addendum, 19 December 2026: TaskCreated and TaskCompleted
+
+- **Tasks.** ramharness's task list is `todo_write`. Each call is compared with the latest earlier
+  list that counts. A task new to the list runs **TaskCreated**, and a task that turns `completed`
+  runs **TaskCompleted** (a new task that arrives already completed runs both).
+- **Input:** `{task_id, task_subject}`. `task_id` is the task's number in the new list.
+- **Blocking.** Exit 2, or a JSON block, refuses the whole list. The call's result is
+  `blocked by a TaskCompleted hook: <reason>`, and the earlier list stands. A refused list never
+  counts as the current one, including when the list is restored after a summary. This gives
+  checks such as "a task is not done until the tests pass".
+- Subagents run these hooks for their own lists.
+- **Verified:**
+  - `task_hooks_hear_new_and_completed_tasks_and_can_refuse_a_completion` (mutation-checked);
+  - `changes_name_new_and_newly_completed_tasks_and_skip_refused_lists`.
+- **Bug fixed during the test:** the call being answered was its own "before", which hid every
+  change.

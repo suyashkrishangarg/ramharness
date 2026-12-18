@@ -91,10 +91,16 @@ pub enum HookEvent {
     /// stdout or `additionalContext` reaches the model with the denial, and
     /// `retry: true` tells it it may try again. Matched on the tool name.
     PermissionDenied,
+    /// When `todo_write` adds a task; exit 2 (or a block) refuses the
+    /// list, and the model reads why.
+    TaskCreated,
+    /// When `todo_write` marks a task completed; exit 2 (or a block)
+    /// refuses the list, for checks such as "the tests must pass first".
+    TaskCompleted,
 }
 
 impl HookEvent {
-    pub const ALL: [HookEvent; 19] = [
+    pub const ALL: [HookEvent; 21] = [
         HookEvent::PreToolUse,
         HookEvent::PostToolUse,
         HookEvent::UserPromptSubmit,
@@ -114,6 +120,8 @@ impl HookEvent {
         HookEvent::InstructionsLoaded,
         HookEvent::PostModelSwitch,
         HookEvent::PermissionDenied,
+        HookEvent::TaskCreated,
+        HookEvent::TaskCompleted,
     ];
 
     pub fn name(self) -> &'static str {
@@ -137,6 +145,8 @@ impl HookEvent {
             HookEvent::InstructionsLoaded => "InstructionsLoaded",
             HookEvent::PostModelSwitch => "PostModelSwitch",
             HookEvent::PermissionDenied => "PermissionDenied",
+            HookEvent::TaskCreated => "TaskCreated",
+            HookEvent::TaskCompleted => "TaskCompleted",
         }
     }
 
@@ -715,6 +725,8 @@ impl Hooks {
             | HookEvent::PostToolBatch
             | HookEvent::PermissionRequest
             | HookEvent::PermissionDenied
+            | HookEvent::TaskCreated
+            | HookEvent::TaskCompleted
             | HookEvent::PreCompact
             | HookEvent::PostCompact
             | HookEvent::Notification

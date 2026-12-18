@@ -140,16 +140,76 @@ pub fn called_in(messages: &[ChatMessage]) -> bool {
         .any(|call| call.name == TODO_TOOL)
 }
 
-/// The latest valid list in `messages`, as a checklist; `None` when there is
-/// none, it is empty or every item is done.
-pub fn current(messages: &[ChatMessage]) -> Option<String> {
-    let items = messages
+/// How a refused list's result starts: a Task hook blocked it.
+pub const BLOCKED_PREFIX: &str = "blocked by a Task";
+
+/// Whether the result of call `id` says a hook refused the list.
+fn refused(messages: &[ChatMessage], id: &str) -> bool {
+    messages.iter().any(|message| {
+        message.tool_call_id.as_deref() == Some(id) && message.content.starts_with(BLOCKED_PREFIX)
+    })
+}
+
+/// The latest list that counts: valid, not refused by a hook, and not the
+/// call `skip` (the one being answered).
+fn latest(messages: &[ChatMessage], skip: Option<&str>) -> Option<Vec<Item>> {
+    messages
         .iter()
         .rev()
         .filter(|message| message.role == ChatRole::Assistant)
         .flat_map(|message| message.tool_calls.iter().rev())
-        .filter(|call| call.name == TODO_TOOL)
-        .find_map(|call| parse(&call.arguments).ok())?;
+        .filter(|call| {
+            call.name == TODO_TOOL && Some(call.id.as_str()) != skip && !refused(messages, &call.id)
+        })
+        .find_map(|call| parse(&call.arguments).ok())
+}
+
+/// One task: its number in the new list, from 1, and its text.
+pub type Task = (usize, String);
+
+/// What a `todo_write` call changes against the latest list.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub created: Vec<Task>,
+    pub completed: Vec<Task>,
+}
+
+/// What `todo_write` call `id` changes against the latest earlier list in
+/// `messages`: the tasks it adds and the tasks it marks completed. `None`
+/// when the call is not a valid list.
+pub fn changes(messages: &[ChatMessage], id: &str, arguments: &str) -> Option<Changes> {
+    let items = parse(arguments).ok()?;
+    let before = latest(messages, Some(id)).unwrap_or_default();
+    let was = |content: &str| {
+        before
+            .iter()
+            .find(|item| item.content.trim() == content.trim())
+            .map(|item| item.status)
+    };
+    let mut created = Vec::new();
+    let mut completed = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let entry = (index + 1, item.content.trim().to_string());
+        match was(&item.content) {
+            None => {
+                if item.status == Status::Completed {
+                    completed.push(entry.clone());
+                }
+                created.push(entry);
+            }
+            Some(status) if status != Status::Completed && item.status == Status::Completed => {
+                completed.push(entry)
+            }
+            Some(_) => {}
+        }
+    }
+    Some(Changes { created, completed })
+}
+
+/// The latest valid list in `messages`, as a checklist; `None` when there is
+/// none, it is empty or every item is done.
+pub fn current(messages: &[ChatMessage]) -> Option<String> {
+    let items = latest(messages, None)?;
     if items.iter().all(|item| item.status == Status::Completed) {
         return None;
     }
@@ -229,5 +289,38 @@ mod tests {
         let finished = vec![call(r#"{"todos":[{"content":"a","status":"completed"}]}"#)];
         assert_eq!(current(&finished), None);
         assert_eq!(current(&[]), None);
+    }
+
+    #[test]
+    fn changes_name_new_and_newly_completed_tasks_and_skip_refused_lists() {
+        let mut messages = vec![call(
+            r#"{"todos":[{"content":"read","status":"in_progress"},{"content":"fix","status":"pending"}]}"#,
+        )];
+        let next = r#"{"todos":[{"content":"read","status":"completed"},{"content":"fix","status":"in_progress"},{"content":"test","status":"pending"}]}"#;
+        let found = changes(&messages, "new", next).expect("valid");
+        assert_eq!(found.created, vec![(3, "test".to_string())]);
+        assert_eq!(found.completed, vec![(1, "read".to_string())]);
+        // A list a hook refused does not count as the latest.
+        let mut refused_call = call(next);
+        refused_call.tool_calls[0].id = "c2".to_string();
+        messages.push(refused_call);
+        messages.push(ChatMessage::tool(
+            "c2",
+            format!("{BLOCKED_PREFIX}Completed hook: no"),
+        ));
+        assert_eq!(
+            changes(&messages, "new", next)
+                .expect("valid")
+                .created
+                .len(),
+            1
+        );
+        // The call being answered is not its own "before".
+        assert_eq!(
+            changes(&messages, "c", next).expect("valid").created.len(),
+            3
+        );
+        assert!(current(&messages).expect("list").contains("[>] read"));
+        assert!(changes(&messages, "new", "not json").is_none());
     }
 }
