@@ -31,8 +31,8 @@
 //! `${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}` and
 //! `${CLAUDE_PROJECT_DIR}` are expanded in hook commands, MCP server
 //! configs and skill, command and agent text; hook processes also get them
-//! as environment variables. Monitors and
-//! themes are not loaded.
+//! as environment variables. Themes are not loaded; monitors are run by
+//! [`crate::monitors`].
 //!
 //! `userConfig` in the manifest declares options the user sets. Values come
 //! from `pluginConfigs["name@origin"].options` in `~/.claude/settings.json`
@@ -219,9 +219,9 @@ impl Plugin {
     /// Reads the plugin in `root`. Without a manifest the folder name is its
     /// name.
     pub fn load(root: &Path, origin: &str, home: Option<&Path>) -> Result<Self, String> {
-        let root = root
-            .canonicalize()
-            .map_err(|err| format!("not readable ({err})"))?;
+        // Not `\\?\` verbatim paths: `${CLAUDE_PLUGIN_ROOT}/x` must work
+        // for every program a plugin starts.
+        let root = dunce::canonicalize(root).map_err(|err| format!("not readable ({err})"))?;
         let manifest_path = root.join(MANIFEST);
         let manifest: Value = if manifest_path.is_file() {
             let size = std::fs::metadata(&manifest_path)
@@ -301,8 +301,8 @@ impl Plugin {
         vars
     }
 
-    /// The three path variables.
-    fn path_vars(&self, project: &Path) -> Vec<(String, String)> {
+    /// The three path variables: all a monitor's command may use.
+    pub fn path_vars(&self, project: &Path) -> Vec<(String, String)> {
         let _ = std::fs::create_dir_all(&self.data);
         vec![
             (
@@ -352,7 +352,7 @@ impl Plugin {
     /// A manifest path: `./` first, inside the plugin, existing.
     fn path(&self, text: &str) -> Option<PathBuf> {
         let relative = text.strip_prefix("./").or((text == ".").then_some(""))?;
-        let path = self.root.join(relative).canonicalize().ok()?;
+        let path = dunce::canonicalize(self.root.join(relative)).ok()?;
         path.starts_with(&self.root).then_some(path)
     }
 
@@ -581,6 +581,32 @@ impl Plugin {
     }
 }
 
+impl Plugin {
+    /// The plugin's monitor entries: `experimental.monitors` or `monitors`
+    /// in the manifest (a `./` path to a JSON array, or the array itself),
+    /// else `monitors/monitors.json`.
+    pub fn monitor_entries(&self) -> Vec<Value> {
+        let declared = self
+            .manifest
+            .pointer("/experimental/monitors")
+            .or_else(|| self.manifest.get("monitors"));
+        let read = |path: &Path| -> Vec<Value> {
+            std::fs::read_to_string(path)
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .and_then(|value| value.as_array().cloned())
+                .unwrap_or_default()
+        };
+        match declared {
+            Some(Value::Array(items)) => items.clone(),
+            Some(Value::String(text)) => {
+                self.path(text).map(|path| read(&path)).unwrap_or_default()
+            }
+            _ => read(&self.root.join("monitors").join("monitors.json")),
+        }
+    }
+}
+
 /// The values of a manifest's `userConfig` options for plugin `id`.
 fn user_options(
     manifest: &Value,
@@ -780,7 +806,7 @@ mod tests {
         plugin_tree(&root);
         let plugin =
             Plugin::load(&root, "local", Some(temp.path())).unwrap_or_else(|err| panic!("{err}"));
-        let root = root.canonicalize().unwrap_or_else(|err| panic!("{err}"));
+        let root = dunce::canonicalize(root).unwrap_or_else(|err| panic!("{err}"));
         assert_eq!(plugin.name, "deploy");
         assert_eq!(plugin.id(), "deploy@local");
         assert_eq!(plugin.version.as_deref(), Some("1.2.0"));
@@ -836,7 +862,7 @@ mod tests {
         assert_eq!(plugin.name, "solo");
         assert_eq!(
             plugin.skill_dirs(),
-            vec![root.canonicalize().unwrap_or_else(|err| panic!("{err}"))]
+            vec![dunce::canonicalize(root).unwrap_or_else(|err| panic!("{err}"))]
         );
         let bad = temp.path().join("Bad Name");
         write(&bad.join("SKILL.md"), "x");
@@ -893,7 +919,7 @@ mod tests {
         );
         let workspace = temp.path().join("work");
         std::fs::create_dir_all(&workspace).unwrap_or_else(|err| panic!("{err}"));
-        let root = root.canonicalize().unwrap_or_else(|err| panic!("{err}"));
+        let root = dunce::canonicalize(root).unwrap_or_else(|err| panic!("{err}"));
         let skills = crate::skills::Skills::discover(&workspace, Some(&home));
         let text = skills.answer(&json!({"name": "deploy:check"}));
         assert!(

@@ -1222,3 +1222,82 @@ print(json.dumps({'hookSpecificOutput':{'hookEventName':'PermissionRequest','dec
     assert!(text.contains("approved/plan.txt"), "{text}");
     assert!(!text.contains("outside.txt"), "{text}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn monitor_output_reaches_the_model_as_a_logged_note() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    let spec = ram_agent::monitors::MonitorSpec {
+        id: "deploy:status".to_string(),
+        plugin: "deploy".to_string(),
+        description: "Deploy status".to_string(),
+        command: "echo build 42 is green".to_string(),
+        when: ram_agent::monitors::When::Always,
+    };
+    let monitors = Arc::new(ram_agent::monitors::Monitors::new(
+        vec![spec],
+        workspace.path(),
+    ));
+    let shells = ShellInventory::discover();
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(
+            workspace.path(),
+            workspace_policy(workspace.path(), &shells),
+            Arc::new(LocalBackend::new()),
+        )
+        .expect("dispatcher"),
+    );
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(vec![text_reply("one"), text_reply("two")])),
+        requests: requests.clone(),
+    };
+    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile).with_monitors(monitors);
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("mon"),
+    )
+    .expect("spawn");
+    session
+        .prompt("first")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    // The monitor prints and exits on its own time; the next step hears it.
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    session
+        .prompt("second")
+        .await
+        .expect("prompt")
+        .wait()
+        .await
+        .expect("turn");
+    session.shutdown().await.expect("shutdown");
+    let requests = requests
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let second: Vec<&str> = requests[1]
+        .messages
+        .iter()
+        .map(|m| m.content.as_str())
+        .collect();
+    let all = second.join("\n");
+    assert!(
+        all.contains("[monitor deploy:status] build 42 is green"),
+        "{all}"
+    );
+    assert!(
+        all.contains("[monitor deploy:status] exited with code 0"),
+        "{all}"
+    );
+    let replay = replay_session(sessions.path().join("mon"), true).expect("replay");
+    assert!(replay.events.iter().any(|event| {
+        event.kind == kinds::CONTEXT_NOTE
+            && event.payload["message"]
+                .as_str()
+                .is_some_and(|text| text.contains("build 42 is green"))
+    }));
+}

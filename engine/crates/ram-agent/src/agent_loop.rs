@@ -103,6 +103,8 @@ pub struct AgentLoop {
     /// Tools served outside the dispatcher (MCP servers).
     external: Vec<Arc<dyn crate::external::ExternalTools>>,
     edit_feedback: Option<Arc<dyn EditFeedback>>,
+    /// Plugin monitors whose output the model reads.
+    monitors: Option<Arc<crate::monitors::Monitors>>,
     /// User commands run at fixed points of the turn (ADR 0021).
     hooks: Option<Arc<Hooks>>,
     /// Background jobs; shared by the clones that run each turn, so they
@@ -175,6 +177,7 @@ impl AgentLoop {
             escalation: None,
             external: Vec::new(),
             edit_feedback: None,
+            monitors: None,
             hooks: None,
             jobs: Arc::new(crate::jobs::Jobs::default()),
             session_started: Arc::default(),
@@ -340,6 +343,13 @@ impl AgentLoop {
     }
 
     /// Checks files after each completed edit (language server diagnostics).
+    /// Runs plugin monitors: they start at the first turn (or when their
+    /// skill loads), and the model reads their output before each step.
+    pub fn with_monitors(mut self, monitors: Arc<crate::monitors::Monitors>) -> Self {
+        self.monitors = (!monitors.is_empty()).then_some(monitors);
+        self
+    }
+
     pub fn with_edit_feedback(mut self, feedback: Arc<dyn EditFeedback>) -> Self {
         self.edit_feedback = Some(feedback);
         self
@@ -565,6 +575,9 @@ impl AgentLoop {
                         .await;
                 }
             }
+            if let Some(monitors) = &self.monitors {
+                monitors.start_always();
+            }
             if let Some(hooks) = self.hooks_for(HookEvent::SessionStart, Some(source)) {
                 let outcome = hooks
                     .run(
@@ -737,6 +750,9 @@ impl AgentLoop {
                     }
                     compacted_at_bytes = Some(message_bytes(&messages));
                 }
+            }
+            if let Some(text) = self.monitors.as_ref().and_then(|m| m.take_output()) {
+                note("monitor", text, &mut messages, &events, &cancel).await?;
             }
             let item_id = format!("msg-{step}");
             let mut overflow_retried = false;
@@ -959,6 +975,12 @@ impl AgentLoop {
                 if call.name == crate::skills::SKILL_TOOL && self.profile.allows(&call.name) {
                     let arguments =
                         serde_json::from_str::<Value>(&call.arguments).unwrap_or(Value::Null);
+                    if let (Some(monitors), Some(name)) = (
+                        &self.monitors,
+                        arguments.get("name").and_then(Value::as_str),
+                    ) {
+                        monitors.skill_loaded(name);
+                    }
                     internal.push(Some(self.profile.skills.answer(&arguments)));
                     continue;
                 }

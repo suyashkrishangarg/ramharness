@@ -10,6 +10,7 @@ publish = false
 base64 = { workspace = true }
 eventsource-stream = { workspace = true }
 futures = { workspace = true, features = ["std"] }
+dunce = { workspace = true }
 ram-checkpoint = { workspace = true }
 ram-context = { workspace = true }
 ram-core = { workspace = true }

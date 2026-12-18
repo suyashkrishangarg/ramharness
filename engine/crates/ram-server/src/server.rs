@@ -120,6 +120,9 @@ pub struct ServerConfig {
     pub variant: Option<std::sync::Arc<ram_agent::variant::Variant>>,
     /// Snapshot the workspace before each turn's first change.
     pub checkpoints: bool,
+    /// Run plugin monitors (`run` and `serve`; not `exec`, as Claude Code
+    /// does not start them with `-p`).
+    pub monitors: bool,
     /// Without an approver, ask the session's connected clients
     /// (`approval/request`) instead of denying. For `serve`.
     pub client_approvals: bool,
@@ -150,6 +153,7 @@ impl ServerConfig {
             routing: crate::provider::Routing::default(),
             variant: None,
             checkpoints: true,
+            monitors: false,
             client_approvals: false,
             allow_network: false,
             vision: false,
@@ -230,6 +234,12 @@ impl ServerConfig {
     /// Turns workspace checkpoints on or off.
     pub fn with_checkpoints(mut self, enabled: bool) -> Self {
         self.checkpoints = enabled;
+        self
+    }
+
+    /// Runs plugin monitors in this server's sessions.
+    pub fn with_monitors(mut self, enabled: bool) -> Self {
+        self.monitors = enabled;
         self
     }
 
@@ -1001,6 +1011,7 @@ impl Server {
             }),
             is_subagent: false,
             subagent_type: None,
+            monitors: self.config.monitors,
             mode: Some(switch.clone()),
             logged_mode,
             approver: match &self.config.approver {

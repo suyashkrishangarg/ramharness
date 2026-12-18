@@ -488,6 +488,16 @@ impl ProviderSpec {
                     .with_external_tools(Arc::new(ram_agent::ask::AskUser::new(approver.clone())));
             }
         }
+        if options.monitors && !options.is_subagent {
+            let (specs, notes) = ram_agent::monitors::discover(&root, home.as_deref());
+            for note in notes {
+                eprintln!("ramharness: monitors: {note}");
+            }
+            if !specs.is_empty() {
+                agent =
+                    agent.with_monitors(Arc::new(ram_agent::monitors::Monitors::new(specs, &root)));
+            }
+        }
         let trusted = options.trust == ram_policy::ProjectTrust::Trusted;
         let (hooks, notes) = ram_agent::hooks::Hooks::discover(&root, home.as_deref(), trusted);
         for note in notes {
@@ -720,6 +730,8 @@ pub struct AgentOptions {
     pub is_subagent: bool,
     /// A subagent's type, which its `SubagentStart` hooks match.
     pub subagent_type: Option<String>,
+    /// Run plugin monitors (never in a subagent).
+    pub monitors: bool,
     /// Profile changes as data (ADR 0024); subagents inherit it.
     pub variant: Option<Arc<ram_agent::variant::Variant>>,
     /// Offer `view_image` whatever the model's name says (`--vision`).

@@ -30,6 +30,7 @@ pub mod lsp;
 pub mod mention;
 pub mod mode;
 pub mod model;
+pub mod monitors;
 pub mod openai;
 pub mod output_style;
 pub mod plugins;

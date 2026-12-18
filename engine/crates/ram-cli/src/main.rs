@@ -900,6 +900,7 @@ async fn run_turn(mut args: RunArgs) -> anyhow::Result<Value> {
             .with_routing(routing)
             .with_variant(variant)
             .with_checkpoints(!args.no_checkpoints)
+            .with_monitors(true)
             .with_network(args.allow_network)
             .with_vision(args.vision)
             .with_plan_mode(args.plan)
@@ -1313,6 +1314,9 @@ fn list_plugins(args: &ListArgs) -> anyhow::Result<()> {
     let commands = ram_agent::commands::Commands::discover(&workspace, home.as_deref());
     let agents = ram_agent::agents::discover(&workspace, home.as_deref());
     let (servers, _) = ram_mcp::discover(&workspace, home.as_deref(), false);
+    let (monitors, monitor_notes) = ram_agent::monitors::discover(&workspace, home.as_deref());
+    let mut notes = notes;
+    notes.extend(monitor_notes);
     let list: Vec<Value> = plugins
         .iter()
         .map(|plugin| {
@@ -1329,6 +1333,7 @@ fn list_plugins(args: &ListArgs) -> anyhow::Result<()> {
                 "agents": agents.iter().filter(|a| a.name.starts_with(&prefix)).map(|a| a.name.clone()).collect::<Vec<_>>(),
                 "hooks": plugin.hook_tables().iter().map(|table| table.as_object().map_or(0, serde_json::Map::len)).sum::<usize>(),
                 "mcp_servers": servers.iter().filter(|s| s.name.starts_with(&server_prefix)).map(|s| s.name.clone()).collect::<Vec<_>>(),
+                "monitors": monitors.iter().filter(|m| m.plugin == plugin.name).map(|m| m.id.clone()).collect::<Vec<_>>(),
                 "options": plugin.options.iter().map(|o| (o.key.clone(), Value::String(if o.sensitive { "(set, sensitive)".to_string() } else { o.value.clone() }))).collect::<serde_json::Map<_, _>>(),
             })
         })
@@ -1355,7 +1360,7 @@ fn list_plugins(args: &ListArgs) -> anyhow::Result<()> {
                 .unwrap_or_default(),
             plugin["root"].as_str().unwrap_or_default()
         );
-        for key in ["skills", "commands", "agents", "mcp_servers"] {
+        for key in ["skills", "commands", "agents", "mcp_servers", "monitors"] {
             let names: Vec<&str> = plugin[key]
                 .as_array()
                 .into_iter()
@@ -1625,6 +1630,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         .with_routing(routing)
         .with_variant(variant)
         .with_checkpoints(!args.no_checkpoints)
+        .with_monitors(true)
         .with_network(args.allow_network)
         .with_vision(args.vision)
         .with_plan_mode(args.plan)
