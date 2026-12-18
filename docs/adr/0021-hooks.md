@@ -510,6 +510,29 @@ calls a tool of a connected MCP server in a command's place.
     `` !`Get-ChildItem -Name -File` `` ran in the MXC sandbox as `command-shell-1`, and the model
     named both files without a tool call.
 
+## Addendum, 19 December 2026: `` !`command` `` in skills
+
+- **When they run:** a SKILL.md body's `` !`command` `` lines run when the `skill` tool loads
+  the skill. Loading one of its bundled files does not run them.
+- **How they run:** as in slash commands. Each line is one of the session's own shell calls,
+  with id `<call id>-shell-N`, and the outputs follow the instructions in the tool's answer
+  under "[Output of this skill's shell commands, run as it loaded]". A plugin skill's lines have
+  its `${CLAUDE_PLUGIN_ROOT}`-style variables put in first.
+- **Trust:**
+  - home, plugin and built-in skills may always run their lines;
+  - a workspace skill may run them only in a trusted workspace. Otherwise the answer says they
+    were not run.
+- **PreSkillShellCommand:** the input gains `origin` (`command` or `skill`). For a skill,
+  `invoked_by` is `model` and `command_name` is the skill's name.
+- **Subagents:** they now keep PreSkillShellCommand hooks, because a subagent can load a skill.
+  Without them, a subagent could get round a hook that blocks a line.
+- **Verified:**
+  - `skill_shell_lines_run_when_the_model_loads_it_unless_blocked_or_untrusted`, mutation-checked
+    three times: the trust gate, running at all, and the `origin` field;
+  - the subagent hook test now expects PreSkillShellCommand;
+  - live with Gemini 3.5 flash lite: a `buildinfo` skill with `` !`echo BUILD-NUMBER-8812` ``.
+    The model loaded it, the line ran in pwsh, and the answer named the number.
+
 ## Addendum, 19 December 2026: DirectoryAdded
 
 - **When:** once at the session's first turn, for each folder given with `--add-dir`.

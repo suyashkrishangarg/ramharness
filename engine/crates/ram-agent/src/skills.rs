@@ -43,20 +43,35 @@ pub struct Skill {
     pub dir: PathBuf,
     /// `${NAME}` values put into the instructions (a plugin's paths).
     pub vars: Vec<(String, String)>,
+    /// Where it was found: `workspace`, `home`, `plugin` or `builtin`.
+    pub source: &'static str,
+}
+
+/// A skill's `` !`command` `` lines, run when the skill is loaded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillShell {
+    pub name: String,
+    pub source: &'static str,
+    pub commands: Vec<String>,
+    /// False for a workspace skill in a workspace that is not trusted.
+    pub allowed: bool,
 }
 
 /// The skills a session can load.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Skills {
     skills: Vec<Skill>,
+    /// Whether a workspace skill's `` !`command` `` lines may run.
+    workspace_trusted: bool,
 }
 
 impl Skills {
     /// Finds skills under `workspace`, then under `home`.
     pub fn discover(workspace: &Path, home: Option<&Path>) -> Self {
         let mut skills: Vec<Skill> = Vec::new();
-        let roots = std::iter::once(workspace).chain(home);
-        for root in roots {
+        let roots =
+            std::iter::once((workspace, "workspace")).chain(home.map(|home| (home, "home")));
+        for (root, source) in roots {
             for dir in SKILL_DIRS {
                 let Ok(entries) = std::fs::read_dir(root.join(dir)) else {
                     continue;
@@ -64,6 +79,7 @@ impl Skills {
                 let mut found: Vec<Skill> = entries
                     .flatten()
                     .filter_map(|entry| load(&entry.path()))
+                    .map(|skill| Skill { source, ..skill })
                     .collect();
                 found.sort_by(|left, right| left.name.cmp(&right.name));
                 for skill in found {
@@ -93,6 +109,7 @@ impl Skills {
             for mut skill in found {
                 skill.name = format!("{}:{}", plugin.name, skill.name);
                 skill.vars = vars.clone();
+                skill.source = "plugin";
                 if skills.len() < MAX_SKILLS && !skills.iter().any(|known| known.name == skill.name)
                 {
                     skills.push(skill);
@@ -109,7 +126,10 @@ impl Skills {
                 }
             }
         }
-        Self { skills }
+        Self {
+            skills,
+            workspace_trusted: false,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -131,6 +151,32 @@ impl Skills {
             text.push_str(&format!("- {}: {}\n", skill.name, skill.description));
         }
         text
+    }
+
+    /// Lets a trusted workspace's skills run their `` !`command` `` lines.
+    pub fn with_workspace_trust(mut self, trusted: bool) -> Self {
+        self.workspace_trusted = trusted;
+        self
+    }
+
+    /// The `` !`command` `` lines of the skill a `skill` call loads (not
+    /// for a bundled file); `None` when it has none.
+    pub fn shell(&self, arguments: &serde_json::Value) -> Option<SkillShell> {
+        if arguments.get("file").is_some() {
+            return None;
+        }
+        let name = arguments.get("name").and_then(serde_json::Value::as_str)?;
+        let skill = self.skills.iter().find(|skill| skill.name == name)?;
+        let text = std::fs::read_to_string(skill.dir.join("SKILL.md")).ok()?;
+        let body = split_front_matter(&text).map_or(text.as_str(), |(_, body)| body);
+        let body = crate::plugins::expand(body, &skill.vars);
+        let commands = crate::commands::shell_commands(&body);
+        (!commands.is_empty()).then(|| SkillShell {
+            name: skill.name.clone(),
+            source: skill.source,
+            commands,
+            allowed: skill.source != "workspace" || self.workspace_trusted,
+        })
     }
 
     /// Answers a `skill` call: the skill's instructions, or one bundled file.
@@ -316,6 +362,7 @@ fn load(dir: &Path) -> Option<Skill> {
         description: one_line(&description, 300),
         dir: dir.to_path_buf(),
         vars: Vec::new(),
+        source: "builtin",
     })
 }
 

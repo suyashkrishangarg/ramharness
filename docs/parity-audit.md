@@ -41,7 +41,7 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
   shell calls; each call names its own `workdir`.
 - **Missing events** (Claude Code has 35): Setup, MessageDisplay and TeammateIdle (needs agent
   teams).
-- **`` !`command` `` in slash commands:** Done (ADR 0021 addendum). In skills: Missing.
+- **`` !`command` `` in slash commands and skills:** Done (ADR 0021 addenda).
 - **MCP elicitation:** Done. Servers may ask for a form or a page to open; hooks answer first,
   then the user (ADR 0021 addendum).
 - **Handler types:** `command`, `http`, `prompt`, `agent` and `mcp_tool` are all Done.

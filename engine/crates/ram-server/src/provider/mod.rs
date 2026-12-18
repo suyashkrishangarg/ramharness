@@ -400,7 +400,10 @@ impl ProviderSpec {
         let mut profile = profile
             .with_added_dirs(dispatcher.workspace().added())
             .with_project_memory(&root)
-            .with_skills(ram_agent::skills::Skills::discover(&root, home.as_deref()))
+            .with_skills(
+                ram_agent::skills::Skills::discover(&root, home.as_deref())
+                    .with_workspace_trust(options.trust == ram_policy::ProjectTrust::Trusted),
+            )
             .with_vision(vision);
         if let Some(window) = context_window {
             profile = profile.with_context_window(window);

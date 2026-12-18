@@ -140,3 +140,15 @@ place; a rewind never deletes work it did not checkpoint.
 - The store is not yet wired into the tool pipeline. `ram-tools`' prepare /
   execute split is the hook point, and the durable `tool.started` barrier plus
   the actor integration land in C2.7.
+
+## Addendum, 19 December 2026: the engine's folders are skipped
+
+- **The bug:** the walk went into a workspace's top-level `.ramharness` folder. Its paths then
+  failed `validate_relative`, which reserves that folder, so the whole checkpoint failed. A
+  workspace with project settings, skills or commands got no checkpoints at all, with only a
+  warning ("checkpoint failed, continuing without one").
+- **The fix:** top-level `.ramharness` and `.ram` folders, matched in any case, are skipped like
+  `.git`. A checkpoint neither records nor restores them. A nested folder with the same name is
+  an ordinary folder.
+- **Verified:** `the_engine_folders_are_skipped_so_the_walk_succeeds`. A live run in a
+  workspace with `.ramharness/skills` showed the warning before the fix.

@@ -835,7 +835,9 @@ impl Hooks {
             | HookEvent::PreCompact
             | HookEvent::PostCompact
             | HookEvent::Notification
-            | HookEvent::SubagentStart => true,
+            | HookEvent::SubagentStart
+            // A subagent can load a skill whose `!` lines run.
+            | HookEvent::PreSkillShellCommand => true,
             HookEvent::SubagentStop => {
                 command.event = HookEvent::Stop;
                 true
@@ -854,7 +856,6 @@ impl Hooks {
             | HookEvent::ConfigChange
             | HookEvent::Interrupt
             | HookEvent::PreModelSwitch
-            | HookEvent::PreSkillShellCommand
             | HookEvent::DirectoryAdded => false,
         });
         self.subagent = true;
@@ -1723,6 +1724,7 @@ mod tests {
             "SubagentStop": [{"hooks": [{"type": "command", "command": echo_input}]}],
             "SessionStart": [{"hooks": [{"type": "command", "command": "echo hi"}]}],
             "Notification": [{"hooks": [{"type": "command", "command": "echo hi"}]}],
+            "PreSkillShellCommand": [{"hooks": [{"type": "command", "command": "echo hi"}]}],
         }}));
         let parent_outcome = hooks.run(HookEvent::Stop, None, json!({})).await;
         assert_eq!(parent_outcome.blocked.as_deref(), Some("parent"));
@@ -1733,7 +1735,8 @@ mod tests {
             .into_iter()
             .map(|(event, ..)| event)
             .collect();
-        assert_eq!(events, vec!["Notification", "Stop"]);
+        // A subagent can load a skill, so its shell lines keep their hooks.
+        assert_eq!(events, vec!["Notification", "PreSkillShellCommand", "Stop"]);
         let blocked = child
             .run(HookEvent::Stop, None, json!({}))
             .await

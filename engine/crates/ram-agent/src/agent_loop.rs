@@ -441,6 +441,33 @@ impl AgentLoop {
             "[Output of the shell commands in /{}, run before this prompt]",
             job.command_name
         );
+        let origin = ShellOrigin {
+            name: &job.command_name,
+            source: &job.command_source,
+            kind: "command",
+            invoked_by: "user",
+            id_prefix: "command-shell",
+        };
+        text.push_str(
+            &self
+                .shell_lines(&job.commands, &origin, guards, events, cancel)
+                .await?,
+        );
+        Ok(text)
+    }
+
+    /// Runs `` !`command` `` lines as this session's own shell calls, each
+    /// after PreSkillShellCommand hooks; returns `$ command` and its output
+    /// for each.
+    async fn shell_lines(
+        &self,
+        commands: &[String],
+        origin: &ShellOrigin<'_>,
+        guards: &mut TurnGuards,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<String, CoreError> {
+        let mut text = String::new();
         let shell = ["bash", "pwsh", "cmd"].into_iter().find(|name| {
             self.profile.offers(name) && self.profile.tools.iter().any(|tool| tool.name == *name)
         });
@@ -453,9 +480,9 @@ impl AgentLoop {
         } else {
             "Bash"
         };
-        for (index, command) in job.commands.iter().enumerate() {
+        for (index, command) in commands.iter().enumerate() {
             text.push_str(&format!("\n\n$ {command}\n"));
-            let id = format!("command-shell-{}", index + 1);
+            let id = format!("{}-{}", origin.id_prefix, index + 1);
             if let Some(hooks) = self.hooks_for(HookEvent::PreSkillShellCommand, Some(hook_tool)) {
                 let outcome = hooks
                     .run(
@@ -465,9 +492,10 @@ impl AgentLoop {
                             "tool_name": hook_tool,
                             "tool_input": {"command": command},
                             "tool_use_id": id,
-                            "command_name": job.command_name,
-                            "command_source": job.command_source,
-                            "invoked_by": "user",
+                            "command_name": origin.name,
+                            "command_source": origin.source,
+                            "origin": origin.kind,
+                            "invoked_by": origin.invoked_by,
                         }),
                     )
                     .await;
@@ -1263,7 +1291,39 @@ impl AgentLoop {
                     ) {
                         monitors.skill_loaded(name);
                     }
-                    internal.push(Some(self.profile.skills.answer(&arguments)));
+                    let mut answer = self.profile.skills.answer(&arguments);
+                    if let Some(shell) = self.profile.skills.shell(&arguments) {
+                        if shell.allowed {
+                            answer.push_str(
+                                "\n\n[Output of this skill's shell commands, run as it loaded]",
+                            );
+                            let prefix = format!("{}-shell", call.id);
+                            let origin = ShellOrigin {
+                                name: &shell.name,
+                                source: shell.source,
+                                kind: "skill",
+                                invoked_by: "model",
+                                id_prefix: &prefix,
+                            };
+                            answer.push_str(
+                                &self
+                                    .shell_lines(
+                                        &shell.commands,
+                                        &origin,
+                                        &mut guards,
+                                        &events,
+                                        &cancel,
+                                    )
+                                    .await?,
+                            );
+                        } else {
+                            answer.push_str(
+                                "\n\n[The !`...` shell commands of this skill were not run: the \
+                                 workspace is not trusted.]",
+                            );
+                        }
+                    }
+                    internal.push(Some(answer));
                     continue;
                 }
                 if call.name != FORGET_TOOL {
@@ -2693,6 +2753,17 @@ fn compact_command(prompt: &str) -> Option<Option<&str>> {
     }
     let focus = rest.trim();
     Some((!focus.is_empty()).then_some(focus))
+}
+
+/// Where `` !`command` `` lines come from, for hooks and call ids.
+struct ShellOrigin<'a> {
+    name: &'a str,
+    source: &'a str,
+    /// `command` or `skill`.
+    kind: &'a str,
+    /// `user` (a slash command) or `model` (a skill it loaded).
+    invoked_by: &'a str,
+    id_prefix: &'a str,
 }
 
 #[cfg(test)]

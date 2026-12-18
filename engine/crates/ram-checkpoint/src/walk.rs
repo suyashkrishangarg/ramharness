@@ -170,6 +170,13 @@ fn install_filter(builder: &mut WalkBuilder, workspace: &Path, exclude: &Path) {
         if name == ".git" || name == ".jj" {
             return false;
         }
+        // The engine's own folders are reserved (`validate_relative`): a
+        // checkpoint neither records nor restores them.
+        if entry.depth() == 1
+            && matches!(name.to_ascii_lowercase().as_str(), ".ram" | ".ramharness")
+        {
+            return false;
+        }
         let path = entry.path();
         if path != workspace && path.starts_with(&exclude) {
             return false;
@@ -263,6 +270,25 @@ mod tests {
 
         let paths: Vec<&str> = walked.files.iter().map(|file| file.path.as_str()).collect();
         assert_eq!(paths, vec![".hidden", "a.txt"]);
+    }
+
+    #[test]
+    fn the_engine_folders_are_skipped_so_the_walk_succeeds() {
+        let temp = workspace();
+        write(temp.path(), "a.txt", "a");
+        write(temp.path(), ".ramharness/settings.json", "{}");
+        write(temp.path(), ".ramharness/skills/s/SKILL.md", "x");
+        write(temp.path(), ".RAM/config", "x");
+        write(
+            temp.path(),
+            "docs/.ramharness/kept.md",
+            "nested is ordinary",
+        );
+
+        let walked = snapshot_set(temp.path(), temp.path().join("store").as_path()).expect("walk");
+
+        let paths: Vec<&str> = walked.files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(paths, vec!["a.txt", "docs/.ramharness/kept.md"]);
     }
 
     #[test]
