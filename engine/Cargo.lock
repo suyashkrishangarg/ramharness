@@ -10765,8 +10765,6 @@ dependencies = [
  "chrono",
  "clap",
  "codex-arg0",
- "codex-exec",
- "codex-utils-cli",
  "codex-utils-home-dir",
  "crossterm",
  "pretty_assertions",

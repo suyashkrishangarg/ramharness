@@ -5,8 +5,7 @@ one engine:
 
 | Path | Commands | Runtime |
 | --- | --- | --- |
-| Fork-free control plane | `run`, `exec`, `serve`, `sessions`, `log`, `doctor`, `version` | `ram-core` session actor behind `ram-server` |
-| Legacy fork exec loop | `exec --legacy` | the pinned Codex exec pipeline, kept for comparison only |
+| Control plane | `run`, `exec`, `chat`, `serve`, `sessions`, `log`, `doctor`, `version` | `ram-core` session actor behind `ram-server` |
 
 Everything below describes the control plane. `chat` is the interactive terminal UI; the rest
 are headless. The [user guide](guide.md) explains each feature.
@@ -432,12 +431,12 @@ file's folder. A route or variant file that does not load stops the run with
 the file named in the message. `models` maps the names custom agents use on
 their `model:` line (`haiku`, or any name you choose) to routes; see ADR 0020.
 
-`--legacy` runs the fork's exec loop instead; it is kept for historical
-comparison and is never the engine under test. Options only the fork implements
-(`resume`, `fork`, `review`, `--image`, `--output-schema`,
-`--add-dir`, `--profile`, `--approve-for-me`, `--cyber-access-program`) run it
-too and print a note saying so; combined with an actor-only flag they are
-refused.
+`exec` is `run` with exec-style flag names (`-m`, `-C`, `-s`, `-o`, `--yolo`,
+`--oss`, `--add-dir`, `--ephemeral`). The fork's own exec loop was removed from
+the binary (ADR 0051). Its options (`--legacy`, `resume`, `fork`, `review`,
+`--image`, `--output-schema`, `--profile`) stop with a message that names what
+to use instead; `--approve-for-me`, `--cyber-access-program` and the top-level
+`-c key=value` are no longer accepted.
 
 ## NDJSON schema (`run --json`)
 

@@ -9,8 +9,7 @@ use clap::Parser;
 use clap::Subcommand;
 use codex_arg0::Arg0DispatchPaths;
 use codex_arg0::arg0_dispatch_or_else;
-use codex_exec::Cli as ExecCli;
-use codex_utils_cli::CliConfigOverrides;
+use exec_alias::ExecCli;
 use ram_events::index::SessionIndex;
 use ram_events::segment::replay_session;
 use ram_events::validate_session_id;
@@ -44,10 +43,6 @@ mod recent;
     arg_required_else_help = true
 )]
 struct TopCli {
-    /// Override configuration with key=value; dotted paths are supported.
-    #[clap(flatten)]
-    config_overrides: CliConfigOverrides,
-
     /// Load the plugin in this folder (Claude Code's plugin format) for
     /// this run, besides ~/.ramharness/plugins. Repeatable.
     #[arg(long = "plugin-dir", global = true, value_name = "DIR")]
@@ -82,8 +77,7 @@ enum Command {
     /// Print environment, sandbox, shell and provider diagnostics.
     Doctor(DoctorArgs),
 
-    /// Run one non-interactive turn through the session actor (`--legacy`:
-    /// the fork's exec loop).
+    /// Run one non-interactive turn (an alias of `run` with exec-style flags).
     Exec(Box<ExecCli>),
 
     /// List recently updated durable sessions.
@@ -751,22 +745,14 @@ fn main() -> std::process::ExitCode {
         Err(err) => return clap_exit(&err),
     };
     ram_agent::plugins::set_plugin_dirs(top_cli.plugin_dirs.clone());
-    let result = arg0_dispatch_or_else(|arg0_paths: Arg0DispatchPaths| async move {
+    let result = arg0_dispatch_or_else(|_arg0_paths: Arg0DispatchPaths| async move {
         match top_cli.command {
             Command::Run(args) => run(args).await?,
             Command::Chat(args) => chat::chat(args).await?,
             Command::Serve(args) => serve(args).await?,
             Command::Version { json } => version(json)?,
             Command::Doctor(args) => doctor(args)?,
-            Command::Exec(mut exec_cli) => match exec_alias::plan(&exec_cli)? {
-                exec_alias::Route::Actor => exec_alias::run(*exec_cli).await?,
-                exec_alias::Route::Legacy => {
-                    exec_cli
-                        .config_overrides
-                        .prepend_root_overrides(top_cli.config_overrides);
-                    codex_exec::run_main(*exec_cli, arg0_paths).await?;
-                }
-            },
+            Command::Exec(exec_cli) => exec_alias::run(*exec_cli).await?,
             Command::Sessions { limit, json, root } => sessions(limit, json, root).await?,
             Command::Rewind(args) => rewind(args)?,
             Command::Log {

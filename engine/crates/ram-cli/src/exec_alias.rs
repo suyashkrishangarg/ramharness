@@ -1,79 +1,179 @@
-//! `ramharness exec` as an alias onto the session actor.
+//! `ramharness exec`: one non-interactive turn, an alias of `run` with the
+//! flag names Codex's `exec` used.
 //!
-//! Architecture.md requires one execution engine before Phase 4: `exec` now
-//! runs its turn through `ram-core`, like `run`. The fork's exec loop stays
-//! behind `--legacy` for historical comparison, and for the few options only
-//! it implements (resume/fork/review subcommands, images, output schemas,
-//! extra directories, config profiles); those print a note on
-//! stderr naming the option, so the engine that ran is never hidden.
+//! Architecture.md requires one execution engine. `exec` runs its turn
+//! through `ram-core`, like `run`. The fork's own exec loop (`--legacy`) was
+//! kept for comparison until ADR 0051 took it out of the binary: it pulled in
+//! the whole Codex engine and app server, about 600 of the CLI's 970 crates.
+//! Its flags now say what to use instead, so a script that used them fails
+//! with a clear message, never silently differently.
 
 use super::RunArgs;
 use super::run_turn;
 use super::turn_outcome;
-use codex_exec::Cli as ExecCli;
-use codex_utils_cli::SandboxModeCliArg;
+use clap::Args;
+use clap::ValueEnum;
 use std::io::IsTerminal;
 use std::io::Read;
 use std::path::PathBuf;
 
-/// The engine an `exec` invocation runs on.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Route {
-    Actor,
-    Legacy,
+/// `--sandbox` values, the same names as the permission modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum SandboxMode {
+    ReadOnly,
+    WorkspaceWrite,
+    DangerFullAccess,
 }
 
-/// Picks the engine. Only `--legacy` or an option the actor path does not
-/// implement selects the fork loop.
-pub(crate) fn plan(cli: &ExecCli) -> anyhow::Result<Route> {
-    if cli.legacy {
-        return Ok(Route::Legacy);
-    }
-    let Some(option) = legacy_only_option(cli) else {
-        return Ok(Route::Actor);
-    };
-    let actor_only = cli.provider.is_some()
-        || cli.agent_profile.is_some()
-        || cli.context_window.is_some()
-        || !cli.fallback.is_empty()
-        || cli.summarizer.is_some()
-        || cli.escalate_to.is_some()
-        || cli.variant.is_some()
-        || cli.routing.is_some()
-        || cli.allow_network;
-    if actor_only {
-        anyhow::bail!(
-            "{option} runs only on the legacy exec loop, which ignores --provider, \
-             --agent-profile, --context-window, --allow-network and routing flags; drop one or the other"
-        );
-    }
-    eprintln!("ramharness: {option} needs the legacy exec loop; running it");
-    Ok(Route::Legacy)
+/// The arguments of `ramharness exec`.
+#[derive(Debug, Args)]
+#[command(override_usage = "ramharness exec [OPTIONS] [PROMPT]")]
+pub(crate) struct ExecCli {
+    /// Initial instructions for the agent. If not provided as an argument (or
+    /// if `-` is used), instructions are read from stdin. If stdin is piped and
+    /// a prompt is also provided, stdin is appended as a `<stdin>` block.
+    #[arg(value_name = "PROMPT", value_hint = clap::ValueHint::Other)]
+    pub prompt: Option<String>,
+
+    /// Print events to stdout as JSONL.
+    #[arg(long = "json", alias = "experimental-json")]
+    pub json: bool,
+
+    /// Write the agent's last message to this file.
+    #[arg(long = "output-last-message", short = 'o', value_name = "FILE")]
+    pub last_message_file: Option<PathBuf>,
+
+    /// Model to use.
+    #[arg(long, short = 'm')]
+    pub model: Option<String>,
+
+    /// Use the local engine (raminfer).
+    #[arg(long = "oss")]
+    pub oss: bool,
+
+    /// Local provider to use, such as raminfer or ollama.
+    #[arg(long = "local-provider")]
+    pub oss_provider: Option<String>,
+
+    /// Permission mode for the turn.
+    #[arg(long = "sandbox", short = 's', value_enum)]
+    pub sandbox_mode: Option<SandboxMode>,
+
+    /// Full access: no approvals, no sandbox boundary on the policy.
+    #[arg(long = "dangerously-bypass-approvals-and-sandbox", alias = "yolo")]
+    pub dangerously_bypass_approvals_and_sandbox: bool,
+
+    /// Work in this folder.
+    #[arg(long = "cd", short = 'C', value_name = "DIR")]
+    pub cwd: Option<PathBuf>,
+
+    /// Run in a new git worktree.
+    #[arg(long = "worktree")]
+    pub worktree: bool,
+
+    /// Also let the agent read and write this folder. Repeatable.
+    #[arg(long = "add-dir", value_name = "DIR", value_hint = clap::ValueHint::DirPath)]
+    pub add_dir: Vec<PathBuf>,
+
+    /// Keep no session: the log is written to a temporary folder and removed.
+    #[arg(long = "ephemeral")]
+    pub ephemeral: bool,
+
+    /// Accepted for compatibility; ramharness runs outside git repositories too.
+    #[arg(long = "skip-git-repo-check", hide = true)]
+    pub skip_git_repo_check: bool,
+
+    /// Provider for the turn (raminfer, nim, gemini, openrouter, ...).
+    #[arg(long = "provider", value_name = "NAME")]
+    pub provider: Option<String>,
+
+    /// Agent profile.
+    #[arg(long = "agent-profile", value_name = "PROFILE")]
+    pub agent_profile: Option<String>,
+
+    /// Context window in tokens.
+    #[arg(long = "context-window", value_name = "TOKENS")]
+    pub context_window: Option<u64>,
+
+    /// Fallback route. Repeatable.
+    #[arg(long = "fallback", value_name = "ROUTE")]
+    pub fallback: Vec<String>,
+
+    /// Route for summaries.
+    #[arg(long = "summarizer", value_name = "ROUTE")]
+    pub summarizer: Option<String>,
+
+    /// Route to escalate to.
+    #[arg(long = "escalate-to", value_name = "ROUTE")]
+    pub escalate_to: Option<String>,
+
+    /// Variant file.
+    #[arg(long = "variant", value_name = "FILE")]
+    pub variant: Option<PathBuf>,
+
+    /// Routing file.
+    #[arg(long = "routing", value_name = "FILE")]
+    pub routing: Option<PathBuf>,
+
+    /// Let sandboxed commands and web tools use the network.
+    #[arg(long = "allow-network")]
+    pub allow_network: bool,
+
+    /// Removed: the fork's exec loop (ADR 0051).
+    #[arg(long = "legacy", hide = true)]
+    pub legacy: bool,
+
+    /// Removed with the fork's exec loop (ADR 0051).
+    #[arg(long = "image", short = 'i', hide = true, num_args = 1.., value_delimiter = ',')]
+    pub images: Vec<PathBuf>,
+
+    /// Removed with the fork's exec loop (ADR 0051).
+    #[arg(long = "output-schema", hide = true)]
+    pub output_schema: Option<PathBuf>,
+
+    /// Removed with the fork's exec loop (ADR 0051).
+    #[arg(long = "profile", short = 'p', hide = true)]
+    pub config_profile: Option<String>,
 }
 
-fn legacy_only_option(cli: &ExecCli) -> Option<&'static str> {
-    use codex_exec::Command;
-    if let Some(command) = &cli.command {
-        return Some(match command {
-            Command::Resume(_) => "exec resume",
-            Command::Fork(_) => "exec fork",
-            Command::Review(_) => "exec review",
-        });
+/// Refuses the options only the removed exec loop had, naming what to use.
+pub(crate) fn check(cli: &ExecCli) -> anyhow::Result<()> {
+    // These were subcommands of the removed loop; a one-word prompt that is
+    // exactly one of them is that old command, not a task.
+    if let Some(word @ ("resume" | "fork" | "review")) = cli.prompt.as_deref() {
+        anyhow::bail!(removed(&format!("exec {word}")));
     }
-    [
+    let used = [
+        (cli.legacy, "--legacy"),
         (!cli.images.is_empty(), "--image"),
         (cli.output_schema.is_some(), "--output-schema"),
-        (!cli.add_dir.is_empty(), "--add-dir"),
-        (cli.config_profile_v2.is_some(), "--profile"),
-        (cli.auto_review, "--approve-for-me"),
-        (cli.cyber_access_program.is_some(), "--cyber-access-program"),
+        (cli.config_profile.is_some(), "--profile"),
     ]
     .into_iter()
-    .find_map(|(used, name)| used.then_some(name))
+    .find_map(|(used, name)| used.then_some(name));
+    match used {
+        Some(name) => anyhow::bail!(removed(name)),
+        None => Ok(()),
+    }
+}
+
+fn removed(option: &str) -> String {
+    let instead = match option {
+        "exec resume" => "use `ramharness run --resume --session-id ID` or `run --continue`",
+        "exec fork" => "use `ramharness run` with a new --session-id",
+        "exec review" => "use `ramharness run \"/review\"`",
+        "--image" => "use `chat` (paste an image) or `images` on session/prompt",
+        "--profile" => "use --agent-profile, or a routing file",
+        _ => "use `ramharness run`",
+    };
+    format!(
+        "{option} belonged to the fork's exec loop, which is no longer in ramharness (ADR 0051); {instead}"
+    )
 }
 
 /// Runs the invocation on the session actor.
 pub(crate) async fn run(cli: ExecCli) -> anyhow::Result<()> {
+    check(&cli)?;
     if cli.worktree && cli.ephemeral {
         anyhow::bail!("--worktree cannot be combined with --ephemeral");
     }
@@ -106,7 +206,7 @@ pub(crate) async fn run(cli: ExecCli) -> anyhow::Result<()> {
         variant: cli.variant.clone(),
         allow_network: cli.allow_network,
         computer_use: false,
-        add_dirs: Vec::new(),
+        add_dirs: cli.add_dir.clone(),
         init: false,
         init_only: false,
         maintenance: false,
@@ -150,9 +250,9 @@ fn permission_mode(cli: &ExecCli) -> Option<&'static str> {
         return Some("danger-full-access");
     }
     cli.sandbox_mode.map(|mode| match mode {
-        SandboxModeCliArg::ReadOnly => "read-only",
-        SandboxModeCliArg::WorkspaceWrite => "workspace-write",
-        SandboxModeCliArg::DangerFullAccess => "danger-full-access",
+        SandboxMode::ReadOnly => "read-only",
+        SandboxMode::WorkspaceWrite => "workspace-write",
+        SandboxMode::DangerFullAccess => "danger-full-access",
     })
 }
 
@@ -214,37 +314,50 @@ mod tests {
     use clap::Parser;
     use pretty_assertions::assert_eq;
 
+    #[derive(clap::Parser)]
+    struct Wrapper {
+        #[command(flatten)]
+        exec: ExecCli,
+    }
+
     fn parse(args: &[&str]) -> ExecCli {
-        ExecCli::try_parse_from(std::iter::once("exec").chain(args.iter().copied()))
+        Wrapper::try_parse_from(std::iter::once("exec").chain(args.iter().copied()))
             .expect("exec arguments parse")
+            .exec
     }
 
     #[test]
-    fn a_plain_prompt_runs_on_the_actor() {
-        let cli = parse(&["--json", "-m", "qwen", "-C", ".", "fix it"]);
-        assert_eq!(plan(&cli).expect("plan"), Route::Actor);
+    fn a_plain_prompt_runs() {
+        let cli = parse(&[
+            "--json",
+            "-m",
+            "qwen",
+            "-C",
+            ".",
+            "--add-dir",
+            "../x",
+            "fix it",
+        ]);
+        assert!(check(&cli).is_ok());
+        assert_eq!(cli.add_dir, vec![PathBuf::from("../x")]);
+        assert!(check(&parse(&["--skip-git-repo-check", "x"])).is_ok());
     }
 
     #[test]
-    fn legacy_is_opt_in_and_legacy_only_options_fall_back() {
-        assert_eq!(
-            plan(&parse(&["--legacy", "x"])).expect("plan"),
-            Route::Legacy
-        );
-        assert_eq!(
-            plan(&parse(&["--output-schema", "s.json", "x"])).expect("plan"),
-            Route::Legacy
-        );
-        assert_eq!(
-            plan(&parse(&["resume", "--last"])).expect("plan"),
-            Route::Legacy
-        );
-    }
-
-    #[test]
-    fn actor_options_with_a_legacy_only_option_are_refused() {
-        let cli = parse(&["--provider", "nim", "--output-schema", "s.json", "x"]);
-        assert!(plan(&cli).is_err());
+    fn options_of_the_removed_loop_say_what_to_use() {
+        for args in [
+            &["--legacy", "x"][..],
+            &["--output-schema", "s.json", "x"],
+            &["-i", "a.png", "x"],
+            &["-p", "work", "x"],
+            &["resume"],
+            &["review"],
+        ] {
+            let error = check(&parse(args)).expect_err("refused").to_string();
+            assert!(error.contains("ADR 0051"), "{args:?}: {error}");
+        }
+        let error = check(&parse(&["resume"])).expect_err("refused").to_string();
+        assert!(error.contains("--resume"), "{error}");
     }
 
     #[test]
