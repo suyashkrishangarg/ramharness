@@ -55,9 +55,16 @@ colour alone; every state also has a symbol or a word.
 | Up / Down | history (on the first / last row) | the same |
 | Tab | complete a slash command | the same |
 | Shift+Tab | toggle plan mode | the same |
+| Alt+V, Ctrl+V | paste the clipboard's image as `[Image #N]` | the same |
 | ← → Home End, Ctrl+A/E/U/W | edit | the same |
 
 Pasted text, newlines included, goes into the editor as typed (bracketed paste).
+
+**Images.** Alt+V (or Ctrl+V, where the terminal passes it through) reads the clipboard's
+image. Pasting or dropping the path of a PNG, JPEG, GIF or WebP file does the same. Each image
+puts `[Image #N]` in the editor. A prompt sends the images it still names, renumbered in the
+order named. An image whose marker was deleted is not sent, and a later prompt can still name
+it.
 
 **Typing ahead.** While a turn runs, the editor stays under the spinner. Each prompt queued
 with Enter is shown dim (`queued: ...`) and sent in order when the turn ends. A local command
@@ -125,6 +132,5 @@ As in Claude Code, a `statusLine` setting replaces the status line with a comman
 
 These are left for later:
 
-- image paste;
 - `/resume` picker (use `--resume` / `--continue`);
 - vim keys.

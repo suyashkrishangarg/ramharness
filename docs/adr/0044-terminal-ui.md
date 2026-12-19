@@ -82,7 +82,48 @@ Phases.md §3.1a allows a TUI before engine GA.
 
 These are listed in Design.md, along with the reasons:
 
-- image paste;
 - a `/resume` picker;
 - vim keys;
 - `--worktree` in `chat`.
+
+## Addendum (19 December 2026): image paste
+
+- **In chat:**
+  - Alt+V or Ctrl+V reads the clipboard's image (`chat/clipboard.rs`):
+    - Windows: PowerShell with `System.Windows.Forms.Clipboard`;
+    - macOS: `osascript`;
+    - Linux: `wl-paste` or `xclip`.
+  - A paste that is the whole path of an image file (quotes and `file://` allowed) becomes that
+    image. Dragging a file onto the terminal pastes its path, so dropping an image works too.
+  - Images load through `ram_agent::image::load`: at most 5 MB, and the type comes from the
+    bytes, not the extension.
+  - Each image puts `[Image #N]` in the editor. On send, the UI takes the images the text
+    still names, in the order named, and renumbers the markers from 1 to match what the engine
+    attaches.
+- **`session/prompt`** takes `images`: at most 20 `data:image/(png|jpeg|gif|webp);base64,`
+  URLs, each at most 5 MB. Anything else is refused before the turn starts.
+- **Core:** `SessionActor::prompt_with_images` carries the images to `TurnRequest.images`.
+- **Agent loop:** the images go in as one logged `paste` note after the prompt:
+  `[Image #1] ...: pasted with the prompt`. A resumed session replays them as it does other
+  image notes.
+  - A model that takes no images (by name, and without `--vision`) gets a note saying they
+    were not attached.
+- **Verified:**
+  - Tests:
+    - `pasted_images_reach_the_model_with_the_prompt` (server): the content parts reach the
+      model, there is one logged note with the images, bad URLs and more than 20 images are
+      refused, and a model without vision gets the note;
+    - `pasted_images_go_with_the_prompt_that_names_them` (chat): keys, renumbering, and images
+      kept until named;
+    - `a_pasted_image_path_is_recognized`.
+  - `reads_an_image_from_the_windows_clipboard` (ignored by default) passed against the real
+    Windows clipboard, and the user's clipboard text was put back. macOS and Linux reading is
+    untested.
+  - Mutation checks (each fails its test):
+    - not attaching the images;
+    - dropping them in the actor;
+    - not checking them;
+    - not renumbering.
+  - Live: over `serve --stdio`, Gemini 3.5 flash lite answered "Blue" for a pasted solid-blue
+    64x64 PNG.
+

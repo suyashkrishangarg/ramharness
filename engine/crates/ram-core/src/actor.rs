@@ -212,6 +212,7 @@ impl Drop for ActiveSessionGuard {
 enum SessionCmd {
     Prompt {
         prompt: String,
+        images: Vec<String>,
         reply: oneshot::Sender<Result<String, CoreError>>,
     },
     Cancel {
@@ -284,10 +285,20 @@ impl SessionHandle {
 
     /// Submits a prompt and returns once the actor has accepted the turn.
     pub async fn submit(&self, prompt: impl Into<String>) -> Result<String, CoreError> {
+        self.submit_with_images(prompt, Vec::new()).await
+    }
+
+    /// [`Self::submit`] with images (`data:` URLs) sent along with the prompt.
+    pub async fn submit_with_images(
+        &self,
+        prompt: impl Into<String>,
+        images: Vec<String>,
+    ) -> Result<String, CoreError> {
         let (reply, reply_rx) = oneshot::channel();
         self.sender()?
             .send(SessionCmd::Prompt {
                 prompt: prompt.into(),
+                images,
                 reply,
             })
             .await
@@ -302,6 +313,7 @@ impl SessionHandle {
         self.sender()?
             .try_send(SessionCmd::Prompt {
                 prompt: prompt.into(),
+                images: Vec::new(),
                 reply,
             })
             .map_err(|err| match err {
@@ -318,8 +330,17 @@ impl SessionHandle {
     /// The handle subscribes at the current sequence, so waiting for a turn on
     /// a long session never depends on the whole history ring being retained.
     pub async fn prompt(&self, prompt: impl Into<String>) -> Result<TurnHandle, CoreError> {
+        self.prompt_with_images(prompt, Vec::new()).await
+    }
+
+    /// [`Self::prompt`] with images (`data:` URLs) sent along with the prompt.
+    pub async fn prompt_with_images(
+        &self,
+        prompt: impl Into<String>,
+        images: Vec<String>,
+    ) -> Result<TurnHandle, CoreError> {
         let stream = self.bus.subscribe_from(self.bus.next_seq());
-        let turn_id = self.submit(prompt).await?;
+        let turn_id = self.submit_with_images(prompt, images).await?;
         Ok(TurnHandle { turn_id, stream })
     }
 
@@ -856,7 +877,11 @@ async fn run_event_loop(
                         None => {
                             break SessionStatus::Interrupted;
                         }
-                        Some(SessionCmd::Prompt { prompt, reply }) => {
+                        Some(SessionCmd::Prompt {
+                            prompt,
+                            images,
+                            reply,
+                        }) => {
                             if let Some(max) = config.budgets.max_turns
                                 && turns_started >= max
                             {
@@ -875,6 +900,7 @@ async fn run_event_loop(
                                 bus,
                                 root,
                                 &prompt,
+                                images,
                                 turns_started + 1,
                                 &history,
                             ) {
@@ -951,12 +977,14 @@ fn upsert_index(
     index.upsert(record);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn start_turn(
     config: &SessionConfig,
     log: &mut SessionLog,
     bus: &EventBus,
     root: &CancellationToken,
     prompt: &str,
+    images: Vec<String>,
     turn_index: u32,
     history: &[TurnMessage],
 ) -> Result<(String, RunningTurn), CoreError> {
@@ -982,6 +1010,7 @@ fn start_turn(
         turn_id: turn_id.clone(),
         prompt: prompt.to_string(),
         history: history.to_vec(),
+        images,
     };
     let task = tokio::spawn(async move {
         let result = provider.run_turn(request, event_tx, task_child).await;

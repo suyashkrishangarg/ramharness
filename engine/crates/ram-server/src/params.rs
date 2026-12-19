@@ -112,6 +112,48 @@ pub struct McpServerParams {
 pub struct PromptParams {
     pub session_id: String,
     pub prompt: String,
+    /// Images sent with the prompt, as `data:image/...;base64,` URLs (PNG,
+    /// JPEG, GIF or WebP; at most [`MAX_PROMPT_IMAGES`], each at most 5 MB).
+    #[serde(default)]
+    pub images: Vec<String>,
+}
+
+/// How many images one prompt may carry.
+pub const MAX_PROMPT_IMAGES: usize = 20;
+
+/// Checks `session/prompt` images; the error says which one and why.
+pub fn check_prompt_images(images: &[String]) -> Result<(), String> {
+    if images.len() > MAX_PROMPT_IMAGES {
+        return Err(format!(
+            "{} images sent; a prompt may carry at most {MAX_PROMPT_IMAGES}",
+            images.len()
+        ));
+    }
+    for (index, url) in images.iter().enumerate() {
+        let number = index + 1;
+        let data = ["png", "jpeg", "gif", "webp"]
+            .iter()
+            .find_map(|kind| url.strip_prefix(&format!("data:image/{kind};base64,")))
+            .ok_or_else(|| {
+                format!("image {number} is not a data:image/(png|jpeg|gif|webp);base64, URL")
+            })?;
+        let bytes = data.len() / 4 * 3;
+        if bytes as u64 > ram_agent::image::MAX_IMAGE_BYTES {
+            return Err(format!(
+                "image {number} is {} KB; images up to {} KB can be sent",
+                bytes / 1024,
+                ram_agent::image::MAX_IMAGE_BYTES / 1024
+            ));
+        }
+        if data.is_empty()
+            || !data
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+        {
+            return Err(format!("image {number} is not valid base64"));
+        }
+    }
+    Ok(())
 }
 
 /// `session/events`.

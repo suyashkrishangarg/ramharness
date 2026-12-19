@@ -35,7 +35,10 @@ use super::style::width;
 /// What the UI asks its controller to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
-    Prompt(String),
+    /// A prompt, with the images it names (`data:` URLs, in order).
+    Prompt(String, Vec<String>),
+    /// Read the clipboard's image (Alt+V or Ctrl+V).
+    PasteImage,
     Cancel,
     Exit,
     Clear,
@@ -139,6 +142,10 @@ pub struct Ui<W: Write> {
     custom_status: Option<String>,
     /// Where typed entries are kept across sessions, and the workspace key.
     history_file: Option<(PathBuf, String)>,
+    /// Pasted images by number, until a prompt naming `[Image #N]` is sent.
+    images: BTreeMap<usize, String>,
+    /// The number the next pasted image gets.
+    next_image: usize,
 }
 
 impl<W: Write> Ui<W> {
@@ -168,6 +175,8 @@ impl<W: Write> Ui<W> {
             transcript: Vec::new(),
             custom_status: None,
             history_file: None,
+            images: BTreeMap::new(),
+            next_image: 1,
         }
     }
 
@@ -486,6 +495,48 @@ impl<W: Write> Ui<W> {
         self.redraw();
     }
 
+    /// Adds a pasted image: `[Image #N]` goes in the editor, and the image
+    /// is sent with the prompt that still names it.
+    pub fn attach_image(&mut self, data_url: String) {
+        let number = self.next_image;
+        self.next_image += 1;
+        self.images.insert(number, data_url);
+        self.editor.insert_str(&format!("[Image #{number}] "));
+        self.redraw();
+    }
+
+    /// The images `text` names, in the order named, with the names
+    /// renumbered from 1 so they match what the engine attaches. Each image
+    /// is sent once; one no prompt names stays until one does.
+    fn take_images(&mut self, text: &str) -> (String, Vec<String>) {
+        let mut out = String::with_capacity(text.len());
+        let mut images = Vec::new();
+        let mut rest = text;
+        while let Some(start) = rest.find("[Image #") {
+            out.push_str(&rest[..start]);
+            let after = &rest[start + "[Image #".len()..];
+            let digits = after.chars().take_while(char::is_ascii_digit).count();
+            let number = after[..digits].parse::<usize>().ok();
+            match number {
+                Some(number) if after[digits..].starts_with(']') => {
+                    if let Some(url) = self.images.remove(&number) {
+                        images.push(url);
+                        out.push_str(&format!("[Image #{}]", images.len()));
+                    } else {
+                        out.push_str(&rest[start..start + "[Image #".len() + digits + 1]);
+                    }
+                    rest = &after[digits + 1..];
+                }
+                _ => {
+                    out.push_str("[Image #");
+                    rest = after;
+                }
+            }
+        }
+        out.push_str(rest);
+        (out, images)
+    }
+
     pub fn key(&mut self, key: KeyEvent) -> Vec<Action> {
         if key.kind == KeyEventKind::Release {
             return Vec::new();
@@ -540,6 +591,9 @@ impl<W: Write> Ui<W> {
                 self.editor.insert('\n');
             }
             KeyCode::Char('j') if ctrl => self.editor.insert('\n'),
+            KeyCode::Char('v' | 'V') if ctrl || key.modifiers.contains(KeyModifiers::ALT) => {
+                actions.push(Action::PasteImage);
+            }
             KeyCode::Enter => {
                 if self.editor.text().ends_with('\\') {
                     self.editor.backspace();
@@ -660,7 +714,7 @@ impl<W: Write> Ui<W> {
                 lines.push(paint(
                     self.color,
                     DIM,
-                    "  keys: enter send · shift+enter or ctrl+j new line · esc interrupt or clear · up/down history · tab complete · shift+tab plan mode · ctrl+d exit",
+                    "  keys: enter send · shift+enter or ctrl+j new line · esc interrupt or clear · up/down history · tab complete · shift+tab plan mode · alt+v paste image · ctrl+d exit",
                 ));
                 self.commit(&lines);
                 return Vec::new();
@@ -738,7 +792,8 @@ impl<W: Write> Ui<W> {
         self.message_started = false;
         self.partial.clear();
         self.markdown.reset();
-        vec![Action::Prompt(text)]
+        let (text, images) = self.take_images(&text);
+        vec![Action::Prompt(text, images)]
     }
 
     // ---- questions ----

@@ -726,6 +726,7 @@ impl Server {
                 "prompt must not be empty".to_string(),
             ));
         }
+        crate::params::check_prompt_images(&params.images).map_err(ServerError::InvalidParams)?;
         let handle = self
             .registry
             .get(&params.session_id)
@@ -772,7 +773,7 @@ impl Server {
                 None => params.prompt,
             };
         let mut stream = handle.subscribe_from_current();
-        let turn_id = handle.submit(prompt).await?;
+        let turn_id = handle.submit_with_images(prompt, params.images).await?;
 
         loop {
             let event = stream.next().await.map_err(|err| match err {

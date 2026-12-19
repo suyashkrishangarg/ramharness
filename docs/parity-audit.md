@@ -76,8 +76,8 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
   - typing ahead while a turn runs, input history kept across sessions, and the `statusLine`
     setting (Design.md).
 - **Done:** `--add-dir`, and `/add-dir` during a session (ADR 0045 and addendum).
-- **Missing:**
-  - image paste.
+- **Done:** image paste: Alt+V or Ctrl+V, and pasted or dropped image paths (ADR 0044
+  addendum).
 
 ## Where ramharness goes further
 

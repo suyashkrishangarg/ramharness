@@ -1003,6 +1003,35 @@ impl AgentLoop {
             self.attach_mention(index, &raw, &mut messages, &events, &cancel)
                 .await?;
         }
+        // Images sent with the prompt (pasted in chat): one logged note, so
+        // a resumed session sees them too. `[Image #N]` in the prompt names
+        // the Nth.
+        if !request.images.is_empty() {
+            let count = request.images.len();
+            if self.profile.allows(crate::image::IMAGE_TOOL) {
+                let names: Vec<String> = (1..=count).map(|n| format!("[Image #{n}]")).collect();
+                note_with_images(
+                    "paste",
+                    format!("{}: pasted with the prompt", names.join(" ")),
+                    request.images.clone(),
+                    &mut messages,
+                    &events,
+                    &cancel,
+                )
+                .await?;
+            } else {
+                note(
+                    "paste",
+                    format!(
+                        "[{count} pasted image(s) not attached: this model does not take images]"
+                    ),
+                    &mut messages,
+                    &events,
+                    &cancel,
+                )
+                .await?;
+            }
+        }
         if let Some(hooks) = self.hooks_for(HookEvent::UserPromptSubmit, None) {
             let outcome = hooks
                 .run(

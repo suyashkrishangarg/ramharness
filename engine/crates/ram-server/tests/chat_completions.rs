@@ -63,6 +63,7 @@ fn request() -> TurnRequest {
         turn_id: "turn-1".to_string(),
         prompt: "hi".to_string(),
         history: Vec::new(),
+        images: Vec::new(),
     }
 }
 

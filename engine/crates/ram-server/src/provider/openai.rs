@@ -377,6 +377,7 @@ mod tests {
         let request = TurnRequest {
             turn_id: "t1".to_string(),
             prompt: "second".to_string(),
+            images: Vec::new(),
             history: vec![
                 ram_core::TurnMessage::user("first"),
                 ram_core::TurnMessage::assistant("reply"),

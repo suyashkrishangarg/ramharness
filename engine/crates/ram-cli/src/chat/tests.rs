@@ -135,7 +135,7 @@ fn enter_sends_while_shift_enter_and_a_backslash_add_lines() {
     keys.push(key(KeyCode::Enter));
     assert_eq!(
         press(&mut ui, keys),
-        vec![Action::Prompt("one\ntwo\nthree".to_string())]
+        vec![Action::Prompt("one\ntwo\nthree".to_string(), Vec::new())]
     );
     assert!(ui.running());
     // While it runs, typing goes to the editor and Esc interrupts.
@@ -320,7 +320,7 @@ fn prompts_typed_during_a_turn_are_queued_and_sent_after_it() {
     // The local command is answered, then the prompt starts the next turn.
     assert_eq!(
         ui.turn_done(Ok(json!({}))),
-        vec![Action::Prompt("second".to_string())]
+        vec![Action::Prompt("second".to_string(), Vec::new())]
     );
     assert!(ui.running());
     // An interrupt puts what is queued back in the editor, unsent.
@@ -376,7 +376,7 @@ fn history_is_kept_across_sessions_per_workspace() {
     let mut next = ui().with_history(file, "/w".to_string());
     assert_eq!(
         press(&mut next, vec![key(KeyCode::Up), key(KeyCode::Enter)]),
-        vec![Action::Prompt("earlier prompt".to_string())]
+        vec![Action::Prompt("earlier prompt".to_string(), Vec::new())]
     );
 }
 
@@ -596,4 +596,49 @@ async fn live_gemini_turn_shows_tools_text_and_usage() {
     assert!(shown.contains("● read(notes.txt)"), "{shown}");
     assert!(shown.contains("PELICAN-42"), "{shown}");
     assert!(shown.contains("gemini:gemini-3.5-flash-lite · "), "{shown}");
+}
+
+#[test]
+fn pasted_images_go_with_the_prompt_that_names_them() {
+    let mut ui = ui();
+    // Alt+V and Ctrl+V ask the controller for the clipboard's image.
+    assert_eq!(
+        press(
+            &mut ui,
+            vec![KeyEvent::new(KeyCode::Char('v'), KeyModifiers::ALT)]
+        ),
+        vec![Action::PasteImage]
+    );
+    assert_eq!(press(&mut ui, vec![ctrl('v')]), vec![Action::PasteImage]);
+    ui.attach_image("data:image/png;base64,AAAA".to_string());
+    ui.attach_image("data:image/png;base64,BBBB".to_string());
+    ui.attach_image("data:image/png;base64,CCCC".to_string());
+    // The user clears the markers, then names #3 before #2 (and no #1).
+    for _ in 0.."[Image #1] [Image #2] [Image #3] ".len() {
+        ui.key(key(KeyCode::Backspace));
+    }
+    let mut keys = typed("compare [Image #3] with [Image #2] and [Image #9]");
+    keys.push(key(KeyCode::Enter));
+    assert_eq!(
+        press(&mut ui, keys),
+        vec![Action::Prompt(
+            "compare [Image #1] with [Image #2] and [Image #9]".to_string(),
+            vec![
+                "data:image/png;base64,CCCC".to_string(),
+                "data:image/png;base64,BBBB".to_string()
+            ]
+        )]
+    );
+    ui.turn_done(Ok(json!({})));
+    // #1 was never sent, so a later prompt can still name it; #2 and #3
+    // went once.
+    let mut keys = typed("again [Image #1] [Image #2]");
+    keys.push(key(KeyCode::Enter));
+    assert_eq!(
+        press(&mut ui, keys),
+        vec![Action::Prompt(
+            "again [Image #1] [Image #2]".to_string(),
+            vec!["data:image/png;base64,AAAA".to_string()]
+        )]
+    );
 }

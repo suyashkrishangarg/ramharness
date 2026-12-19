@@ -32,6 +32,9 @@ pub struct TurnRequest {
     /// [`crate::SessionConfig::history`] and appends each prompt and completed
     /// reply, so a resumed session sees exactly what the log recorded.
     pub history: Vec<TurnMessage>,
+    /// Images sent with the prompt, as `data:` URLs (a picture pasted in
+    /// chat). The provider logs them before the model sees them.
+    pub images: Vec<String>,
 }
 
 /// Who produced one message in the conversation history.

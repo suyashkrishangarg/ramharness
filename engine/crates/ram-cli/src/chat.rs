@@ -5,6 +5,7 @@
 //! questions from the engine. This module owns the real terminal and turns
 //! the UI's [`ui::Action`]s into server calls.
 
+mod clipboard;
 pub(crate) mod display;
 mod editor;
 mod history;
@@ -45,6 +46,8 @@ pub(crate) enum UiEvent {
     Model(String),
     /// The `statusLine` command's output (`None`: the built-in line).
     Status(Option<String>),
+    /// A pasted image as a `data:` URL, or why there is none.
+    Image(Result<String, String>),
     InputClosed,
 }
 
@@ -226,7 +229,7 @@ pub(crate) async fn run_loop<W: Write>(
         });
         for action in pending.drain(..) {
             match action {
-                Action::Prompt(prompt) => {
+                Action::Prompt(prompt, images) => {
                     let (server, tx, session_id) = (server.clone(), tx.clone(), session_id.clone());
                     let display = display.clone();
                     tokio::spawn(async move {
@@ -237,7 +240,11 @@ pub(crate) async fn run_loop<W: Write>(
                         let outcome = server
                             .handle(
                                 "session/prompt",
-                                Some(json!({"session_id": session_id, "prompt": prompt})),
+                                Some(json!({
+                                    "session_id": session_id,
+                                    "prompt": prompt,
+                                    "images": images,
+                                })),
                                 &notifier,
                             )
                             .await
@@ -319,6 +326,12 @@ pub(crate) async fn run_loop<W: Write>(
                         Err(err) => ui.error(&format!("/add-dir: {err}")),
                     }
                 }
+                Action::PasteImage => {
+                    let tx = tx.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let _ = tx.send(UiEvent::Image(clipboard::read_image()));
+                    });
+                }
                 Action::Export { path, text } => match export(&ui.info.workspace, &path, &text) {
                     Ok(file) => ui.note(&format!("conversation saved to {}", file.display())),
                     Err(err) => ui.error(&format!("/export: {err}")),
@@ -341,7 +354,23 @@ pub(crate) async fn run_loop<W: Write>(
         pending = match event {
             UiEvent::Key(key) => ui.key(key),
             UiEvent::Paste(text) => {
-                ui.paste(&text);
+                // A pasted (or dropped) image file's path becomes the image.
+                match clipboard::pasted_image_path(&text).map(|path| ram_agent::image::load(&path))
+                {
+                    Some(Ok(image)) => ui.attach_image(image.data_url),
+                    Some(Err(err)) => {
+                        ui.paste(&text);
+                        ui.note(&format!("pasted as text, not as an image: {err}"));
+                    }
+                    None => ui.paste(&text),
+                }
+                Vec::new()
+            }
+            UiEvent::Image(image) => {
+                match image {
+                    Ok(data_url) => ui.attach_image(data_url),
+                    Err(err) => ui.note(&err),
+                }
                 Vec::new()
             }
             UiEvent::Resize(cols) => {
