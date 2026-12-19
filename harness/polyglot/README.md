@@ -30,11 +30,14 @@ tests. It compares ramharness with OpenCode on the same model.
 git clone --depth 1 https://github.com/Aider-AI/polyglot-benchmark
 $env:GEMINI_API_KEY = "..."
 python run.py --benchmark polyglot-benchmark --harness ramharness --exe ramharness.exe `
-  --provider gemini --model gemini-3.5-flash-lite --jobs 2 --out results/rh
+  --provider gemini --model gemini-3.5-flash-lite --jobs 2 --trials 3 --out results/rh
 python run.py --benchmark polyglot-benchmark --harness opencode `
-  --model rhbench/gemini-3.5-flash-lite --jobs 2 --out results/oc
+  --model rhbench/gemini-3.5-flash-lite --jobs 2 --trials 3 --out results/oc
 python run.py --report results/rh results/oc
 ```
+
+Pass `--trials N` (`N > 1`) for repeated independent attempts per exercise; `--report` then
+adds `pass@k` (passed on at least one trial) and `pass^k` (passed on every trial).
 
 Each task's log (`<out>/<task>.log`) has the agent's output and the test result.
 

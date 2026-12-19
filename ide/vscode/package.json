@@ -60,6 +60,11 @@
           "items": { "type": "string" },
           "default": [],
           "description": "More `ramharness serve` flags, such as [\"--allow-network\"]."
+        },
+        "ramharness.attachActiveContext": {
+          "type": "boolean",
+          "default": true,
+          "description": "Attach the active file or selected lines by default when sending a message."
         }
       }
     }

@@ -66,11 +66,14 @@ Write-Host ''
 
 Write-Host 'Residual brand-token report (informational):'
 $owners = @(
+    'crates\ram-agent\src',
     'crates\ram-checkpoint\src',
     'crates\ram-cli\src',
+    'crates\ram-computer\src',
     'crates\ram-context\src',
     'crates\ram-core\src',
     'crates\ram-events\src',
+    'crates\ram-mcp\src',
     'crates\ram-policy\src',
     'crates\ram-protocol\src',
     'crates\ram-rag\src',
@@ -79,10 +82,7 @@ $owners = @(
     'crates\ram-seams\src',
     'crates\ram-server\src',
     'crates\ram-tools\src',
-    'exec\src\cli.rs',
-    'utils\cli\src',
-    'utils\home-dir\src\lib.rs',
-    'login\src\auth\default_client.rs'
+    'utils\home-dir\src\lib.rs'
 )
 foreach ($owner in $owners) {
     $path = Join-Path $engineRoot $owner

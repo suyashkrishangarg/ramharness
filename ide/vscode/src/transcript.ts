@@ -1,10 +1,23 @@
 // Turns the engine's durable events into the items the chat panel shows. Pure: no VS Code
 // and no I/O, so it is tested with Node.
 
+export type ToolChange =
+  | { kind: 'edit'; path: string; oldString: string; newString: string; replaceAll?: boolean }
+  | { kind: 'write'; path: string; content: string }
+  | { kind: 'patch'; patch: string };
+
 export type Item =
   | { kind: 'user'; text: string }
   | { kind: 'assistant'; id: string; text: string }
-  | { kind: 'tool'; callId: string; tool: string; summary: string; status: 'running' | 'done' | 'failed' | 'denied'; output: string }
+  | {
+      kind: 'tool';
+      callId: string;
+      tool: string;
+      summary: string;
+      status: 'running' | 'done' | 'failed' | 'denied';
+      output: string;
+      change?: ToolChange;
+    }
   | { kind: 'note'; source: string; text: string; pending?: boolean }
   | { kind: 'status'; text: string; error: boolean };
 
@@ -21,17 +34,45 @@ function str(value: unknown): string {
   return typeof value === 'string' ? value : value === undefined || value === null ? '' : JSON.stringify(value);
 }
 
-/** One line that says what a tool call does: its path, command or pattern. */
-export function summarize(tool: string, args: unknown): string {
-  let value: Record<string, unknown> = {};
+function parseArgs(args: unknown): Record<string, unknown> | undefined {
   if (typeof args === 'string') {
     try {
-      value = JSON.parse(args);
+      const parsed = JSON.parse(args);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : undefined;
     } catch {
-      return args.slice(0, 120);
+      return undefined;
     }
-  } else if (args && typeof args === 'object') {
-    value = args as Record<string, unknown>;
+  }
+  return args && typeof args === 'object' ? (args as Record<string, unknown>) : undefined;
+}
+
+/** Extracts structured diff data for file-mutating tool calls. */
+export function extractChange(tool: string, args: unknown): ToolChange | undefined {
+  const value = parseArgs(args);
+  if (!value) return undefined;
+  if (tool === 'edit' && typeof value.path === 'string' && typeof value.old_string === 'string' && typeof value.new_string === 'string') {
+    return {
+      kind: 'edit',
+      path: value.path,
+      oldString: value.old_string,
+      newString: value.new_string,
+      replaceAll: value.replace_all === true,
+    };
+  }
+  if (tool === 'write' && typeof value.path === 'string' && typeof value.content === 'string') {
+    return { kind: 'write', path: value.path, content: value.content };
+  }
+  if (tool === 'apply_patch' && typeof value.patch === 'string') {
+    return { kind: 'patch', patch: value.patch };
+  }
+  return undefined;
+}
+
+/** One line that says what a tool call does: its path, command or pattern. */
+export function summarize(tool: string, args: unknown): string {
+  const value = parseArgs(args);
+  if (!value) {
+    return typeof args === 'string' ? args.slice(0, 120) : tool;
   }
   for (const key of ['command', 'path', 'file_path', 'pattern', 'query', 'url', 'action', 'description']) {
     if (typeof value[key] === 'string' && value[key]) {
@@ -82,16 +123,19 @@ export class Transcript {
         }
         return true;
       }
-      case 'tool.started':
+      case 'tool.started': {
+        const tool = str(p.tool);
         this.items.push({
           kind: 'tool',
           callId: str(p.call_id),
-          tool: str(p.tool),
-          summary: summarize(str(p.tool), p.arguments),
+          tool,
+          summary: summarize(tool, p.arguments),
           status: 'running',
           output: '',
+          change: extractChange(tool, p.arguments),
         });
         return true;
+      }
       case 'tool.completed':
       case 'tool.failed':
       case 'tool.denied': {

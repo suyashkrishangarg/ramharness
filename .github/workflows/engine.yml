@@ -44,10 +44,7 @@ jobs:
         run: cargo build -p ramharness-cli --locked
 
       - name: Test the ramharness crates
-        run: cargo test -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramharness-cli --locked
-
-      - name: Test the engine tap
-        run: cargo test -p codex-exec --lib --locked
+        run: cargo test -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-agent -p ram-mcp -p ram-computer -p ram-server -p ramharness-cli --locked
 
       - name: Event log throughput floor
         run: cargo test -p ram-events --release --locked throughput_meets_the_c1_2_floor -- --nocapture
@@ -56,10 +53,7 @@ jobs:
         run: cargo test -p ram-sandbox --test red_team --locked && cargo test -p ram-policy --test red_team --test shell_corpus --locked
 
       - name: Clippy the ramharness crates
-        run: cargo clippy -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramharness-cli --all-targets --locked -- -D warnings
-
-      - name: Clippy the engine tap
-        run: cargo clippy -p codex-exec --lib --locked -- -D warnings
+        run: cargo clippy -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-agent -p ram-mcp -p ram-computer -p ram-server -p ramharness-cli --all-targets --locked -- -D warnings
 
       - name: Branding audit
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\branding-audit.ps1
@@ -93,13 +87,13 @@ jobs:
         run: cargo test -p ram-sandbox --locked --test mxc -- --nocapture
 
       - name: Test the ramharness crates
-        run: cargo test -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramharness-cli --locked
+        run: cargo test -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-agent -p ram-mcp -p ram-computer -p ram-server -p ramharness-cli --locked
 
       - name: Red team adversarial suite
         run: cargo test -p ram-sandbox --test red_team --locked && cargo test -p ram-policy --test red_team --test shell_corpus --locked
 
       - name: Clippy the ramharness crates
-        run: cargo clippy -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramharness-cli --all-targets --locked -- -D warnings
+        run: cargo clippy -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-agent -p ram-mcp -p ram-computer -p ram-server -p ramharness-cli --all-targets --locked -- -D warnings
 
       - name: Record sandbox start latency
         run: cargo test -p ram-sandbox --locked --test startup -- --ignored --nocapture
@@ -130,13 +124,13 @@ jobs:
         run: cargo test -p ram-sandbox --locked --test mxc -- --nocapture
 
       - name: Test the ramharness crates
-        run: cargo test -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramharness-cli --locked
+        run: cargo test -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-agent -p ram-mcp -p ram-computer -p ram-server -p ramharness-cli --locked
 
       - name: Red team adversarial suite
         run: cargo test -p ram-sandbox --test red_team --locked && cargo test -p ram-policy --test red_team --test shell_corpus --locked
 
       - name: Clippy the ramharness crates
-        run: cargo clippy -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-server -p ramharness-cli --all-targets --locked -- -D warnings
+        run: cargo clippy -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-agent -p ram-mcp -p ram-computer -p ram-server -p ramharness-cli --all-targets --locked -- -D warnings
 
       - name: Record sandbox start latency
         run: cargo test -p ram-sandbox --locked --test startup -- --ignored --nocapture
@@ -156,3 +150,43 @@ jobs:
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
           manifest-path: engine/Cargo.toml
+
+  extended-matrix:
+    name: extended (${{ matrix.label }})
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: windows arm64
+            os: windows-11-arm
+          - label: linux arm64
+            os: ubuntu-24.04-arm
+          - label: macos intel
+            os: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust 1.99.1
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+          components: clippy
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine -> target
+
+      - name: Install Bubblewrap on Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap slirp4netns iptables
+
+      - name: Build the engine binary
+        run: cargo build -p ramharness-cli --locked
+
+      - name: Test ram-sandbox and ram-policy
+        run: cargo test -p ram-sandbox -p ram-policy --locked

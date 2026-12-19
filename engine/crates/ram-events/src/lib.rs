@@ -148,6 +148,8 @@ pub mod kinds {
     pub const TOOL_INTERRUPTED: &str = "tool.interrupted";
     /// Policy decision evaluated for a tool call (C3.4).
     pub const POLICY_DECISION: &str = "policy.decision";
+    /// Active managed organization policy loaded for the session, carrying its BLAKE3 hash (C3.7).
+    pub const POLICY_LOADED: &str = "policy.loaded";
     /// A message from the engine to the model and the client, such as the
     /// notice recorded when a session resumes after an unclean shutdown.
     pub const SYSTEM_NOTICE: &str = "system.notice";

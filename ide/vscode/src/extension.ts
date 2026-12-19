@@ -3,6 +3,52 @@
 
 import * as vscode from 'vscode';
 import { AgentSession, Approval, Question } from './session';
+import { Item } from './transcript';
+
+const DIFF_SCHEME = 'ramharness-diff';
+const MAX_SELECTION_CHARS = 12000;
+
+class DiffContentProvider implements vscode.TextDocumentContentProvider {
+  private readonly docs = new Map<string, string>();
+  private readonly emitter = new vscode.EventEmitter<vscode.Uri>();
+  readonly onDidChange = this.emitter.event;
+
+  set(uri: vscode.Uri, content: string): void {
+    this.docs.set(uri.toString(), content);
+    this.emitter.fire(uri);
+  }
+
+  clear(): void {
+    this.docs.clear();
+  }
+
+  provideTextDocumentContent(uri: vscode.Uri): string {
+    return this.docs.get(uri.toString()) ?? '';
+  }
+}
+
+function activeContextBlock(): { label: string; block: string } | undefined {
+  const editor = vscode.window.activeTextEditor;
+  if (!editor || editor.document.uri.scheme !== 'file') return undefined;
+  const rel = vscode.workspace.asRelativePath(editor.document.uri, false);
+  const sel = editor.selection;
+  if (!sel.isEmpty) {
+    const startLine = sel.start.line + 1;
+    const endLine = sel.end.line + 1;
+    const raw = editor.document.getText(sel);
+    const truncated = raw.length > MAX_SELECTION_CHARS ? raw.slice(0, MAX_SELECTION_CHARS) + '\n... (truncated)' : raw;
+    const lang = editor.document.languageId || '';
+    return {
+      label: `${rel}:${startLine}-${endLine}`,
+      block: `[Active editor context: ${rel} lines ${startLine}-${endLine}]\n\`\`\`${lang}\n${truncated}\n\`\`\`\n\n`,
+    };
+  }
+  const line = sel.active.line + 1;
+  return {
+    label: `${rel}:${line}`,
+    block: `[Active file: ${rel} (cursor line ${line})]\n\n`,
+  };
+}
 
 class ChatView implements vscode.WebviewViewProvider {
   private view?: vscode.WebviewView;
@@ -10,26 +56,71 @@ class ChatView implements vscode.WebviewViewProvider {
   private starting?: Promise<AgentSession>;
   private readonly output = vscode.window.createOutputChannel('ramharness');
 
-  constructor(private readonly context: vscode.ExtensionContext) {}
+  constructor(
+    private readonly context: vscode.ExtensionContext,
+    private readonly diffs: DiffContentProvider,
+  ) {}
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
     view.webview.options = { enableScripts: true };
     view.webview.html = this.html(view.webview);
-    view.webview.onDidReceiveMessage(async (message: { type: string; text?: string }) => {
+    view.webview.onDidReceiveMessage(async (message: { type: string; text?: string; callId?: string; attachContext?: boolean }) => {
       try {
-        if (message.type === 'send' && message.text) await (await this.ensure()).send(message.text);
+        if (message.type === 'send' && message.text) {
+          const ctx = message.attachContext ? activeContextBlock() : undefined;
+          const prompt = ctx ? ctx.block + message.text : message.text;
+          await (await this.ensure()).send(prompt);
+        }
+        if (message.type === 'diff' && message.callId) await this.openDiff(message.callId);
         if (message.type === 'cancel') await this.session?.cancel();
         if (message.type === 'new') await this.restart();
-        if (message.type === 'ready') this.render();
+        if (message.type === 'ready') {
+          this.render();
+          this.pushContext();
+        }
       } catch (error) {
         this.showError(error);
       }
     });
   }
 
+  pushContext(): void {
+    const config = vscode.workspace.getConfiguration('ramharness');
+    const enabled = config.get<boolean>('attachActiveContext', true);
+    const ctx = activeContextBlock();
+    this.post({ type: 'context', label: ctx?.label ?? '', enabled });
+  }
+
+  async openDiff(callId: string): Promise<void> {
+    const item = this.session?.items.find(
+      (it): it is Extract<Item, { kind: 'tool' }> => it.kind === 'tool' && it.callId === callId,
+    );
+    const change = item?.change;
+    if (!change) return;
+    if (change.kind === 'edit') {
+      const before = vscode.Uri.parse(`${DIFF_SCHEME}:/${encodeURIComponent(callId)}/before/${encodeURIComponent(change.path)}`);
+      const after = vscode.Uri.parse(`${DIFF_SCHEME}:/${encodeURIComponent(callId)}/after/${encodeURIComponent(change.path)}`);
+      this.diffs.set(before, change.oldString);
+      this.diffs.set(after, change.newString);
+      await vscode.commands.executeCommand('vscode.diff', before, after, `${change.path} (ramharness edit)`);
+    } else if (change.kind === 'write') {
+      const before = vscode.Uri.parse(`${DIFF_SCHEME}:/${encodeURIComponent(callId)}/before/${encodeURIComponent(change.path)}`);
+      const after = vscode.Uri.parse(`${DIFF_SCHEME}:/${encodeURIComponent(callId)}/after/${encodeURIComponent(change.path)}`);
+      this.diffs.set(before, '');
+      this.diffs.set(after, change.content);
+      await vscode.commands.executeCommand('vscode.diff', before, after, `${change.path} (ramharness write)`);
+    } else if (change.kind === 'patch') {
+      const uri = vscode.Uri.parse(`${DIFF_SCHEME}:/${encodeURIComponent(callId)}/patch.diff`);
+      this.diffs.set(uri, change.patch);
+      const doc = await vscode.workspace.openTextDocument(uri);
+      await vscode.window.showTextDocument(doc, { preview: true });
+    }
+  }
+
   async restart(): Promise<void> {
     await this.session?.dispose();
+    this.diffs.clear();
     this.session = undefined;
     this.starting = undefined;
     await this.ensure();
@@ -153,6 +244,10 @@ class ChatView implements vscode.WebviewViewProvider {
 <div id="log" role="log" aria-live="polite"></div>
 <div id="status"></div>
 <form id="form">
+  <label id="context-row" class="context" hidden>
+    <input id="attach" type="checkbox" checked>
+    <span id="context-label"></span>
+  </label>
   <textarea id="input" rows="3" placeholder="Ask ramharness. Enter sends; while it works, Enter steers it. Shift+Enter: new line, Esc: interrupt." aria-label="Message"></textarea>
   <div class="row">
     <button id="send" type="submit">Send</button>
@@ -166,11 +261,15 @@ class ChatView implements vscode.WebviewViewProvider {
 }
 
 export function activate(context: vscode.ExtensionContext): void {
-  const view = new ChatView(context);
+  const diffs = new DiffContentProvider();
+  const view = new ChatView(context, diffs);
   context.subscriptions.push(
+    vscode.workspace.registerTextDocumentContentProvider(DIFF_SCHEME, diffs),
     vscode.window.registerWebviewViewProvider('ramharness.chat', view, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
+    vscode.window.onDidChangeActiveTextEditor(() => view.pushContext()),
+    vscode.window.onDidChangeTextEditorSelection(() => view.pushContext()),
     vscode.commands.registerCommand('ramharness.newSession', () => view.restart()),
     vscode.commands.registerCommand('ramharness.cancel', () => view.cancel()),
     { dispose: () => view.dispose() },

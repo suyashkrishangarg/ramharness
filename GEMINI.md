@@ -43,5 +43,5 @@ no API key, $0).
 <!-- ramharness:start -->
 ## ramharness project context
 
-Read PROGRESS.md, Phases.md, Rules.md and Architecture.md before work. C1.3 (session actor and turn loop) is done; the current checkpoint is C1.4 (tools v1). The owner directed autonomous continuation through Phase 1, so do not stop between checkpoints; still do not start UI work. NIM is for development only. Restore the Chat Completions wire path in the Codex fork. Never commit the NIM key.
+Read PROGRESS.md, Phases.md, Rules.md and Architecture.md before work. Phases 0–2 and Phase 3 checkpoints C3.1–C3.6 are done; R2 wiring convergence and Claude Code parity work (including `ramharness chat` TUI and `ide/vscode`) have shipped through v0.2.0 (ADRs 0001–0051). The legacy fork exec loop was removed from `ram-cli` (ADR 0051). Follow the owner's ordering in Phases.md §3.1a, with C3.7 (managed policy v1) and C3.8 (platform matrix report) on the parallel security/platform track. NIM is for development only. Never commit `.env.local` or any API key.
 <!-- ramharness:end -->

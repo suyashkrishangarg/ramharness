@@ -630,13 +630,24 @@ impl ProviderSpec {
         // one there was no policy: the rules alone decide, and a call they
         // do not name runs as before.
         let trust = options.trust;
+        let managed = options.managed_policy.clone();
         let provider = name.to_string();
         let factory: ram_agent::mode::PolicyFactory = Box::new(move |mode| {
-            let config = match mode {
+            let mut config = match mode {
                 Some(mode) => PolicyConfig::new(&root, mode)
                     .with_sandboxed(sandboxed)
                     .with_full_access(mode == PermissionMode::DangerFullAccess)
                     .with_trust(trust),
+                None if managed.is_some() => {
+                    let fallback = managed
+                        .as_ref()
+                        .and_then(|policy| policy.lock_mode())
+                        .unwrap_or(PermissionMode::WorkspaceWrite);
+                    PolicyConfig::new(&root, fallback)
+                        .with_sandboxed(sandboxed)
+                        .with_full_access(false)
+                        .with_trust(trust)
+                }
                 None if !rules.is_empty() => {
                     PolicyConfig::new(&root, PermissionMode::DangerFullAccess)
                         .with_sandboxed(sandboxed)
@@ -645,6 +656,9 @@ impl ProviderSpec {
                 }
                 None => return Ok(None),
             };
+            if let Some(policy) = &managed {
+                config = config.with_managed((**policy).clone());
+            }
             PolicyEngine::new(config.with_rules(ram_policy::RuleSet::new(rules.clone())))
                 .map(|policy| Some(Arc::new(policy)))
                 .map_err(|err| format!("permission policy: {err}"))
@@ -929,6 +943,9 @@ pub struct AgentOptions {
     /// The user's messages to the running turn (`session/steer`, ADR 0049).
     /// Never for a subagent.
     pub steering: Option<Arc<ram_agent::steer::Steering>>,
+    /// Verified organization-managed policy enforced across this session and
+    /// all subagents (C3.7).
+    pub managed_policy: Option<Arc<ram_policy::VerifiedManagedPolicy>>,
 }
 
 /// Where a session's subagents live.

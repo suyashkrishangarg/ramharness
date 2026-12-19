@@ -50,6 +50,21 @@ pub fn report(config: &ServerConfig, live_sessions: usize) -> Value {
             "configured": config.provider.is_configured(),
         },
         "sandbox": sandbox(),
+        "managed_policy": match &config.managed_policy {
+            Some(policy) => json!({
+                "active": true,
+                "policy_hash": policy.policy_hash(),
+                "key_id": policy.key_id(),
+                "lock_mode": policy.lock_mode().map(ram_policy::PermissionMode::as_str),
+                "disabled_features": policy.disabled_features(),
+            }),
+            None => json!({ "active": false }),
+        },
+        "seams": [
+            crate::seams::MODEL_SEAM,
+            crate::seams::POLICY_SEAM,
+            crate::seams::SANDBOX_SEAM,
+        ],
         "shells": shells(),
         "live_sessions": live_sessions,
     })

@@ -31,6 +31,7 @@ pub mod registry;
 pub mod rewind;
 pub mod routing_config;
 pub mod schedule;
+pub mod seams;
 pub mod server;
 pub mod session_worktree;
 pub mod subagent;

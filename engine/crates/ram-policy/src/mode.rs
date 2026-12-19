@@ -43,6 +43,20 @@ impl PermissionMode {
     pub fn allows_automatic_writes(self) -> bool {
         matches!(self, Self::WorkspaceWrite | Self::DangerFullAccess)
     }
+
+    /// Relative permissiveness rank: higher means more permissive.
+    pub fn permissiveness(self) -> u8 {
+        match self {
+            Self::ReadOnly => 0,
+            Self::WorkspaceWrite => 1,
+            Self::DangerFullAccess => 2,
+        }
+    }
+
+    /// True when `self` allows strictly more than `limit`.
+    pub fn exceeds(self, limit: Self) -> bool {
+        self.permissiveness() > limit.permissiveness()
+    }
 }
 
 #[cfg(test)]

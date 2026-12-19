@@ -146,7 +146,7 @@ with sources and dates, is in [docs/comparison.md](docs/comparison.md).
 - [Comparison](docs/comparison.md) with Claude Code, Codex CLI, Gemini CLI and OpenCode.
 - [Server and SDKs](docs/server.md): transports, authentication, multi-client sessions and
   approvals.
-- [Decision records](docs/adr/): 49 ADRs explaining each design and how it was tested.
+- [Decision records](docs/adr/): 51 ADRs explaining each design and how it was tested.
 - [Parity audit](docs/parity-audit.md): feature-by-feature status against Claude Code.
 - [Sandbox platform matrix](docs/platform-matrix.md) and [crash recovery](docs/recovery.md).
 - [Harness Lab](harness/README.md): benchmarks and the `evolve` loop.

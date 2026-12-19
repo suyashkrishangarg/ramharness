@@ -25,7 +25,9 @@ ram-events = { workspace = true }
 ram-mcp = { workspace = true }
 ram-policy = { workspace = true }
 ram-protocol = { workspace = true }
+ram-runtime = { workspace = true }
 ram-sandbox = { workspace = true }
+ram-seams = { workspace = true }
 ram-tools = { workspace = true }
 reqwest = { workspace = true, features = ["json", "stream"] }
 serde = { workspace = true, features = ["derive"] }

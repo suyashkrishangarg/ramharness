@@ -16,7 +16,10 @@ body {
 .tool summary { cursor: pointer; list-style: none; display: flex; gap: 6px; color: var(--vscode-descriptionForeground); }
 .tool summary::-webkit-details-marker { display: none; }
 .tool .name { color: var(--vscode-foreground); font-weight: 600; }
-.tool .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool .what { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.diff-btn { font-size: 0.85em; padding: 1px 6px; margin-left: auto; background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
+.diff-btn:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.context { display: flex; align-items: center; gap: 4px; font-size: 0.85em; color: var(--vscode-descriptionForeground); margin-bottom: 4px; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tool.failed .mark, .tool.denied .mark { color: var(--vscode-errorForeground); }
 .tool.done .mark { color: var(--vscode-testing-iconPassed, var(--vscode-charts-green)); }
 .output { max-height: 240px; overflow: auto; background: var(--vscode-textCodeBlock-background); padding: 6px; margin: 4px 0 6px 18px; white-space: pre-wrap; }

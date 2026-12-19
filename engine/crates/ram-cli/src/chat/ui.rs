@@ -19,13 +19,20 @@ use serde_json::json;
 use tokio::sync::oneshot;
 
 use super::editor::Editor;
+use super::style::ACCENT;
 use super::style::BOLD;
+use super::style::BORDER;
+use super::style::BORDER_RUN;
 use super::style::CYAN;
 use super::style::DIM;
 use super::style::GREEN;
 use super::style::Markdown;
 use super::style::RED;
+use super::style::SELECTED;
 use super::style::YELLOW;
+use super::style::box_bottom;
+use super::style::box_top;
+use super::style::meter;
 use super::style::paint;
 use super::style::plain;
 use super::style::rows;
@@ -169,6 +176,8 @@ pub struct Ui<W: Write> {
     /// The teammate being viewed: its activity is shown and typing goes to
     /// it.
     focus: Option<String>,
+    /// Highlighted row in the live `/` command popup.
+    palette_index: usize,
 }
 
 impl<W: Write> Ui<W> {
@@ -202,6 +211,7 @@ impl<W: Write> Ui<W> {
             next_image: 1,
             team: Vec::new(),
             focus: None,
+            palette_index: 0,
         }
     }
 
@@ -433,24 +443,25 @@ impl<W: Write> Ui<W> {
                     reason,
                     ..
                 } => {
-                    lines.push(format!(
-                        "{} Allow {}: {}",
-                        paint(c, YELLOW, "?"),
-                        paint(c, BOLD, tool),
-                        truncate(summary, self.cols.saturating_sub(12 + width(tool)))
-                    ));
+                    let inner = self.cols.saturating_sub(4);
+                    lines.push(box_top(c, YELLOW, self.cols, &format!("Allow {tool}?")));
+                    let sum_line = truncate(summary, inner);
+                    lines.push(format!("{} {sum_line}", paint(c, YELLOW, "│")));
                     if !reason.is_empty() {
-                        lines.push(paint(
-                            c,
-                            DIM,
-                            &format!("  {}", truncate(reason, self.cols - 3)),
+                        lines.push(format!(
+                            "{} {}",
+                            paint(c, YELLOW, "│"),
+                            paint(c, DIM, &truncate(reason, inner))
                         ));
                     }
                     lines.push(format!(
-                        "  {} yes   {} no",
-                        paint(c, BOLD, "y"),
-                        paint(c, BOLD, "n")
+                        "{} {} allow   {} deny   {} cancel",
+                        paint(c, YELLOW, "│"),
+                        paint(c, GREEN, "y"),
+                        paint(c, RED, "n"),
+                        paint(c, DIM, "esc")
                     ));
+                    lines.push(box_bottom(c, YELLOW, self.cols, ""));
                     return (lines, None);
                 }
                 Ask::Questions { list, index, .. } => {
@@ -499,8 +510,12 @@ impl<W: Write> Ui<W> {
                 let seconds = since.elapsed().as_secs();
                 lines.push(format!(
                     "{} {}",
-                    paint(c, CYAN, SPINNER[self.frame % SPINNER.len()]),
-                    paint(c, DIM, &format!("Working… {seconds}s · esc to interrupt"))
+                    paint(c, ACCENT, SPINNER[self.frame % SPINNER.len()]),
+                    paint(
+                        c,
+                        DIM,
+                        &format!("Working… {seconds}s · enter to steer · esc to interrupt")
+                    )
                 ));
                 for prompt in &self.queued {
                     let first = prompt.lines().next().unwrap_or("");
@@ -514,7 +529,16 @@ impl<W: Write> Ui<W> {
             Phase::Idle => {
                 lines.extend(team);
                 let (row, col) = self.editor_lines(&mut lines);
-                if let Some(notice) = &self.notice {
+                let palette = self.palette_matches();
+                if !palette.is_empty() {
+                    let sel = self.palette_index.min(palette.len() - 1);
+                    let start = sel.saturating_sub(5);
+                    for (idx, (name, desc)) in palette.iter().enumerate().skip(start).take(6) {
+                        let text = truncate(&format!("  {name:<12} {desc}"), self.cols - 1);
+                        let style = if idx == sel { SELECTED } else { DIM };
+                        lines.push(paint(c, style, &text));
+                    }
+                } else if let Some(notice) = &self.notice {
                     lines.push(paint(c, YELLOW, &format!("  {notice}")));
                 } else {
                     lines.push(paint(c, DIM, &format!("  {}", self.status())));
@@ -524,19 +548,69 @@ impl<W: Write> Ui<W> {
         }
     }
 
-    /// Adds the editor's rows; returns the cursor's line and column.
+    fn palette_matches(&self) -> Vec<(String, &'static str)> {
+        let text = self.editor.text();
+        if !self.asks.is_empty()
+            || self.running()
+            || !text.starts_with('/')
+            || text.contains(char::is_whitespace)
+        {
+            return Vec::new();
+        }
+        let mut items: Vec<(String, &'static str)> = COMMANDS
+            .iter()
+            .filter(|(name, _)| name.starts_with(text))
+            .map(|(name, desc)| ((*name).to_string(), *desc))
+            .collect();
+        for name in &self.extra_commands {
+            if name.starts_with(text) && !items.iter().any(|(existing, _)| existing == name) {
+                items.push((name.clone(), "custom or built-in command"));
+            }
+        }
+        items
+    }
+
+    /// Adds the rounded OpenCode/Claude-Code style composer box and returns
+    /// the cursor's row and column.
     fn editor_lines(&self, lines: &mut Vec<String>) -> (usize, usize) {
+        let c = self.color;
+        let border = if self.info.plan {
+            ACCENT
+        } else if self.running() {
+            BORDER_RUN
+        } else {
+            BORDER
+        };
+        let top_label = match &self.focus {
+            Some(name) => format!("to {name}"),
+            None if self.info.plan => "plan mode".to_string(),
+            None => String::new(),
+        };
+        lines.push(box_top(c, border, self.cols, &top_label));
         let first = lines.len();
-        // Typing to a teammate shows its name.
         let first_lead = match &self.focus {
             Some(name) => format!("{name}> "),
-            None => "> ".to_string(),
+            None => "❯ ".to_string(),
         };
         let indent = " ".repeat(width(&first_lead));
+        let left_bar = format!("{} ", paint(c, border, "│"));
+        let bar_width = 2;
         for (n, line) in self.editor.text().split('\n').enumerate() {
             let lead = if n == 0 { &first_lead } else { &indent };
-            lines.push(format!("{}{line}", paint(self.color, BOLD, lead)));
+            let lead_color = if self.info.plan { ACCENT } else { BOLD };
+            lines.push(format!("{left_bar}{}{line}", paint(c, lead_color, lead)));
         }
+        let bottom_label = if self.running() {
+            "enter steer · esc interrupt".to_string()
+        } else {
+            let mode = if self.info.mode.is_empty() {
+                "default"
+            } else {
+                &self.info.mode
+            };
+            format!("{mode} · shift+tab plan · / commands")
+        };
+        lines.push(box_bottom(c, border, self.cols, &bottom_label));
         let (row, col) = self.editor.cursor_position();
         let line = self.editor.text().split('\n').nth(row).unwrap_or("");
         let col_width: usize = width(&line.chars().take(col).collect::<String>());
@@ -545,7 +619,7 @@ impl<W: Write> Ui<W> {
         } else {
             indent.len()
         };
-        (first + row, lead_width + col_width)
+        (first + row, bar_width + lead_width + col_width)
     }
 
     fn status(&self) -> String {
@@ -564,7 +638,8 @@ impl<W: Write> Ui<W> {
             parts.push("plan mode (shift+tab)".to_string());
         }
         if self.context > 0 {
-            parts.push(format!("ctx {}", tokens(self.context)));
+            let bar = meter(self.context, 128_000, 6);
+            parts.push(format!("ctx {} {bar}", tokens(self.context)));
         }
         let total: u64 = self.usage.values().map(|(_, t)| t).sum();
         if total > 0 {
@@ -639,16 +714,31 @@ impl<W: Write> Ui<W> {
     }
 
     pub fn start(&mut self, banner: &str) {
+        let c = self.color;
+        let inner = self.cols.saturating_sub(4);
+        let title = format!("ramharness  {}", env!("CARGO_PKG_VERSION"));
+        let model = if self.info.model.is_empty() {
+            "default model"
+        } else {
+            &self.info.model
+        };
+        let meta = truncate(
+            &format!("{model} · {} · {}", self.info.mode, self.info.workspace),
+            inner,
+        );
         let lines = vec![
+            box_top(c, BORDER, self.cols, &title),
             format!(
                 "{} {}",
-                paint(self.color, BOLD, "ramharness"),
-                paint(self.color, DIM, banner)
+                paint(c, BORDER, "│"),
+                paint(c, BOLD, &truncate(banner, inner))
             ),
-            paint(
-                self.color,
-                DIM,
-                "  enter to send · shift+enter for a new line · /help for commands · ctrl+d to exit",
+            format!("{} {}", paint(c, BORDER, "│"), paint(c, DIM, &meta)),
+            box_bottom(
+                c,
+                BORDER,
+                self.cols,
+                "enter send · shift+enter newline · shift+tab plan · /help · ctrl+d exit",
             ),
             String::new(),
         ];
@@ -840,8 +930,22 @@ impl<W: Write> Ui<W> {
             KeyCode::Up if key.modifiers.contains(KeyModifiers::SHIFT) && !self.team.is_empty() => {
                 actions = self.cycle_focus(-1);
             }
-            KeyCode::Up => self.editor.up(),
-            KeyCode::Down => self.editor.down(),
+            KeyCode::Up => {
+                let matches = self.palette_matches();
+                if !matches.is_empty() {
+                    self.palette_index = self.palette_index.saturating_sub(1);
+                } else {
+                    self.editor.up();
+                }
+            }
+            KeyCode::Down => {
+                let matches = self.palette_matches();
+                if !matches.is_empty() {
+                    self.palette_index = (self.palette_index + 1).min(matches.len() - 1);
+                } else {
+                    self.editor.down();
+                }
+            }
             KeyCode::Esc => self.editor.clear(),
             KeyCode::Tab => self.complete(),
             KeyCode::BackTab => actions.push(Action::Plan(!self.info.plan)),

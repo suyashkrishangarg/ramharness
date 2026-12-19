@@ -59,13 +59,13 @@ Definition of done for every checkpoint:
 | Item | State |
 | --- | --- |
 | Phase | 3 — Native platform GA and security |
-| Active checkpoint | C3.7 — Managed policy v1 — in progress |
-| Last completed | C3.6 — Audit and encryption |
-| Next | C3.8 — Platform matrix report & Phase 3 gate |
-| Base | Codex fork, pinned at f970f4b, copied to `engine/` |
-| Sandbox | MXC primary (Windows 11 x64, Linux x64, macOS ARM); Windows 10 AppContainer backend |
+| Active checkpoint | C3.8 — Platform matrix report (4/8 verified; 4/8 pending runners) |
+| Last completed | C3.7 — Managed policy v1 |
+| Next | C3.8 ARM64/Intel runner verification & Phase 3 gate |
+| Base | Codex fork, pinned at f970f4b, copied to `engine/` (ADR 0051 removed `codex-exec` from `ram-cli`) |
+| Sandbox | MXC primary (Windows 11 x64, Linux x64, macOS ARM64); Windows 10 x64 AppContainer backend |
 | Development model | NIM; Lightning operational default, Super health-probed |
-| UI | Deferred to Phase 9 |
+| UI | `ramharness chat` TUI (ADR 0044) and `ide/vscode` shipped; desktop/web/JetBrains deferred |
 
 Phase 0, Phase 1, and Phase 2 are 100% complete with formal Project Owner sign-offs on both Phase 1 and Phase 2 exit gates. Phase 3 is underway with C3.1 through C3.6 done, zero escapes across the adversarial bypass corpus, BLAKE3 audit chains, and authenticated encryption at rest verified.
 
@@ -851,7 +851,7 @@ record every decision, emit canonical `policy.decision` event payloads and durab
 
 ### C3.7 — Managed policy v1
 
-**Status:** pending
+**Status:** done (20 December 2026)
 **Goal:** enforceable organization policy without a control plane.
 **Tasks:**
 - Load a root-owned policy file with signature, key ID and expiry.
@@ -863,11 +863,13 @@ record every decision, emit canonical `policy.decision` event payloads and durab
 - Lock mode cannot be overridden by project or user config.
 - The active policy hash is replayable from the log.
 
-**Artifacts:** policy schema, verifier, precedence tests.
+**Artifacts:** `engine/crates/ram-policy/src/managed.rs`, `engine/crates/ram-policy/tests/managed_policy.rs`, `docs/managed-policy.md`, `ram_events::kinds::POLICY_LOADED`.
+
+**Completion note (20 December 2026):** Implemented `ramharness.managed-policy.v1` with Ed25519 signature verification (`ed25519-dalek`), `ManagedPolicyTrustStore`, validity-window checks (`issued_at_ms`/`expires_at_ms`), `OwnershipPolicy::RequireSystemOwned` (rejects relative paths, symlinks, and non-root/group-or-world-writable files on Unix; Windows DACL inspection tracked as a follow-up), `RuleSource::Managed` (enforced even on untrusted projects, preserved across `with_added_rules`), `lock_mode` enforcement (`PolicyError::ManagedLockViolation`), `disabled_features` blocking (`mcp`, `hooks`, `plugins`, `forge`, `browser`, `exec`, `network`, `computer_use`, `danger_full_access`), and deterministic BLAKE3 `policy_hash` logged via `policy.loaded` and replayed via `replay_active_policy_hash`. 9/9 integration tests pass.
 
 ### C3.8 — Platform matrix report
 
-**Status:** pending
+**Status:** partial (20 December 2026 — 4/8 verified, 4/8 unverified/pending runners)
 **Goal:** an honest support matrix with no aspirational cells.
 **Tasks:**
 - Test Windows 10/11 x64/ARM64, macOS Intel/ARM and Linux x64/ARM.
@@ -879,13 +881,13 @@ record every decision, emit canonical `policy.decision` event payloads and durab
 - No unsupported platform is advertised.
 - The report is committed with commands and evidence.
 
-**Artifacts:** platform matrix report, CI runner list.
+**Artifacts:** `docs/platform-matrix.md` (v1.1), CI runner list (`.github/workflows/engine.yml`).
 
 **Phase 3 gate:** zero escapes across eight combinations; injection 95%; no critical/high review findings.
 
 ### Architectural Convergence Tracking (Phase 3 -> Phase 4 Gate Requirement)
 
-- **Wiring Convergence:** Currently, `ramharness exec` uses the legacy fork loop while `ramharness run` uses `ram-core`. Before Phase 4 entry, the `ram-core` actor must become the unified execution engine driving `ram-tools::scheduler`, `ram-policy`, and `ram-checkpoint` natively across all execution surfaces.
+- **Wiring Convergence:** DONE (ADR 0016, ADR 0051). `ramharness run`, `serve`, `chat`, and `exec` all run through `ram-core` / `ram-agent`. The legacy fork exec loop (`codex-exec`, `codex-utils-cli`) was removed from `ram-cli` (ADR 0051).
 
 ---
 

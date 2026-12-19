@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { AgentSession, Approval, Question, serveArgs } from '../session';
-import { Transcript, summarize } from '../transcript';
+import { Transcript, extractChange, summarize } from '../transcript';
 
 const EXE =
   process.env.RAMHARNESS_EXE ?? resolve(__dirname, '../../../../engine/target/debug/ramharness.exe');
@@ -67,6 +67,28 @@ test('tool summaries name the command, path or pattern', () => {
   assert.equal(summarize('read', { path: 'src/a.rs' }), 'src/a.rs');
   assert.equal(summarize('grep', '{"pattern":"fn main"}'), 'fn main');
   assert.equal(summarize('todo_write', {}), 'todo_write');
+});
+
+test('extractChange captures edit, write and apply_patch payloads for diff views', () => {
+  assert.deepEqual(
+    extractChange('edit', JSON.stringify({ path: 'a.rs', old_string: 'old', new_string: 'new', replace_all: true })),
+    { kind: 'edit', path: 'a.rs', oldString: 'old', newString: 'new', replaceAll: true },
+  );
+  assert.deepEqual(extractChange('write', { path: 'b.txt', content: 'hello' }), {
+    kind: 'write',
+    path: 'b.txt',
+    content: 'hello',
+  });
+  assert.deepEqual(extractChange('apply_patch', { patch: '*** Begin Patch\n*** End Patch' }), {
+    kind: 'patch',
+    patch: '*** Begin Patch\n*** End Patch',
+  });
+  assert.equal(extractChange('read', { path: 'a.rs' }), undefined);
+
+  const t = new Transcript();
+  t.apply(event(1, 'tool.started', { call_id: 'c1', tool: 'edit', arguments: { path: 'a.rs', old_string: 'x', new_string: 'y' } }));
+  const tool = t.items[0];
+  assert.ok(tool.kind === 'tool' && tool.change?.kind === 'edit' && tool.change.newString === 'y');
 });
 
 test('the serve command line carries the settings', () => {

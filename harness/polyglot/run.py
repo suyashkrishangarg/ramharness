@@ -179,15 +179,16 @@ def prepare(exercise: Path, workspace: Path, solution: list[str], tests: list[st
             shutil.copy(exercise / name, workspace / name)
 
 
-def run_task(args, exercise: Path, out_dir: Path) -> dict:
+def run_task(args, exercise: Path, out_dir: Path, trial: int = 1) -> dict:
     config = json.loads((exercise / ".meta/config.json").read_text(encoding="utf-8"))
     solution = config["files"]["solution"]
     tests = config["files"]["test"]
-    work = Path(tempfile.mkdtemp(prefix=f"pg-{exercise.name}-"))
+    work = Path(tempfile.mkdtemp(prefix=f"pg-{exercise.name}-t{trial}-"))
     workspace = work / exercise.name
     root = work / "sessions"
     prepare(exercise, workspace, solution, tests, args.show_tests)
-    log = out_dir / f"{exercise.name}.log"
+    log_name = f"{exercise.name}.t{trial}.log" if args.trials > 1 else f"{exercise.name}.log"
+    log = out_dir / log_name
     retries = 0
     while True:
         code, seconds = run_agent(args, workspace, root, prompt_for(exercise, solution), log)
@@ -205,31 +206,53 @@ def run_task(args, exercise: Path, out_dir: Path) -> dict:
         shutil.rmtree(root, ignore_errors=True)
         prepare(exercise, workspace, solution, tests, args.show_tests)
     result = {
-        "task": exercise.name, "passed": passed, "agent_exit": code, "rate_limit_retries": retries,
-        "seconds": round(seconds, 1), "tokens": ramharness_tokens(args, root),
+        "task": exercise.name, "trial": trial, "passed": passed, "agent_exit": code,
+        "rate_limit_retries": retries, "seconds": round(seconds, 1),
+        "tokens": ramharness_tokens(args, root),
     }
     shutil.rmtree(work, ignore_errors=True)
-    print(f"{'PASS' if passed else 'FAIL'} {exercise.name} ({seconds:.0f}s)", flush=True)
+    suffix = f" [trial {trial}/{args.trials}]" if args.trials > 1 else ""
+    print(f"{'PASS' if passed else 'FAIL'} {exercise.name}{suffix} ({seconds:.0f}s)", flush=True)
     return result
 
 
 def report(dirs: list[str]) -> None:
     rows = []
+    any_multi = False
     for d in dirs:
         data = json.loads((Path(d) / "results.json").read_text(encoding="utf-8"))
         results = data["results"]
+        trials = int(data.get("trials", 1))
+        if trials > 1:
+            any_multi = True
         passed = sum(r["passed"] for r in results)
         tokens = [r["tokens"] for r in results if r["tokens"]]
+        by_task: dict[str, list[bool]] = {}
+        for r in results:
+            by_task.setdefault(r["task"], []).append(bool(r["passed"]))
+        pass_any = sum(1 for outcomes in by_task.values() if any(outcomes))
+        pass_all = sum(1 for outcomes in by_task.values() if all(outcomes))
         rows.append((
             data["harness"], data["model"], passed, len(results),
             sum(r["seconds"] for r in results) / max(len(results), 1),
             (sum(tokens) / len(tokens)) if tokens else None,
+            trials, pass_any, pass_all, len(by_task),
         ))
-    print("| Harness | Model | Passed | Pass rate | Mean time | Mean tokens |")
-    print("|---|---|---|---|---|---|")
-    for harness, model, passed, total, secs, toks in rows:
-        tok = f"{toks:,.0f}" if toks else "n/a"
-        print(f"| {harness} | {model} | {passed}/{total} | {100 * passed / total:.1f}% | {secs:.0f} s | {tok} |")
+    if any_multi:
+        print("| Harness | Model | Passed (all trials) | Pass rate | pass@k | pass^k | Mean time | Mean tokens |")
+        print("|---|---|---|---|---|---|---|---|")
+        for harness, model, passed, total, secs, toks, trials, pass_any, pass_all, n_tasks in rows:
+            tok = f"{toks:,.0f}" if toks else "n/a"
+            print(
+                f"| {harness} | {model} | {passed}/{total} ({trials}x) | {100 * passed / max(total, 1):.1f}% "
+                f"| {pass_any}/{n_tasks} | {pass_all}/{n_tasks} | {secs:.0f} s | {tok} |"
+            )
+    else:
+        print("| Harness | Model | Passed | Pass rate | Mean time | Mean tokens |")
+        print("|---|---|---|---|---|---|")
+        for harness, model, passed, total, secs, toks, *_ in rows:
+            tok = f"{toks:,.0f}" if toks else "n/a"
+            print(f"| {harness} | {model} | {passed}/{total} | {100 * passed / max(total, 1):.1f}% | {secs:.0f} s | {tok} |")
 
 
 def main() -> None:
@@ -240,6 +263,8 @@ def main() -> None:
     parser.add_argument("--provider", default="gemini")
     parser.add_argument("--model", default="")
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--trials", type=int, default=1,
+                        help="repeated independent runs per task for pass@k / pass^k")
     parser.add_argument("--only", nargs="*", default=[])
     parser.add_argument("--show-tests", action="store_true",
                         help="give the agent the test file too (not Aider's rules)")
@@ -249,19 +274,22 @@ def main() -> None:
     if args.report:
         report(args.report)
         return
+    if args.trials < 1:
+        parser.error("--trials must be >= 1")
     if not (args.benchmark and args.harness and args.out):
         parser.error("--benchmark, --harness and --out are needed to run")
     args.out.mkdir(parents=True, exist_ok=True)
     tasks = [e for e in exercises(args.benchmark) if not args.only or e.name in args.only]
+    work_items = [(e, t) for t in range(1, args.trials + 1) for e in tasks]
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        results = list(pool.map(lambda e: run_task(args, e, args.out), tasks))
+        results = list(pool.map(lambda item: run_task(args, item[0], args.out, item[1]), work_items))
     summary = {
         "harness": args.harness, "model": args.model or args.provider,
-        "show_tests": args.show_tests, "results": results,
+        "show_tests": args.show_tests, "trials": args.trials, "results": results,
     }
     (args.out / "results.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     passed = sum(r["passed"] for r in results)
-    print(f"\n{args.harness}: {passed}/{len(results)} passed")
+    print(f"\n{args.harness}: {passed}/{len(results)} passed ({args.trials} trial(s))")
 
 
 if __name__ == "__main__":

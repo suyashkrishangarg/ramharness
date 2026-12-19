@@ -9,6 +9,10 @@
   const send = document.getElementById('send');
   const stop = document.getElementById('stop');
   const fresh = document.getElementById('new');
+  const contextRow = document.getElementById('context-row');
+  const attach = document.getElementById('attach');
+  const contextLabel = document.getElementById('context-label');
+  const openTools = new Set();
   let running = false;
 
   function el(tag, cls, text) {
@@ -30,8 +34,23 @@
         if (item.text.trim()) log.append(el('div', 'msg assistant', item.text));
       } else if (item.kind === 'tool') {
         const details = el('details', 'tool ' + item.status);
+        if (openTools.has(item.callId)) details.open = true;
+        details.addEventListener('toggle', () => {
+          if (details.open) openTools.add(item.callId);
+          else openTools.delete(item.callId);
+        });
         const summary = el('summary');
         summary.append(el('span', 'mark', MARKS[item.status] || ''), el('span', 'name', item.tool), el('span', 'what', item.summary));
+        if (item.change) {
+          const btn = el('button', 'diff-btn', 'Diff');
+          btn.type = 'button';
+          btn.addEventListener('click', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            vscode.postMessage({ type: 'diff', callId: item.callId });
+          });
+          summary.append(btn);
+        }
         details.append(summary);
         if (item.output) details.append(el('pre', 'output', item.output));
         log.append(details);
@@ -59,7 +78,7 @@
   function submit() {
     const text = input.value.trim();
     if (!text) return;
-    vscode.postMessage({ type: 'send', text });
+    vscode.postMessage({ type: 'send', text, attachContext: !contextRow.hidden && attach.checked });
     input.value = '';
   }
 
@@ -85,6 +104,10 @@
       setRunning(message.running);
     } else if (message.type === 'status') {
       status.textContent = message.text;
+    } else if (message.type === 'context') {
+      contextRow.hidden = !message.label;
+      contextLabel.textContent = message.label ? 'Attach ' + message.label : '';
+      if (typeof message.enabled === 'boolean') attach.checked = message.enabled;
     }
   });
   vscode.postMessage({ type: 'ready' });

@@ -348,10 +348,8 @@ fn prompts_typed_during_a_turn_steer_it_or_are_queued_after_it() {
     let shown = screen(ui);
     assert!(shown.contains("no model calls yet"), "{shown}");
     assert!(shown.contains("> second\n"), "{shown}");
-    assert!(
-        shown.ends_with("> third\n  fourth\n  echo · sandbox-only · /help"),
-        "{shown}"
-    );
+    assert!(shown.contains("│ ❯ third\n│   fourth\n"), "{shown}");
+    assert!(shown.ends_with("echo · sandbox-only · /help"), "{shown}");
 }
 
 #[test]
@@ -368,10 +366,8 @@ fn queued_prompts_show_under_the_spinner() {
     ui.requeue("next one".to_string());
     let shown = screen(ui);
     assert!(shown.contains("  ↳ next one\n"), "{shown}");
-    assert!(
-        shown.ends_with("esc to interrupt\n  queued: next one\n> draft"),
-        "{shown}"
-    );
+    assert!(shown.contains("queued: next one\n"), "{shown}");
+    assert!(shown.contains("│ ❯ draft\n"), "{shown}");
 }
 
 #[test]
@@ -756,10 +752,22 @@ fn the_team_line_and_a_viewed_teammates_activity_are_shown() {
         "alice │ There are 2 files.",
         "alice │ ✓ done; idle",
         "team: lead  ▸alice ●  bob ○  shift+↓ view",
-        "\nalice>",
+        "│ alice>",
     ] {
         assert!(shown.contains(expected), "{expected:?} in:\n{shown}");
     }
+}
+
+#[test]
+fn slash_command_popup_filters_live_under_the_composer() {
+    let mut ui = ui();
+    press(&mut ui, typed("/mo"));
+    press(&mut ui, vec![key(KeyCode::Down)]);
+    let shown = screen(ui);
+    assert!(shown.contains("/model"), "{shown}");
+    assert!(shown.contains("/mode"), "{shown}");
+    assert!(!shown.contains("/export"), "{shown}");
+    assert!(shown.contains("│ ❯ /mo"), "{shown}");
 }
 
 /// A model for a lead that starts `alice` and for alice herself.

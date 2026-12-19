@@ -1106,24 +1106,62 @@ fn server_for(
         args.default_provider.unwrap_or("echo"),
     )?;
     let mode = permission_mode(args.permission_mode.as_deref())?;
-    Ok(Server::new(
-        ServerConfig::new(root, workspace)
-            .with_provider(provider)
-            .with_profile(args.profile.clone())
-            .with_context_window(args.context_window)
-            .with_permissions(mode, approver)
-            .with_trust(ram_policy::ProjectTrust::Trusted)
-            .with_routing(routing)
-            .with_variant(variant)
-            .with_checkpoints(!args.no_checkpoints)
-            .with_monitors(true)
-            .with_network(args.allow_network)
-            .with_computer_use(args.computer_use)
-            .with_added_dirs(args.add_dirs.clone())
-            .with_vision(args.vision)
-            .with_plan_mode(args.plan)
-            .with_overrides(args.tools.overrides()?),
-    )?)
+    let mut config = ServerConfig::new(root, workspace)
+        .with_provider(provider)
+        .with_profile(args.profile.clone())
+        .with_context_window(args.context_window)
+        .with_permissions(mode, approver)
+        .with_trust(ram_policy::ProjectTrust::Trusted)
+        .with_routing(routing)
+        .with_variant(variant)
+        .with_checkpoints(!args.no_checkpoints)
+        .with_monitors(true)
+        .with_network(args.allow_network)
+        .with_computer_use(args.computer_use)
+        .with_added_dirs(args.add_dirs.clone())
+        .with_vision(args.vision)
+        .with_plan_mode(args.plan)
+        .with_overrides(args.tools.overrides()?);
+    if let Some(managed) = load_managed_policy_from_env()? {
+        config = config.with_managed_policy(managed);
+    }
+    Ok(Server::new(config)?)
+}
+
+/// Loads a signed managed organization policy when `RAMHARNESS_MANAGED_POLICY`
+/// is set. Fails closed if the signing key is missing or verification fails.
+fn load_managed_policy_from_env() -> anyhow::Result<Option<ram_policy::VerifiedManagedPolicy>> {
+    let Ok(path) = std::env::var("RAMHARNESS_MANAGED_POLICY") else {
+        return Ok(None);
+    };
+    if path.trim().is_empty() {
+        return Ok(None);
+    }
+    let key_b64 = std::env::var("RAMHARNESS_MANAGED_POLICY_KEY").map_err(|_| {
+        anyhow::anyhow!(
+            "RAMHARNESS_MANAGED_POLICY is set, so RAMHARNESS_MANAGED_POLICY_KEY (base64 Ed25519 public key) is required"
+        )
+    })?;
+    let key_id = std::env::var("RAMHARNESS_MANAGED_POLICY_KEY_ID")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "default".to_string());
+    let mut store = ram_policy::ManagedPolicyTrustStore::new();
+    store
+        .insert_base64(key_id, &key_b64)
+        .map_err(|err| anyhow::anyhow!("invalid managed policy key: {err}"))?;
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0);
+    let policy = ram_policy::VerifiedManagedPolicy::load_file(
+        std::path::Path::new(&path),
+        &store,
+        ram_policy::OwnershipPolicy::RequireSystemOwned,
+        now_ms,
+    )
+    .map_err(|err| anyhow::anyhow!("managed policy rejected: {err}"))?;
+    Ok(Some(policy))
 }
 
 fn list_workspace(args: &ListArgs) -> anyhow::Result<PathBuf> {
@@ -1930,6 +1968,9 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         .or_else(|| std::env::var("RAMHARNESS_AUTH_TOKEN").ok());
     if let Some(token) = auth_token {
         config = config.with_auth_token(token);
+    }
+    if let Some(managed) = load_managed_policy_from_env()? {
+        config = config.with_managed_policy(managed);
     }
     let server = std::sync::Arc::new(Server::new(config)?);
     // Scheduled jobs outlive the process: their sessions run again here.

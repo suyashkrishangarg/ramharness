@@ -144,6 +144,8 @@ pub struct ServerConfig {
     pub plan: bool,
     /// Command-line tool, prompt and step changes.
     pub overrides: crate::provider::SessionOverrides,
+    /// Optional verified organization-managed policy enforced across every session (C3.7).
+    pub managed_policy: Option<std::sync::Arc<ram_policy::VerifiedManagedPolicy>>,
 }
 
 impl ServerConfig {
@@ -171,7 +173,14 @@ impl ServerConfig {
             vision: false,
             plan: false,
             overrides: crate::provider::SessionOverrides::default(),
+            managed_policy: None,
         }
+    }
+
+    /// Enforces a verified organization-managed policy on every session (C3.7).
+    pub fn with_managed_policy(mut self, policy: ram_policy::VerifiedManagedPolicy) -> Self {
+        self.managed_policy = Some(std::sync::Arc::new(policy));
+        self
     }
 
     /// Applies command-line tool, prompt and step changes to every session.
@@ -298,6 +307,9 @@ impl ServerConfig {
 pub struct Server {
     config: ServerConfig,
     registry: Registry,
+    seams: ram_seams::Registry,
+    policy_seam_name: String,
+    sandbox_seam_name: String,
     approvals: Arc<ram_policy::ApprovalRegistry>,
     broadcaster: Arc<BroadcastHub>,
     /// Each open session's mode, changed by `session/mode`.
@@ -330,9 +342,26 @@ impl Server {
     /// Creates the session root if it does not exist yet.
     pub fn new(config: ServerConfig) -> Result<Self, ServerError> {
         std::fs::create_dir_all(&config.root)?;
+        let policy_seam_name = config
+            .managed_policy
+            .as_ref()
+            .map(|policy| format!("managed:{}", policy.key_id()))
+            .unwrap_or_else(|| "default".to_string());
+        let sandbox_seam_name = if ram_sandbox::MxcProbe::detect().is_available() {
+            "mxc"
+        } else if cfg!(windows) {
+            "appcontainer"
+        } else {
+            "local"
+        }
+        .to_string();
+        let seams = crate::seams::build_registry(&policy_seam_name, &sandbox_seam_name);
         Ok(Self {
             config,
             registry: Registry::new(),
+            seams,
+            policy_seam_name,
+            sandbox_seam_name,
             approvals: Arc::new(ram_policy::ApprovalRegistry::new()),
             broadcaster: Arc::new(BroadcastHub::new()),
             modes: std::sync::Mutex::default(),
@@ -1333,6 +1362,7 @@ impl Server {
             allow_network: self.config.allow_network,
             computer_use: self.config.computer_use,
             steering: Some(steering),
+            managed_policy: self.config.managed_policy.clone(),
             added_dirs: self.config.added_dirs.clone(),
             session_dirs: Some(session_dirs.clone()),
             vision: self.config.vision,
@@ -1435,10 +1465,22 @@ impl Server {
         provider: Arc<dyn TurnProvider>,
         history: ram_core::SessionHistory,
     ) -> Result<Arc<SessionHandle>, ServerError> {
-        let config = SessionConfig::new(&self.config.root, provider)
+        let mut config = SessionConfig::new(&self.config.root, provider)
             .with_session_id(session_id)
             .with_agent_id(agent_id)
             .with_log_history(history);
+        if let Ok(generation) = crate::seams::compile_session_generation(
+            &self.seams,
+            &self.config.profile,
+            self.config.provider.name(),
+            &self.policy_seam_name,
+            &self.sandbox_seam_name,
+        ) {
+            config = config.with_generation_id(generation.id_hex());
+        }
+        if let Some(managed) = &self.config.managed_policy {
+            config = config.with_policy_loaded_event(managed.to_event_payload());
+        }
         match SessionActor::spawn(config) {
             Ok(handle) => {
                 let handle = Arc::new(handle);

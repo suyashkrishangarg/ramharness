@@ -5,10 +5,63 @@ use unicode_width::UnicodeWidthChar;
 
 pub const BOLD: &str = "1";
 pub const DIM: &str = "2";
-pub const RED: &str = "31";
-pub const GREEN: &str = "32";
-pub const YELLOW: &str = "33";
-pub const CYAN: &str = "36";
+pub const RED: &str = "38;2;224;108;117";
+pub const GREEN: &str = "38;2;114;186;128";
+pub const YELLOW: &str = "38;2;229;192;123";
+pub const CYAN: &str = "38;2;122;180;204";
+pub const ACCENT: &str = "38;2;217;142;84";
+pub const BORDER: &str = "38;2;82;88;98";
+pub const BORDER_RUN: &str = "38;2;92;140;168";
+pub const SELECTED: &str = "1;38;2;217;142;84;48;2;42;46;54";
+
+/// Renders a compact context-usage bar such as `▓▓░░░░ 32%`.
+pub fn meter(used: u64, total: u64, cells: usize) -> String {
+    if total == 0 || cells == 0 {
+        return String::new();
+    }
+    let ratio = (used as f64 / total as f64).clamp(0.0, 1.0);
+    let filled = (ratio * cells as f64).round() as usize;
+    let empty = cells.saturating_sub(filled);
+    format!(
+        "{}{} {}%",
+        "▓".repeat(filled),
+        "░".repeat(empty),
+        (ratio * 100.0).round() as u64
+    )
+}
+
+/// Wraps `text` in a rounded horizontal border line of exact visible width `cols`.
+pub fn box_top(color: bool, border: &str, cols: usize, label: &str) -> String {
+    let inner = cols.saturating_sub(2);
+    if label.is_empty() || inner < 6 {
+        return paint(color, border, &format!("╭{}╮", "─".repeat(inner)));
+    }
+    let tag = truncate(&format!(" {label} "), inner.saturating_sub(2));
+    let used = width(&tag);
+    let rest = inner.saturating_sub(1 + used);
+    format!(
+        "{}{}{}",
+        paint(color, border, "╭─"),
+        paint(color, ACCENT, &tag),
+        paint(color, border, &format!("{}╮", "─".repeat(rest)))
+    )
+}
+
+pub fn box_bottom(color: bool, border: &str, cols: usize, label: &str) -> String {
+    let inner = cols.saturating_sub(2);
+    if label.is_empty() || inner < 6 {
+        return paint(color, border, &format!("╰{}╯", "─".repeat(inner)));
+    }
+    let tag = truncate(&format!(" {label} "), inner.saturating_sub(2));
+    let used = width(&tag);
+    let rest = inner.saturating_sub(1 + used);
+    format!(
+        "{}{}{}",
+        paint(color, border, "╰─"),
+        paint(color, DIM, &tag),
+        paint(color, border, &format!("{}╯", "─".repeat(rest)))
+    )
+}
 
 /// Wraps `text` in an SGR code, or leaves it plain when colour is off.
 pub fn paint(color: bool, code: &str, text: &str) -> String {
@@ -177,12 +230,15 @@ mod tests {
         assert_eq!(md.line(false, "  - item `x`"), "  • item x");
         assert_eq!(
             md.line(true, "a **b** `c` d*e"),
-            "a \x1b[1mb\x1b[0m \x1b[36mc\x1b[0m d*e"
+            format!("a \x1b[{BOLD}mb\x1b[0m \x1b[{CYAN}mc\x1b[0m d*e")
         );
-        assert_eq!(md.line(true, "```rust"), "\x1b[2m```rust\x1b[0m");
+        assert_eq!(
+            md.line(true, "```rust"),
+            format!("\x1b[{DIM}m```rust\x1b[0m")
+        );
         assert_eq!(
             md.line(true, "# not a heading"),
-            "\x1b[36m# not a heading\x1b[0m"
+            format!("\x1b[{CYAN}m# not a heading\x1b[0m")
         );
         md.line(true, "```");
         assert_eq!(md.line(false, "**unclosed"), "**unclosed");

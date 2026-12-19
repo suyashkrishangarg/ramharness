@@ -25,6 +25,7 @@ use crate::classifier::ShellClassifier;
 use crate::journal::DecisionLog;
 use crate::journal::PolicyDecisionRecord;
 use crate::journal::current_time_ms;
+use crate::managed::VerifiedManagedPolicy;
 use crate::mode::PermissionMode;
 pub use crate::rule::Decision;
 use crate::rule::MatchedRule;
@@ -226,6 +227,8 @@ pub struct PolicyConfig {
     pub sandboxed: bool,
     /// Explicit opt-in for [`PermissionMode::DangerFullAccess`].
     pub allow_full_access: bool,
+    /// Optional verified organization-managed policy (C3.7).
+    pub managed: Option<VerifiedManagedPolicy>,
 }
 
 impl PolicyConfig {
@@ -239,6 +242,7 @@ impl PolicyConfig {
             trust: ProjectTrust::Unknown,
             sandboxed: true,
             allow_full_access: false,
+            managed: None,
         }
     }
 
@@ -259,6 +263,11 @@ impl PolicyConfig {
 
     pub fn with_full_access(mut self, allowed: bool) -> Self {
         self.allow_full_access = allowed;
+        self
+    }
+
+    pub fn with_managed(mut self, managed: VerifiedManagedPolicy) -> Self {
+        self.managed = Some(managed);
         self
     }
 }
@@ -337,6 +346,10 @@ pub enum PolicyError {
     FullAccessNotAllowed,
     #[error("danger-full-access requires a sandbox backend")]
     FullAccessWithoutSandbox,
+    #[error("managed policy locks mode to {locked}, cannot use {requested}")]
+    ManagedLockViolation { requested: String, locked: String },
+    #[error("managed policy disables feature {0:?}")]
+    ManagedFeatureDisabled(String),
     #[error("invalid policy rule: {0}")]
     InvalidRule(String),
     #[error("invalid workspace: {0}")]
@@ -352,14 +365,35 @@ pub struct PolicyEngine {
     workspace: PathBuf,
     trust: ProjectTrust,
     sandboxed: bool,
+    managed: Option<VerifiedManagedPolicy>,
     capability_secret: [u8; 32],
     decision_log: DecisionLog,
 }
 
 impl PolicyEngine {
     pub fn new(config: PolicyConfig) -> Result<Self, PolicyError> {
-        config
-            .rules
+        let mut rules = config.rules;
+        if let Some(managed) = &config.managed {
+            if let Some(locked) = managed.lock_mode()
+                && config.mode.exceeds(locked)
+            {
+                return Err(PolicyError::ManagedLockViolation {
+                    requested: config.mode.as_str().to_string(),
+                    locked: locked.as_str().to_string(),
+                });
+            }
+            if config.mode == PermissionMode::DangerFullAccess
+                && managed.is_feature_disabled("danger_full_access")
+            {
+                return Err(PolicyError::ManagedFeatureDisabled(
+                    "danger_full_access".to_string(),
+                ));
+            }
+            for rule in managed.rules() {
+                rules.push(rule.clone());
+            }
+        }
+        rules
             .validate()
             .map_err(|error| PolicyError::InvalidRule(error.to_string()))?;
         if config.mode == PermissionMode::DangerFullAccess {
@@ -381,11 +415,12 @@ impl PolicyEngine {
 
         Ok(Self {
             mode: config.mode,
-            rules: config.rules,
+            rules,
             protected,
             workspace: workspace.root().to_path_buf(),
             trust: config.trust,
             sandboxed: config.sandboxed,
+            managed: config.managed,
             capability_secret,
             decision_log: DecisionLog::new(),
         })
@@ -399,9 +434,19 @@ impl PolicyEngine {
         self.trust
     }
 
+    pub fn managed(&self) -> Option<&VerifiedManagedPolicy> {
+        self.managed.as_ref()
+    }
+
+    pub fn policy_hash(&self) -> Option<&str> {
+        self.managed
+            .as_ref()
+            .map(VerifiedManagedPolicy::policy_hash)
+    }
+
     /// A copy with `rules` added to its own, such as session rules from a
-    /// PermissionRequest hook's `updatedPermissions`. The copy's decision
-    /// log starts empty.
+    /// PermissionRequest hook's `updatedPermissions`. The copy preserves any
+    /// active managed policy and its decision log starts empty.
     pub fn with_added_rules(&self, rules: impl IntoIterator<Item = Rule>) -> Self {
         let mut set = self.rules.clone();
         for rule in rules {
@@ -414,6 +459,7 @@ impl PolicyEngine {
             workspace: self.workspace.clone(),
             trust: self.trust,
             sandboxed: self.sandboxed,
+            managed: self.managed.clone(),
             capability_secret: self.capability_secret,
             decision_log: DecisionLog::new(),
         }
@@ -473,6 +519,14 @@ impl PolicyEngine {
     fn evaluate_internal(&self, request: &PolicyRequest) -> PolicyDecision {
         if let Some(bypass) = request.command.as_ref().and_then(|c| c.bypass.as_ref()) {
             return PolicyDecision::deny(format!("rejected shell execution: {bypass}"));
+        }
+
+        if let Some(feature) = self
+            .managed
+            .as_ref()
+            .and_then(|managed| managed.blocked_feature_for(request))
+        {
+            return PolicyDecision::deny(format!("managed policy disables feature {feature:?}"));
         }
 
         for resource in &request.resources {
@@ -609,6 +663,7 @@ impl PolicyEngine {
 
 fn rule_reason(rule: &Rule, decision: Decision) -> String {
     let source = match rule.source {
+        RuleSource::Managed => "a managed organization policy rule",
         RuleSource::User => "a user rule",
         RuleSource::Project => "a project rule",
         RuleSource::Session => "a session rule",

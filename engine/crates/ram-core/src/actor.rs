@@ -118,6 +118,10 @@ pub struct SessionConfig {
     /// Turns the log already started, so numbering continues. `None` counts
     /// the prompts in `history`, which a summary may have dropped.
     pub turns: Option<u32>,
+    /// Deterministic `ram-runtime` generation id pinned by this session.
+    pub generation_id: Option<String>,
+    /// Verified managed organization policy payload emitted as `policy.loaded` (C3.7).
+    pub policy_loaded_event: Option<Value>,
 }
 
 impl SessionConfig {
@@ -137,6 +141,8 @@ impl SessionConfig {
             turn_ids: Arc::new(UuidTurnIds),
             history: Vec::new(),
             turns: None,
+            generation_id: None,
+            policy_loaded_event: None,
         }
     }
 
@@ -170,6 +176,18 @@ impl SessionConfig {
     pub fn with_log_history(mut self, history: crate::history::SessionHistory) -> Self {
         self.history = history.messages;
         self.turns = Some(history.turns);
+        self
+    }
+
+    /// Records the compiled `ram-runtime` generation id in `session.started`/`session.resumed`.
+    pub fn with_generation_id(mut self, generation_id: impl Into<String>) -> Self {
+        self.generation_id = Some(generation_id.into());
+        self
+    }
+
+    /// Emits a durable `policy.loaded` event right after session open (C3.7).
+    pub fn with_policy_loaded_event(mut self, payload: Value) -> Self {
+        self.policy_loaded_event = Some(payload);
         self
     }
 }
@@ -567,6 +585,11 @@ fn run_actor_thread(
         object.insert("last_seq".to_string(), json!(last_seq_before));
         object.insert("events".to_string(), json!(events_before));
     }
+    if let Some(gen_id) = &config.generation_id
+        && let Some(object) = open_payload.as_object_mut()
+    {
+        object.insert("generation_id".to_string(), json!(gen_id));
+    }
     let open_event = record(
         &mut log,
         &bus,
@@ -579,6 +602,18 @@ fn run_actor_thread(
         true,
     );
     if let Err(err) = open_event {
+        let _ = ready.send(Err(err));
+        return;
+    }
+    if let Some(policy_payload) = &config.policy_loaded_event
+        && let Err(err) = record(
+            &mut log,
+            &bus,
+            kinds::POLICY_LOADED,
+            policy_payload.clone(),
+            true,
+        )
+    {
         let _ = ready.send(Err(err));
         return;
     }

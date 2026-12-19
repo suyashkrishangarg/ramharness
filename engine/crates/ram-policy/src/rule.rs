@@ -48,10 +48,12 @@ impl Decision {
 }
 
 /// Where a rule came from. Project rules are ignored until the project is
-/// trusted; user and session rules always apply.
+/// trusted; managed, user and session rules always apply.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RuleSource {
+    /// Organization-managed signed policy (C3.7). Cannot be skipped or overridden.
+    Managed,
     #[default]
     User,
     Project,
