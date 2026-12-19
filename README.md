@@ -47,7 +47,18 @@ It is written in Rust and runs on Windows, Linux and macOS.
 
 ## Quick start
 
-Build from source with Rust (the toolchain version is pinned in `engine/rust-toolchain.toml`).
+**Install on Windows x64** from the [latest release](https://github.com/suyashkrishangarg/ramharness/releases/latest).
+The installer checks the download's SHA-256, puts `ramharness.exe` in your user folder and adds
+it to your PATH, with no administrator rights:
+
+```powershell
+gh release download --repo suyashkrishangarg/ramharness --pattern install.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
+```
+
+Or unzip `ramharness-<version>-windows-x64.zip` from the release yourself.
+
+**Or build from source** with Rust (the toolchain version is pinned in `engine/rust-toolchain.toml`).
 On Windows you also need the MSVC build tools.
 
 ```powershell

@@ -29,7 +29,19 @@ decision record (ADR) in [adr/](adr/), which explains the design and how it was 
 
 ## 1. Install
 
-ramharness is built from source with Rust 1.99.1, which `engine/rust-toolchain.toml` selects
+**From a release (Windows x64).** Run the installer from the latest GitHub release. It checks the
+download's SHA-256 and adds ramharness to your user PATH:
+
+```powershell
+gh release download --repo suyashkrishangarg/ramharness --pattern install.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1   # -Version v0.1.0, -InstallDir, -NoPath
+```
+
+While the repository is private, the installer needs `gh auth login` or a `GITHUB_TOKEN` with
+access. Maintainers make a release with `scripts/package-release.ps1`, or with the `release`
+workflow in GitHub Actions.
+
+**From source.** ramharness is built from source with Rust 1.99.1, which `engine/rust-toolchain.toml` selects
 for you. On Windows you also need the MSVC build tools.
 
 ```powershell
