@@ -194,7 +194,7 @@ impl Profile {
                 // Background jobs are offered by the standard profile only:
                 // the minimal one decides as little as possible (ADR 0022).
                 if kind == ProfileKind::Standard && spec.class == ram_tools::ToolClass::Exec {
-                    tool = crate::jobs::with_background(tool, "command");
+                    tool = crate::jobs::with_monitor(crate::jobs::with_background(tool, "command"));
                 }
                 tool
             })

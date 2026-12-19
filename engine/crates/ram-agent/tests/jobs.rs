@@ -261,3 +261,69 @@ async fn a_running_command_shows_its_output_so_far() {
     assert!(so_far.contains("early-line-77"), "{read}");
     assert!(!so_far.contains("\nlate"), "{read}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_monitored_command_streams_its_lines_before_each_step() {
+    let profile = Profile::build(
+        ProfileKind::Standard,
+        std::path::Path::new("."),
+        &ShellInventory::discover(),
+    );
+    let (shell, command, pause) = if profile.allows("pwsh") {
+        (
+            "pwsh",
+            "Write-Output early-line; Start-Sleep -Milliseconds 3000; Write-Output late-line",
+            "Start-Sleep -Milliseconds 1500",
+        )
+    } else {
+        (
+            "bash",
+            "echo early-line; sleep 3; echo late-line",
+            "sleep 1.5",
+        )
+    };
+    let start = json!({"command": command, "monitor": true}).to_string();
+    let wait = json!({"command": pause}).to_string();
+    let (requests, message) = turn(vec![
+        tools(vec![call("m1", shell, &start)]),
+        tools(vec![call("w1", shell, &wait)]),
+        tools(vec![call(
+            "o1",
+            "job_output",
+            r#"{"id":"job-1","wait_secs":60}"#,
+        )]),
+        text_reply("watched it"),
+    ])
+    .await;
+    assert_eq!(message, "watched it");
+    assert!(requests[0].tools.iter().any(|tool| {
+        tool.name == shell && tool.parameters.pointer("/properties/monitor").is_some()
+    }));
+    let notes = |request: &ModelRequest| -> String {
+        request
+            .messages
+            .iter()
+            .filter(|message| message.note && message.content.starts_with("[monitor job-1"))
+            // The lines under the header, which quotes the command.
+            .flat_map(|message| {
+                message
+                    .content
+                    .lines()
+                    .skip(1)
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let started = last_tool_result(&requests[1]);
+    assert!(started.contains("Monitoring"), "{started}");
+    // After the 1.5 s step the first line has arrived, the second not yet.
+    let early = notes(&requests[2]);
+    assert!(early.contains("early-line"), "{early:?}");
+    assert!(!early.contains("late-line"), "{early:?}");
+    // The rest comes once, after the job ends.
+    let late = notes(&requests[3]);
+    assert_eq!(late.matches("early-line").count(), 1, "{late}");
+    assert!(late.contains("late-line"), "{late}");
+}

@@ -98,3 +98,20 @@ about 185 tokens on every call. In the Lab's 52 runs on Super VL, 84% of all
 input tokens were the first call's context resent at each step, and models
 called neither tool in about 3,000 tool calls. The request shrinks from 13
 tools (8,644 characters of schema) to 11 (7,902).
+
+## Addendum (19 December 2026): `monitor` streams a background command
+
+This is Claude Code's Monitor tool, done as an argument on the shell tools. `monitor: true` implies
+`run_in_background`. The job's new output lines reach the model as a `monitor` note at the start of each
+step: `[monitor job-N (summary)]` and then the lines. Each line is shown once. A partial line waits for
+its newline or for the job to end. A step shows at most 100 lines of 2,000 characters each, and
+"(N bytes of output came too fast to show)" says what was dropped. The cancel token's tap now counts
+every byte it has seen, so `tapped_since(offset)` returns only what is new even after the 16 KB
+window rolls. The MXC backend feeds the tap on both of its paths: the prestarted run and
+`execute_cancellable`. Before this, the second path read its output only when the command ended.
+
+Evidence: `a_tap_reads_what_came_since_an_offset` and `a_tapped_run_streams_its_output_before_it_ends`
+(ram-sandbox: a watcher sees the first line while a real MXC run is still sleeping for 3 s, and sees
+nothing when the tap is not passed). `a_watched_job_streams_each_line_once` (jobs unit test).
+`a_monitored_command_streams_its_lines_before_each_step` (ram-agent). Live Gemini 3.5 Flash Lite run
+through MXC: tick-1 and tick-2 arrived as notes while the command ran, and the rest arrived at the end.

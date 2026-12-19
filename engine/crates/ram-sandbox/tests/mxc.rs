@@ -564,3 +564,48 @@ fn a_cancelled_run_is_stopped_and_reported() {
         "cancellation did not interrupt the run"
     );
 }
+
+#[test]
+fn a_tapped_run_streams_its_output_before_it_ends() {
+    let _guard = live_guard();
+    let Some(backend) = backend() else {
+        return;
+    };
+    let temp = tempfile::tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
+    let root = root_of(&temp);
+    let policy = policy(&root);
+
+    // Prints at once, then waits about 3 s before printing again.
+    #[cfg(windows)]
+    let script = "echo first-line& C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -Command Start-Sleep -Seconds 3 & echo second-line";
+    #[cfg(unix)]
+    let script = "echo first-line; sleep 3; echo second-line";
+
+    let cancel = CancelToken::with_output_tap();
+    let watcher = cancel.clone();
+    let seen = thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline {
+            let so_far = watcher.tapped().unwrap_or_default();
+            if so_far.contains("first-line") {
+                return so_far;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        String::new()
+    });
+    let outcome = backend
+        .execute_cancellable(&shell(script, &root), &policy, &cancel)
+        .unwrap_or_else(|error| panic!("run: {error}"));
+    let early = seen.join().unwrap_or_else(|_| panic!("watcher panicked"));
+    assert!(outcome.success(), "{}", describe(&outcome));
+    assert!(
+        early.contains("first-line"),
+        "the tap saw nothing during the run"
+    );
+    assert!(
+        !early.contains("second-line"),
+        "seen only at the end: {early}"
+    );
+    assert!(outcome.stdout_lossy().contains("second-line"));
+}

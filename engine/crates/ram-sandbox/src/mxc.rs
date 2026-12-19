@@ -499,7 +499,8 @@ impl SandboxBackend for MxcBackend {
             return Err(self.unavailable());
         }
 
-        let mut run = MxcRun::start(spec, policy, &self.probe)?;
+        let tap = cancel.has_tap().then(|| cancel.clone());
+        let mut run = MxcRun::start_tapped(spec, policy, &self.probe, tap)?;
         loop {
             if cancel.is_cancelled() {
                 run.stop()?;
@@ -628,8 +629,18 @@ impl MxcRun {
         policy: &SandboxPolicy,
         probe: &MxcProbe,
     ) -> Result<Self, SandboxError> {
+        Self::start_tapped(spec, policy, probe, None)
+    }
+
+    /// [`Self::start`]; a token with a tap gets the output as it comes.
+    pub fn start_tapped(
+        spec: &CommandSpec,
+        policy: &SandboxPolicy,
+        probe: &MxcProbe,
+        tap: Option<CancelToken>,
+    ) -> Result<Self, SandboxError> {
         let mut run = Self::spawn(spec, policy, probe)?;
-        run.begin_capture()?;
+        run.begin_capture(tap)?;
         Ok(run)
     }
 
@@ -671,20 +682,22 @@ impl MxcRun {
         })
     }
 
-    fn begin_capture(&mut self) -> Result<(), SandboxError> {
+    fn begin_capture(&mut self, tap: Option<CancelToken>) -> Result<(), SandboxError> {
         let Some(child) = self.child.as_mut() else {
             return Err(backend_error("run has no child process"));
         };
         child.close_stdin()?;
-        self.capture_output()
+        self.capture_output(tap)
     }
 
-    fn capture_output(&mut self) -> Result<(), SandboxError> {
+    /// Reads the output in the background; a token with a tap gets each
+    /// chunk as it comes, so a background job can stream it.
+    fn capture_output(&mut self, tap: Option<CancelToken>) -> Result<(), SandboxError> {
         let Some(child) = self.child.as_mut() else {
             return Err(backend_error("run has no child process"));
         };
-        self.stdout = capture(child.take_stdout()?)?;
-        self.stderr = capture(child.take_stderr())?;
+        self.stdout = capture(child.take_stdout()?, tap.clone())?;
+        self.stderr = capture(child.take_stderr(), tap)?;
         Ok(())
     }
 
@@ -772,7 +785,7 @@ impl Prestarted for MxcPrestarted {
         cancel: &CancelToken,
     ) -> Result<CommandOutcome, SandboxError> {
         let mut run = self.run;
-        run.capture_output()?;
+        run.capture_output(cancel.has_tap().then(|| cancel.clone()))?;
         let deadline = run.started + timeout;
         loop {
             if cancel.is_cancelled() {
@@ -816,6 +829,7 @@ impl Drop for MxcRun {
 
 fn capture(
     stream: Option<Box<dyn Read + Send>>,
+    tap: Option<CancelToken>,
 ) -> Result<Option<JoinHandle<std::io::Result<Vec<u8>>>>, SandboxError> {
     let Some(mut stream) = stream else {
         return Ok(None);
@@ -824,8 +838,22 @@ fn capture(
         .name("ramharness-mxc-output".to_string())
         .spawn(move || {
             let mut buffer = Vec::new();
-            stream.read_to_end(&mut buffer)?;
-            Ok(buffer)
+            let Some(tap) = tap else {
+                stream.read_to_end(&mut buffer)?;
+                return Ok(buffer);
+            };
+            let mut chunk = [0u8; 8192];
+            loop {
+                match stream.read(&mut chunk) {
+                    Ok(0) => return Ok(buffer),
+                    Ok(read) => {
+                        buffer.extend_from_slice(&chunk[..read]);
+                        tap.tap(&chunk[..read]);
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(err) => return Err(err),
+                }
+            }
         })
         .map_err(SandboxError::Io)?;
     Ok(Some(handle))

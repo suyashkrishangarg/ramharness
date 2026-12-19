@@ -23,6 +23,25 @@ use crate::model::ToolSchema;
 
 /// The argument that sends a call to the background.
 pub const BACKGROUND_ARG: &str = "run_in_background";
+/// The argument that streams a background command's lines to the model
+/// (Claude Code's Monitor).
+pub const MONITOR_ARG: &str = "monitor";
+
+/// The most lines of one watched job in one note; older ones are counted.
+const MAX_WATCH_LINES: usize = 100;
+/// A line longer than this is cut.
+const MAX_WATCH_LINE: usize = 2_000;
+
+/// Reads a job's output after an offset: `(text, new total, dropped)`.
+pub type WatchRead = Box<dyn Fn(u64) -> Option<(String, u64, u64)> + Send>;
+
+/// A watched job's reader and how far it was read.
+struct Watch {
+    read: WatchRead,
+    offset: u64,
+    /// The start of a line not yet ended.
+    partial: String,
+}
 pub const JOB_OUTPUT_TOOL: &str = "job_output";
 pub const JOB_STOP_TOOL: &str = "job_stop";
 
@@ -49,6 +68,8 @@ struct Job {
     stop: Option<Box<dyn FnOnce() + Send>>,
     /// The output so far, for a job whose backend streams it.
     peek: Option<Box<dyn Fn() -> Option<String> + Send>>,
+    /// Set for a monitored job: its new lines go to the model.
+    watch: Option<Watch>,
 }
 
 #[derive(Default)]
@@ -126,6 +147,7 @@ impl Jobs {
                 reported: false,
                 stop: Some(Box::new(stop)),
                 peek,
+                watch: None,
             });
             id
         };
@@ -149,6 +171,83 @@ impl Jobs {
             }
         });
         id
+    }
+
+    /// Streams job `id`'s new lines to the model ([`Self::take_watched`]).
+    pub fn watch(&self, id: &str, read: WatchRead) {
+        if let Some(job) = self.lock().jobs.iter_mut().find(|job| job.id == id) {
+            job.watch = Some(Watch {
+                read,
+                offset: 0,
+                partial: String::new(),
+            });
+        }
+    }
+
+    /// The lines watched jobs printed since the last call, as one note;
+    /// `None` when there are none. A line is given once it ends; a job's
+    /// unended last line comes with its end.
+    pub fn take_watched(&self) -> Option<String> {
+        let mut inner = self.lock();
+        let mut parts: Vec<String> = Vec::new();
+        for job in &mut inner.jobs {
+            let running = job.state == State::Running;
+            let Some(watch) = job.watch.as_mut() else {
+                continue;
+            };
+            let mut lines: Vec<String> = Vec::new();
+            let mut skipped = 0usize;
+            if let Some((text, total, dropped)) = (watch.read)(watch.offset) {
+                watch.offset = total;
+                if dropped > 0 {
+                    watch.partial.clear();
+                    lines.push(format!("({dropped} bytes of output came too fast to show)"));
+                }
+                watch.partial.push_str(&text);
+            }
+            let mut pending = std::mem::take(&mut watch.partial);
+            if !running {
+                if !pending.is_empty() && !pending.ends_with('\n') {
+                    pending.push('\n');
+                }
+                job.watch = None;
+            }
+            let ended = pending.rfind('\n').map_or(0, |at| at + 1);
+            let rest = pending.split_off(ended);
+            if let Some(watch) = job.watch.as_mut() {
+                // An endless line is shown in pieces.
+                if rest.len() > MAX_WATCH_LINE {
+                    pending.push_str(&rest);
+                    pending.push('\n');
+                } else {
+                    watch.partial = rest;
+                }
+            }
+            for line in pending.lines() {
+                let line = line.trim_end_matches('\r');
+                if line.trim().is_empty() {
+                    continue;
+                }
+                lines.push(line.chars().take(MAX_WATCH_LINE).collect());
+            }
+            if lines.len() > MAX_WATCH_LINES {
+                skipped = lines.len() - MAX_WATCH_LINES;
+                lines.drain(..skipped);
+            }
+            if lines.is_empty() {
+                continue;
+            }
+            let mut text = format!("[monitor {} ({})]", job.id, job.summary);
+            if skipped > 0 {
+                text.push_str(&format!(" {skipped} earlier lines skipped"));
+            }
+            for line in lines {
+                text.push('\n');
+                text.push_str(&line);
+            }
+            parts.push(text);
+        }
+        (!parts.is_empty()).then(|| parts.join("\n\n"))
     }
 
     /// Whether the session has started no job yet.
@@ -336,6 +435,24 @@ pub fn with_background(mut schema: ToolSchema, what: &str) -> ToolSchema {
     schema
 }
 
+/// Adds `monitor` to a shell tool's parameters.
+pub fn with_monitor(mut schema: ToolSchema) -> ToolSchema {
+    if let Some(properties) = schema
+        .parameters
+        .get_mut("properties")
+        .and_then(Value::as_object_mut)
+    {
+        properties.insert(
+            MONITOR_ARG.to_string(),
+            json!({
+                "type": "boolean",
+                "description": "Run the command in the background and stream it to you: each new line it prints reaches you before your next step, so you need not poll job_output. Use it to watch a log, a build, a test run or a server."
+            }),
+        );
+    }
+    schema
+}
+
 /// Whether a tool's schema offers `run_in_background`.
 pub fn offers_background(schema: &ToolSchema) -> bool {
     schema
@@ -397,6 +514,62 @@ pub async fn answer(jobs: &Jobs, name: &str, arguments: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_watched_job_streams_each_line_once() {
+        let jobs = Arc::new(Jobs::default());
+        let tap = ram_sandbox::CancelToken::with_output_tap();
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+        let id = jobs.start(
+            "bash",
+            "tail log",
+            async move {
+                let _ = done_rx.await;
+                (ToolStatus::Completed, "ended".to_string())
+            },
+            || {},
+        );
+        let reader = tap.clone();
+        jobs.watch(&id, Box::new(move |since| reader.tapped_since(since)));
+        assert_eq!(jobs.take_watched(), None);
+        tap.tap(b"starting\nhalf a li");
+        assert_eq!(
+            jobs.take_watched().as_deref(),
+            Some("[monitor job-1 (tail log)]\nstarting")
+        );
+        assert_eq!(
+            jobs.take_watched(),
+            None,
+            "a line is given once, when it ends"
+        );
+        tap.tap(b"ne\r\n\nERROR disk full\n");
+        assert_eq!(
+            jobs.take_watched().as_deref(),
+            Some("[monitor job-1 (tail log)]\nhalf a line\nERROR disk full")
+        );
+        // Output faster than the tap keeps is counted, not lost silently.
+        tap.tap(&vec![b'y'; ram_sandbox::cancel::TAP_BYTES + 5]);
+        tap.tap(b"\nlast words");
+        let burst = jobs.take_watched().expect("burst");
+        assert!(
+            burst.contains("bytes of output came too fast to show"),
+            "{burst}"
+        );
+        // The job ends: its unended last line comes with the end, then the
+        // watch stops.
+        done_tx.send(()).expect("end");
+        for _ in 0..50 {
+            if jobs.running().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            jobs.take_watched().as_deref(),
+            Some("[monitor job-1 (tail log)]\nlast words")
+        );
+        assert_eq!(jobs.take_watched(), None);
+    }
 
     #[tokio::test]
     async fn a_running_job_shows_its_output_so_far() {

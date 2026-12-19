@@ -108,6 +108,8 @@ pub struct AgentLoop {
     /// This session's place in an agent team: its messages, and for the
     /// lead, the teammates it waits for (ADR 0046).
     team: Option<crate::team::TeamLink>,
+    /// Set by a tool that ends the turn after its step (`enter_worktree`).
+    turn_end: Option<Arc<crate::turn_end::TurnEnd>>,
     /// User commands run at fixed points of the turn (ADR 0021).
     hooks: Option<Arc<Hooks>>,
     /// Background jobs; shared by the clones that run each turn, so they
@@ -194,6 +196,7 @@ impl AgentLoop {
             edit_feedback: None,
             monitors: None,
             team: None,
+            turn_end: None,
             hooks: None,
             jobs: Arc::new(crate::jobs::Jobs::default()),
             session_started: Arc::default(),
@@ -587,6 +590,12 @@ impl AgentLoop {
 
     /// Takes part in an agent team: messages are read before each step, and
     /// a lead waits for working teammates before ending its turn.
+    /// Ends the turn after a step in which a tool asked for it.
+    pub fn with_turn_end(mut self, end: Arc<crate::turn_end::TurnEnd>) -> Self {
+        self.turn_end = Some(end);
+        self
+    }
+
     pub fn with_team(mut self, link: crate::team::TeamLink) -> Self {
         self.team = Some(link);
         self
@@ -1138,6 +1147,9 @@ impl AgentLoop {
             if let Some(text) = self.team.as_ref().and_then(|team| team.inbox.take()) {
                 note("team", text, &mut messages, &events, &cancel).await?;
             }
+            if let Some(text) = self.jobs.take_watched() {
+                note("monitor", text, &mut messages, &events, &cancel).await?;
+            }
             self.watched_changes(&mut messages, &events, &cancel)
                 .await?;
             let switch_notes = std::mem::take(
@@ -1515,6 +1527,12 @@ impl AgentLoop {
                 clear_outputs(&mut messages, &forget_ids);
             }
             if let Some(message) = guards.repeats.stopped() {
+                return Ok(TurnOutcome {
+                    message,
+                    usage: total,
+                });
+            }
+            if let Some(message) = self.turn_end.as_ref().and_then(|end| end.take()) {
                 return Ok(TurnOutcome {
                     message,
                     usage: total,
@@ -2078,12 +2096,17 @@ impl AgentLoop {
                     arguments = updated;
                 }
             }
-            let background = guards.background.contains(&call.name)
-                && arguments
-                    .as_object_mut()
-                    .and_then(|object| object.remove(crate::jobs::BACKGROUND_ARG))
-                    .and_then(|flag| flag.as_bool())
-                    == Some(true);
+            let mut flag = |name: &str| {
+                guards.background.contains(&call.name)
+                    && arguments
+                        .as_object_mut()
+                        .and_then(|object| object.remove(name))
+                        .and_then(|flag| flag.as_bool())
+                        == Some(true)
+            };
+            // `monitor` runs in the background and streams its lines.
+            let monitor = flag(crate::jobs::MONITOR_ARG);
+            let background = flag(crate::jobs::BACKGROUND_ARG) || monitor;
             if background
                 && arguments.get("timeout_ms").is_none()
                 && self.profile.tools.iter().any(|tool| {
@@ -2259,6 +2282,7 @@ impl AgentLoop {
                         let token = CancelToken::with_output_tap();
                         let stop = token.clone();
                         let tap = token.clone();
+                        let stream = token.clone();
                         let work = async move {
                             let run = tokio::task::spawn_blocking(move || {
                                 scheduler::run(dispatcher.as_ref(), vec![plan], options, &token)
@@ -2279,7 +2303,14 @@ impl AgentLoop {
                             move || stop.cancel(),
                             Some(Box::new(move || tap.tapped())),
                         );
-                        outputs[index] = Some((ToolStatus::Completed, job_started(&id)));
+                        let mut started = job_started(&id);
+                        if monitor {
+                            self.jobs
+                                .watch(&id, Box::new(move |since| stream.tapped_since(since)));
+                            started
+                                .push_str(" Monitoring: its new lines reach you before each step.");
+                        }
+                        outputs[index] = Some((ToolStatus::Completed, started));
                         continue;
                     }
                     self.log_start(call, arguments, events, cancel).await?;
