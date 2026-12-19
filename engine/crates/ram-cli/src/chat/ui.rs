@@ -571,47 +571,30 @@ impl<W: Write> Ui<W> {
         items
     }
 
-    /// Adds the rounded OpenCode/Claude-Code style composer box and returns
+    /// Adds Claude Code CLI's signature horizontal-rule composer and returns
     /// the cursor's row and column.
     fn editor_lines(&self, lines: &mut Vec<String>) -> (usize, usize) {
         let c = self.color;
-        let border = if self.info.plan {
+        let rule_color = if self.info.plan {
             ACCENT
         } else if self.running() {
             BORDER_RUN
         } else {
             BORDER
         };
-        let top_label = match &self.focus {
-            Some(name) => format!("to {name}"),
-            None if self.info.plan => "plan mode".to_string(),
-            None => String::new(),
-        };
-        lines.push(box_top(c, border, self.cols, &top_label));
+        lines.push(paint(c, rule_color, &"─".repeat(self.cols)));
         let first = lines.len();
         let first_lead = match &self.focus {
             Some(name) => format!("{name}> "),
             None => "❯ ".to_string(),
         };
         let indent = " ".repeat(width(&first_lead));
-        let left_bar = format!("{} ", paint(c, border, "│"));
-        let bar_width = 2;
+        let lead_color = if self.info.plan { ACCENT } else { BOLD };
         for (n, line) in self.editor.text().split('\n').enumerate() {
             let lead = if n == 0 { &first_lead } else { &indent };
-            let lead_color = if self.info.plan { ACCENT } else { BOLD };
-            lines.push(format!("{left_bar}{}{line}", paint(c, lead_color, lead)));
+            lines.push(format!("{}{line}", paint(c, lead_color, lead)));
         }
-        let bottom_label = if self.running() {
-            "enter steer · esc interrupt".to_string()
-        } else {
-            let mode = if self.info.mode.is_empty() {
-                "default"
-            } else {
-                &self.info.mode
-            };
-            format!("{mode} · shift+tab plan · / commands")
-        };
-        lines.push(box_bottom(c, border, self.cols, &bottom_label));
+        lines.push(paint(c, rule_color, &"─".repeat(self.cols)));
         let (row, col) = self.editor.cursor_position();
         let line = self.editor.text().split('\n').nth(row).unwrap_or("");
         let col_width: usize = width(&line.chars().take(col).collect::<String>());
@@ -620,7 +603,7 @@ impl<W: Write> Ui<W> {
         } else {
             indent.len()
         };
-        (first + row, bar_width + lead_width + col_width)
+        (first + row, lead_width + col_width)
     }
 
     fn status(&self) -> String {
@@ -717,30 +700,39 @@ impl<W: Write> Ui<W> {
     pub fn start(&mut self, banner: &str) {
         let c = self.color;
         let inner = self.cols.saturating_sub(4);
-        let title = format!("ramharness  {}", env!("CARGO_PKG_VERSION"));
+        let title = format!("ramharness v{}", env!("CARGO_PKG_VERSION"));
         let model = if self.info.model.is_empty() {
             "default model"
         } else {
             &self.info.model
         };
+        let greeting = format!("{}  Welcome back!", paint(c, ACCENT, "✳"));
         let meta = truncate(
             &format!("{model} · {} · {}", self.info.mode, self.info.workspace),
             inner,
         );
         let lines = vec![
-            box_top(c, BORDER, self.cols, &title),
+            box_top(c, ACCENT, self.cols, &title),
+            format!("{} {greeting}", paint(c, ACCENT, "│")),
             format!(
                 "{} {}",
-                paint(c, BORDER, "│"),
-                paint(c, BOLD, &truncate(banner, inner))
+                paint(c, ACCENT, "│"),
+                paint(c, DIM, &truncate(banner, inner))
             ),
-            format!("{} {}", paint(c, BORDER, "│"), paint(c, DIM, &meta)),
-            box_bottom(
-                c,
-                BORDER,
-                self.cols,
-                "enter send · shift+enter newline · shift+tab plan · /help · ctrl+d exit",
+            format!("{} {}", paint(c, ACCENT, "│"), paint(c, DIM, &meta)),
+            format!(
+                "{} {}",
+                paint(c, ACCENT, "│"),
+                paint(
+                    c,
+                    DIM,
+                    &truncate(
+                        "enter send/steer · shift+tab plan · / commands · ctrl+d exit",
+                        inner
+                    )
+                )
             ),
+            box_bottom(c, ACCENT, self.cols, ""),
             String::new(),
         ];
         self.commit(&lines);
