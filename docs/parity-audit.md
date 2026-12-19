@@ -39,8 +39,8 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
   Elicitation, ElicitationResult, PreSkillShellCommand and DirectoryAdded (31). All are Done.
 - **Not applicable:** CwdChanged. ramharness has no working directory that persists between
   shell calls; each call names its own `workdir`.
-- **Missing events** (Claude Code has 35): Setup, MessageDisplay and TeammateIdle (needs agent
-  teams).
+- **Missing events** (Claude Code has 35; ramharness has 31): Setup, MessageDisplay, CwdChanged
+  and TeammateIdle (needs agent teams). An earlier count left out CwdChanged.
 - **`` !`command` `` in slash commands and skills:** Done (ADR 0021 addenda).
 - **MCP elicitation:** Done. Servers may ask for a form or a page to open; hooks answer first,
   then the user (ADR 0021 addendum).
@@ -73,9 +73,8 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
     `/export` and `/help`;
   - typing ahead while a turn runs, input history kept across sessions, and the `statusLine`
     setting (Design.md).
-- **Done:** `--add-dir` (ADR 0045).
+- **Done:** `--add-dir`, and `/add-dir` during a session (ADR 0045 and addendum).
 - **Missing:**
-  - `/add-dir` during a session;
   - image paste.
 
 ## Where ramharness goes further

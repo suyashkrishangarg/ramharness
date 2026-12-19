@@ -122,6 +122,8 @@ pub struct AgentLoop {
     model_switch: Option<Arc<crate::model_switch::ModelSwitch>>,
     /// Slash commands' `` !`command` `` lines, handed over by the server.
     prompt_shell: Option<Arc<crate::prompt_shell::PromptShell>>,
+    /// Folders added during the session (`/add-dir`).
+    session_dirs: Option<Arc<crate::added_dirs::AddedDirs>>,
     /// The mode note this turn logs first, when the mode changed.
     mode_note: Option<(crate::mode::Mode, String)>,
     /// The turn's profile without plan mode, kept while plan mode is on so
@@ -195,6 +197,7 @@ impl AgentLoop {
             mode: None,
             model_switch: None,
             prompt_shell: None,
+            session_dirs: None,
             mode_note: None,
             unplanned: None,
         }
@@ -422,6 +425,12 @@ impl AgentLoop {
     /// Lets `session/model` change the model from the next turn. Call after
     /// [`Self::with_hooks`]: the switch asks the session's hooks.
     /// Runs the `` !`command` `` lines the server queues for a turn.
+    /// Folders added during the session apply from each next turn.
+    pub fn with_session_dirs(mut self, dirs: Arc<crate::added_dirs::AddedDirs>) -> Self {
+        self.session_dirs = Some(dirs);
+        self
+    }
+
     pub fn with_prompt_shell(mut self, shell: Arc<crate::prompt_shell::PromptShell>) -> Self {
         self.prompt_shell = Some(shell);
         self
@@ -820,7 +829,13 @@ impl AgentLoop {
                 }
             }
             if let Some(hooks) = self.hooks_for(HookEvent::DirectoryAdded, None) {
-                for dir in self.dispatcher.workspace().added() {
+                let later = self
+                    .session_dirs
+                    .as_ref()
+                    .map(|dirs| dirs.dirs())
+                    .unwrap_or_default();
+                let added = self.dispatcher.workspace().added().to_vec();
+                for dir in added.iter().filter(|dir| !later.contains(dir)) {
                     let outcome = hooks
                         .run(
                             HookEvent::DirectoryAdded,
@@ -841,6 +856,50 @@ impl AgentLoop {
                         )
                         .await?;
                     }
+                }
+            }
+        }
+        // Folders added since the last turn: the dispatcher has them; the
+        // model is told, and DirectoryAdded hooks run.
+        let new_dirs = self
+            .session_dirs
+            .as_ref()
+            .map(|dirs| dirs.take_new())
+            .unwrap_or_default();
+        for dir in new_dirs {
+            note(
+                "add_dir",
+                format!(
+                    "[The user added the folder {} to this session (/add-dir). The file tools \
+                     and shell commands may read and write in it, with the workspace's \
+                     protections.]",
+                    dir.display()
+                ),
+                &mut messages,
+                &events,
+                &cancel,
+            )
+            .await?;
+            if let Some(hooks) = self.hooks_for(HookEvent::DirectoryAdded, None) {
+                let outcome = hooks
+                    .run(
+                        HookEvent::DirectoryAdded,
+                        None,
+                        serde_json::json!({
+                            "directory": dir.to_string_lossy(),
+                            "source": "slash_command",
+                        }),
+                    )
+                    .await;
+                for context in outcome.context {
+                    self.hook_feedback(
+                        HookEvent::DirectoryAdded,
+                        &context,
+                        &mut messages,
+                        &events,
+                        &cancel,
+                    )
+                    .await?;
                 }
             }
         }
@@ -2360,6 +2419,13 @@ impl TurnProvider for AgentLoop {
             this.profile = this.profile.with_plan_mode(mode.plan);
             this.policy = policy;
             this.mode_note = note.map(|text| (mode, text));
+        }
+        if let Some(dirs) = &self.session_dirs {
+            match dirs.dispatcher(&self.dispatcher) {
+                Ok(Some(dispatcher)) => this.dispatcher = dispatcher,
+                Ok(None) => {}
+                Err(err) => eprintln!("ramharness: /add-dir folders not applied: {}", err.render()),
+            }
         }
         Box::pin(async move {
             let hooks = this.hooks.clone();

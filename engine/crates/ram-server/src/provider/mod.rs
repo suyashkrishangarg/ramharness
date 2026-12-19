@@ -353,11 +353,18 @@ impl ProviderSpec {
             options.sandbox_root.as_deref(),
         )
         .and_then(|(dispatcher, shells)| {
-            if options.added_dirs.is_empty() {
+            // A subagent gets the folders its parent added so far, too.
+            let mut added = options.added_dirs.clone();
+            if options.is_subagent
+                && let Some(dirs) = &options.session_dirs
+            {
+                added.extend(dirs.dirs());
+            }
+            if added.is_empty() {
                 return Ok((dispatcher, shells));
             }
             let dispatcher = dispatcher
-                .with_added_dirs(&options.added_dirs)
+                .with_added_dirs(&added)
                 .map_err(|failure| format!("--add-dir: {}", failure.render()))?;
             Ok((dispatcher, shells))
         })
@@ -613,6 +620,13 @@ impl ProviderSpec {
         {
             agent = agent.with_prompt_shell(shell);
         }
+        if let Some(dirs) = options
+            .session_dirs
+            .clone()
+            .filter(|_| !options.is_subagent)
+        {
+            agent = agent.with_session_dirs(dirs);
+        }
         // MCP servers' elicitations go through the session's hooks, then
         // its user (ADR 0021 addendum).
         if let Some(hub) = mcp_hub {
@@ -817,6 +831,9 @@ pub struct AgentOptions {
     pub prompt_shell: Option<Arc<ram_agent::prompt_shell::PromptShell>>,
     /// Folders added to the workspace (`--add-dir`).
     pub added_dirs: Vec<PathBuf>,
+    /// Folders added during the session (`session/add_dir`); kept by the
+    /// server. A subagent starts with the ones added so far.
+    pub session_dirs: Option<Arc<ram_agent::added_dirs::AddedDirs>>,
 }
 
 /// Where a session's subagents live.

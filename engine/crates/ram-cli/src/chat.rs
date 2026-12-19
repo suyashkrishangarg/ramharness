@@ -266,6 +266,23 @@ pub(crate) async fn run_loop<W: Write>(
                 Action::Plan(on) => {
                     set_mode(&server, &session_id, json!({"plan": on}), ui).await;
                 }
+                Action::AddDir(directory) => {
+                    let params = json!({"session_id": session_id, "directory": directory});
+                    match server
+                        .handle("session/add_dir", Some(params), &NullNotifier)
+                        .await
+                    {
+                        Ok(result) => {
+                            let dir = result["directory"].as_str().unwrap_or_default();
+                            if result["added"].as_bool() == Some(true) {
+                                ui.note(&format!("added {dir} (from the next turn)"));
+                            } else {
+                                ui.note(&format!("{dir} was already added"));
+                            }
+                        }
+                        Err(err) => ui.error(&format!("/add-dir: {err}")),
+                    }
+                }
                 Action::Export { path, text } => match export(&ui.info.workspace, &path, &text) {
                     Ok(file) => ui.note(&format!("conversation saved to {}", file.display())),
                     Err(err) => ui.error(&format!("/export: {err}")),

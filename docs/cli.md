@@ -88,7 +88,7 @@ takes the same options as `run`, except `--json` and `--worktree`, and the promp
   - Shift+Tab toggles plan mode;
   - Ctrl+D exits.
 - **Commands:** `/model provider:model`, `/mode`, `/plan`, `/cost`, `/context`, `/status`,
-  `/export [file]`, `/clear`, `/help` and `/exit`.
+  `/export [file]`, `/add-dir <path>`, `/clear`, `/help` and `/exit`.
 - A `statusLine` command in the settings files replaces the status line (Design.md).
 - Any other `/command` goes to the session, so `/review`, `/init`, `/compact` and custom
   commands work as they do in `run`.

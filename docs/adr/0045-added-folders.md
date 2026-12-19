@@ -55,3 +55,36 @@ Both had to widen without weakening what the workspace protects.
   - the model read `notes.txt` in the added folder;
   - it wrote `result.txt` there through `pwsh` inside the MXC sandbox;
   - its attempt to read the folder's `.env` was refused with Access Denied.
+
+## Addendum, 19 December 2026: `/add-dir` during a session
+
+- **Server method:** `session/add_dir {session_id, directory}`. A relative path is relative to
+  the workspace. It returns `{directory, added, directories}` and is broadcast to the session's
+  clients. In `chat`, the command is `/add-dir <path>`.
+- **Refused:**
+  - a missing folder;
+  - a filesystem or drive root;
+  - the server's session root (logs, checkpoints, sandbox state), or a folder that contains it;
+  - a folder already in the workspace.
+- **From the next turn**, the turn uses a copy of the session's dispatcher
+  (`ToolDispatcher::with_more_dirs`) built with the folders added so far. The copy is built
+  once per change and shares the sandbox backend, standby shells and read ledger. The folder
+  gets the same confinement, writable root and protections as `--add-dir`.
+- **The model is told** in a logged note: "[The user added the folder X to this session
+  (/add-dir)...]". The prompt is left unchanged, so the cached prefix holds. DirectoryAdded hooks
+  run with `source: "slash_command"`, and their context reaches the model.
+- **Kept for resume** in `<root>/<session>/added_dirs.json`. A resumed session has the same
+  folders, and is not told again, because the note is in its replayed history.
+- **Subagents** start with the folders their parent added so far. They are not told again or
+  given later ones.
+- **Verified:**
+  - `a_folder_added_during_a_session_is_usable_from_the_next_turn` (ram-server):
+    - a `read` of the folder fails before the add and succeeds after it;
+    - each refusal;
+    - a second add is a no-op;
+    - the note and the hook's context reach the model once;
+    - the file is kept.
+  - Mutation-checked three times: not applying the dispatcher, never announcing, and dropping
+    the session-store refusal.
+  - `folders_are_kept_announced_once_and_reloaded` (ram-agent) and the chat test
+    `add_dir_asks_the_controller_and_needs_a_path`.

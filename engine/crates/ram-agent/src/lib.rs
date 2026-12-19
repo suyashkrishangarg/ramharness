@@ -13,6 +13,7 @@
 //! [`profile::Profile`] (prompt, tools, step budget, meter) and the
 //! [`ram_tools::ToolDispatcher`] (policy and sandbox).
 
+pub mod added_dirs;
 pub mod agent_loop;
 pub mod agents;
 pub mod approval;

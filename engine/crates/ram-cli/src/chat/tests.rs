@@ -408,6 +408,18 @@ fn export_gives_the_conversation_as_plain_text() {
 }
 
 #[test]
+fn add_dir_asks_the_controller_and_needs_a_path() {
+    let mut ui = ui();
+    assert_eq!(
+        ui.send("/add-dir ../shared docs".to_string()),
+        vec![Action::AddDir("../shared docs".to_string())]
+    );
+    assert_eq!(ui.send("/add-dir".to_string()), vec![]);
+    assert!(!ui.running());
+    assert!(screen(ui).contains("usage: /add-dir <path>"));
+}
+
+#[test]
 fn a_custom_status_replaces_the_built_in_line() {
     let mut ui = ui();
     ui.set_status(Some("main · 3 files changed".to_string()));

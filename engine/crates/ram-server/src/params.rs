@@ -82,6 +82,14 @@ pub struct ModeParams {
 /// `session/model`: switch a session's model from its next turn.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct AddDirParams {
+    pub session_id: String,
+    /// The folder, absolute or relative to the workspace.
+    pub directory: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ModelParams {
     pub session_id: String,
     /// `provider:model`, or `provider` for its default model.

@@ -42,6 +42,8 @@ pub enum Action {
     Model(String),
     Mode(String),
     Plan(bool),
+    /// Add a folder to the session (`/add-dir`).
+    AddDir(String),
     /// Write the conversation's text to `path` (relative to the workspace;
     /// empty for a name the controller picks).
     Export {
@@ -88,6 +90,10 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/context", "the context size at the last step"),
     ("/status", "session, workspace, model and mode"),
     ("/export", "save the conversation as text: /export [file]"),
+    (
+        "/add-dir",
+        "let the session use another folder: /add-dir <path>",
+    ),
 ];
 
 const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -668,6 +674,11 @@ impl<W: Write> Ui<W> {
                 }];
             }
             "/plan" => return vec![Action::Plan(!self.info.plan)],
+            "/add-dir" if rest.is_empty() => {
+                self.note("usage: /add-dir <path> (absolute, or relative to the workspace)");
+                return Vec::new();
+            }
+            "/add-dir" => return vec![Action::AddDir(rest.to_string())],
             "/model" if rest.is_empty() => {
                 let model = self.info.model.clone();
                 self.note(&format!("model: {model}"));

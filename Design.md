@@ -80,6 +80,7 @@ workspace. Past 10,000 lines the file is cut back to the last 5,000.
 | `/cost` | tokens used, by model |
 | `/context` | the context size at the last step |
 | `/status` | session id, workspace, model, mode |
+| `/add-dir <path>` | let the session use another folder from the next turn (`session/add_dir`, ADR 0045) |
 | `/export [file]` | write the conversation as plain text to `file`, relative to the workspace (default `conversation-<date-time>.txt`) |
 
 Any other `/name` goes to the session as a prompt, so the engine's commands work unchanged:

@@ -7,6 +7,7 @@ description = "ramharness headless control plane: JSON-RPC over stdio and Unix d
 publish = false
 
 [dependencies]
+dunce = { workspace = true }
 axum = { workspace = true, default-features = false, features = [
     "http1",
     "json",

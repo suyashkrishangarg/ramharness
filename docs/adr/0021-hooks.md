@@ -535,7 +535,9 @@ calls a tool of a connected MCP server in a command's place.
 
 ## Addendum, 19 December 2026: DirectoryAdded
 
-- **When:** once at the session's first turn, for each folder given with `--add-dir`.
+- **When:** once at the session's first turn, for each folder given with `--add-dir`
+  (`source: "add_dir"`). Also at the next turn after `/add-dir` during a session
+  (`source: "slash_command"`, ADR 0045 addendum).
 - **Input:** `{directory, source: "add_dir"}`.
 - **Output:** plain stdout or `additionalContext` reaches the model. It cannot block.
 - **Details** are in ADR 0045.

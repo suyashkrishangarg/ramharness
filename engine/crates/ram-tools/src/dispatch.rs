@@ -268,6 +268,22 @@ impl ToolDispatcher {
         })
     }
 
+    /// A copy with more folders added (`/add-dir` during a session). The
+    /// sandbox backend, standby shells and read ledger are shared.
+    pub fn with_more_dirs(&self, dirs: &[PathBuf]) -> Result<Self, ToolFailure> {
+        Self {
+            workspace: self.workspace.clone(),
+            protected: self.protected.clone(),
+            policy: self.policy.clone(),
+            backend: self.backend.clone(),
+            shells: self.shells.clone(),
+            limits: self.limits.clone(),
+            standby: self.standby.clone(),
+            reads: self.reads.clone(),
+        }
+        .with_added_dirs(dirs)
+    }
+
     /// Adds folders to the workspace (`--add-dir`): the file tools may use
     /// them, sandboxed commands may write them, and their git internals,
     /// `.env` and startup files are protected as the workspace's are.

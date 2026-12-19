@@ -304,6 +304,9 @@ pub struct Server {
     /// Each open session's scheduled prompts, run by its timer.
     schedules:
         std::sync::Mutex<std::collections::HashMap<String, Arc<ram_agent::schedule::Schedules>>>,
+    /// Each open session's folders added with `session/add_dir`.
+    session_dirs:
+        std::sync::Mutex<std::collections::HashMap<String, Arc<ram_agent::added_dirs::AddedDirs>>>,
 }
 
 impl Server {
@@ -319,6 +322,7 @@ impl Server {
             models: std::sync::Mutex::default(),
             prompt_shells: std::sync::Mutex::default(),
             schedules: std::sync::Mutex::default(),
+            session_dirs: std::sync::Mutex::default(),
         })
     }
 
@@ -378,6 +382,7 @@ impl Server {
             "session/cancel" => self.session_cancel(params).await,
             "session/mode" => self.session_mode(params).await,
             "session/model" => self.session_model(params).await,
+            "session/add_dir" => self.session_add_dir(params),
             "session/end" => self.session_end(params).await,
             "session/events" => self.session_events(params).await,
             "mcp/list" => Ok(self.mcp_list()),
@@ -837,6 +842,10 @@ impl Server {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&params.session_id);
+        self.session_dirs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&params.session_id);
         handle.shutdown().await?;
         Ok(json!({ "session_id": params.session_id, "ended": true }))
     }
@@ -884,6 +893,71 @@ impl Server {
         let result = json!({"session_id": params.session_id, "from_model": from, "model": to});
         self.broadcaster
             .broadcast(&params.session_id, "session/model", result.clone());
+        Ok(result)
+    }
+
+    /// `session/add_dir`: adds a folder to a session from its next turn
+    /// (`/add-dir`). The file tools may use it, sandboxed commands may
+    /// write it, and the workspace's protections apply inside it. A drive
+    /// or filesystem root, and the server's own session folder, are refused.
+    fn session_add_dir(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: crate::params::AddDirParams = decode(params)?;
+        if !self.registry.contains(&params.session_id) {
+            return Err(ServerError::SessionNotFound(params.session_id));
+        }
+        let dirs = self
+            .session_dirs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&params.session_id)
+            .cloned()
+            .ok_or_else(|| {
+                ServerError::InvalidParams(format!(
+                    "session {} cannot add folders",
+                    params.session_id
+                ))
+            })?;
+        let raw = std::path::Path::new(params.directory.trim());
+        let path = if raw.is_absolute() {
+            raw.to_path_buf()
+        } else {
+            self.config.workspace.join(raw)
+        };
+        let canonical = dunce::canonicalize(&path)
+            .map_err(|err| ServerError::InvalidParams(format!("{}: {err}", path.display())))?;
+        if canonical.parent().is_none() {
+            return Err(ServerError::InvalidParams(format!(
+                "{} is a filesystem root; add a folder inside it",
+                canonical.display()
+            )));
+        }
+        let state =
+            dunce::canonicalize(&self.config.root).unwrap_or_else(|_| self.config.root.clone());
+        if canonical.starts_with(&state) || state.starts_with(&canonical) {
+            return Err(ServerError::InvalidParams(format!(
+                "{} holds ramharness's session logs and cannot be added",
+                canonical.display()
+            )));
+        }
+        let workspace = dunce::canonicalize(&self.config.workspace)
+            .unwrap_or_else(|_| self.config.workspace.clone());
+        if canonical.starts_with(&workspace) {
+            return Err(ServerError::InvalidParams(format!(
+                "{} is already in the workspace",
+                canonical.display()
+            )));
+        }
+        let (directory, added) = dirs.add(&canonical).map_err(ServerError::InvalidParams)?;
+        let result = json!({
+            "session_id": params.session_id,
+            "directory": directory,
+            "added": added,
+            "directories": dirs.dirs(),
+        });
+        if added {
+            self.broadcaster
+                .broadcast(&params.session_id, "session/add_dir", result.clone());
+        }
         Ok(result)
     }
 
@@ -1127,6 +1201,9 @@ impl Server {
         let schedules = Arc::new(ram_agent::schedule::Schedules::persisted(
             self.config.root.join(session_id).join(SCHEDULES_FILE),
         ));
+        let session_dirs = Arc::new(ram_agent::added_dirs::AddedDirs::persisted(
+            self.config.root.join(session_id).join(ADDED_DIRS_FILE),
+        ));
         let spec = match name {
             Some(name) if name != self.config.provider.name() => {
                 ProviderSpec::parse(name, self.config.model.as_deref())?
@@ -1147,6 +1224,7 @@ impl Server {
             variant: self.config.variant.clone(),
             allow_network: self.config.allow_network,
             added_dirs: self.config.added_dirs.clone(),
+            session_dirs: Some(session_dirs.clone()),
             vision: self.config.vision,
             plan: self.config.plan,
             overrides: self.config.overrides.clone(),
@@ -1188,6 +1266,10 @@ impl Server {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(session_id.to_string(), schedules);
+        self.session_dirs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(session_id.to_string(), session_dirs);
         Ok(provider)
     }
 
@@ -1245,6 +1327,8 @@ pub(crate) fn event_json(event: &EventEnvelope) -> Value {
 /// Whether a session directory already holds durable segments.
 /// A session's scheduled jobs, beside its log (ADR 0040).
 pub const SCHEDULES_FILE: &str = "schedules.json";
+/// Where a session keeps the folders added with `session/add_dir`.
+pub const ADDED_DIRS_FILE: &str = "added_dirs.json";
 
 fn has_segments(session_dir: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(session_dir) else {
