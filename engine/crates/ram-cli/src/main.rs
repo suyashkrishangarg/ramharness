@@ -326,6 +326,19 @@ struct RunArgs {
     #[arg(long = "add-dir", value_name = "DIR")]
     add_dirs: Vec<PathBuf>,
 
+    /// Run the Setup hooks (matcher `init`) before the prompt.
+    #[arg(long, conflicts_with = "maintenance")]
+    init: bool,
+
+    /// Run the Setup hooks (`init`) and the SessionStart `startup` hooks,
+    /// then exit without a prompt.
+    #[arg(long, conflicts_with_all = ["init", "maintenance"])]
+    init_only: bool,
+
+    /// Run the Setup hooks (matcher `maintenance`) before the prompt.
+    #[arg(long)]
+    maintenance: bool,
+
     /// Work in a new git worktree made from HEAD, on branch
     /// `ramharness/<NAME>` (default: the session id). An unchanged worktree is
     /// removed at the end; a changed one is kept and reported.
@@ -799,9 +812,15 @@ where
 {
     use clap::CommandFactory;
     use clap::FromArgMatches;
-    let command = TopCli::command().mut_subcommand("chat", |chat| {
-        chat.mut_arg("prompt", |prompt| prompt.required(false))
-    });
+    let command = TopCli::command()
+        .mut_subcommand("chat", |chat| {
+            chat.mut_arg("prompt", |prompt| prompt.required(false))
+        })
+        .mut_subcommand("run", |run| {
+            run.mut_arg("prompt", |prompt| {
+                prompt.required(false).required_unless_present("init_only")
+            })
+        });
     let matches = command.try_get_matches_from(args)?;
     TopCli::from_arg_matches(&matches)
 }
@@ -869,8 +888,55 @@ fn session_root(override_root: Option<PathBuf>) -> anyhow::Result<PathBuf> {
 }
 
 async fn run(args: RunArgs) -> anyhow::Result<()> {
+    if args.init_only {
+        let workspace = match &args.workspace {
+            Some(workspace) => workspace.clone(),
+            None => std::env::current_dir()?,
+        };
+        setup_hooks(&args, &workspace).await;
+        return Ok(());
+    }
     let result = run_turn(args).await?;
     turn_outcome(&result)
+}
+
+/// Runs the Setup hooks that `--init`, `--init-only` or `--maintenance`
+/// ask for, as Claude Code does: their output is ignored and they cannot
+/// stop the run. `--init-only` also runs the SessionStart `startup` hooks.
+/// `run` trusts its workspace, so the workspace's hooks run too.
+async fn setup_hooks(args: &RunArgs, workspace: &std::path::Path) {
+    use ram_agent::hooks::HookEvent;
+    let trigger = if args.maintenance {
+        "maintenance"
+    } else if args.init || args.init_only {
+        "init"
+    } else {
+        return;
+    };
+    let home = ram_server::provider::user_home();
+    let (hooks, notes) = ram_agent::hooks::Hooks::discover(workspace, home.as_deref(), true);
+    for note in notes {
+        eprintln!("ramharness: hooks: {note}");
+    }
+    let mut input = json!({ "trigger": trigger });
+    if let Some(session_id) = &args.session_id {
+        input["session_id"] = json!(session_id);
+    }
+    if hooks.has(HookEvent::Setup, Some(trigger)) {
+        let _ = hooks.run(HookEvent::Setup, Some(trigger), input).await;
+        eprintln!("ramharness: Setup hooks ran ({trigger})");
+    } else {
+        eprintln!("ramharness: no Setup hooks for {trigger}");
+    }
+    if args.init_only && hooks.has(HookEvent::SessionStart, Some("startup")) {
+        let _ = hooks
+            .run(
+                HookEvent::SessionStart,
+                Some("startup"),
+                json!({ "source": "startup" }),
+            )
+            .await;
+    }
 }
 
 /// Runs one turn through the session actor, prints it and returns the turn's
@@ -942,13 +1008,14 @@ async fn run_turn(mut args: RunArgs) -> anyhow::Result<Value> {
     let workspace = worktree
         .as_ref()
         .map_or(workspace, |(tree, _)| tree.workspace.clone());
+    setup_hooks(&args, &workspace).await;
     // Ask on the terminal only when someone is there to answer: the
     // permission mode's questions, or an `ask` rule from settings.
     let approver: Option<std::sync::Arc<dyn ram_agent::Approver>> = (!args.json
         && std::io::IsTerminal::is_terminal(&std::io::stdin()))
     .then(|| std::sync::Arc::new(ram_agent::approval::TerminalApprover) as _);
     let server = server_for(&args, root, workspace, approver)?;
-    let printer = Printer::new(args.json);
+    let printer = Printer::new(args.json).with_display(server.config().workspace.as_path());
 
     let session_id = if args.resume {
         let session_id = args
@@ -2093,6 +2160,8 @@ struct Printer {
     streamed: AtomicBool,
     /// Calls and tokens per `provider:model`, from the `model.call` events.
     models: Mutex<std::collections::BTreeMap<String, (u64, u64)>>,
+    /// MessageDisplay hooks for text output (each message once, whole).
+    display: Option<std::sync::Arc<chat::display::MessageDisplay>>,
 }
 
 impl Printer {
@@ -2102,7 +2171,18 @@ impl Printer {
             out: Mutex::new(Box::new(std::io::stdout())),
             streamed: AtomicBool::new(false),
             models: Mutex::default(),
+            display: None,
         }
+    }
+
+    /// Shows text output through the workspace's MessageDisplay hooks.
+    fn with_display(mut self, workspace: &std::path::Path) -> Self {
+        if !self.json {
+            let home = ram_server::provider::user_home();
+            self.display =
+                chat::display::MessageDisplay::whole_messages(workspace, home.as_deref(), true);
+        }
+        self
     }
 
     fn write_line(&self, value: &Value) {
@@ -2197,6 +2277,24 @@ impl Notifier for Printer {
         }
         let session_id = params["session_id"].clone();
         let event = params["event"].clone();
+        if let Some(display) = self.display.clone() {
+            return Box::pin(async move {
+                let id = session_id.as_str().unwrap_or_default().to_string();
+                for shown in display.event(&id, event).await {
+                    self.show(&session_id, shown);
+                }
+                Ok(())
+            });
+        }
+        self.show(&session_id, event);
+        Box::pin(async { Ok(()) })
+    }
+}
+
+impl Printer {
+    /// Prints one session event: as JSON, or the answer's text on stdout
+    /// and tool activity on stderr.
+    fn show(&self, session_id: &Value, event: Value) {
         if event["kind"] == ram_events::kinds::MODEL_CALL {
             self.count_model_call(&event["payload"]);
         }
@@ -2249,7 +2347,6 @@ impl Notifier for Printer {
             };
             eprintln!("{line}");
         }
-        Box::pin(async { Ok(()) })
     }
 }
 
@@ -2424,6 +2521,7 @@ mod tests {
             out: std::sync::Mutex::new(Box::new(captured.clone())),
             streamed: AtomicBool::new(false),
             models: std::sync::Mutex::default(),
+            display: None,
         };
         for (model, tokens) in [("nim:fast", 100), ("nim:strong", 40), ("nim:fast", 20)] {
             let event = json!({"session_id": "s", "event": {"kind": "model.call",

@@ -1062,3 +1062,58 @@ fn output_styles_list_built_in_plugin_and_workspace_styles_and_the_choice() {
     assert_eq!(value["setting"], "brief");
     assert_eq!(value["styles"][4]["keep_coding_instructions"], true);
 }
+
+/// `--init-only` runs the Setup `init` hooks and the SessionStart `startup`
+/// hooks, then exits without a prompt; `--maintenance` runs only the
+/// `maintenance` Setup hooks before the prompt; Setup cannot stop a run.
+#[test]
+fn setup_hooks_run_for_init_only_and_maintenance() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let home = temp.path().join("home");
+    let workspace = temp.path().join("work");
+    std::fs::create_dir_all(&home).expect("home");
+    std::fs::create_dir_all(workspace.join(".ramharness")).expect("workspace");
+    let hook = |matcher: &str, file: &str| {
+        json!({"matcher": matcher, "hooks": [{"type": "command",
+            "command": format!("echo ran> {file}")}]})
+    };
+    std::fs::write(
+        workspace.join(".ramharness/settings.json"),
+        json!({"hooks": {
+            "Setup": [hook("init", "init.txt"), hook("maintenance", "maintenance.txt"),
+                      {"hooks": [{"type": "command", "command": "exit 2"}]}],
+            "SessionStart": [hook("startup", "startup.txt")],
+        }})
+        .to_string(),
+    )
+    .expect("settings");
+    let run = |extra: &[&str]| {
+        ramharness()
+            .env("RAMHARNESS_USER_HOME", &home)
+            .args(["run", "--provider", "echo", "--no-checkpoints"])
+            .args(extra)
+            .arg("--workspace")
+            .arg(&workspace)
+            .arg("--root")
+            .arg(temp.path().join("root"))
+            .output()
+            .expect("run")
+    };
+
+    let output = run(&["--init-only"]);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert!(workspace.join("init.txt").is_file());
+    assert!(workspace.join("startup.txt").is_file());
+    assert!(!workspace.join("maintenance.txt").exists());
+    assert_eq!(stdout(&output).trim(), "", "no prompt, no turn");
+
+    std::fs::remove_file(workspace.join("init.txt")).expect("remove");
+    let output = run(&["--maintenance", "hello"]);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert!(workspace.join("maintenance.txt").is_file());
+    assert!(!workspace.join("init.txt").exists());
+    assert_eq!(stdout(&output).trim(), "echo: hello");
+
+    let output = run(&[]);
+    assert!(!output.status.success(), "run still needs a prompt");
+}

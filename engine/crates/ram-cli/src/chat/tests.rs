@@ -495,10 +495,13 @@ async fn the_loop_runs_turns_on_a_real_server_until_ctrl_d() {
             tx,
             rx,
             Some("first prompt".to_string()),
-            Some(super::StatusLine {
-                command: "echo custom status".to_string(),
-                cwd: workspace.path().to_path_buf(),
-            }),
+            super::Extras {
+                status_line: Some(super::StatusLine {
+                    command: "echo custom status".to_string(),
+                    cwd: workspace.path().to_path_buf(),
+                }),
+                display: None,
+            },
         ),
     )
     .await
@@ -582,7 +585,7 @@ async fn live_gemini_turn_shows_tools_text_and_usage() {
             tx,
             rx,
             Some("Read notes.txt and tell me the code word.".to_string()),
-            None,
+            super::Extras::default(),
         ),
     )
     .await

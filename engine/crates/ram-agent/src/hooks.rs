@@ -135,10 +135,19 @@ pub enum HookEvent {
     /// session's first turn: `{directory, source}`. Context reaches the
     /// model; it cannot block (the folder was added by the user).
     DirectoryAdded,
+    /// `run --init`, `--init-only` or `--maintenance` (matcher: `trigger`,
+    /// `init` or `maintenance`): one-time or explicitly asked-for setup
+    /// work. Its output is ignored and it cannot block.
+    Setup,
+    /// While a client shows an assistant message: once per batch of
+    /// completed lines, `{turn_id, message_id, index, final, delta}`.
+    /// `hookSpecificOutput.displayContent` replaces what is shown, never
+    /// what is logged or sent to the model. No matcher; it cannot block.
+    MessageDisplay,
 }
 
 impl HookEvent {
-    pub const ALL: [HookEvent; 31] = [
+    pub const ALL: [HookEvent; 33] = [
         HookEvent::PreToolUse,
         HookEvent::PostToolUse,
         HookEvent::UserPromptSubmit,
@@ -170,6 +179,8 @@ impl HookEvent {
         HookEvent::ElicitationResult,
         HookEvent::PreSkillShellCommand,
         HookEvent::DirectoryAdded,
+        HookEvent::Setup,
+        HookEvent::MessageDisplay,
     ];
 
     pub fn name(self) -> &'static str {
@@ -205,6 +216,8 @@ impl HookEvent {
             HookEvent::ElicitationResult => "ElicitationResult",
             HookEvent::PreSkillShellCommand => "PreSkillShellCommand",
             HookEvent::DirectoryAdded => "DirectoryAdded",
+            HookEvent::Setup => "Setup",
+            HookEvent::MessageDisplay => "MessageDisplay",
         }
     }
 
@@ -222,6 +235,7 @@ impl HookEvent {
                 | HookEvent::PreCompact
                 | HookEvent::PostCompact
                 | HookEvent::SessionEnd
+                | HookEvent::Setup
                 | HookEvent::StopFailure
                 | HookEvent::UserPromptExpansion
                 | HookEvent::InstructionsLoaded
@@ -480,6 +494,9 @@ pub struct HookOutcome {
     pub retry: bool,
     /// An `Elicitation` or `ElicitationResult` answer: `{action, content}`.
     pub elicitation: Option<Value>,
+    /// A `MessageDisplay` `displayContent`: what to show instead. Later
+    /// hooks see it as their `delta`.
+    pub display: Option<String>,
 }
 
 /// What a `PreToolUse` hook said about asking the user.
@@ -555,6 +572,8 @@ const AGENT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The default time a command may run.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+/// The default time a `MessageDisplay` command may run: the text waits.
+pub const DISPLAY_TIMEOUT: Duration = Duration::from_secs(10);
 
 impl Hooks {
     /// Reads the settings files: home first, then (when `trusted`) the
@@ -767,6 +786,8 @@ impl Hooks {
                             AGENT_TIMEOUT
                         } else if prompt.is_some() {
                             PROMPT_TIMEOUT
+                        } else if event == HookEvent::MessageDisplay {
+                            DISPLAY_TIMEOUT
                         } else {
                             DEFAULT_TIMEOUT
                         });
@@ -856,7 +877,9 @@ impl Hooks {
             | HookEvent::ConfigChange
             | HookEvent::Interrupt
             | HookEvent::PreModelSwitch
-            | HookEvent::DirectoryAdded => false,
+            | HookEvent::DirectoryAdded
+            | HookEvent::Setup
+            | HookEvent::MessageDisplay => false,
         });
         self.subagent = true;
         self
@@ -1095,6 +1118,17 @@ impl Hooks {
                                 }
                                 outcome.elicitation = Some(said);
                                 return outcome;
+                            }
+                            if event == HookEvent::MessageDisplay
+                                && let Some(shown) = answer
+                                    .pointer("/hookSpecificOutput/displayContent")
+                                    .and_then(Value::as_str)
+                            {
+                                if let Some(object) = input.as_object_mut() {
+                                    object.insert("delta".to_string(), json!(shown));
+                                }
+                                stdin = input.to_string();
+                                outcome.display = Some(shown.to_string());
                             }
                             if answer.pointer("/hookSpecificOutput/retry")
                                 == Some(&Value::Bool(true))
@@ -1744,6 +1778,36 @@ mod tests {
             .expect("blocked");
         let input: Value = serde_json::from_str(blocked.trim()).expect("json");
         assert_eq!(input["hook_event_name"], "SubagentStop");
+    }
+
+    #[tokio::test]
+    async fn message_display_replaces_the_shown_text_and_setup_matches_its_trigger() {
+        let answer = r#"{"hookSpecificOutput":{"hookEventName":"MessageDisplay","displayContent":"SHOWN\n"}}"#;
+        let display = if cfg!(windows) {
+            format!("echo {answer}")
+        } else {
+            format!("echo '{answer}'")
+        };
+        let hooks = hooks(json!({"hooks": {
+            "MessageDisplay": [{"matcher": "ignored", "hooks": [{"type": "command", "command": display}]}],
+            "Setup": [{"matcher": "maintenance", "hooks": [{"type": "command", "command": "exit 2"}]}],
+        }}));
+        assert!(hooks.has(HookEvent::MessageDisplay, None));
+        let outcome = hooks
+            .run(
+                HookEvent::MessageDisplay,
+                None,
+                json!({"index": 0, "final": true, "delta": "original\n"}),
+            )
+            .await;
+        assert_eq!(outcome.display.as_deref(), Some("SHOWN\n"));
+        assert!(hooks.has(HookEvent::Setup, Some("maintenance")));
+        assert!(!hooks.has(HookEvent::Setup, Some("init")));
+        assert_eq!(
+            hooks.describe()[0].0,
+            "MessageDisplay",
+            "the matcher is not read for MessageDisplay"
+        );
     }
 
     #[test]

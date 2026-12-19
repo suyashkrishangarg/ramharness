@@ -5,6 +5,7 @@
 //! questions from the engine. This module owns the real terminal and turns
 //! the UI's [`ui::Action`]s into server calls.
 
+pub(crate) mod display;
 mod editor;
 mod history;
 mod status_line;
@@ -49,8 +50,12 @@ pub(crate) enum UiEvent {
 
 type Sender = mpsc::UnboundedSender<UiEvent>;
 
-/// Forwards a turn's events to the UI.
-struct ChannelNotifier(Sender);
+/// Forwards a turn's events to the UI, through MessageDisplay hooks when
+/// there are any.
+struct ChannelNotifier {
+    tx: Sender,
+    display: Option<Arc<display::MessageDisplay>>,
+}
 
 impl Notifier for ChannelNotifier {
     fn send(&self, _value: Value) -> NotifyFuture<'_> {
@@ -58,10 +63,25 @@ impl Notifier for ChannelNotifier {
     }
 
     fn notify(&self, method: &str, params: Value) -> NotifyFuture<'_> {
-        if method == "event" {
-            let _ = self.0.send(UiEvent::Event(params["event"].clone()));
+        if method != "event" {
+            return Box::pin(async { Ok(()) });
         }
-        Box::pin(async { Ok(()) })
+        let event = params["event"].clone();
+        let Some(display) = self.display.clone() else {
+            let _ = self.tx.send(UiEvent::Event(event));
+            return Box::pin(async { Ok(()) });
+        };
+        let tx = self.tx.clone();
+        let session_id = params["session_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        Box::pin(async move {
+            for shown in display.event(&session_id, event).await {
+                let _ = tx.send(UiEvent::Event(shown));
+            }
+            Ok(())
+        })
     }
 }
 
@@ -166,6 +186,14 @@ fn export(workspace: &str, path: &str, text: &str) -> Result<PathBuf, String> {
     Ok(file)
 }
 
+/// What the UI loop shows through, besides the server: the `statusLine`
+/// command and MessageDisplay hooks.
+#[derive(Default)]
+pub(crate) struct Extras {
+    pub(crate) status_line: Option<StatusLine>,
+    pub(crate) display: Option<Arc<display::MessageDisplay>>,
+}
+
 /// The UI loop: runs until the user leaves or input ends; returns the
 /// session id in use at the end (`/clear` starts new ones).
 pub(crate) async fn run_loop<W: Write>(
@@ -175,8 +203,12 @@ pub(crate) async fn run_loop<W: Write>(
     tx: Sender,
     mut rx: mpsc::UnboundedReceiver<UiEvent>,
     first_prompt: Option<String>,
-    status_line: Option<StatusLine>,
+    extras: Extras,
 ) -> String {
+    let Extras {
+        status_line,
+        display,
+    } = extras;
     let mut ticker = tokio::time::interval(Duration::from_millis(120));
     if let Some(line) = &status_line {
         line.refresh(ui, &tx);
@@ -196,8 +228,12 @@ pub(crate) async fn run_loop<W: Write>(
             match action {
                 Action::Prompt(prompt) => {
                     let (server, tx, session_id) = (server.clone(), tx.clone(), session_id.clone());
+                    let display = display.clone();
                     tokio::spawn(async move {
-                        let notifier = ChannelNotifier(tx.clone());
+                        let notifier = ChannelNotifier {
+                            tx: tx.clone(),
+                            display,
+                        };
                         let outcome = server
                             .handle(
                                 "session/prompt",
@@ -460,6 +496,10 @@ pub(crate) async fn chat(mut args: crate::RunArgs) -> anyhow::Result<()> {
         args.session_id = Some(last);
         args.resume = true;
     }
+    crate::setup_hooks(&args, &workspace).await;
+    if args.init_only {
+        return Ok(());
+    }
     let (tx, rx) = mpsc::unbounded_channel();
     let approver: Arc<dyn ram_agent::Approver> = Arc::new(ChannelApprover(tx.clone()));
     let server = Arc::new(crate::server_for(
@@ -575,7 +615,10 @@ pub(crate) async fn chat(mut args: crate::RunArgs) -> anyhow::Result<()> {
         tx,
         rx,
         first,
-        status_line,
+        Extras {
+            status_line,
+            display: display::MessageDisplay::discover(&workspace, home.as_deref(), trusted),
+        },
     )
     .await;
     ui.finish();

@@ -90,6 +90,10 @@ takes the same options as `run`, except `--json` and `--worktree`, and the promp
 - **Commands:** `/model provider:model`, `/mode`, `/plan`, `/cost`, `/context`, `/status`,
   `/export [file]`, `/add-dir <path>`, `/clear`, `/help` and `/exit`.
 - A `statusLine` command in the settings files replaces the status line (Design.md).
+- `--init` and `--maintenance` run the Setup hooks first. `--init-only` runs the Setup `init`
+  hooks and the SessionStart `startup` hooks, then exits; on `run` it needs no prompt.
+- MessageDisplay hooks change how the model's text is shown in `chat` and in `run`'s text
+  output. The log is not changed (ADR 0021 addendum).
 - Any other `/command` goes to the session, so `/review`, `/init`, `/compact` and custom
   commands work as they do in `run`.
 - On exit it prints the `--resume` line for the session.

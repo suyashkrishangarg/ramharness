@@ -542,3 +542,43 @@ calls a tool of a connected MCP server in a command's place.
 - **Output:** plain stdout or `additionalContext` reaches the model. It cannot block.
 - **Details** are in ADR 0045.
 - Hook events: 31.
+
+## Addendum, 19 December 2026: Setup and MessageDisplay
+
+Both follow Claude Code's hooks reference (code.claude.com/docs/en/hooks).
+
+- **Setup:**
+  - **When:** `run --init` or `--maintenance`, before the session starts, and the same flags on
+    `chat`. `--init-only` runs the Setup `init` hooks and the SessionStart `startup` hooks, then
+    exits without a prompt.
+  - **Matcher:** `trigger`, either `init` or `maintenance`.
+  - **Input:** `{trigger}`, plus `session_id` when `--session-id` is given.
+  - **Output:** ignored. It cannot block: the run goes on whatever the exit code.
+  - `run` trusts its workspace, so the workspace's Setup hooks run.
+- **MessageDisplay:**
+  - **When:** while a client shows an assistant message.
+    - `chat` sends each batch of completed lines. A partial line waits for its end.
+    - `run`'s text output sends each message once, whole, with `index` 0 and `final` true, as
+      Claude Code's non-interactive runs do.
+    - JSON output never runs it: a JSON client shows text itself.
+  - **Matcher:** none; a `matcher` is ignored.
+  - **Input:** `{session_id, turn_id, message_id, index, final, delta}`.
+  - **Output:** `hookSpecificOutput.displayContent` replaces the batch on screen. A later hook
+    sees it as its `delta`.
+  - **What it cannot do:** block, or change the logged message and what the model sees.
+  - **Timeout:** 10 seconds by default. On a failure the original text is shown.
+  - **In chat:** when a message ends with a newline, its last batch was already sent with
+    `final: false`.
+- **CwdChanged** does not apply. Each shell call names its own working directory, so none
+  persists between calls to change.
+- Hook events: 33. TeammateIdle waits for agent teams.
+- **Verified:**
+  - `message_display_replaces_the_shown_text_and_setup_matches_its_trigger` (hooks);
+  - `completed_lines_are_shown_through_the_hook` (chat): it checks the batches, the `index`
+    and `final` values, and that a replaced batch is shown;
+  - `setup_hooks_run_for_init_only_and_maintenance` (CLI end to end);
+  - mutation checks (each fails its test): ignoring `displayContent` in chat, not parsing
+    it, and always using the `init` trigger;
+  - live with Gemini 3.5 flash lite (`run`): the hook got the whole message once, with
+    `index` 0 and `final` true. The terminal showed its upper-cased version, and the session log
+    kept the original.

@@ -31,16 +31,17 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 
 ## Hooks
 
-- **Events (31):** PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch,
+- **Events (33):** PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch,
   UserPromptSubmit, UserPromptExpansion, Stop, StopFailure, SubagentStart, SubagentStop,
   SessionStart, SessionEnd, PreCompact, PostCompact, Notification, PermissionRequest,
   InstructionsLoaded, PreModelSwitch, PostModelSwitch, PermissionDenied, TaskCreated,
   TaskCompleted, WorktreeCreate, WorktreeRemove, FileChanged, ConfigChange, Interrupt,
-  Elicitation, ElicitationResult, PreSkillShellCommand and DirectoryAdded (31). All are Done.
+  Elicitation, ElicitationResult, PreSkillShellCommand, DirectoryAdded, Setup and
+  MessageDisplay (33). All are Done.
 - **Not applicable:** CwdChanged. ramharness has no working directory that persists between
   shell calls; each call names its own `workdir`.
-- **Missing events** (Claude Code has 35; ramharness has 31): Setup, MessageDisplay, CwdChanged
-  and TeammateIdle (needs agent teams). An earlier count left out CwdChanged.
+- **Missing event:** TeammateIdle (needs agent teams). Claude Code has 35 events; ramharness has
+  33, and CwdChanged does not apply.
 - **`` !`command` `` in slash commands and skills:** Done (ADR 0021 addenda).
 - **MCP elicitation:** Done. Servers may ask for a form or a page to open; hooks answer first,
   then the user (ADR 0021 addendum).
@@ -101,5 +102,5 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 1. **ExitPlanMode:** done (ADR 0029 addendum).
 2. **SendMessage:** done (ADR 0020 addendum).
 3. **Scheduling:** done in `serve`, and jobs outlive the process (ADR 0040 addendum).
-4. **The missing hook events:** Interrupt, PreModelSwitch and Elicitation are done (ADR 0021 addendum); five remain.
+4. **The missing hook events:** all are done except TeammateIdle, which needs agent teams (ADR 0021 addenda).
 5. **Speed:** a workspace snapshot cuts orientation steps (ADR 0043). **The terminal UI** v1 is done (ADR 0044).
