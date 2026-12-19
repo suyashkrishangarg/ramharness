@@ -33,8 +33,8 @@ decision record (ADR) in [adr/](adr/), which explains the design and how it was 
 download's SHA-256 and adds ramharness to your user PATH:
 
 ```powershell
-gh release download --repo suyashkrishangarg/ramharness --pattern install.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1   # -Version v0.1.0, -InstallDir, -NoPath
+gh release download --repo suyashkrishangarg/ramharness --pattern install.ps1 --dir $env:TEMP --clobber
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install.ps1"   # -Version v0.1.0, -InstallDir, -NoPath
 ```
 
 While the repository is private, the installer needs `gh auth login` or a `GITHUB_TOKEN` with
@@ -144,7 +144,7 @@ CLI's flag names, for scripts written for Codex.
 The extension in [ide/vscode](../ide/vscode/README.md) adds a ramharness chat to the activity
 bar. Enter sends, and steers the agent while it works. Tool calls show as lines you can expand.
 Approvals open a dialog, and the agent's questions open VS Code's picker. Install the `.vsix`
-from the release with `code --install-extension ramharness-0.1.0.vsix`. The extension runs
+from the release with `code --install-extension <path to ramharness-0.1.0.vsix>`. The extension runs
 `ramharness serve --stdio` for you.
 
 ### A server: `ramharness serve`

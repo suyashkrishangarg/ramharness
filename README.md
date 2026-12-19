@@ -54,8 +54,8 @@ The installer checks the download's SHA-256, puts `ramharness.exe` in your user 
 it to your PATH, with no administrator rights:
 
 ```powershell
-gh release download --repo suyashkrishangarg/ramharness --pattern install.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
+gh release download --repo suyashkrishangarg/ramharness --pattern install.ps1 --dir $env:TEMP --clobber
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install.ps1"
 ```
 
 Or unzip `ramharness-<version>-windows-x64.zip` from the release yourself.
