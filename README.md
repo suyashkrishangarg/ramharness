@@ -43,8 +43,9 @@ It is written in Rust and runs on Windows, Linux and macOS.
 - **Built to be measured.** The Harness Lab benchmarks ramharness against Codex and Claude Code.
   `evolve` tunes the harness for each model and keeps only changes that score better.
 - **In VS Code and Desktop.** A sidebar chat extension ([ide/vscode](ide/vscode/README.md)) with
-  active-file/selection context and inline diffs, plus a native Rust GPU desktop app
-  ([desktop](desktop/README.md), zero Chromium, 14.6 MB release binary) inspired by Claude Desktop.
+  active-file/selection context and inline diffs, plus a native Rust desktop app
+  ([desktop](desktop/README.md), `glow` OpenGL, zero Chromium, **8.2 MB** release binary, **96 MB** RAM)
+  inspired by Claude Desktop ([ADR 0052](docs/adr/0052-desktop-and-tui-v2.md)).
 - **Embeddable.** A JSON-RPC server (stdio, pipe, TCP, HTTP+SSE, WebSocket) with Python and
   TypeScript SDKs.
 

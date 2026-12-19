@@ -41,6 +41,10 @@ pub enum BackendMsg {
         summary: String,
         reason: String,
     },
+    Question {
+        id: String,
+        questions: Vec<Value>,
+    },
     Notice(String),
     Error(String),
     Disconnected,
@@ -191,6 +195,17 @@ impl BackendClient {
         )
     }
 
+    pub fn answer_question(&self, approval_id: &str, answers: Value) -> Result<u64, String> {
+        self.send_request(
+            "approval/resolve",
+            json!({
+                "approval_id": approval_id,
+                "decision": "allow",
+                "edited_arguments": answers,
+            }),
+        )
+    }
+
     pub fn resume_session(&self, session_id: &str) -> Result<u64, String> {
         self.send_request("session/resume", json!({ "session_id": session_id }))
     }
@@ -237,6 +252,13 @@ fn read_loop<R: std::io::Read>(
                         reason: params["reason"].as_str().unwrap_or_default().to_string(),
                     });
                 }
+                "ask/question" => {
+                    let list = params["questions"].as_array().cloned().unwrap_or_default();
+                    let _ = tx.send(BackendMsg::Question {
+                        id: params["approval_id"].as_str().unwrap_or_default().to_string(),
+                        questions: list,
+                    });
+                }
                 _ => {}
             }
             repaint();
@@ -277,8 +299,8 @@ fn read_loop<R: std::io::Read>(
                     .filter_map(|s| {
                         Some(SessionSummary {
                             session_id: s["session_id"].as_str()?.to_string(),
-                            updated_at: s["updated_at"].as_str().unwrap_or_default().to_string(),
-                            event_count: s["events"].as_u64().unwrap_or(0),
+                            updated_at: s["status"].as_str().unwrap_or_default().to_string(),
+                            event_count: s["event_count"].as_u64().unwrap_or(0),
                         })
                     })
                     .collect();
@@ -308,4 +330,54 @@ pub fn default_exe() -> String {
         }
     }
     "ramharness".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn live_session_round_trips_echo_prompt_over_stdio() {
+        let exe = Path::new("../engine/target/debug/ramharness.exe");
+        if !exe.is_file() {
+            return;
+        }
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = LaunchConfig {
+            exe: exe.display().to_string(),
+            workspace: temp.path().display().to_string(),
+            provider: "echo".to_string(),
+            model: String::new(),
+            permission_mode: "workspace-write".to_string(),
+            plan: false,
+            allow_network: false,
+        };
+        let client = BackendClient::spawn(&config, || {}).expect("spawn backend");
+        let mut session_id = None;
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while std::time::Instant::now() < deadline && session_id.is_none() {
+            if let Ok(BackendMsg::Ready { session_id: sid, .. }) =
+                client.rx.recv_timeout(Duration::from_millis(200))
+            {
+                session_id = Some(sid);
+            }
+        }
+        let sid = session_id.expect("session ready");
+        client.prompt(&sid, "hello desktop").expect("send prompt");
+        let mut got_done = false;
+        let mut saw_event = false;
+        while std::time::Instant::now() < deadline && !got_done {
+            match client.rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(BackendMsg::Event(_)) => saw_event = true,
+                Ok(BackendMsg::TurnDone { error }) => {
+                    assert!(error.is_none(), "unexpected error: {error:?}");
+                    got_done = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(saw_event, "expected at least one streamed session event");
+        assert!(got_done, "expected turn completion");
+    }
 }

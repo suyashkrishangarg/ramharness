@@ -1,6 +1,7 @@
 //! Claude-Desktop-style native Rust GUI for `ramharness`.
 
 use std::collections::VecDeque;
+use std::path::Path;
 
 use eframe::egui;
 use eframe::egui::Align;
@@ -15,7 +16,9 @@ use eframe::egui::ScrollArea;
 use eframe::egui::Stroke;
 use eframe::egui::TextEdit;
 use eframe::egui::Vec2;
+use serde_json::Value;
 
+use crate::markdown::render_markdown;
 use crate::rpc::BackendClient;
 use crate::rpc::BackendMsg;
 use crate::rpc::LaunchConfig;
@@ -49,6 +52,15 @@ struct PendingApproval {
     reason: String,
 }
 
+#[derive(Debug, Clone)]
+struct PendingQuestion {
+    id: String,
+    questions: Vec<Value>,
+    index: usize,
+    custom: String,
+    answers: serde_json::Map<String, Value>,
+}
+
 pub struct RamharnessApp {
     theme: ThemeMode,
     config: LaunchConfig,
@@ -60,7 +72,12 @@ pub struct RamharnessApp {
     running: bool,
     status_line: String,
     approvals: VecDeque<PendingApproval>,
+    questions: VecDeque<PendingQuestion>,
     show_settings: bool,
+    show_files: bool,
+    show_palette: bool,
+    palette_query: String,
+    workspace_files: Vec<String>,
     context_limit: u64,
 }
 
@@ -71,15 +88,19 @@ impl RamharnessApp {
             .unwrap_or_else(|_| ".".to_string());
         let theme = ThemeMode::Dark;
         Palette::for_mode(theme).apply(&cc.egui_ctx, theme);
+        cc.egui_ctx.options_mut(|opts| {
+            opts.theme_preference = egui::ThemePreference::Dark;
+        });
         let config = LaunchConfig {
             exe: default_exe(),
-            workspace,
+            workspace: workspace.clone(),
             provider: "echo".to_string(),
             model: String::new(),
             permission_mode: "workspace-write".to_string(),
             plan: false,
             allow_network: false,
         };
+        let workspace_files = scan_workspace_files(Path::new(&workspace), 160);
         let mut app = Self {
             theme,
             config,
@@ -89,9 +110,14 @@ impl RamharnessApp {
             transcript: Transcript::default(),
             input: String::new(),
             running: false,
-            status_line: "Ready — click New chat or send a message".to_string(),
+            status_line: "Connecting…".to_string(),
             approvals: VecDeque::new(),
+            questions: VecDeque::new(),
             show_settings: false,
+            show_files: false,
+            show_palette: false,
+            palette_query: String::new(),
+            workspace_files,
             context_limit: 128_000,
         };
         app.connect(&cc.egui_ctx);
@@ -102,8 +128,10 @@ impl RamharnessApp {
         let ctx_clone = ctx.clone();
         self.transcript.clear();
         self.approvals.clear();
+        self.questions.clear();
         self.running = false;
         self.session_id = None;
+        self.workspace_files = scan_workspace_files(Path::new(&self.config.workspace), 160);
         match BackendClient::spawn(&self.config, move || ctx_clone.request_repaint()) {
             Ok(client) => {
                 self.backend = Some(client);
@@ -114,6 +142,14 @@ impl RamharnessApp {
                 self.status_line = err;
             }
         }
+    }
+
+    fn toggle_theme(&mut self, ctx: &egui::Context) {
+        self.theme = match self.theme {
+            ThemeMode::Dark => ThemeMode::Light,
+            ThemeMode::Light => ThemeMode::Dark,
+        };
+        Palette::for_mode(self.theme).apply(ctx, self.theme);
     }
 
     fn drain_backend(&mut self) {
@@ -152,6 +188,9 @@ impl RamharnessApp {
                         Some(err) => format!("Stopped: {err}"),
                         None => "Ready".to_string(),
                     };
+                    if let Some(backend) = &self.backend {
+                        let _ = backend.list_sessions();
+                    }
                 }
                 BackendMsg::Approval {
                     id,
@@ -165,6 +204,17 @@ impl RamharnessApp {
                         summary,
                         reason,
                     });
+                }
+                BackendMsg::Question { id, questions } => {
+                    if !questions.is_empty() {
+                        self.questions.push_back(PendingQuestion {
+                            id,
+                            questions,
+                            index: 0,
+                            custom: String::new(),
+                            answers: serde_json::Map::new(),
+                        });
+                    }
                 }
                 BackendMsg::Notice(text) => {
                     self.transcript.items.push(Item::Note {
@@ -182,8 +232,8 @@ impl RamharnessApp {
                 BackendMsg::Disconnected => {
                     self.running = false;
                     self.backend = None;
-                    self.status_line = "Backend disconnected. Click New chat to reconnect."
-                        .to_string();
+                    self.status_line =
+                        "Backend disconnected. Click New chat to reconnect.".to_string();
                 }
             }
         }
@@ -222,8 +272,8 @@ impl RamharnessApp {
         let ctx = root_ui.ctx().clone();
         egui::Panel::left("sidebar")
             .resizable(true)
-            .default_size(256.0)
-            .size_range(210.0..=360.0)
+            .default_size(258.0)
+            .size_range(216.0..=360.0)
             .frame(
                 Frame::new()
                     .fill(p.sidebar_bg)
@@ -231,18 +281,19 @@ impl RamharnessApp {
             )
             .show(root_ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("ramharness").size(18.0).strong().color(p.text));
+                    ui.label(
+                        RichText::new("ramharness")
+                            .size(18.0)
+                            .strong()
+                            .color(p.text),
+                    );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let toggle = match self.theme {
                             ThemeMode::Dark => "Light",
                             ThemeMode::Light => "Dark",
                         };
                         if ui.small_button(toggle).clicked() {
-                            self.theme = match self.theme {
-                                ThemeMode::Dark => ThemeMode::Light,
-                                ThemeMode::Light => ThemeMode::Dark,
-                            };
-                            Palette::for_mode(self.theme).apply(&ctx, self.theme);
+                            self.toggle_theme(&ctx);
                         }
                     });
                 });
@@ -251,9 +302,12 @@ impl RamharnessApp {
                 if ui
                     .add_sized(
                         [ui.available_width(), 34.0],
-                        egui::Button::new(RichText::new("+ New chat").strong().color(Color32::WHITE))
-                            .fill(p.accent)
-                            .corner_radius(CornerRadius::same(8)),
+                        egui::Button::new(
+                            RichText::new("+ New chat").strong().color(Color32::WHITE),
+                        )
+                        .fill(p.accent)
+                        .stroke(Stroke::NONE)
+                        .corner_radius(CornerRadius::same(8)),
                     )
                     .clicked()
                 {
@@ -312,6 +366,7 @@ impl RamharnessApp {
                         }
                     });
                 let prev_plan = self.config.plan;
+                ui.add_space(4.0);
                 ui.checkbox(&mut self.config.plan, "Plan mode");
                 ui.checkbox(&mut self.config.allow_network, "Allow network");
 
@@ -322,12 +377,21 @@ impl RamharnessApp {
                 }
 
                 ui.add_space(10.0);
-                if ui.small_button("Workspace & exe settings").clicked() {
-                    self.show_settings = !self.show_settings;
-                }
+                ui.horizontal(|ui| {
+                    if ui.small_button("Workspace").clicked() {
+                        self.show_settings = !self.show_settings;
+                    }
+                    if ui.small_button("Files").clicked() {
+                        self.show_files = !self.show_files;
+                    }
+                    if ui.small_button("Ctrl+K").clicked() {
+                        self.show_palette = true;
+                        self.palette_query.clear();
+                    }
+                });
                 if self.show_settings {
                     ui.add_space(6.0);
-                    ui.label(RichText::new("Workspace").size(11.0).color(p.muted));
+                    ui.label(RichText::new("Folder").size(11.0).color(p.muted));
                     ui.add(
                         TextEdit::singleline(&mut self.config.workspace)
                             .desired_width(ui.available_width()),
@@ -346,23 +410,42 @@ impl RamharnessApp {
                 ui.add_space(14.0);
                 ui.label(RichText::new("Recent sessions").size(11.5).color(p.muted));
                 ui.add_space(4.0);
-                ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                    let mut resume_id = None;
-                    for s in &self.sessions {
-                        let active = self.session_id.as_deref() == Some(s.session_id.as_str());
-                        let label = format!("{}  ({} ev)", short_id(&s.session_id), s.event_count);
-                        let resp = ui.selectable_label(active, label);
-                        if resp.clicked() && !active {
-                            resume_id = Some(s.session_id.clone());
+                ScrollArea::vertical()
+                    .max_height((ui.available_height() - 62.0).max(80.0))
+                    .show(ui, |ui| {
+                        let mut resume_id = None;
+                        for s in &self.sessions {
+                            let active = self.session_id.as_deref() == Some(s.session_id.as_str());
+                            let fill = if active {
+                                p.accent_soft
+                            } else {
+                                Color32::TRANSPARENT
+                            };
+                            let text_color = if active { p.text } else { p.muted };
+                            let stroke = if active {
+                                Stroke::new(1.0, p.accent)
+                            } else {
+                                Stroke::NONE
+                            };
+                            let label =
+                                format!("{}  ·  {} ev", short_id(&s.session_id), s.event_count);
+                            let btn = egui::Button::new(RichText::new(label).size(12.0).color(text_color))
+                                .fill(fill)
+                                .stroke(stroke)
+                                .corner_radius(CornerRadius::same(7))
+                                .min_size(Vec2::new(ui.available_width(), 26.0));
+                            if ui.add(btn).clicked() && !active {
+                                resume_id = Some(s.session_id.clone());
+                            }
                         }
-                    }
-                    if let (Some(sid), Some(backend)) = (resume_id, &self.backend) {
-                        self.transcript.clear();
-                        let _ = backend.resume_session(&sid);
-                    }
-                });
+                        if let (Some(sid), Some(backend)) = (resume_id, &self.backend) {
+                            self.transcript.clear();
+                            let _ = backend.resume_session(&sid);
+                        }
+                    });
 
                 ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+                    ui.label(RichText::new(&self.status_line).size(11.0).color(p.muted));
                     if self.transcript.context_tokens > 0 {
                         let ratio = (self.transcript.context_tokens as f32
                             / self.context_limit as f32)
@@ -383,55 +466,71 @@ impl RamharnessApp {
                             .color(p.muted),
                         );
                     }
-                    ui.label(
-                        RichText::new(&self.status_line)
-                            .size(11.0)
-                            .color(p.muted),
-                    );
                 });
             });
     }
 
-    fn render_main(&mut self, root_ui: &mut egui::Ui, p: Palette) {
+    fn render_file_drawer(&mut self, root_ui: &mut egui::Ui, p: Palette) {
+        if !self.show_files {
+            return;
+        }
+        egui::Panel::right("files")
+            .resizable(true)
+            .default_size(240.0)
+            .size_range(180.0..=360.0)
+            .frame(
+                Frame::new()
+                    .fill(p.sidebar_bg)
+                    .inner_margin(Margin::symmetric(12, 14)),
+            )
+            .show(root_ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Workspace files").strong().color(p.text));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.small_button("Close").clicked() {
+                            self.show_files = false;
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                ScrollArea::vertical().show(ui, |ui| {
+                    let mut picked = None;
+                    for rel in &self.workspace_files {
+                        let btn = egui::Button::new(
+                            RichText::new(rel).monospace().size(11.5).color(p.muted),
+                        )
+                        .fill(Color32::TRANSPARENT)
+                        .stroke(Stroke::NONE)
+                        .min_size(Vec2::new(ui.available_width(), 22.0));
+                        if ui.add(btn).clicked() {
+                            picked = Some(rel.clone());
+                        }
+                    }
+                    if let Some(rel) = picked {
+                        if !self.input.is_empty() && !self.input.ends_with(' ') {
+                            self.input.push(' ');
+                        }
+                        self.input.push('@');
+                        self.input.push_str(&rel);
+                        self.input.push(' ');
+                    }
+                });
+            });
+    }
+
+    fn render_composer(&mut self, root_ui: &mut egui::Ui, p: Palette) {
         let ctx = root_ui.ctx().clone();
-        egui::CentralPanel::default()
+        egui::Panel::bottom("composer")
             .frame(
                 Frame::new()
                     .fill(p.canvas_bg)
-                    .inner_margin(Margin::symmetric(24, 16)),
+                    .inner_margin(Margin::symmetric(24, 12)),
             )
             .show(root_ui, |ui| {
                 let col_width = ui.available_width().min(780.0);
                 let side_pad = ((ui.available_width() - col_width) * 0.5).max(0.0);
 
-                let bottom_reserve = if self.approvals.is_empty() { 118.0 } else { 210.0 };
-                let scroll_height = (ui.available_height() - bottom_reserve).max(120.0);
-
-                // Centered conversation column
-                ScrollArea::vertical()
-                    .max_height(scroll_height)
-                    .auto_shrink([false, false])
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.add_space(side_pad);
-                            ui.vertical(|ui| {
-                                ui.set_width(col_width);
-                                if self.transcript.items.is_empty() {
-                                    self.render_empty_state(ui, p);
-                                } else {
-                                    for item in &self.transcript.items {
-                                        render_item(ui, p, item);
-                                        ui.add_space(10.0);
-                                    }
-                                }
-                            });
-                        });
-                    });
-
-                ui.add_space(10.0);
-
-                // Inline approval card
+                // Pending approval card
                 if let Some(approval) = self.approvals.front().cloned() {
                     ui.horizontal(|ui| {
                         ui.add_space(side_pad);
@@ -463,7 +562,8 @@ impl RamharnessApp {
                                                 egui::Button::new(
                                                     RichText::new("Allow").color(Color32::WHITE),
                                                 )
-                                                .fill(p.ok),
+                                                .fill(p.ok)
+                                                .stroke(Stroke::NONE),
                                             )
                                             .clicked()
                                         {
@@ -474,7 +574,8 @@ impl RamharnessApp {
                                         }
                                         if ui.button("Deny").clicked() {
                                             if let Some(backend) = &self.backend {
-                                                let _ = backend.resolve_approval(&approval.id, false);
+                                                let _ =
+                                                    backend.resolve_approval(&approval.id, false);
                                             }
                                             self.approvals.pop_front();
                                         }
@@ -482,6 +583,68 @@ impl RamharnessApp {
                                 });
                         });
                     });
+                    ui.add_space(8.0);
+                }
+
+                // Pending ask/question card
+                if let Some(qstate) = self.questions.front_mut() {
+                    let mut finish_answers = None;
+                    let q_id = qstate.id.clone();
+                    let q_val = qstate.questions[qstate.index].clone();
+                    let prompt = q_val["question"].as_str().unwrap_or("Question").to_string();
+                    let options = q_val["options"].as_array().cloned().unwrap_or_default();
+                    ui.horizontal(|ui| {
+                        ui.add_space(side_pad);
+                        ui.vertical(|ui| {
+                            ui.set_width(col_width);
+                            Frame::new()
+                                .fill(p.surface_bg)
+                                .stroke(Stroke::new(1.0, p.accent))
+                                .corner_radius(CornerRadius::same(12))
+                                .inner_margin(Margin::same(12))
+                                .show(ui, |ui| {
+                                    ui.label(RichText::new(&prompt).strong().color(p.text));
+                                    ui.add_space(6.0);
+                                    let mut picked: Option<String> = None;
+                                    ui.horizontal_wrapped(|ui| {
+                                        for opt in &options {
+                                            let label = opt["label"].as_str().unwrap_or("Option");
+                                            if ui.button(label).clicked() {
+                                                picked = Some(label.to_string());
+                                            }
+                                        }
+                                    });
+                                    ui.add_space(4.0);
+                                    ui.horizontal(|ui| {
+                                        ui.add(
+                                            TextEdit::singleline(&mut qstate.custom)
+                                                .hint_text("Or type your own answer")
+                                                .desired_width((ui.available_width() - 80.0).max(120.0)),
+                                        );
+                                        if ui.button("Answer").clicked()
+                                            && !qstate.custom.trim().is_empty()
+                                        {
+                                            picked = Some(qstate.custom.trim().to_string());
+                                            qstate.custom.clear();
+                                        }
+                                    });
+                                    if let Some(ans) = picked {
+                                        qstate.answers.insert(prompt, Value::String(ans));
+                                        qstate.index += 1;
+                                        if qstate.index >= qstate.questions.len() {
+                                            finish_answers =
+                                                Some(Value::Object(qstate.answers.clone()));
+                                        }
+                                    }
+                                });
+                        });
+                    });
+                    if let Some(answers) = finish_answers {
+                        if let Some(backend) = &self.backend {
+                            let _ = backend.answer_question(&q_id, answers);
+                        }
+                        self.questions.pop_front();
+                    }
                     ui.add_space(8.0);
                 }
 
@@ -515,8 +678,8 @@ impl RamharnessApp {
                                 );
                                 let submit_key = resp.has_focus()
                                     && ctx.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.shift);
-                                let cancel_key = self.running
-                                    && ctx.input(|i| i.key_pressed(Key::Escape));
+                                let cancel_key =
+                                    self.running && ctx.input(|i| i.key_pressed(Key::Escape));
                                 if cancel_key
                                     && let (Some(backend), Some(sid)) =
                                         (&self.backend, &self.session_id)
@@ -547,6 +710,7 @@ impl RamharnessApp {
                                                         .color(Color32::WHITE),
                                                 )
                                                 .fill(p.accent)
+                                                .stroke(Stroke::NONE)
                                                 .corner_radius(CornerRadius::same(8)),
                                             )
                                             .clicked()
@@ -571,12 +735,44 @@ impl RamharnessApp {
             });
     }
 
-    fn render_empty_state(&mut self, ui: &mut egui::Ui, p: Palette) {
-        ui.add_space(64.0);
+    fn render_main(&mut self, root_ui: &mut egui::Ui, p: Palette) {
+        egui::CentralPanel::default()
+            .frame(
+                Frame::new()
+                    .fill(p.canvas_bg)
+                    .inner_margin(Margin::symmetric(24, 16)),
+            )
+            .show(root_ui, |ui| {
+                let col_width = ui.available_width().min(780.0);
+                let side_pad = ((ui.available_width() - col_width) * 0.5).max(0.0);
+                ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.add_space(side_pad);
+                            ui.vertical(|ui| {
+                                ui.set_width(col_width);
+                                if self.transcript.items.is_empty() {
+                                    self.render_empty_state(ui, p, col_width);
+                                } else {
+                                    for item in &self.transcript.items {
+                                        render_item(ui, p, item);
+                                        ui.add_space(12.0);
+                                    }
+                                }
+                            });
+                        });
+                    });
+            });
+    }
+
+    fn render_empty_state(&mut self, ui: &mut egui::Ui, p: Palette, col_width: f32) {
+        ui.add_space(72.0);
         ui.vertical_centered(|ui| {
             ui.label(
                 RichText::new("What are we building today?")
-                    .size(26.0)
+                    .size(28.0)
                     .strong()
                     .color(p.text),
             );
@@ -590,27 +786,33 @@ impl RamharnessApp {
                 .size(13.5)
                 .color(p.muted),
             );
-            ui.add_space(24.0);
+            ui.add_space(28.0);
             let starters = [
-                "Explain this repository's architecture",
-                "Find and fix the most important bug",
-                "Review my uncommitted git changes",
+                "Explain this architecture",
+                "Find and fix a bug",
+                "Review git changes",
             ];
+            let gap = 12.0;
+            let card_w = ((col_width - gap * 2.0) / 3.0).clamp(150.0, 230.0);
+            let total_w = card_w * 3.0 + gap * 2.0;
             let mut chosen = None;
-            ui.horizontal_wrapped(|ui| {
-                ui.add_space((ui.available_width() - 560.0).max(0.0) * 0.5);
-                for starter in starters {
+            ui.horizontal(|ui| {
+                ui.add_space(((col_width - total_w) * 0.5).max(0.0));
+                for (i, starter) in starters.iter().enumerate() {
+                    if i > 0 {
+                        ui.add_space(gap);
+                    }
                     if ui
-                        .add(
-                            egui::Button::new(RichText::new(starter).size(12.5).color(p.text))
+                        .add_sized(
+                            [card_w, 46.0],
+                            egui::Button::new(RichText::new(*starter).size(12.5).color(p.text))
                                 .fill(p.surface_bg)
                                 .stroke(Stroke::new(1.0, p.border))
-                                .corner_radius(CornerRadius::same(10))
-                                .min_size(Vec2::new(175.0, 38.0)),
+                                .corner_radius(CornerRadius::same(10)),
                         )
                         .clicked()
                     {
-                        chosen = Some(starter.to_string());
+                        chosen = Some((*starter).to_string());
                     }
                 }
             });
@@ -619,14 +821,94 @@ impl RamharnessApp {
             }
         });
     }
+
+    fn render_command_palette(&mut self, ctx: &egui::Context, p: Palette) {
+        if !self.show_palette {
+            return;
+        }
+        let mut action = None;
+        egui::Window::new("Command palette")
+            .collapsible(false)
+            .resizable(false)
+            .title_bar(false)
+            .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 72.0))
+            .fixed_size(Vec2::new(420.0, 260.0))
+            .frame(
+                Frame::new()
+                    .fill(p.surface_bg)
+                    .stroke(Stroke::new(1.0, p.border_focus))
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(Margin::same(12)),
+            )
+            .show(ctx, |ui| {
+                ui.add(
+                    TextEdit::singleline(&mut self.palette_query)
+                        .hint_text("Type a command… (Esc to close)")
+                        .desired_width(ui.available_width()),
+                );
+                ui.add_space(8.0);
+                let q = self.palette_query.trim().to_ascii_lowercase();
+                let commands = [
+                    ("new", "New chat"),
+                    ("theme", "Toggle dark / light theme"),
+                    ("plan", "Toggle plan mode"),
+                    ("files", "Toggle workspace files drawer"),
+                    ("stop", "Interrupt running turn"),
+                ];
+                for (id, label) in commands {
+                    if !q.is_empty() && !label.to_ascii_lowercase().contains(&q) && !id.contains(&q)
+                    {
+                        continue;
+                    }
+                    let btn = egui::Button::new(RichText::new(label).color(p.text))
+                        .fill(Color32::TRANSPARENT)
+                        .stroke(Stroke::NONE)
+                        .min_size(Vec2::new(ui.available_width(), 28.0));
+                    if ui.add(btn).clicked() {
+                        action = Some(id);
+                    }
+                }
+            });
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.show_palette = false;
+        }
+        if let Some(id) = action {
+            self.show_palette = false;
+            match id {
+                "new" => self.connect(ctx),
+                "theme" => self.toggle_theme(ctx),
+                "plan" => {
+                    self.config.plan = !self.config.plan;
+                    if let (Some(backend), Some(sid)) = (&self.backend, &self.session_id) {
+                        let _ = backend.set_mode(sid, &self.config.permission_mode, self.config.plan);
+                    }
+                }
+                "files" => self.show_files = !self.show_files,
+                "stop" => {
+                    if let (Some(backend), Some(sid)) = (&self.backend, &self.session_id) {
+                        let _ = backend.cancel(sid);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 impl eframe::App for RamharnessApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::K)) {
+            self.show_palette = !self.show_palette;
+            self.palette_query.clear();
+        }
         self.drain_backend();
         let p = Palette::for_mode(self.theme);
         self.render_sidebar(ui, p);
+        self.render_file_drawer(ui, p);
+        self.render_composer(ui, p);
         self.render_main(ui, p);
+        self.render_command_palette(&ctx, p);
     }
 }
 
@@ -649,7 +931,7 @@ fn render_item(ui: &mut egui::Ui, p: Palette, item: &Item) {
             if text.trim().is_empty() {
                 return;
             }
-            ui.label(RichText::new(text).size(14.0).color(p.text));
+            render_markdown(ui, p, text);
         }
         Item::Tool {
             call_id,
@@ -722,6 +1004,43 @@ fn render_item(ui: &mut egui::Ui, p: Palette, item: &Item) {
         Item::Status { text, error } => {
             let color = if *error { p.err } else { p.muted };
             ui.label(RichText::new(text).size(12.5).color(color));
+        }
+    }
+}
+
+fn scan_workspace_files(root: &Path, limit: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    walk(root, root, limit, &mut out);
+    out.sort();
+    out
+}
+
+fn walk(root: &Path, dir: &Path, limit: usize, out: &mut Vec<String>) {
+    if out.len() >= limit {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut list: Vec<_> = entries.flatten().collect();
+    list.sort_by_key(|e| e.file_name());
+    for entry in list {
+        if out.len() >= limit {
+            return;
+        }
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if matches!(
+            name_str.as_ref(),
+            ".git" | "target" | "node_modules" | ".trail" | "dist"
+        ) {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            walk(root, &path, limit, out);
+        } else if let Ok(rel) = path.strip_prefix(root) {
+            out.push(rel.to_string_lossy().replace('\\', "/"));
         }
     }
 }
