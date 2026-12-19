@@ -178,7 +178,11 @@ workspace, take Claude Code's `permissions` block:
   - `WebSearch` → `web_search`
   - `Task` → `task`
 
-  ramharness names and `mcp__server__tool` work as written.
+  ramharness names and `mcp__server__tool` work as written. `mcp__server` (or
+  `mcp__server__*`) is every tool of that MCP server.
+- **Web domains.** `WebFetch(domain:docs.rs)` matches pages on that host, and
+  `WebFetch(domain:*.python.org)` matches its subdomains. A redirect to another host is not
+  followed; the model is told the new URL, and fetching it is a new call the rules check.
 - **Commands.** `cmd:*` is a prefix: the command and anything after it. A plain command must
   match exactly.
 - **Paths.** A path is a glob. `./x` and `/x` are relative to the workspace, `//x` is the
@@ -188,8 +192,12 @@ workspace, take Claude Code's `permissions` block:
   rules alone decide, and a call they do not name runs as before.
 - **Ask rules.** An `ask` rule asks on the terminal, or the connected client under `serve`. With
   nobody to answer (`--json`, or no terminal) the call is denied.
-- **What is not supported yet:** whole MCP servers (`mcp__server`), `WebFetch(domain:…)` and
-  `defaultMode`. Entries using them are reported as notes, never guessed.
+- **Default mode.** `"defaultMode"` in `permissions` sets the mode a session starts in when no
+  `--permission-mode` or `--plan` is given: `default` (read-only), `acceptEdits`
+  (workspace-write), `plan`, `read-only` or `workspace-write`. The last file that sets it wins.
+  `bypassPermissions` is refused: full access only comes from the command line.
+- **Entries it cannot use** are reported as notes, never guessed (see
+  `ramharness permissions`).
 
 `RAMHARNESS_USER_HOME` changes which home folder is read.
 

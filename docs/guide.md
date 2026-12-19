@@ -227,12 +227,17 @@ Claude Code's `permissions` block works as written in `.ramharness/settings.json
 `settings.local.json`, in your home folder and in the workspace:
 
 ```json
-{"permissions": {"allow": ["Bash(cargo test:*)", "Read(src/**)"],
+{"permissions": {"allow": ["Bash(cargo test:*)", "Read(src/**)", "WebFetch(domain:docs.rs)", "mcp__github"],
                  "ask":   ["Bash(git push:*)"],
-                 "deny":  ["Read(./.env)", "WebFetch"]}}
+                 "deny":  ["Read(./.env)", "mcp__github__delete_repo"],
+                 "defaultMode": "acceptEdits"}}
 ```
 
-Deny wins over ask, and ask wins over allow. `ramharness permissions` lists the rules a session
+Deny wins over ask, and ask wins over allow. `mcp__github` names every tool of that MCP server.
+`WebFetch(domain:docs.rs)` names one host, and `domain:*.python.org` its subdomains.
+`defaultMode` (`default`, `acceptEdits`, `plan`) is the mode a session starts in when you pass
+no `--permission-mode` or `--plan`. `bypassPermissions` is refused, so full access only comes
+from the command line (ADR 0050). `ramharness permissions` lists the rules a session
 in this folder applies.
 
 ### The network

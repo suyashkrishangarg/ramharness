@@ -700,6 +700,46 @@ pub fn permission_rules(
     home: Option<&Path>,
     trusted: bool,
 ) -> (Vec<ram_policy::Rule>, Vec<String>) {
+    let mut rules = Vec::new();
+    let mut notes = Vec::new();
+    for (file, source, settings) in settings_files(workspace, home, trusted) {
+        let (found, skipped) = ram_policy::settings::rules_from_settings(&settings, source, home);
+        rules.extend(found);
+        notes.extend(
+            skipped
+                .into_iter()
+                .map(|note| format!("{}: {note}", file.display())),
+        );
+    }
+    (rules, notes)
+}
+
+/// `permissions.defaultMode` from the same files as [`permission_rules`]:
+/// the last file that sets it wins (home, home local, workspace, workspace
+/// local), and a value it cannot use is a note, never a mode.
+pub fn settings_default_mode(
+    workspace: &Path,
+    home: Option<&Path>,
+    trusted: bool,
+) -> (Option<ram_policy::settings::DefaultMode>, Vec<String>) {
+    let mut mode = None;
+    let mut notes = Vec::new();
+    for (file, _, settings) in settings_files(workspace, home, trusted) {
+        match ram_policy::settings::default_mode(&settings) {
+            Ok(Some(found)) => mode = Some(found),
+            Ok(None) => {}
+            Err(note) => notes.push(format!("{}: {note}", file.display())),
+        }
+    }
+    (mode, notes)
+}
+
+/// The settings files that exist and parse, in the order they apply.
+fn settings_files(
+    workspace: &Path,
+    home: Option<&Path>,
+    trusted: bool,
+) -> Vec<(PathBuf, ram_policy::RuleSource, serde_json::Value)> {
     let mut files = Vec::new();
     if let Some(home) = home {
         for name in ["settings.json", "settings.local.json"] {
@@ -717,25 +757,15 @@ pub fn permission_rules(
             ));
         }
     }
-    let mut rules = Vec::new();
-    let mut notes = Vec::new();
-    for (file, source) in files {
-        let Ok(text) = std::fs::read_to_string(&file) else {
-            continue;
-        };
-        let Ok(settings) = serde_json::from_str::<serde_json::Value>(&text) else {
+    files
+        .into_iter()
+        .filter_map(|(file, source)| {
+            let text = std::fs::read_to_string(&file).ok()?;
             // The hooks reader reports a file that is not JSON.
-            continue;
-        };
-        let (found, skipped) = ram_policy::settings::rules_from_settings(&settings, source, home);
-        rules.extend(found);
-        notes.extend(
-            skipped
-                .into_iter()
-                .map(|note| format!("{}: {note}", file.display())),
-        );
-    }
-    (rules, notes)
+            let settings = serde_json::from_str::<serde_json::Value>(&text).ok()?;
+            Some((file, source, settings))
+        })
+        .collect()
 }
 
 /// Per-run changes from the command line (`--allowed-tools`,

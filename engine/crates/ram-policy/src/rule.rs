@@ -1,7 +1,10 @@
 //! JSON rules and the deny-over-ask-over-allow evaluation order.
 //!
 //! A rule matches a [`PolicyRequest`] when every field it declares matches.
-//! `tool` matches the tool name or `*`; `command_prefix` matches the first
+//! `tool` matches the tool name, `*`, or a name ending in `*` as a prefix
+//! (`mcp__github__*` is every tool of the `github` MCP server); `domain`
+//! matches the host of the call's `url` argument (`example.com` exactly,
+//! `*.example.com` any subdomain); `command_prefix` matches the first
 //! tokens of a non-compound shell command; `path` is a glob matched against
 //! both the workspace-relative and absolute path; `access` matches the
 //! resource access mode.
@@ -70,6 +73,9 @@ pub struct Rule {
     pub exact: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// The host of the call's `url` argument: `example.com` or `*.example.com`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<ResourceAccess>,
     #[serde(default)]
@@ -103,6 +109,7 @@ impl Rule {
             command_prefix: None,
             exact: false,
             path: None,
+            domain: None,
             access: None,
             source: RuleSource::User,
             reason: None,
@@ -131,6 +138,12 @@ impl Rule {
         self
     }
 
+    /// Matches a call whose `url` argument has this host (`*.x` for subdomains).
+    pub fn domain(mut self, domain: impl Into<String>) -> Self {
+        self.domain = Some(domain.into());
+        self
+    }
+
     pub fn access(mut self, access: ResourceAccess) -> Self {
         self.access = Some(access);
         self
@@ -152,6 +165,11 @@ impl Rule {
             && tool.trim().is_empty()
         {
             return Err(RuleError::EmptyField("tool"));
+        }
+        if let Some(domain) = &self.domain
+            && domain.trim_start_matches("*.").trim().is_empty()
+        {
+            return Err(RuleError::EmptyField("domain"));
         }
         if let Some(prefix) = &self.command_prefix
             && (prefix.is_empty() || prefix.iter().any(|token| token.trim().is_empty()))
@@ -179,8 +197,13 @@ impl Rule {
     /// keeps an invalid rule out of a [`RuleSet`].
     pub fn evaluate(&self, request: &PolicyRequest, workspace: &Path) -> Option<RuleMatch> {
         if let Some(tool) = &self.tool
-            && tool != "*"
-            && tool != &request.tool
+            && !tool_matches(tool, &request.tool)
+        {
+            return None;
+        }
+
+        if let Some(domain) = &self.domain
+            && !domain_matches(domain, &request.arguments)
         {
             return None;
         }
@@ -249,6 +272,36 @@ impl Rule {
             decision: self.decision,
             covers_all: matched_all,
         })
+    }
+}
+
+/// `*` matches every tool, `prefix*` every tool starting with `prefix`.
+fn tool_matches(pattern: &str, tool: &str) -> bool {
+    match pattern.strip_suffix('*') {
+        Some(prefix) => tool.starts_with(prefix),
+        None => pattern == tool,
+    }
+}
+
+/// Whether the `url` argument's host is `pattern`, or a subdomain of it for
+/// `*.pattern`. A call with no `url`, or one that does not parse, matches no
+/// domain rule.
+fn domain_matches(pattern: &str, arguments: &serde_json::Value) -> bool {
+    let Some(host) = arguments
+        .get("url")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|url| url::Url::parse(url.trim()).ok())
+        .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+    else {
+        return false;
+    };
+    let host = host.trim_end_matches('.');
+    let pattern = pattern.trim().trim_end_matches('.').to_ascii_lowercase();
+    match pattern.strip_prefix("*.") {
+        Some(parent) => host
+            .strip_suffix(parent)
+            .is_some_and(|rest| rest.ends_with('.') && rest.len() > 1),
+        None => host == pattern,
     }
 }
 

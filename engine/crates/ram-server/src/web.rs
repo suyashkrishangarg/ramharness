@@ -7,7 +7,9 @@
 //! follows the same switch so it is never a way around it.
 //!
 //! Only `https://` is fetched, and `http://` on localhost. Redirects are
-//! followed by hand (at most five) so each hop is checked the same way. The
+//! followed by hand (at most five) so each hop is checked the same way; a
+//! redirect to another host is not followed but returned, so the next fetch
+//! is a new call the permission policy sees (a domain rule names one host). The
 //! body is read up to [`MAX_BODY_BYTES`]; HTML is turned into plain text
 //! (scripts, styles and markup dropped, block elements on their own lines,
 //! links kept as `text (url)`). The text is marked as untrusted page content
@@ -144,7 +146,16 @@ async fn fetch(client: &reqwest::Client, url: &str) -> Result<Page, String> {
             let next = current
                 .join(location)
                 .map_err(|err| format!("fetch_failed: bad redirect {location:?}: {err}"))?;
-            current = parse_allowed(next.as_str())?;
+            let next = parse_allowed(next.as_str())?;
+            // A rule may allow one host (`WebFetch(domain:...)`): a hop to
+            // another host goes back through the policy as a new call.
+            if next.host_str() != current.host_str() {
+                return Err(format!(
+                    "redirected: {current} redirects to {next}, a different host. \
+                     Remedy: call web_fetch again with that URL if you still need it."
+                ));
+            }
+            current = next;
             continue;
         }
         if !status.is_success() {
@@ -655,5 +666,36 @@ mod tests {
         );
         assert!(text.contains("## Docs\nHello&bye"), "{text}");
         assert!(text.contains("untrusted"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_redirect_to_another_host_is_returned_not_followed() {
+        use tokio::io::AsyncReadExt;
+        use tokio::io::AsyncWriteExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            let mut request = vec![0u8; 2048];
+            let _ = socket.read(&mut request).await.expect("read");
+            let response = format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://localhost:{port}/elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            socket.write_all(response.as_bytes()).await.expect("write");
+        });
+        let error = WebFetch::new(true)
+            .call(
+                WEB_FETCH_TOOL,
+                json!({"url": format!("http://127.0.0.1:{port}/start")}),
+            )
+            .await
+            .expect_err("not followed");
+        assert!(error.starts_with("redirected:"), "{error}");
+        assert!(
+            error.contains(&format!("http://localhost:{port}/elsewhere")),
+            "{error}"
+        );
     }
 }

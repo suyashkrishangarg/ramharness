@@ -1260,6 +1260,28 @@ impl Server {
         }
     }
 
+    /// The mode a new session starts in: `--permission-mode` or `--plan` when
+    /// given, otherwise the settings files' `permissions.defaultMode`
+    /// (ADR 0050), otherwise no mode.
+    fn starting_mode(&self) -> (Option<ram_policy::PermissionMode>, bool) {
+        if self.config.permission_mode.is_some() || self.config.plan {
+            return (self.config.permission_mode, self.config.plan);
+        }
+        let (mode, notes) = crate::provider::settings_default_mode(
+            &self.config.workspace,
+            crate::provider::user_home().as_deref(),
+            self.config.trust == ram_policy::ProjectTrust::Trusted,
+        );
+        for note in notes {
+            eprintln!("ramharness: permissions: {note}");
+        }
+        match mode {
+            Some(ram_policy::settings::DefaultMode::Permission(mode)) => (Some(mode), false),
+            Some(ram_policy::settings::DefaultMode::Plan) => (None, true),
+            None => (None, false),
+        }
+    }
+
     /// Where a session works now: a worktree it entered, or the workspace.
     fn workspace_for(&self, session_id: &str) -> PathBuf {
         self.places
@@ -1295,6 +1317,7 @@ impl Server {
             }
             _ => self.config.provider.clone(),
         };
+        let (permission_mode, plan) = self.starting_mode();
         let options = AgentOptions {
             profile: self.config.profile.clone(),
             context_window: self.config.context_window,
@@ -1303,7 +1326,7 @@ impl Server {
                 .checkpoints
                 .then(|| self.config.root.join("checkpoints")),
             sandbox_root: Some(self.config.root.join("sandbox")),
-            permission_mode: self.config.permission_mode,
+            permission_mode,
             trust: self.config.trust,
             routing: self.config.routing.clone(),
             variant: self.config.variant.clone(),
@@ -1313,7 +1336,7 @@ impl Server {
             added_dirs: self.config.added_dirs.clone(),
             session_dirs: Some(session_dirs.clone()),
             vision: self.config.vision,
-            plan: self.config.plan,
+            plan,
             overrides: self.config.overrides.clone(),
             subagents: Some(crate::provider::SubagentHome {
                 root: self.config.root.clone(),

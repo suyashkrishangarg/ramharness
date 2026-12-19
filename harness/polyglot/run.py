@@ -62,6 +62,22 @@ def prompt_for(exercise: Path, solution_files: list[str]) -> str:
     return text + PROMPT_TAIL.format(files=" ".join(solution_files))
 
 
+def opencode_exe(given: str) -> str:
+    """The OpenCode binary itself. npm installs a `.cmd` shim on Windows, and going through
+    cmd.exe cuts the command line at 8191 characters, which a long exercise prompt passes."""
+    if given:
+        return given
+    found = shutil.which("opencode")
+    if not found:
+        raise SystemExit("opencode is not on PATH; pass --exe")
+    shim = Path(found)
+    if shim.suffix.lower() in (".cmd", ".bat"):
+        exe = shim.parent / "node_modules" / "@opencode" / "cli" / "bin" / "opencode.exe"
+        if exe.exists():
+            return str(exe)
+    return found
+
+
 def run_agent(args, workspace: Path, root: Path, prompt: str, log: Path) -> tuple[int, float]:
     env = dict(os.environ)
     if args.harness == "ramharness":
@@ -78,7 +94,7 @@ def run_agent(args, workspace: Path, root: Path, prompt: str, log: Path) -> tupl
     elif args.harness == "opencode":
         # --standalone: its own process, so it reads this run's config and not a running
         # OpenCode service's.
-        command = [args.exe or "opencode", "run", "--standalone", "--model", args.model, prompt]
+        command = [opencode_exe(args.exe), "run", "--standalone", "--model", args.model, prompt]
         # The same endpoint and model ramharness uses, without touching the user's own
         # OpenCode config; the key comes from GEMINI_API_KEY.
         env["OPENCODE_CONFIG"] = str(Path(__file__).with_name("opencode-gemini.json"))
@@ -103,7 +119,6 @@ def run_agent(args, workspace: Path, root: Path, prompt: str, log: Path) -> tupl
             result = subprocess.run(
                 command, cwd=workspace, env=env, stdin=subprocess.DEVNULL, stdout=out,
                 stderr=subprocess.STDOUT, timeout=AGENT_TIMEOUT,
-                shell=sys.platform == "win32" and args.harness == "opencode",
             )
             code = result.returncode
         except subprocess.TimeoutExpired:
