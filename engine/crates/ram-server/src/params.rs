@@ -67,6 +67,16 @@ pub struct SessionParams {
     pub session_id: String,
 }
 
+/// `team/message`: a message from the user to one of the session's
+/// teammates.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TeamMessageParams {
+    pub session_id: String,
+    pub to: String,
+    pub message: String,
+}
+
 /// `session/mode`: either field changes that part of the mode; neither
 /// only reads it.
 #[derive(Debug, Default, Deserialize)]

@@ -219,4 +219,60 @@ sys.exit(2 if n==1 else 0)\n",
         idle.lines().collect::<Vec<_>>(),
         ["alice session-leadsess", "alice session-leadsess"]
     );
+
+    // A client lists the team and writes to alice directly.
+    let roster = server
+        .handle(
+            "team/list",
+            Some(json!({"session_id": "leadsess"})),
+            &NullNotifier,
+        )
+        .await
+        .expect("team/list");
+    assert_eq!(roster["team"], "session-leadsess", "{roster}");
+    assert_eq!(roster["members"][0]["name"], "alice", "{roster}");
+    assert_eq!(
+        roster["members"][0]["session_id"], "leadsess-team-alice",
+        "{roster}"
+    );
+    let unknown = server
+        .handle(
+            "team/message",
+            Some(json!({"session_id": "leadsess", "to": "carol", "message": "hi"})),
+            &NullNotifier,
+        )
+        .await;
+    assert!(unknown.is_err(), "no teammate carol");
+    let sent = server
+        .handle(
+            "team/message",
+            Some(json!({"session_id": "leadsess", "to": "alice", "message": "PING-USER"})),
+            &NullNotifier,
+        )
+        .await
+        .expect("team/message");
+    assert_eq!(sent["sent"], "sent to alice");
+    // Idle alice starts a turn with the user's message.
+    let mut heard = false;
+    for _ in 0..100 {
+        let events = server
+            .handle(
+                "session/events",
+                Some(json!({"session_id": "leadsess-team-alice"})),
+                &NullNotifier,
+            )
+            .await
+            .expect("events");
+        heard = events["events"].as_array().is_some_and(|events| {
+            events.iter().any(|event| {
+                event["kind"] == "turn.started"
+                    && event["payload"]["prompt"] == "[message from user] PING-USER"
+            })
+        });
+        if heard {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(heard, "alice took the user's message as her next prompt");
 }

@@ -113,6 +113,29 @@ struct Member {
     stop: CancellationToken,
 }
 
+/// The teams of a server's sessions, by lead session, so clients can list
+/// teammates and message them (`team/list`, `team/message`).
+#[derive(Default)]
+pub struct TeamDirectory(Mutex<std::collections::HashMap<String, Weak<Team>>>);
+
+impl TeamDirectory {
+    pub fn register(&self, lead_session: &str, team: &Arc<Team>) {
+        self.lock()
+            .insert(lead_session.to_string(), Arc::downgrade(team));
+    }
+
+    /// The lead session's team, while it lives.
+    pub fn get(&self, lead_session: &str) -> Option<Arc<Team>> {
+        self.lock().get(lead_session).and_then(Weak::upgrade)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Weak<Team>>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 /// One shared task.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Task {
@@ -241,6 +264,23 @@ impl Team {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The team's name and its teammates, for clients (`team/list`).
+    pub fn roster(&self) -> Value {
+        let members: Vec<Value> = self
+            .members()
+            .iter()
+            .map(|(name, member)| {
+                json!({
+                    "name": name,
+                    "session_id": member.session_id,
+                    "agent_type": member.agent_type,
+                    "working": member.working.load(Ordering::SeqCst),
+                })
+            })
+            .collect();
+        json!({ "team": self.name, "members": members })
     }
 
     fn members(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Member>> {

@@ -311,6 +311,8 @@ pub struct Server {
     /// entered (ADR 0047).
     places:
         std::sync::Mutex<std::collections::HashMap<String, Arc<crate::session_worktree::Place>>>,
+    /// Each lead session's agent team (ADR 0046).
+    teams: Arc<crate::team::TeamDirectory>,
 }
 
 impl Server {
@@ -328,6 +330,7 @@ impl Server {
             schedules: std::sync::Mutex::default(),
             session_dirs: std::sync::Mutex::default(),
             places: std::sync::Mutex::default(),
+            teams: Arc::default(),
         })
     }
 
@@ -390,6 +393,8 @@ impl Server {
             "session/add_dir" => self.session_add_dir(params),
             "session/end" => self.session_end(params).await,
             "session/events" => self.session_events(params).await,
+            "team/list" => self.team_list(params),
+            "team/message" => self.team_message(params),
             "mcp/list" => Ok(self.mcp_list()),
             "mcp/login" => self.mcp_login(params, notifier).await,
             "mcp/logout" => self.mcp_logout(params),
@@ -1054,6 +1059,27 @@ impl Server {
         }))
     }
 
+    /// `team/list`: the session's agent team, if it has one (ADR 0046).
+    fn team_list(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: SessionParams = decode(params)?;
+        Ok(match self.teams.get(&params.session_id) {
+            Some(team) => team.roster(),
+            None => json!({ "team": null, "members": [] }),
+        })
+    }
+
+    /// `team/message`: the user writes to one teammate directly.
+    fn team_message(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: crate::params::TeamMessageParams = decode(params)?;
+        let team = self.teams.get(&params.session_id).ok_or_else(|| {
+            ServerError::InvalidParams(format!("session {} has no team", params.session_id))
+        })?;
+        let sent = team
+            .deliver("user", &params.to, &params.message)
+            .map_err(ServerError::InvalidParams)?;
+        Ok(json!({ "sent": sent }))
+    }
+
     fn ping(&self, _params: Option<Value>) -> Result<Value, ServerError> {
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1252,6 +1278,7 @@ impl Server {
             subagent_type: None,
             team: None,
             place: None,
+            teams: Some(self.teams.clone()),
             monitors: self.config.monitors,
             mode: Some(switch.clone()),
             logged_mode,

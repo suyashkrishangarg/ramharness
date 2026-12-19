@@ -102,3 +102,37 @@ the last hook event missing.
   - twice: `spawn_teammate` ×2, `team_wait` ×2, then `LINES=7 LAST=blue`;
   - the lead read neither file;
   - each teammate had its own session log, and `config.json` listed both.
+
+## Addendum (19 December 2026): teammates in `chat`
+
+Claude Code lets the user cycle through teammates and message one directly. `chat` now does the
+same:
+- **Team line.** It lists the teammates under the editor. ● means working and ○ means idle.
+- **Viewing.** Shift+Down and Shift+Up move the view to a teammate and on, and back to the lead.
+  The viewed teammate's turns, tool calls, results and replies are shown under its name.
+  - A first look starts at its latest turn.
+  - After that, the chat shows each new event once, read every second with `session/events`.
+- **Writing.** What the user types while viewing a teammate goes to it with `team/message`, also
+  during the lead's turn. Slash commands still go to the chat.
+
+The server keeps a `TeamDirectory` of each lead session's team. That directory serves two
+methods:
+- `team/list` returns the members, their session ids and whether each is working.
+- `team/message` delivers a message from `user`.
+
+Teammate panes in separate terminals (tmux) are not done: `chat` is one inline view.
+
+Evidence:
+- The integration test now checks `team/list` and `team/message` too. An unknown name is
+  refused, and idle alice's next turn starts with `[message from user] PING-USER`.
+- Two UI tests: `shift_down_views_teammates_and_typing_goes_to_the_viewed_one` and
+  `the_team_line_and_a_viewed_teammates_activity_are_shown`.
+- `the_chat_views_a_teammate_and_writes_to_it` runs the chat loop against a real server and a
+  scripted model:
+  - the lead starts alice;
+  - Shift+Down views her and shows her first turn;
+  - the typed message reaches her;
+  - her reply appears under her name.
+- Mutation checks each made a test fail:
+  - not registering the team;
+  - Shift+Up moving forward.

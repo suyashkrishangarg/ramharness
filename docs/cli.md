@@ -88,6 +88,10 @@ takes the same options as `run`, except `--json` and `--worktree`, and the promp
   - Shift+Tab toggles plan mode;
   - Alt+V (or Ctrl+V) pastes the clipboard's image as `[Image #N]`, and a pasted or dropped
     image file path does the same;
+  - with agent teams on, a team line lists the teammates: ● means working and ○ means idle.
+    Shift+Down and Shift+Up view a teammate. Its activity is shown under its name as it happens,
+    and what you type goes to it as a message, even during a turn. Going past the last teammate
+    returns to the lead;
   - Ctrl+D exits.
 - **Commands:** `/model provider:model`, `/mode`, `/plan`, `/cost`, `/context`, `/status`,
   `/export [file]`, `/add-dir <path>`, `/clear`, `/help` and `/exit`.
@@ -492,6 +496,8 @@ its effect (in particular, wait for `session/start` before prompting).
 | `session/mode` | `session_id`, optional `plan` (bool), optional `permission_mode` (`read-only`, `workspace-write`, `danger-full-access`, `sandbox-only`) | the session's `plan`, `permission_mode` and whether it `changed`; neither field only reads the mode. The change applies from the next turn, which tells the model in a logged note. A client cannot raise the permissions above the server's `--permission-mode` |
 | `session/end` | `session_id` | `{ "ended": true }` |
 | `session/events` | `session_id`, optional `since` | durable events with `seq >= since` and `last_seq` |
+| `team/list` | `session_id` (a lead) | `team` (its name, or null) and `members`: `name`, `session_id`, `agent_type`, `working` |
+| `team/message` | `session_id`, `to`, `message` | `sent`; the teammate reads `[message from user] ...` |
 | `session/list` | optional `limit` (default 50) | recent index rows plus a `live` flag |
 
 `session/prompt` writes one notification per durable event before returning:

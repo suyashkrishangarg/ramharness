@@ -28,7 +28,7 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 | Monitor (stream a background command) | `monitor: true` on shell tools, plus plugin monitors (0022 addendum) | **Done** |
 | CronCreate / CronList / CronDelete, wakeups | `cron_create`, `cron_list`, `cron_delete` in `serve`, kept across restarts (ADR 0040) | Done |
 | Image input | `view_image`, `--vision` | Done |
-| Agent teams: TeamCreate-style teammates, SendMessage, TaskCreate/TaskGet/TaskList/TaskUpdate | `RAMHARNESS_AGENT_TEAMS=1`: `spawn_teammate`, `send_message`, `team_wait`, `task_create`, `task_get`, `task_list`, `task_update` (ADR 0046) | Done; no teammate panes in `chat` |
+| Agent teams: TeamCreate-style teammates, SendMessage, TaskCreate/TaskGet/TaskList/TaskUpdate | `RAMHARNESS_AGENT_TEAMS=1`: `spawn_teammate`, `send_message`, `team_wait`, `task_create`, `task_get`, `task_list`, `task_update` (ADR 0046) | Done, with teammate views in `chat` (Shift+Down) |
 
 ## Hooks
 

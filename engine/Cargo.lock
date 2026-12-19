@@ -10769,6 +10769,7 @@ dependencies = [
  "ram-server",
  "serde_json",
  "tempfile",
+ "tiny_http",
  "tokio",
  "uds_windows",
  "unicode-width 0.2.3",

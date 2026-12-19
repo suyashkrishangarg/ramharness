@@ -575,6 +575,9 @@ impl ProviderSpec {
                         user_home().as_deref(),
                     )),
                 });
+                if let Some(directory) = &options.teams {
+                    directory.register(&home.parent, &team);
+                }
                 agent = agent
                     .with_team(team.lead_link())
                     .with_external_tools(team.lead_tools());
@@ -875,6 +878,8 @@ pub struct AgentOptions {
     /// Where the session works, for `enter_worktree` and `exit_worktree`
     /// (ADR 0047). Never for a subagent or a teammate.
     pub place: Option<Arc<crate::session_worktree::Place>>,
+    /// Where a lead's team is listed for clients (`team/list`).
+    pub teams: Option<Arc<crate::team::TeamDirectory>>,
 }
 
 /// Where a session's subagents live.

@@ -642,3 +642,244 @@ fn pasted_images_go_with_the_prompt_that_names_them() {
         )]
     );
 }
+
+fn mates() -> Vec<super::ui::Mate> {
+    ["alice", "bob"]
+        .iter()
+        .map(|name| super::ui::Mate {
+            name: (*name).to_string(),
+            session_id: format!("lead-team-{name}"),
+            working: *name == "alice",
+        })
+        .collect()
+}
+
+#[test]
+fn shift_down_views_teammates_and_typing_goes_to_the_viewed_one() {
+    let mut ui = ui();
+    // Without a team, shift+down is the editor's down.
+    assert!(
+        ui.key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT))
+            .is_empty()
+    );
+    ui.set_team(mates());
+    let shift_down = KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT);
+    assert_eq!(
+        ui.key(shift_down),
+        vec![Action::View(Some((
+            "alice".to_string(),
+            "lead-team-alice".to_string()
+        )))]
+    );
+    for key in typed("check the logs") {
+        ui.key(key);
+    }
+    assert_eq!(
+        ui.key(super::tests::key(KeyCode::Enter)),
+        vec![Action::TeamMessage {
+            to: "alice".to_string(),
+            text: "check the logs".to_string(),
+        }]
+    );
+    // Commands still go to the lead's UI.
+    assert!(ui.send("/status".to_string()).is_empty());
+    assert_eq!(
+        ui.key(shift_down),
+        vec![Action::View(Some((
+            "bob".to_string(),
+            "lead-team-bob".to_string()
+        )))]
+    );
+    assert_eq!(ui.key(shift_down), vec![Action::View(None)]);
+    // Back with the lead, typing is a prompt again.
+    assert_eq!(
+        ui.send("hello".to_string()),
+        vec![Action::Prompt("hello".to_string(), Vec::new())]
+    );
+    // Shift+up from the lead goes to the last teammate.
+    assert_eq!(
+        ui.key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)),
+        vec![Action::View(Some((
+            "bob".to_string(),
+            "lead-team-bob".to_string()
+        )))]
+    );
+    // A teammate that left the team is no longer viewed.
+    ui.set_team(mates().into_iter().take(1).collect());
+    assert_eq!(ui.focus(), None);
+}
+
+#[test]
+fn the_team_line_and_a_viewed_teammates_activity_are_shown() {
+    let mut ui = ui();
+    ui.start("banner");
+    ui.set_team(mates());
+    ui.key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
+    ui.mate_event(
+        "alice",
+        &json!({"kind": "turn.started", "payload": {"prompt": "[message from lead] count the files"}}),
+    );
+    ui.mate_event(
+        "alice",
+        &json!({"kind": "tool.started", "payload": {"tool": "pwsh", "arguments": {"command": "ls"}}}),
+    );
+    ui.mate_event(
+        "alice",
+        &json!({"kind": "tool.completed", "payload": {"output": "a.txt\nb.txt"}}),
+    );
+    ui.mate_event(
+        "alice",
+        &json!({"kind": "model.call", "payload": {"text": "There are 2 files."}}),
+    );
+    ui.mate_event("alice", &json!({"kind": "turn.completed", "payload": {}}));
+    let shown = screen(ui);
+    for expected in [
+        "viewing alice: what you type goes to alice",
+        "alice │ ▶ [message from lead] count the files",
+        "alice │ ● pwsh(ls)",
+        "alice │  └  a.txt (+1 lines)",
+        "alice │ There are 2 files.",
+        "alice │ ✓ done; idle",
+        "team: lead  ▸alice ●  bob ○  shift+↓ view",
+        "\nalice>",
+    ] {
+        assert!(shown.contains(expected), "{expected:?} in:\n{shown}");
+    }
+}
+
+/// A model for a lead that starts `alice` and for alice herself.
+fn team_model() -> String {
+    let sse = |delta: Value, finish: &str| {
+        format!(
+            "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+            json!({"choices": [{"delta": delta}]}),
+            json!({"choices": [{"delta": {}, "finish_reason": finish}]})
+        )
+    };
+    let server = tiny_http::Server::http("127.0.0.1:0").expect("tiny_http");
+    let addr = server.server_addr().to_ip().expect("ip");
+    std::thread::spawn(move || {
+        while let Ok(mut request) = server.recv() {
+            let mut body = String::new();
+            if request.as_reader().read_to_string(&mut body).is_err() {
+                return;
+            }
+            let asked: Value = serde_json::from_str(&body).unwrap_or_default();
+            let all = asked["messages"].to_string();
+            let reply = if all.contains("You are alice, a teammate") {
+                if all.contains("USER-NOTE") {
+                    sse(json!({"content": "ALICE-GOT-IT"}), "stop")
+                } else {
+                    sse(json!({"content": "ALICE-FIRST"}), "stop")
+                }
+            } else if all.contains("spawn_teammate") && all.contains("\"role\":\"tool\"") {
+                sse(json!({"content": "LEAD-DONE"}), "stop")
+            } else {
+                let call = json!({"index": 0, "id": "call_0", "type": "function", "function": {
+                    "name": "spawn_teammate",
+                    "arguments": json!({"name": "alice", "prompt": "WORK"}).to_string()
+                }});
+                sse(json!({"tool_calls": [call]}), "tool_calls")
+            };
+            let header =
+                tiny_http::Header::from_bytes("Content-Type", "text/event-stream").expect("header");
+            let _ = request.respond(tiny_http::Response::new(
+                tiny_http::StatusCode(200),
+                vec![header],
+                std::io::Cursor::new(reply.into_bytes()),
+                None,
+                None,
+            ));
+        }
+    });
+    format!("http://{addr}/v1")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_chat_views_a_teammate_and_writes_to_it() {
+    let temp = tempfile::tempdir().expect("temp");
+    let home = temp.path().join("home");
+    let workspace = temp.path().join("work");
+    std::fs::create_dir_all(&home).expect("home");
+    std::fs::create_dir_all(&workspace).expect("work");
+    // SAFETY: the other tests here use the echo provider, which reads none
+    // of these.
+    unsafe {
+        std::env::set_var("RAMHARNESS_AGENT_TEAMS", "1");
+        std::env::set_var("RAMHARNESS_NO_SNAPSHOT", "1");
+    }
+    let server = Arc::new(
+        ram_server::Server::new(
+            ram_server::ServerConfig::new(temp.path().join("root"), &workspace)
+                .with_provider(ram_server::ProviderSpec::Chat {
+                    name: "compatible",
+                    base_url: team_model(),
+                    model: "scripted".to_string(),
+                    key_env: None,
+                    key_required: false,
+                })
+                .with_trust(ram_policy::ProjectTrust::Trusted)
+                .with_checkpoints(false),
+        )
+        .expect("server"),
+    );
+    let info = server
+        .handle("session/start", Some(json!({})), &ram_server::NullNotifier)
+        .await
+        .expect("start");
+    let lead = info["session_id"].as_str().unwrap().to_string();
+    let (tx, rx) = mpsc::unbounded_channel();
+    let keys = tx.clone();
+    tokio::spawn(async move {
+        // The lead's turn, then a poll that finds alice.
+        tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+        let _ = keys.send(UiEvent::Key(KeyEvent::new(
+            KeyCode::Down,
+            KeyModifiers::SHIFT,
+        )));
+        let mut script = typed("USER-NOTE");
+        script.push(key(KeyCode::Enter));
+        for k in script {
+            let _ = keys.send(UiEvent::Key(k));
+        }
+        // Alice's turn, then a poll that shows it.
+        tokio::time::sleep(std::time::Duration::from_millis(3000)).await;
+        let _ = keys.send(UiEvent::Key(ctrl('d')));
+    });
+    let mut ui = ui();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        super::run_loop(
+            server.clone(),
+            lead,
+            &mut ui,
+            tx,
+            rx,
+            Some("go".to_string()),
+            super::Extras {
+                status_line: None,
+                display: None,
+            },
+        ),
+    )
+    .await
+    .expect("the loop ends");
+    server.shutdown().await;
+    let shown = screen(ui);
+    for expected in [
+        "LEAD-DONE",
+        "viewing alice",
+        "→ alice: USER-NOTE",
+        "alice │ ▶ [message from user] USER-NOTE",
+        "alice │ ALICE-GOT-IT",
+        "alice │ ✓ done; idle",
+    ] {
+        assert!(shown.contains(expected), "{expected:?} in:\n{shown}");
+    }
+    // The first look showed alice's latest turn, before the message.
+    let first = shown.find("alice │ ALICE-FIRST").expect("her turn so far");
+    assert!(
+        first < shown.find("→ alice: USER-NOTE").unwrap_or(0),
+        "{shown}"
+    );
+}

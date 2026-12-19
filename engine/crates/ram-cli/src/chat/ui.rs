@@ -53,6 +53,22 @@ pub enum Action {
         path: String,
         text: String,
     },
+    /// Show a teammate's activity as it happens (`name`, `session_id`), or
+    /// stop (ADR 0046).
+    View(Option<(String, String)>),
+    /// A message from the user to one teammate.
+    TeamMessage {
+        to: String,
+        text: String,
+    },
+}
+
+/// One teammate, as the team line shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mate {
+    pub name: String,
+    pub session_id: String,
+    pub working: bool,
 }
 
 /// A question from the engine, with where its answer goes.
@@ -146,6 +162,11 @@ pub struct Ui<W: Write> {
     images: BTreeMap<usize, String>,
     /// The number the next pasted image gets.
     next_image: usize,
+    /// The lead's teammates, when it has a team.
+    team: Vec<Mate>,
+    /// The teammate being viewed: its activity is shown and typing goes to
+    /// it.
+    focus: Option<String>,
 }
 
 impl<W: Write> Ui<W> {
@@ -177,6 +198,148 @@ impl<W: Write> Ui<W> {
             history_file: None,
             images: BTreeMap::new(),
             next_image: 1,
+            team: Vec::new(),
+            focus: None,
+        }
+    }
+
+    /// Updates the teammates the team line shows.
+    pub fn set_team(&mut self, team: Vec<Mate>) {
+        if team == self.team {
+            return;
+        }
+        self.team = team;
+        if let Some(name) = &self.focus
+            && !self.team.iter().any(|mate| &mate.name == name)
+        {
+            self.focus = None;
+        }
+        self.redraw();
+    }
+
+    /// The teammate being viewed.
+    pub fn focus(&self) -> Option<&str> {
+        self.focus.as_deref()
+    }
+
+    /// Moves the view to the next teammate (`step` 1) or the previous one
+    /// (`-1`); past the last one it returns to the lead.
+    fn cycle_focus(&mut self, step: isize) -> Vec<Action> {
+        let places = self.team.len() as isize + 1;
+        let at = self
+            .focus
+            .as_ref()
+            .and_then(|name| self.team.iter().position(|mate| &mate.name == name))
+            .map_or(0, |index| index as isize + 1);
+        let next = (at + step).rem_euclid(places);
+        if next == 0 {
+            self.focus = None;
+            let line = paint(self.color, DIM, "  ── back to the lead ──");
+            self.commit(&[line]);
+            return vec![Action::View(None)];
+        }
+        let mate = self.team[(next - 1) as usize].clone();
+        self.focus = Some(mate.name.clone());
+        let line = paint(
+            self.color,
+            CYAN,
+            &format!(
+                "  ── viewing {0}: what you type goes to {0} · shift+↓/↑ to switch ──",
+                mate.name
+            ),
+        );
+        self.commit(&[line]);
+        vec![Action::View(Some((mate.name, mate.session_id)))]
+    }
+
+    fn team_line(&self) -> Option<String> {
+        if self.team.is_empty() {
+            return None;
+        }
+        let c = self.color;
+        let mut parts = vec![if self.focus.is_none() {
+            paint(c, BOLD, "▸lead")
+        } else {
+            "lead".to_string()
+        }];
+        for mate in &self.team {
+            let dot = if mate.working {
+                paint(c, GREEN, "●")
+            } else {
+                paint(c, DIM, "○")
+            };
+            let name = if self.focus.as_deref() == Some(mate.name.as_str()) {
+                paint(c, BOLD, &format!("▸{}", mate.name))
+            } else {
+                mate.name.clone()
+            };
+            parts.push(format!("{name} {dot}"));
+        }
+        Some(format!(
+            "  {} {}  {}",
+            paint(c, DIM, "team:"),
+            parts.join("  "),
+            paint(c, DIM, "shift+↓ view")
+        ))
+    }
+
+    /// Shows one event of the viewed teammate's session, under its name.
+    pub fn mate_event(&mut self, name: &str, event: &Value) {
+        let c = self.color;
+        let payload = &event["payload"];
+        let lead = paint(c, CYAN, &format!("{name} │"));
+        let room = self.cols.saturating_sub(width(name) + 4);
+        let mut lines = Vec::new();
+        match event["kind"].as_str().unwrap_or_default() {
+            ram_events::kinds::TURN_STARTED => {
+                let prompt = payload["prompt"].as_str().unwrap_or_default();
+                let first = prompt.lines().next().unwrap_or_default();
+                lines.push(format!(
+                    "{lead} ▶ {}",
+                    truncate(first, room.saturating_sub(2))
+                ));
+            }
+            ram_events::kinds::MODEL_CALL => {
+                let text = payload["text"].as_str().unwrap_or_default();
+                let shown: Vec<&str> = text
+                    .lines()
+                    .filter(|line| !line.trim().is_empty())
+                    .collect();
+                for line in shown.iter().take(8) {
+                    lines.push(format!("{lead} {}", truncate(line, room)));
+                }
+                if shown.len() > 8 {
+                    lines.push(format!("{lead} {}", paint(c, DIM, "…")));
+                }
+            }
+            ram_events::kinds::TOOL_STARTED => {
+                let tool = payload["tool"].as_str().unwrap_or("tool");
+                let summary = summarize(&payload["arguments"]);
+                let summary = truncate(&summary, room.saturating_sub(width(tool) + 4));
+                lines.push(format!("{lead} ● {}({summary})", paint(c, BOLD, tool)));
+            }
+            ram_events::kinds::TOOL_COMPLETED => {
+                let line = result_line(payload["output"].as_str().unwrap_or(""), room);
+                lines.push(format!("{lead}{}", paint(c, DIM, &line)));
+            }
+            kind @ (ram_events::kinds::TOOL_FAILED | ram_events::kinds::TOOL_DENIED) => {
+                let output = payload["output"].as_str().unwrap_or("");
+                let first = output.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+                let status = kind.trim_start_matches("tool.");
+                let line = truncate(&format!("  └  {status}: {first}"), room);
+                lines.push(format!("{lead}{}", paint(c, RED, &line)));
+            }
+            ram_events::kinds::TURN_COMPLETED => {
+                lines.push(format!("{lead} {}", paint(c, DIM, "✓ done; idle")));
+            }
+            ram_events::kinds::TURN_CANCELLED | ram_events::kinds::TURN_INTERRUPTED => {
+                lines.push(format!("{lead} {}", paint(c, RED, "✗ stopped")));
+            }
+            _ => {}
+        }
+        if !lines.is_empty() {
+            self.end_message();
+            self.commit(&lines);
         }
     }
 
@@ -322,6 +485,7 @@ impl<W: Write> Ui<W> {
                 }
             }
         }
+        let team = self.team_line();
         match self.phase {
             Phase::Running { since } => {
                 if !self.partial.is_empty() {
@@ -341,10 +505,12 @@ impl<W: Write> Ui<W> {
                     let line = truncate(&format!("  queued: {first}"), self.cols - 1);
                     lines.push(paint(c, DIM, &line));
                 }
+                lines.extend(team);
                 let (row, col) = self.editor_lines(&mut lines);
                 (lines, Some((row, col)))
             }
             Phase::Idle => {
+                lines.extend(team);
                 let (row, col) = self.editor_lines(&mut lines);
                 if let Some(notice) = &self.notice {
                     lines.push(paint(c, YELLOW, &format!("  {notice}")));
@@ -359,14 +525,25 @@ impl<W: Write> Ui<W> {
     /// Adds the editor's rows; returns the cursor's line and column.
     fn editor_lines(&self, lines: &mut Vec<String>) -> (usize, usize) {
         let first = lines.len();
+        // Typing to a teammate shows its name.
+        let first_lead = match &self.focus {
+            Some(name) => format!("{name}> "),
+            None => "> ".to_string(),
+        };
+        let indent = " ".repeat(width(&first_lead));
         for (n, line) in self.editor.text().split('\n').enumerate() {
-            let lead = if n == 0 { "> " } else { "  " };
+            let lead = if n == 0 { &first_lead } else { &indent };
             lines.push(format!("{}{line}", paint(self.color, BOLD, lead)));
         }
         let (row, col) = self.editor.cursor_position();
         let line = self.editor.text().split('\n').nth(row).unwrap_or("");
         let col_width: usize = width(&line.chars().take(col).collect::<String>());
-        (first + row, 2 + col_width)
+        let lead_width = if row == 0 {
+            width(&first_lead)
+        } else {
+            indent.len()
+        };
+        (first + row, lead_width + col_width)
     }
 
     fn status(&self) -> String {
@@ -565,6 +742,13 @@ impl<W: Write> Ui<W> {
                     return vec![Action::Cancel];
                 }
                 KeyCode::Char('d') if ctrl => return Vec::new(),
+                KeyCode::Enter if plain_enter && self.focus.is_some() => {
+                    let text = self.editor.take();
+                    self.remember(&text);
+                    let actions = self.submit(text);
+                    self.redraw();
+                    return actions;
+                }
                 KeyCode::Enter if plain_enter => {
                     let text = self.editor.take();
                     if !text.trim().is_empty() {
@@ -632,6 +816,14 @@ impl<W: Write> Ui<W> {
             KeyCode::Right => self.editor.right(),
             KeyCode::Home => self.editor.home(),
             KeyCode::End => self.editor.end(),
+            KeyCode::Down
+                if key.modifiers.contains(KeyModifiers::SHIFT) && !self.team.is_empty() =>
+            {
+                actions = self.cycle_focus(1);
+            }
+            KeyCode::Up if key.modifiers.contains(KeyModifiers::SHIFT) && !self.team.is_empty() => {
+                actions = self.cycle_focus(-1);
+            }
             KeyCode::Up => self.editor.up(),
             KeyCode::Down => self.editor.down(),
             KeyCode::Esc => self.editor.clear(),
@@ -688,6 +880,20 @@ impl<W: Write> Ui<W> {
             Some((command, rest)) => (command, rest.trim()),
             None => (trimmed, ""),
         };
+        if let Some(to) = self.focus.clone()
+            && !trimmed.starts_with('/')
+        {
+            let echo = paint(
+                self.color,
+                BOLD,
+                &format!("→ {to}: {}", text.replace('\n', "\n  ")),
+            );
+            self.commit(&[String::new(), echo]);
+            return vec![Action::TeamMessage {
+                to,
+                text: trimmed.to_string(),
+            }];
+        }
         let echo = paint(
             self.color,
             BOLD,
@@ -714,7 +920,7 @@ impl<W: Write> Ui<W> {
                 lines.push(paint(
                     self.color,
                     DIM,
-                    "  keys: enter send · shift+enter or ctrl+j new line · esc interrupt or clear · up/down history · tab complete · shift+tab plan mode · alt+v paste image · ctrl+d exit",
+                    "  keys: enter send · shift+enter or ctrl+j new line · esc interrupt or clear · up/down history · tab complete · shift+tab plan mode · alt+v paste image · shift+↓/↑ view teammates · ctrl+d exit",
                 ));
                 self.commit(&lines);
                 return Vec::new();

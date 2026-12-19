@@ -213,6 +213,10 @@ pub(crate) async fn run_loop<W: Write>(
         display,
     } = extras;
     let mut ticker = tokio::time::interval(Duration::from_millis(120));
+    // The lead's team, and the teammate being viewed with the next event
+    // to show (ADR 0046).
+    let mut team_ticker = tokio::time::interval(Duration::from_secs(1));
+    let mut viewing: Option<Viewing> = None;
     if let Some(line) = &status_line {
         line.refresh(ui, &tx);
     }
@@ -332,6 +336,23 @@ pub(crate) async fn run_loop<W: Write>(
                         let _ = tx.send(UiEvent::Image(clipboard::read_image()));
                     });
                 }
+                Action::View(view) => {
+                    viewing = view.map(|(name, session_id)| Viewing {
+                        name,
+                        session_id,
+                        next: None,
+                    });
+                    poll_team(&server, &session_id, ui, &mut viewing).await;
+                }
+                Action::TeamMessage { to, text } => {
+                    let params = json!({"session_id": session_id, "to": to, "message": text});
+                    if let Err(err) = server
+                        .handle("team/message", Some(params), &NullNotifier)
+                        .await
+                    {
+                        ui.error(&err.to_string());
+                    }
+                }
                 Action::Export { path, text } => match export(&ui.info.workspace, &path, &text) {
                     Ok(file) => ui.note(&format!("conversation saved to {}", file.display())),
                     Err(err) => ui.error(&format!("/export: {err}")),
@@ -345,6 +366,10 @@ pub(crate) async fn run_loop<W: Write>(
             event = rx.recv() => event,
             _ = ticker.tick() => {
                 ui.tick();
+                continue;
+            }
+            _ = team_ticker.tick() => {
+                poll_team(&server, &session_id, ui, &mut viewing).await;
                 continue;
             }
         };
@@ -410,6 +435,79 @@ pub(crate) async fn run_loop<W: Write>(
             }
             UiEvent::InputClosed => vec![Action::Exit],
         };
+    }
+}
+
+/// The teammate whose activity the chat shows.
+struct Viewing {
+    name: String,
+    session_id: String,
+    /// The next event to show; `None` until the first read, which starts at
+    /// the teammate's last turn.
+    next: Option<u64>,
+}
+
+/// Reads the lead's team for the team line, and the viewed teammate's new
+/// events.
+async fn poll_team<W: Write>(
+    server: &Server,
+    session_id: &str,
+    ui: &mut Ui<W>,
+    viewing: &mut Option<Viewing>,
+) {
+    let params = json!({"session_id": session_id});
+    let Ok(roster) = server
+        .handle("team/list", Some(params), &NullNotifier)
+        .await
+    else {
+        return;
+    };
+    let team: Vec<ui::Mate> = roster["members"]
+        .as_array()
+        .map(|members| {
+            members
+                .iter()
+                .map(|member| ui::Mate {
+                    name: member["name"].as_str().unwrap_or_default().to_string(),
+                    session_id: member["session_id"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_string(),
+                    working: member["working"].as_bool().unwrap_or(false),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    ui.set_team(team);
+    if ui.focus().is_none() {
+        *viewing = None;
+    }
+    let Some(view) = viewing.as_mut() else {
+        return;
+    };
+    let params = json!({"session_id": view.session_id, "since": view.next.unwrap_or(0)});
+    let Ok(answer) = server
+        .handle("session/events", Some(params), &NullNotifier)
+        .await
+    else {
+        return;
+    };
+    let events = answer["events"].as_array().cloned().unwrap_or_default();
+    let start = match view.next {
+        Some(_) => 0,
+        // A first look shows the teammate's latest turn, not all of them.
+        None => events
+            .iter()
+            .rposition(|event| event["kind"] == ram_events::kinds::TURN_STARTED)
+            .unwrap_or(0),
+    };
+    for event in &events[start..] {
+        ui.mate_event(&view.name, event);
+    }
+    if let Some(last) = answer["last_seq"].as_u64() {
+        view.next = Some(last + 1);
+    } else if view.next.is_none() {
+        view.next = Some(0);
     }
 }
 
