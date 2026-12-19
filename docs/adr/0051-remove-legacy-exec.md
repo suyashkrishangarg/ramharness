@@ -37,7 +37,8 @@ Windows sandbox) and as `apply_patch`.
 
 ## Consequences
 
-- The debug exe went from 278 MB to 96 MB. Builds touch far fewer crates.
+- The debug exe went from 278 MB to 96 MB. The static release exe went from 299 MB to 65 MB
+  (22 MB zipped, was 98 MB), and the release build took 21 minutes instead of 56.
 - There is no in-binary way to compare against the fork's loop any more. A comparison needs an
   older release (v0.1.0 still has it).
 - Tests: `exec_alias` unit tests cover parsing, `--add-dir`, and the message for each removed
