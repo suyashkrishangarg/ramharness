@@ -117,12 +117,15 @@ fn forget_schema() -> ToolSchema {
         description:
             "Free context by clearing the outputs of your earlier tool calls. Outputs of the \
 most recent `keep_last` steps (default 1) stay; older ones become a short stub. Use it after \
-large outputs you no longer need; run the tool again if you need one back."
+large outputs you no longer need. Put what you still need from them in `note` (file paths, \
+line numbers, values, conclusions): it stays in the conversation. Run the tool again if you \
+need an output back."
                 .to_string(),
         parameters: serde_json::json!({
             "type": "object",
             "properties": {
-                "keep_last": { "type": "integer", "minimum": 0, "maximum": 20, "description": "Earlier steps whose outputs stay. Default 1." }
+                "keep_last": { "type": "integer", "minimum": 0, "maximum": 20, "description": "Earlier steps whose outputs stay. Default 1." },
+                "note": { "type": "string", "maxLength": 4000, "description": "What to remember from the cleared outputs. It stays in the conversation in their place." }
             },
             "additionalProperties": false
         }),

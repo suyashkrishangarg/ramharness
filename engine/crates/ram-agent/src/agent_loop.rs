@@ -1548,11 +1548,22 @@ impl AgentLoop {
                     internal.push(None);
                     continue;
                 }
-                let keep = serde_json::from_str::<Value>(&call.arguments)
-                    .ok()
+                let arguments = serde_json::from_str::<Value>(&call.arguments).ok();
+                let keep = arguments
+                    .as_ref()
                     .and_then(|value| value.get("keep_last").and_then(Value::as_u64))
                     .unwrap_or(1)
                     .min(20) as usize;
+                // What the model keeps from the outputs it clears: its
+                // result carries it, so it outlives them (summarize, then drop).
+                let note: String = arguments
+                    .as_ref()
+                    .and_then(|value| value.get("note").and_then(Value::as_str))
+                    .map(str::trim)
+                    .unwrap_or_default()
+                    .chars()
+                    .take(4000)
+                    .collect();
                 // The current step counts as one of the kept steps.
                 let ids: Vec<String> = clearable_tool_outputs(&messages, keep + 1)
                     .into_iter()
@@ -1569,7 +1580,7 @@ impl AgentLoop {
                     })
                     .map(|message| message.content.len())
                     .sum();
-                internal.push(Some(if ids.is_empty() {
+                let mut answer = if ids.is_empty() {
                     "Nothing to clear: no long outputs older than the kept steps.".to_string()
                 } else {
                     format!(
@@ -1577,7 +1588,11 @@ impl AgentLoop {
                         ids.len(),
                         bytes / 4
                     )
-                }));
+                };
+                if !note.is_empty() {
+                    answer.push_str(&format!("\nYour note on them: {note}"));
+                }
+                internal.push(Some(answer));
                 forget_ids.extend(ids);
             }
             let results = self

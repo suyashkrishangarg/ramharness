@@ -293,3 +293,17 @@ The standard profile has a `todo_write` tool, like Claude Code's TodoWrite.
 - Summaries by a separate, stronger model (H1 routing).
 - Approved calls do not yet honour arguments edited by a client.
 - A Harness Lab suite on local and cloud models is needed before any profile is called better.
+
+## Addendum, 19 December 2026: `forget` keeps a note
+
+`forget` takes an optional `note` (up to 4,000 characters): what the model still needs from the
+outputs it clears, such as paths, line numbers, values or conclusions. The tool's result repeats
+it as "Your note on them: ...". The result is logged like any tool result, so the note outlives
+the outputs and a resume keeps it. This is "summarize, then drop": the model decides what is
+worth keeping, which automatic clearing cannot do.
+
+- **Test:** `forget_clears_older_outputs_and_replays_identically` checks the note in the
+  result and that replay is unchanged.
+- **Live (Gemini 3.5 Flash Lite):** the model read a 4,000-line log in two parts, found the odd
+  line, and called `forget` with `keep_last: 0` and the finding in `note`. Three outputs,
+  about 30,000 tokens, were cleared, and the answer was right.

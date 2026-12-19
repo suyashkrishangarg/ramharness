@@ -873,7 +873,11 @@ async fn forget_clears_older_outputs_and_replays_identically() {
     let replies = vec![
         signed,
         read_big("r1"),
-        tools_reply(vec![call("f1", "forget", "{\"keep_last\":0}")]),
+        tools_reply(vec![call(
+            "f1",
+            "forget",
+            "{\"keep_last\":0,\"note\":\"big.txt line 3 holds the port\"}",
+        )]),
         text_reply("done"),
     ];
     let (requests, rebuilt, _sessions) =
@@ -899,6 +903,13 @@ async fn forget_clears_older_outputs_and_replays_identically() {
             .content
             .starts_with("Cleared 2 earlier tool output(s)"),
         "{}",
+        answer.content
+    );
+    assert!(
+        answer
+            .content
+            .contains("\nYour note on them: big.txt line 3 holds the port\n"),
+        "the note outlives the outputs: {}",
         answer.content
     );
     assert_eq!(&rebuilt[..last.len()], &last[..]);
