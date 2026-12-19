@@ -1,102 +1,178 @@
 # ramharness
 
-ramharness is a model-agnostic agent engine built as a seam kernel: every capability is a definition, one or more providers, and consumers. It starts as a pinned Codex CLI fork and is refactored into that kernel. It runs natively on Windows 10/11 x64/ARM64, macOS Intel/Apple Silicon, and Linux x64/ARM64. The first provider is NVIDIA NIM; the primary sandbox is Microsoft MXC.
+**An open agent harness for coding and knowledge work: any model, local or cloud, in a sandbox,
+with a session log you can replay.**
 
-## Source of truth
+ramharness runs an AI agent that reads, edits and runs code. It works with local models (on
+raminfer or Ollama) and with cloud models (NVIDIA NIM, Gemini, OpenAI, OpenRouter, or any
+OpenAI-compatible API), and it can route between them. It reads Claude Code's settings, skills,
+hooks, plugins, slash commands and custom agents as they are. Every command runs in an
+operating-system sandbox, on Windows as well. Every step is written to a durable log you can
+replay.
 
-Start here:
+It is written in Rust and runs on Windows, Linux and macOS.
 
-1. [PRD.md](<PRD.md>) — what we are building, target users, features, success metrics.
-2. [Architecture.md](<Architecture.md>) — system flow, seams, platform, repo layout, stack.
-3. [Rules.md](<Rules.md>) — AI and engineering boundaries, testing, git, secrets, checkpoint protocol.
-4. [Phases.md](<Phases.md>) — phase and checkpoint plan with acceptance criteria and gates.
-5. [PROGRESS.md](<PROGRESS.md>) — live state, completed checkpoints, next action.
-6. [Memory.md](<Memory.md>) — cross-session handoff: gotchas and in-flight state.
-7. [docs/adr/](<docs/adr>) - architecture decision records for fork-level changes, including ADR 0003 (keep and refactor the fork), ADR 0004 (engine workspace), ADR 0005 (event log, protocol and GA cut ladder), ADR 0006 (session actor and turn loop), ADR 0007 (tools v1 and the sandbox seam), ADR 0008 (CLI and daemon) and ADR 0009 (crash recovery).
+## Highlights
 
-Technical references:
+- **Any model, with routing.** Local and cloud providers behind one interface:
+  - fallback chains for outages and rate limits;
+  - escalation to a stronger model when a turn struggles;
+  - a cheap model for summaries;
+  - a tuned prompt and tool set for each model.
+- **Safe by default.** An OS sandbox for every command (MXC, AppContainer, bubblewrap,
+  Seatbelt). The network is off until you allow it. Permission modes and Claude Code's rule
+  syntax.
+- **Nothing is lost.** A durable, replayable event log. Crash recovery never re-runs a tool.
+  Checkpoints and rewind.
+- **Claude Code compatible.** Its skills, hooks (34 events), plugins, slash commands, output
+  styles, custom agents, MCP servers and `.lsp.json` work unchanged.
+- **The full agent tool kit:**
+  - subagents and agent teams;
+  - plan mode;
+  - git worktrees;
+  - background commands with live output;
+  - scheduled prompts;
+  - web fetch and search;
+  - images;
+  - desktop computer use;
+  - language servers;
+  - document skills for Word, Excel, PowerPoint and PDF.
+- **Context that lasts.** A cache-stable prompt, plus four ways to free context: the agent
+  clears outputs itself (keeping notes), automatic clearing, output caps, and compaction.
+- **Steer while it works.** Type during a turn and the agent reads it at its next step.
+- **Built to be measured.** The Harness Lab benchmarks ramharness against Codex and Claude Code.
+  `evolve` tunes the harness for each model and keeps only changes that score better.
+- **Embeddable.** A JSON-RPC server (stdio, pipe, TCP, HTTP+SSE, WebSocket) with Python and
+  TypeScript SDKs.
 
-8. [ramharness — Specification v0.2](<ramharness — Specification v0.2.md>) — architecture, seam catalog, providers, sandbox, RAG, security, Harness Lab.
-9. [ramharness — Functional Baseline v0.1](<ramharness — Functional Baseline v0.1.md>) — the detailed functional baseline: event kinds, tools, context rules, protocol, security controls.
-10. [ramharness — Research & Decisions](<ramharness — Research & Decisions.md>) — why NIM, MXC and seam-first; why Codex is the base fork; benchmarking.
-11. [ramharness — Development Plan v3](<ramharness — Development Plan v3.md>) — detailed phase, staffing, risk and benchmark reference. Execution is governed by Phases.md.
-12. [probes/mxc-probe](<probes/mxc-probe/README.md>) — C0.5 evidence that MXC ProcessContainer runs unprivileged on this host, with policy, timings and limits.
-13. [harness/README.md](<harness/README.md>) — C0.6 Harness Lab: task contract, adapters, gateway, commands, results and limits.
-14. [docs/fork-gate/report.md](<docs/fork-gate/report.md>) — C0.7 fork gate: measured coupling, refactor versus new-kernel cost, decision and fallback triggers.
-15. [docs/cli.md](<docs/cli.md>) — the CLI and daemon contract: commands, NDJSON schema, exit codes, JSON-RPC methods and errors.
+## Quick start
 
-## Not created yet
+Build from source with Rust (the toolchain version is pinned in `engine/rust-toolchain.toml`).
+On Windows you also need the MSVC build tools.
 
-- **Design.md** — deferred with the UI phase; there is no UI in the engine program.
+```powershell
+git clone https://github.com/suyashkrishangarg/ramharness.git
+cd ramharness/engine
+cargo build --release -p ramharness-cli
+```
 
-## Current status
+Pick a model and start:
 
-Phase 0 is complete and C1.1 (fork scaffold and rebrand), C1.2 (event log
-and protocol) and C1.3 (session actor and turn loop) are done. C0.3 restored
-the Chat Completions wire path in the fork, C0.4 exercised it against NVIDIA
-NIM with a real tool call and a Super→Lightning health fallback, C0.5 proved
-MXC ProcessContainer works unprivileged with structured denials, C0.6 built the
-Harness Lab: 20 tasks run through ramharness, Codex and headless Claude Code, with
-trace bundles, a compatibility gateway and a first report (55/60 passed). C0.7
-measured the fork at 168 packages and 2.15M Rust lines, mapped the coupling in
-its session, model, context, policy and plugin layers, and the owner approved
-**keep and refactor** (ADR 0003). C1.1 copied the fork to `engine/`, pruned it
-to 140 packages (33 pruned, contract in `engine/ENGINE_ALLOWLIST.md`), and
-rebranded the user-facing surface: `ramharness` 0.1.0, `RAMHARNESS_HOME` defaulting to
-`~/.ramharness`, with a branding audit in CI (ADR 0004). C1.2 added the durable,
-replayable event log (64 MB segments with zstd rotation, BLAKE3 blobs, SQLite
-WAL index), the versioned JSON-RPC protocol with schema drift checking, the
-`EventTap` that records the real `ramharness exec` pipeline, and `ramharness sessions` /
-`ramharness log` for replay. Measured 491k events/s with turn fsync; a NIM
-end-to-end run left a 21-event, replayable segment (ADR 0005). C1.3 added
-`ram-core`, the session actor: one OS thread and one log writer per session, a
-bounded command queue, the turn state machine with turn/token/time budgets, a
-root/child cancellation tree, and a broadcast fan-out that resyncs slow
-subscribers from history. Its 13 tests include an exact golden session and
-prove that cancellation drops provider child tasks (ADR 0006). C1.4 added the
-tool plane: `ram-sandbox` (policy, backend seam, `LocalBackend`, `MxcBackend`,
-denial explanations) and `ram-tools` (`read`, `glob`, `grep`, `list_dir`,
-`bash`, `pwsh`, and a prepare/execute dispatch split that makes the pre-spawn
-log barrier structural). The same `SandboxPolicy` governs file tools and the
-container; denials are model-visible with remedies. Git Bash cannot start
-inside an MXC ProcessContainer on this host, so `pwsh` is the working Windows
-shell and `bash` returns a remedy that names the limitation (ADR 0007). C1.5
-added the headless control surface: `ram-server`, a fork-free JSON-RPC 2.0
-plane over stdio and Unix domain sockets, with a session registry, resume from
-the durable log, session list, doctor, and `echo` plus NIM Chat Completions
-providers; `ramharness run` streams text or NDJSON (`session`, `event`, `result`),
-`ramharness serve` hosts the plane, `ramharness sessions`/`log`/`version`/`doctor`
-complete the CLI, and exit codes 0-6 are documented in `docs/cli.md`. Resume
-records `session.resumed` and continues sequence and turn numbering. `ramharness
-exec` keeps the fork exec path. C1.6 made crashes safe: `SessionLog::open`
-truncates a torn frame and marks interrupted turns, tools and items; the actor
-resumes Idle, reaps recorded process trees through a durable `ProcessIdentity`
-(Windows job object, Unix process group, pid-reuse refusal), records a
-`system.notice` and never re-runs a turn or a tool. `session/resume`,
-`ramharness run --json` and `ramharness log --json` expose the repair. The chaos test
-resumed 50/50 after real kills, including torn frames, with no duplicate side
-effect and no surviving orphan (ADR 0009, `docs/recovery.md`). The Phase 1 gate
-is next. See `PROGRESS.md` for evidence.
-GitHub: https://github.com/suyashkrishangarg/ramharness
-(private).
+```powershell
+# Cloud
+$env:GEMINI_API_KEY = "..."
+ramharness chat --provider gemini
 
-## Locked decisions
+# Local, with raminfer serving a model on 127.0.0.1:8080
+ramharness chat --provider raminfer
 
-- First provider: NVIDIA NIM free endpoint, for testing and development only.
-- Preferred when healthy: nvidia/nemotron-3.5-super-vl-120b-a12b (health-probe primary; answering as of 24 Oct 2026).
-- Fallback and operational default: nvidia/nemotron-3.5-lightning-30b-a3b (working, tool calls).
-- Planner fallback: nvidia/nemotron-3-ultra-550b-a55b.
-- Fast fallback: minimaxai/minimax-m3.1-flash.
-- Pending: deepseek-ai/deepseek-v4.1-flash (times out on the free account).
-- Primary sandbox: Microsoft MXC SDK.
-- Windows 10 fallback: AppContainer + Job Object.
-- Remote/container: OpenShell.
-- Base: pinned Codex CLI fork, refactored into the ramharness seam kernel; the Phase 0 gate decides keep vs fallback.
-- Subagents: in-process, worktree, container, Claude Code, Codex, DeepSeek Harness, ACP.
-- RAG: fully swappable; nvidia/nemotron-3-embed-1b verified; local rerank or none until NIM ranking is verified.
-- UI: deferred until after engine GA.
-- Secrets: the NIM key is development-only; store it in env/keychain, never in the repo, and rotate it before shared use.
+# One prompt, for scripts and CI (NDJSON events on stdout)
+ramharness run "list the TODOs in src/" --provider nim --json
+```
 
-## Removed documents
+Then run `ramharness doctor` to check the sandbox, shells and keys.
 
-The v1 and v2 plans, the older competitive research, and the standalone deep-analysis document were superseded and removed to keep one source of truth. Their content is folded into the four documents above.
+## Usage
+
+| Command | What it does |
+|---|---|
+| `ramharness chat` | Interactive terminal UI |
+| `ramharness run "PROMPT"` | One turn; `--continue` or `--resume` to go on with a session |
+| `ramharness serve` | JSON-RPC server for editors, apps and SDKs |
+| `ramharness rewind` | Restore the workspace to a checkpoint |
+| `ramharness sessions`, `log ID --full` | List sessions; replay exactly what the model saw |
+| `ramharness mcp`, `connectors` | Add MCP servers, or well-known ones by name |
+| `ramharness skills`, `hooks`, `commands`, `agents`, `plugins`, `permissions` | See what a session in this folder loads |
+| `ramharness index build` / `search` | Local hybrid retrieval index |
+| `ramharness doctor` | Environment diagnostics |
+
+**Common flags:**
+- `--provider`, `--model`;
+- `--permission-mode read-only|workspace-write|danger-full-access`;
+- `--allow-network`, `--plan`, `--worktree`, `--add-dir`;
+- `--fallback`, `--escalate-to`;
+- `--computer-use`.
+
+**In `chat`:**
+- Enter sends, and steers the agent during a turn;
+- Esc interrupts;
+- Shift+Tab toggles plan mode;
+- `/help` lists the commands.
+
+## Providers
+
+| `--provider` | Key | Default model |
+|---|---|---|
+| `raminfer` (local) | — | the loaded model |
+| `ollama` (local) | — | `qwen3.5:4b` |
+| `nim` | `NVIDIA_API_KEY` | `nvidia/nemotron-3.5-super-vl-120b-a12b` |
+| `gemini` | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` |
+| `openai` | `OPENAI_API_KEY` | `gpt-5.5` |
+| `openrouter` | `OPENROUTER_API_KEY` | `openrouter/auto` |
+| `compatible` | `RAMHARNESS_COMPATIBLE_API_KEY` | set `RAMHARNESS_COMPATIBLE_BASE_URL` |
+
+## How it compares
+
+| | ramharness | Claude Code | Codex CLI | Gemini CLI | OpenCode |
+|---|---|---|---|---|---|
+| Models from many providers, local and cloud | ✅ | Claude | OpenAI first | Gemini | ✅ |
+| Fallback, escalation and a summarizer model | ✅ | fallback model | — | — | — |
+| Claude Code's skills, hooks and plugins | ✅ | ✅ | — | own format | own format |
+| Agent teams | ✅ | ✅ | — | — | — |
+| Self-tuning per model (`evolve`) | ✅ | — | — | — | — |
+| IDE extension | — | ✅ | ✅ | ✅ | ✅ |
+
+"—" means we found no such feature in that project's public documentation. The full comparison,
+with sources and dates, is in [docs/comparison.md](docs/comparison.md).
+
+## Documentation
+
+- [User guide](docs/guide.md): every feature, how it works and how to use it.
+- [CLI and protocol reference](docs/cli.md): every flag, the NDJSON schema, exit codes and the
+  JSON-RPC methods.
+- [Comparison](docs/comparison.md) with Claude Code, Codex CLI, Gemini CLI and OpenCode.
+- [Server and SDKs](docs/server.md): transports, authentication, multi-client sessions and
+  approvals.
+- [Decision records](docs/adr/): 49 ADRs explaining each design and how it was tested.
+- [Parity audit](docs/parity-audit.md): feature-by-feature status against Claude Code.
+- [Sandbox platform matrix](docs/platform-matrix.md) and [crash recovery](docs/recovery.md).
+- [Harness Lab](harness/README.md): benchmarks and the `evolve` loop.
+
+## Architecture
+
+```text
+ chat / run / serve / SDKs
+            │  JSON-RPC
+      ram-server ── providers (raminfer, NIM, Gemini, OpenAI, ...) + routing
+            │
+      ram-core: session actor ── durable event log (replay, recovery)
+            │
+      ram-agent: the agent loop ── context management, hooks, skills, subagents, MCP, LSP
+            │
+      ram-tools ── ram-policy (permissions) ── ram-sandbox (MXC, AppContainer, bwrap, Seatbelt)
+```
+
+The engine is a refactored fork of OpenAI's Codex CLI, rebuilt as a "seam kernel": each
+capability is a definition with providers and consumers, so any part can be swapped. See
+[Architecture.md](Architecture.md).
+
+## Status
+
+- **Working and tested:** everything listed above. The test suite has 833 tests.
+- **Verified live:** before a feature is marked done, it is also run against real cloud models
+  (Gemini, NVIDIA NIM).
+- **Not built yet:** see [where others are stronger](docs/comparison.md#where-others-are-stronger-today).
+- **Current work:** [PROGRESS.md](PROGRESS.md).
+
+## Contributing
+
+- **Working rules:** [Rules.md](Rules.md) covers testing, commits and secrets.
+- **Building:** from `engine/`, name crates explicitly, for example
+  `cargo test -p ram-agent -p ram-server`.
+- **Planning documents:** [PRD.md](PRD.md), [Phases.md](Phases.md), the specification and the
+  research notes in the repository root.
+
+## License
+
+The engine (`engine/`) is derived from OpenAI's Codex CLI and keeps its Apache-2.0 license. See
+[engine/LICENSE](engine/LICENSE) and [engine/NOTICE](engine/NOTICE).

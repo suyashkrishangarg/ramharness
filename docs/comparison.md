@@ -1,0 +1,82 @@
+# ramharness compared with other agent harnesses
+
+**Date:** 19 December 2026.
+
+**How this was made:**
+- The ramharness column comes from the code and its tests at this date. The feature list and the
+  evidence for each row are in the [parity audit](parity-audit.md).
+- The other columns come from each project's public documentation and announcements; the sources
+  are at the end. These projects ship often. Check their documentation before you rely on a cell.
+- "—" means we found no such feature in their public docs. It does not prove the feature is
+  absent.
+
+## Summary
+
+| | ramharness | Claude Code | Codex CLI | Gemini CLI | OpenCode |
+|---|---|---|---|---|---|
+| **Models** | Any OpenAI-compatible API: NVIDIA NIM, Gemini, OpenAI, OpenRouter, Ollama, raminfer (local) | Claude models | OpenAI models, plus other providers by configuration | Gemini models | 75+ providers, local models |
+| **Routing between models** | Fallback chains, escalation to a stronger model, a separate summarizer model, per-model variants | Model switching, a fallback model, subagents on other Claude models | Provider configuration | — | Per-agent model choice |
+| **Sandbox for every command** | Yes: MXC on Windows 11, AppContainer on Windows 10, bubblewrap on Linux, Seatbelt on macOS | Opt-in sandbox; not on native Windows | Yes | Yes, container or Seatbelt | — |
+| **Permission modes and rules** | Read-only, workspace-write, full access; Claude Code's rule syntax | Yes | Approval modes | Yes | Yes |
+| **Durable, replayable session log** | Every model input and event logged; `log --full` replays it | Session transcripts | Session files | Session files | Sessions on disk |
+| **Crash recovery** | Marks interrupted work, reaps orphaned processes, never re-runs a tool | Resume | Resume | Resume | — |
+| **Checkpoints and rewind** | Shadow git snapshot before each turn's first change; `rewind` | Yes | — | Checkpoints | `/undo`, `/redo` |
+| **Subagents** | `task`, custom agents in `.claude/agents` format | Yes | Yes | Yes | Yes |
+| **Agent teams** | Teammates with a shared task list and messages | Yes | — | — | — |
+| **Hooks** | 34 events, 5 handler types, Claude Code's format | 35 events | Some events | About a dozen events | Plugins |
+| **Skills, plugins, slash commands** | Claude Code's formats, read as is | Yes | Skills | Extensions | Commands, plugins |
+| **MCP** | stdio and HTTP, OAuth sign-in, resources, elicitation | Yes | Yes | Yes | Yes |
+| **Language servers** | `lsp` tool and diagnostics after edits | Yes | — | — | Yes |
+| **Plan mode** | Yes | Yes | — | Yes | Plan agent |
+| **Background commands and live output** | `run_in_background`, `monitor` | Yes | — | — | — |
+| **Scheduled prompts** | `cron_create`, kept across restarts | Yes | — | — | — |
+| **Steering a running turn** | Yes (`session/steer`, Enter in `chat`) | Yes | — | — | — |
+| **Computer use (desktop)** | Windows | Yes, in its desktop app | — | — | — |
+| **Self-improvement loop** | Harness variants and `evolve` in the Harness Lab | — | — | — | — |
+| **Local retrieval index** | Hybrid BM25 and vector (`index`) | — | — | — | — |
+| **Interfaces** | Terminal UI, headless CLI, JSON-RPC server (stdio, pipe, TCP, HTTP+SSE, WebSocket), Python and TypeScript SDKs | Terminal, IDE extensions, desktop and web apps | Terminal, IDE extension, cloud | Terminal, IDE | Terminal, desktop, IDE |
+| **License** | Engine: Apache-2.0 (Codex fork) | Proprietary | Apache-2.0 | Apache-2.0 | MIT |
+
+## Where ramharness is stronger
+
+- **One harness for local and cloud models.** The same tools, hooks and skills work with a local
+  model on raminfer and with any cloud model. Routing moves a turn to another model when the
+  first one fails, or to a stronger one when a turn struggles. Each model can get its own tuned
+  prompt and tool set (a variant).
+- **Safety by default.** Every shell command runs in an OS sandbox, on Windows as well. The
+  network is off until you allow it. Pages and search results are marked untrusted, so the model
+  treats them as data.
+- **Nothing is lost.** Every model call and tool result is written to a durable log before
+  anything runs. After a crash, the session resumes without re-running a turn or a tool.
+- **Built to be measured.** The Harness Lab runs the same tasks through ramharness, Codex and
+  Claude Code. `evolve` improves a variant and keeps it only if its score goes up.
+- **Compatible with Claude Code's ecosystem.** It reads Claude Code's settings, permission rules,
+  hooks, skills, plugins, slash commands, output styles, custom agents and `.lsp.json` as they
+  are. A project set up for Claude Code works without changes.
+
+## Where others are stronger today
+
+- **Interfaces.** Claude Code, Codex, Gemini CLI and OpenCode have IDE extensions, and some have
+  desktop or web apps. ramharness has a terminal UI, a server and SDKs, but no IDE extension or
+  desktop app yet.
+- **Polish and scale of use.** The others have far more users, so their edge cases are better
+  known.
+- **Computer use beyond Windows.** ramharness's desktop control is Windows only for now.
+- **Hosted features.** Cloud sessions, remote control from a phone, and team sharing need a
+  hosted service, which ramharness does not have.
+
+## Sources
+
+- Claude Code: the official documentation at <https://code.claude.com/docs>.
+- Codex CLI: [features](https://developers.openai.com/codex/cli/features.md),
+  [changelog](https://learn.chatgpt.com/codex/changelog),
+  [Codex CLI in 2026](https://codex.danielvaughan.com/2026/03/27/codex-cli-in-2026-whats-new/).
+- Gemini CLI: [subagents](https://developers.googleblog.com/subagents-have-arrived-in-gemini-cli/),
+  [hooks](https://developers.googleblog.com/tailor-gemini-cli-to-your-workflow-with-hooks/),
+  [extensions](https://www.infoq.com/news/2025/10/gemini-cli-extensions),
+  [subagent docs](https://geminicli.com/docs/core/subagents/).
+- OpenCode: [providers](https://opencode.ai/docs/en/providers/),
+  [what is OpenCode](https://www.datacamp.com/blog/what-is-opencode),
+  [InfoQ](https://www.infoq.com/news/2026/02/opencode-coding-agent).
+- The wider landscape, including Freehand's single-tool result: [harness landscape,
+  December 2026](research/harness-landscape-2026-12.md).

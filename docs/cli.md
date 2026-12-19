@@ -8,8 +8,8 @@ one engine:
 | Fork-free control plane | `run`, `exec`, `serve`, `sessions`, `log`, `doctor`, `version` | `ram-core` session actor behind `ram-server` |
 | Legacy fork exec loop | `exec --legacy` | the pinned Codex exec pipeline, kept for comparison only |
 
-Everything below describes the control plane.
-The engine is headless: there is no TUI, desktop, web or IDE surface.
+Everything below describes the control plane. `chat` is the interactive terminal UI; the rest
+are headless. The [user guide](guide.md) explains each feature.
 
 Build the binary from `engine/`:
 
@@ -54,7 +54,7 @@ the session.
 | `--session-id <ID>` | session id; generated as a UUID when absent |
 | `--resume` | resume `--session-id` instead of starting it; requires the id |
 | `--continue` | resume the last session `run` used in this workspace (kept in `<root>/recent-sessions.json`; worktree runs are not recorded) |
-| `--provider <NAME>` | `echo` (default) or `nim` |
+| `--provider <NAME>` | `echo`, `raminfer`, `nim`, `openai`, `openrouter`, `gemini`, `ollama` or `compatible`; default: the routing file's `default`, else `echo` (see the [guide](guide.md#2-models-and-providers)) |
 | `--model <ID>` | model override for the provider |
 | `--root <DIR>` | session root |
 | `--workspace <DIR>` | workspace recorded in diagnostics; defaults to the current directory |
@@ -584,14 +584,10 @@ including process identity and platform limits, is in
 [recovery.md](recovery.md); the design is in
 [ADR 0009](adr/0009-crash-recovery.md).
 
-## Limits in C1.5
+## Limits
 
-- The control plane runs text turns. The tool dispatcher built in C1.4 is not
-  yet driven by the actor; that multi-step loop (tool calls, the durable
-  `tool.started` barrier, approvals) is a later checkpoint. `ramharness exec` still
-  uses the fork's own tool loop.
-- One prompt per `run`. Use `serve` for multiple prompts in one process.
-- `serve` keeps sessions in memory; a restart resumes them from the log with
-  `session/resume`.
-- Unix domain sockets on Windows use `uds_windows` because the standard
-  library's Windows UDS API is still unstable.
+- One prompt per `run`. Use `chat`, `run --continue` or `serve` for more.
+- `serve` keeps sessions in memory; after a restart, resume them from the log with
+  `session/resume`. Scheduled prompts resume on their own.
+- Unix domain sockets on Windows use `uds_windows`, because the standard library's Windows UDS
+  API is still unstable.

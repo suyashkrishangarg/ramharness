@@ -1,0 +1,499 @@
+# ramharness user guide
+
+This guide covers every feature of ramharness: what it does, how it works and how to use it.
+For the complete flag and protocol reference, see [cli.md](cli.md). Each feature links to its
+decision record (ADR) in [adr/](adr/), which explains the design and how it was tested.
+
+**Contents:**
+1. [Install](#1-install)
+2. [Models and providers](#2-models-and-providers)
+3. [Ways to run it](#3-ways-to-run-it)
+4. [The tools the agent uses](#4-the-tools-the-agent-uses)
+5. [Safety: sandbox, permissions and network](#5-safety-sandbox-permissions-and-network)
+6. [Sessions, logs, recovery and rewind](#6-sessions-logs-recovery-and-rewind)
+7. [Context management](#7-context-management)
+8. [Working while the agent works](#8-working-while-the-agent-works)
+9. [Plan mode and worktrees](#9-plan-mode-and-worktrees)
+10. [Subagents and agent teams](#10-subagents-and-agent-teams)
+11. [Extending it: instructions, skills, commands, plugins, hooks](#11-extending-it)
+12. [MCP servers and connectors](#12-mcp-servers-and-connectors)
+13. [Code intelligence and search](#13-code-intelligence-and-search)
+14. [Images, the web and the desktop](#14-images-the-web-and-the-desktop)
+15. [Background work and schedules](#15-background-work-and-schedules)
+16. [Routing between models](#16-routing-between-models)
+17. [Measuring and improving the harness](#17-measuring-and-improving-the-harness)
+18. [The server and the SDKs](#18-the-server-and-the-sdks)
+19. [Settings and files](#19-settings-and-files)
+
+---
+
+## 1. Install
+
+ramharness is built from source with Rust 1.99.1, which `engine/rust-toolchain.toml` selects
+for you. On Windows you also need the MSVC build tools.
+
+```powershell
+git clone https://github.com/suyashkrishangarg/ramharness.git
+cd ramharness/engine
+cargo build --release -p ramharness-cli
+# the binary: engine/target/release/ramharness(.exe)
+```
+
+Check the install:
+
+```powershell
+ramharness doctor
+```
+
+`doctor` reports:
+- the host, and the sandbox backends it found;
+- the shells it can use;
+- where sessions are stored;
+- whether your provider's key is set. It never prints the key itself.
+
+## 2. Models and providers
+
+ramharness talks to any model behind an OpenAI-compatible Chat Completions API. Choose one with
+`--provider` and, optionally, `--model`.
+
+| Provider | Key variable | Default model | Notes |
+|---|---|---|---|
+| `raminfer` | none | the loaded model | The default local engine (`raminfer serve`, `127.0.0.1:8080`) |
+| `ollama` | none | `qwen3.5:4b` | Local, `127.0.0.1:11434` |
+| `nim` | `NVIDIA_API_KEY` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | NVIDIA NIM |
+| `gemini` | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` | Google's OpenAI-compatible endpoint |
+| `openai` | `OPENAI_API_KEY` | `gpt-5.5` | |
+| `openrouter` | `OPENROUTER_API_KEY` | `openrouter/auto` | Hundreds of models through one key |
+| `compatible` | `RAMHARNESS_COMPATIBLE_API_KEY` | `default` | Any other compatible server: set `RAMHARNESS_COMPATIBLE_BASE_URL` |
+| `echo` | none | — | Offline: repeats the prompt, for testing |
+
+Each provider's address can be changed with `RAMHARNESS_<NAME>_BASE_URL`, for example
+`RAMHARNESS_RAMINFER_BASE_URL`.
+
+```powershell
+$env:GEMINI_API_KEY = "..."
+ramharness chat --provider gemini --model gemini-3.5-flash-lite
+```
+
+Keys are read from the environment only. They are never written to a session log.
+
+**Agent profiles** (`--profile`):
+- `standard` (the default) gives the full tool set.
+- `minimal` gives one shell tool, which suits small local models.
+- `chat` gives no tools.
+
+## 3. Ways to run it
+
+### The terminal UI: `ramharness chat`
+
+```powershell
+ramharness chat --provider gemini --permission-mode workspace-write
+```
+
+An interactive session with streaming replies, a status line and Claude Code's keys
+(ADR 0044):
+
+| Key | Action |
+|---|---|
+| Enter | send; during a turn, steer the running turn (see §8) |
+| Shift+Enter, Ctrl+J | new line |
+| Esc | interrupt the turn |
+| Up, Down | input history, kept per workspace |
+| Shift+Tab | toggle plan mode |
+| Alt+V, Ctrl+V | paste an image from the clipboard |
+| Shift+Down, Shift+Up | view a teammate (agent teams) |
+| Ctrl+D | exit |
+
+**Slash commands:**
+- `/model provider:model`, `/mode`, `/plan`;
+- `/cost`, `/context`, `/status`;
+- `/export [file]`, `/add-dir <path>`, `/clear`, `/compact [focus]`;
+- `/init`, `/review`, `/help`, `/exit`;
+- your own commands (§11).
+
+A `statusLine` command in settings replaces the status line. On exit, `chat` prints the command
+that resumes the session.
+
+### One prompt: `ramharness run`
+
+```powershell
+ramharness run "fix the failing test in src/parser.rs" --provider nim
+ramharness run "and add a test for empty input" --continue      # the same session
+ramharness run "summarize the repo" --json > events.ndjson      # NDJSON stream
+```
+
+`--json` prints one JSON object per line: a `session` line, the `event` lines, and a final
+`result` line. The exit codes are stable (0 success, 3 policy denied, 4 cancelled, 6 provider
+unavailable; full list in [cli.md](cli.md#exit-codes)). `exec` is the same as `run`, with Codex
+CLI's flag names, for scripts written for Codex.
+
+### A server: `ramharness serve`
+
+`serve` hosts the JSON-RPC control plane for editors, web apps and scripts. See §18.
+
+## 4. The tools the agent uses
+
+| Tool | What it does |
+|---|---|
+| `read`, `write`, `edit`, `apply_patch` | Read files, write new ones, edit with exact-match replacement, apply multi-file patches transactionally. `write` refuses to overwrite a file the agent has not read (ADR 0033) |
+| `glob`, `grep`, `list_dir` | Find files and text |
+| `bash`, `pwsh` | Run commands in the sandbox. Options: `run_in_background`, `monitor` |
+| `job_output`, `job_stop` | Read and stop background commands |
+| `notebook_edit` | Edit Jupyter notebook cells (ADR 0035) |
+| `todo_write` | Keep a visible task list |
+| `task`, `send_message` | Start a subagent, or continue a finished one (ADR 0020) |
+| `skill` | Load a skill's instructions |
+| `ask_user` | Ask you a question with options (ADR 0034) |
+| `web_fetch`, `web_search` | Read a page, search the web (needs `--allow-network`) |
+| `view_image` | Look at an image file (vision models) |
+| `computer` | Screenshots, mouse and keyboard (`--computer-use`) |
+| `lsp` | Go to definition, references, hover, symbols, diagnostics |
+| `memory` | Save and read notes kept between sessions |
+| `forget` | Clear old tool outputs, keeping a note (§7) |
+| `enter_worktree`, `exit_worktree` | Move the session into a git worktree and back |
+| `exit_plan_mode` | Present a plan for approval |
+| `cron_create`, `cron_list`, `cron_delete` | Scheduled prompts (in `serve`) |
+| `list_mcp_resources`, `read_mcp_resource`, MCP tools | Tools from MCP servers |
+| `tool_search` | Load a deferred tool |
+
+**Deferred tools.** Rarely used tools are not described in the prompt until the model asks for
+them with `tool_search`. This keeps the prompt short and cache-friendly (ADR 0030). The deferred
+built-ins are `web_fetch`, `web_search`, `todo_write`, `forget`, `notebook_edit`, `memory` and
+`lsp`. MCP tools are deferred when their descriptions would take more than 10% of the context
+window.
+
+You can narrow the tool set with `--allowed-tools` and `--disallowed-tools`, which use Claude
+Code's syntax: `--disallowed-tools "Bash(rm:*)"`.
+
+## 5. Safety: sandbox, permissions and network
+
+### The sandbox
+
+Every shell command runs in an operating-system sandbox. The sandbox lets a command write only
+inside the workspace (and folders added with `--add-dir`), and it has no network unless you allow
+it.
+
+| Platform | Sandbox |
+|---|---|
+| Windows 11 | MXC ProcessContainer |
+| Windows 10 | AppContainer with a Job Object |
+| Linux | bubblewrap |
+| macOS | Seatbelt |
+
+When the sandbox blocks something, the model gets a structured explanation with a remedy instead
+of a bare error ([platform-matrix.md](platform-matrix.md), ADR 0007). Protected paths stay
+protected even inside the workspace: git internals, `.env` files, and shell startup files.
+
+### Permission modes
+
+`--permission-mode` adds a policy above the sandbox (ADR 0010):
+
+| Mode | Behavior |
+|---|---|
+| `read-only` | Reads run; changes and commands are asked about |
+| `workspace-write` | Changes inside the workspace run; the rest is asked about |
+| `danger-full-access` | Everything runs (the sandbox still applies) |
+
+Without a mode, the sandbox is the only boundary. A call the policy marks "ask" is asked about:
+- in `chat`, on the screen;
+- in `run`, on the terminal;
+- in `serve`, by the connected client.
+
+With nobody to answer, the call is denied.
+
+### Permission rules
+
+Claude Code's `permissions` block works as written in `.ramharness/settings.json` and
+`settings.local.json`, in your home folder and in the workspace:
+
+```json
+{"permissions": {"allow": ["Bash(cargo test:*)", "Read(src/**)"],
+                 "ask":   ["Bash(git push:*)"],
+                 "deny":  ["Read(./.env)", "WebFetch"]}}
+```
+
+Deny wins over ask, and ask wins over allow. `ramharness permissions` lists the rules a session
+in this folder applies.
+
+### The network
+
+The network is off by default. `--allow-network` lets sandboxed commands use it and turns on
+`web_fetch` and `web_search`. Fetched pages and search results are wrapped as untrusted content,
+so the model treats them as data, not instructions (ADR 0026).
+
+### Workspace trust
+
+Starting ramharness in a folder is the decision to trust it. Its settings, hooks, MCP servers
+and language servers then load, as in Claude Code. Two things are never read from a workspace:
+- the routing file, which comes only from your home folder, so a cloned repository cannot
+  choose where your code is sent;
+- your provider keys, which come only from the environment.
+
+## 6. Sessions, logs, recovery and rewind
+
+- **Sessions are durable.** Each session is an append-only event log under
+  `~/.ramharness/ram-events` (or `RAMHARNESS_HOME`). Every model call, tool call, tool result
+  and context change is written before the next thing runs (ADR 0005, 0006).
+- **Resume.** `run --resume --session-id ID`, `run --continue` (the last session in this
+  folder), or `session/resume` over the server.
+- **Replay.** `ramharness log ID --full` shows exactly what the model saw at each step.
+  `ramharness sessions` lists recent sessions.
+- **Crash recovery.** After a hard kill, the next resume does the following (ADR 0009,
+  [recovery.md](recovery.md)):
+  - repairs the log;
+  - marks the interrupted turn and tools;
+  - stops processes left behind;
+  - tells the model what happened.
+
+  It never runs a turn or a tool twice.
+- **Checkpoints and rewind.** Before a turn first changes a file, the workspace is snapshotted
+  into a shadow git store. `ramharness rewind --session-id ID` shows what it would restore, and
+  `--yes` restores it. It also lists the shell commands it cannot undo (ADR 0011).
+  `--no-checkpoints` turns snapshots off.
+
+## 7. Context management
+
+A long task fills the model's context window. ramharness manages it in layers, from cheapest to
+most drastic (ADR 0012, 0016):
+
+1. **A cache-stable prompt.** The system prompt, tool list and instructions are laid out so
+   their bytes do not change between steps, and the provider's prompt cache keeps working
+   (ADR 0031). A short workspace snapshot in the prompt saves the model's first exploring steps.
+   In a Gemini test it took 33% fewer steps (ADR 0043).
+2. **Output caps.** One very long tool output is cut to its head and tail, with a note on how to
+   read less.
+3. **The agent clears what it no longer needs.** The `forget` tool clears the outputs of earlier
+   steps and keeps a `note` with what still matters, such as paths, line numbers or values. The
+   note stays in the conversation.
+4. **Automatic clearing.** Past a share of the window, the harness itself replaces old tool
+   outputs with short stubs. It clears only when that frees a real share of the window, so the
+   prompt cache is not broken for little gain.
+5. **Compaction.** Near the limit, the conversation is summarized and the summary replaces it.
+   The user's constraints are carried into the summary. `/compact [focus]` does this on demand;
+   `--summarizer ROUTE` uses a cheaper model for it.
+
+Every reduction is logged, so a resume rebuilds the same conversation. `/context` shows how full
+the window is.
+
+**Memory between sessions:**
+- `AGENTS.md` and `CLAUDE.md` files are read from the project and the home folder.
+- Auto memory keeps per-project notes the agent writes with the `memory` tool (ADR 0036).
+  `RAMHARNESS_AUTO_MEMORY=0` turns auto memory off.
+
+## 8. Working while the agent works
+
+- **Steer.** In `chat`, press Enter during a turn and the agent reads your message at its next
+  step, without stopping. If the message arrives during the agent's final answer, the turn goes
+  on so it can be answered. A message the turn could not take is sent as the next prompt, so
+  nothing is lost. Over the server, use `session/steer` (ADR 0049).
+- **Interrupt.** Esc (or `session/cancel`) stops the turn. Work done so far stays in the log.
+- **Queue.** A slash command typed during a turn runs after it.
+- **Answer questions.** The agent can ask you multiple-choice questions with `ask_user`.
+
+## 9. Plan mode and worktrees
+
+- **Plan mode.** `--plan`, Shift+Tab in `chat`, or `session/mode`. The agent reads and plans
+  but changes nothing. When it is ready, it calls `exit_plan_mode` and you approve the plan
+  before it acts (ADR 0029).
+- **A worktree for the whole run.** `run --worktree [NAME]` works in a new git worktree on
+  branch `ramharness/NAME`. An unchanged worktree is removed at the end; a changed one is kept
+  (ADR 0023).
+- **Moving during a session.** The agent can call `enter_worktree` to move itself into a new
+  worktree mid-session. It calls `exit_worktree` to come back, keeping or removing the worktree.
+  Removal refuses while there are uncommitted changes, unless told to discard them. A resumed
+  session opens in its worktree again (ADR 0047).
+- **More folders.** `--add-dir DIR` or `/add-dir` lets the agent read and write another folder
+  (ADR 0045).
+
+## 10. Subagents and agent teams
+
+- **Subagents.** The `task` tool starts a subagent with its own context for a focused job:
+  searching, reviewing or a side task. It returns a summary. `send_message` continues a finished
+  subagent (ADR 0020).
+- **Custom agents.** Markdown files in `.claude/agents/` or `.ramharness/agents/` define agent
+  types with their own prompt, tools and model. The `model:` line can name a route from the
+  routing file. `ramharness agents` lists them.
+- **Agent teams.** With `RAMHARNESS_AGENT_TEAMS=1`, the lead agent can start teammates that work
+  in parallel. They share a task list (`task_create`, `task_list`, `task_update`) and message
+  each other. In `chat`, a team line shows who is working. Shift+Down shows a teammate's
+  activity, and what you type goes to that teammate (ADR 0046).
+
+## 11. Extending it
+
+ramharness reads Claude Code's formats as they are, so a project set up for Claude Code works
+without changes.
+
+| What | Where | Listed by |
+|---|---|---|
+| Instructions | `AGENTS.md`, `CLAUDE.md` | — |
+| Skills | `.claude/skills/`, `.ramharness/skills/`, plugins | `ramharness skills` |
+| Slash commands | `.claude/commands/*.md`, `.ramharness/commands/*.md` | `ramharness commands` |
+| Output styles | `.claude/output-styles/`, plugins | `ramharness output-styles` |
+| Hooks | `hooks` in settings files, plugins | `ramharness hooks` |
+| Plugins | `--plugin-dir`, `~/.ramharness/plugins`, Claude Code installs | `ramharness plugins` |
+| Custom agents | `.claude/agents/` | `ramharness agents` |
+
+- **Skills** are folders with a `SKILL.md`. The model sees their names and loads one when it
+  needs it (ADR 0018). Four document skills are built in: Word (`docx`), Excel (`xlsx`),
+  PowerPoint (`pptx`) and PDF (`pdf`). They need no extra packages (ADR 0041).
+- **Slash commands** are prompt templates. `$ARGUMENTS` and `$1`–`$9` take the text after the
+  name, and `` !`command` `` lines run a command and insert its output.
+- **Output styles** change how the agent works and replies. The built-in styles are `default`,
+  `explanatory` and `learning` (ADR 0037).
+- **Hooks** run your code at 34 points in a session (ADR 0021):
+  - the events include before and after a tool call, when a prompt is submitted, when the turn
+    stops, around compaction, and around subagents, worktrees, model switches and permission
+    requests;
+  - handlers can be shell commands, HTTP calls, a prompt to a model, an agent, or an MCP tool;
+  - a hook can allow, deny or ask about a tool call, change its input, add context, or keep the
+    turn going.
+- **Plugins** bundle skills, commands, agents, hooks, MCP servers, language servers, monitors and
+  output styles, with user settings (ADR 0032).
+
+## 12. MCP servers and connectors
+
+- **Adding servers.** Over stdio, `ramharness mcp add NAME -- COMMAND ARGS`. Over HTTP,
+  `ramharness mcp add NAME --url URL`. Write secrets as `${ENV_VAR}` so they are never stored.
+- **Signing in.** `ramharness mcp login NAME` signs in to a server that uses OAuth. Tokens are
+  refreshed automatically (ADR 0019).
+- **Resources and elicitation.** Servers' resources are readable, and a server can ask you for
+  input through elicitation.
+- **Connectors.** `ramharness connectors` lists well-known servers you can add by name (ADR
+  0042): GitHub, Notion, Linear, Sentry, Hugging Face, Context7, Playwright (a real browser),
+  filesystem, memory, fetch and git.
+
+  ```powershell
+  ramharness connectors add playwright
+  ```
+
+## 13. Code intelligence and search
+
+- **Language servers.** Declare them in `.lsp.json` (Claude Code's format) or in plugins. The
+  `lsp` tool gives:
+  - definitions, implementations and references;
+  - hover;
+  - document and workspace symbols;
+  - call hierarchies;
+  - diagnostics.
+
+  After every edit, the new errors and warnings for the changed files are added to the tool's
+  result, so the agent sees what it broke (ADR 0038).
+- **Local retrieval index.** `ramharness index build` indexes the workspace for hybrid keyword
+  and vector search. `index search QUERY` returns cited results ([rag.md](rag.md), ADR 0013).
+- **File mentions.** `@path` in a prompt attaches a file, as text or as an image.
+
+## 14. Images, the web and the desktop
+
+- **Images.** Vision models get `view_image` to look at PNG, JPEG, GIF or WebP files
+  (`--vision` forces it on). In `chat`, paste an image with Alt+V, and `session/prompt` accepts
+  images (ADR 0028).
+- **The web.** `web_fetch` reads a page as clean text, in parts for long pages. `web_search`
+  searches without a key (DuckDuckGo), or uses Brave with `BRAVE_SEARCH_API_KEY` or your own
+  SearXNG with `RAMHARNESS_SEARXNG_URL`. Both need `--allow-network`.
+- **A browser.** Add the Playwright connector for clicking, typing and screenshots in a real
+  browser.
+- **The desktop.** `--computer-use` gives vision models the `computer` tool: screenshots, clicks,
+  typing, keys, scrolling and dragging on the real desktop. It runs outside the sandbox, so each
+  call goes through the permission policy and is asked about unless a mode or rule allows it.
+  Windows only for now (ADR 0048).
+
+## 15. Background work and schedules
+
+- **Background commands.** `bash` and `pwsh` with `run_in_background: true` return at once.
+  `job_output` reads the output, and `job_stop` stops the command (ADR 0022).
+- **Live output.** With `monitor: true`, the command's new output lines reach the agent before
+  each step, so it can react to a dev server or a test watcher as it runs.
+- **Plugin monitors.** Plugins can stream such output as well (ADR 0039).
+- **Scheduled prompts.** In `serve`, the agent can schedule prompts with `cron_create`, for
+  example "check the deploy every 10 minutes". Schedules are kept across restarts (ADR 0040).
+
+## 16. Routing between models
+
+- `--fallback ROUTE` (repeatable): the model to try when the one before it fails, for example
+  on a rate limit or an outage.
+- `--escalate-to ROUTE`: a stronger model the turn moves to after 3 failed tool calls or 12
+  steps.
+- `--summarizer ROUTE`: a cheaper model for compaction summaries.
+- `/model provider:model` in `chat` switches the model mid-session.
+
+A route is `provider` or `provider:model`. A routing file, `~/.ramharness/routing.json`, sets
+all of these once (ADR 0025):
+- it can give each model its own variant;
+- it can map names such as `haiku` or `opus` that custom agents use to real routes.
+
+The `[tokens]` line and `usage_by_model` show what each model cost in a routed turn.
+
+```json
+{
+  "schema": "ramharness.routing.v1",
+  "default": "gemini:gemini-3.5-flash-lite",
+  "fallbacks": ["nim:qwen/qwen4-35b-a3b", "openrouter"],
+  "summarizer": "raminfer",
+  "escalate_to": "nim:nvidia/nemotron-3.5-super-vl-120b-a12b"
+}
+```
+
+## 17. Measuring and improving the harness
+
+- **Variants.** A variant is a JSON file that changes the harness without code:
+  - extra rules and lessons in the prompt;
+  - new tool descriptions;
+  - disabled tools;
+  - the step limit and context thresholds.
+
+  Use one with `--variant FILE`, and check it with `ramharness variant-check FILE`
+  (ADR 0024).
+- **The Harness Lab** ([harness/README.md](../harness/README.md)) runs fixed task suites through
+  ramharness, Codex and Claude Code. It verifies each result with hidden tests and writes a
+  report.
+- **`evolve`** improves a variant in a loop. It runs the suite, studies the failures, writes a
+  new variant, and keeps it only when the score goes up. This is how the harness tunes itself for
+  each model.
+
+## 18. The server and the SDKs
+
+`ramharness serve` speaks JSON-RPC 2.0 over several transports:
+- stdio (the default);
+- a Unix socket or Windows named pipe (`--uds`);
+- TCP (`--tcp`);
+- HTTP with server-sent events, and WebSocket (`--http`).
+
+On a network transport, set `--auth-token` (or `RAMHARNESS_AUTH_TOKEN`) so that clients must
+present the token ([server.md](server.md)).
+
+**The main methods:**
+- `session/start`, `session/resume`, `session/prompt` (streams `event` notifications),
+  `session/steer`, `session/cancel`, `session/mode`, `session/events` and `session/end`;
+- `team/list` and `team/message`;
+- approvals (`approval/resolve`, first answer wins when several clients are attached);
+- questions (`ask/question`) and MCP sign-in.
+
+The full table is in [cli.md](cli.md#json-rpc-control-plane).
+
+Several clients can attach to one session and all see its events.
+
+**SDKs:**
+- Python, in [`sdk/python`](../sdk/python);
+- TypeScript, in [`sdk/typescript`](../sdk/typescript).
+
+Their types are generated from the protocol schema.
+
+## 19. Settings and files
+
+| Path | What |
+|---|---|
+| `~/.ramharness/settings.json`, `.ramharness/settings.json`, `settings.local.json` | Settings, permissions, hooks, `outputStyle`, `statusLine`. `outputStyle` is also read from `.claude/settings.json` |
+| `~/.ramharness/mcp.json` | MCP servers |
+| `~/.ramharness/routing.json` | Routing |
+| `~/.ramharness/plugins/` | Plugins |
+| `~/.ramharness/projects/<key>/memory` | Auto memory |
+| `~/.ramharness/ram-events/` | Session logs, checkpoints, worktrees |
+| `.lsp.json` | Language servers |
+
+| Variable | Effect |
+|---|---|
+| `RAMHARNESS_HOME` | Base folder (default `~/.ramharness`) |
+| `RAMHARNESS_USER_HOME` | Home folder to read user settings from |
+| `RAMHARNESS_AGENT_TEAMS=1` | Turn on agent teams |
+| `RAMHARNESS_AUTO_MEMORY=0` | Turn off auto memory |
+| `<PROVIDER>_API_KEY`, `RAMHARNESS_<PROVIDER>_BASE_URL` | Provider keys and addresses (§2) |
