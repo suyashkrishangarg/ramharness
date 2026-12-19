@@ -28,20 +28,20 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 | Monitor (stream a background command) | plugin monitors only | **Partial** |
 | CronCreate / CronList / CronDelete, wakeups | `cron_create`, `cron_list`, `cron_delete` in `serve`, kept across restarts (ADR 0040) | Done |
 | Image input | `view_image`, `--vision` | Done |
+| Agent teams: TeamCreate-style teammates, SendMessage, TaskCreate/TaskGet/TaskList/TaskUpdate | `RAMHARNESS_AGENT_TEAMS=1`: `spawn_teammate`, `send_message`, `team_wait`, `task_create`, `task_get`, `task_list`, `task_update` (ADR 0046) | Done; no teammate panes in `chat` |
 
 ## Hooks
 
-- **Events (33):** PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch,
+- **Events (34):** PreToolUse, PostToolUse, PostToolUseFailure, PostToolBatch,
   UserPromptSubmit, UserPromptExpansion, Stop, StopFailure, SubagentStart, SubagentStop,
   SessionStart, SessionEnd, PreCompact, PostCompact, Notification, PermissionRequest,
   InstructionsLoaded, PreModelSwitch, PostModelSwitch, PermissionDenied, TaskCreated,
   TaskCompleted, WorktreeCreate, WorktreeRemove, FileChanged, ConfigChange, Interrupt,
-  Elicitation, ElicitationResult, PreSkillShellCommand, DirectoryAdded, Setup and
-  MessageDisplay (33). All are Done.
+  Elicitation, ElicitationResult, PreSkillShellCommand, DirectoryAdded, Setup, MessageDisplay
+  and TeammateIdle (34). All are Done.
 - **Not applicable:** CwdChanged. ramharness has no working directory that persists between
   shell calls; each call names its own `workdir`.
-- **Missing event:** TeammateIdle (needs agent teams). Claude Code has 35 events; ramharness has
-  33, and CwdChanged does not apply.
+- Claude Code has 35 events. ramharness has 34, and CwdChanged does not apply.
 - **`` !`command` `` in slash commands and skills:** Done (ADR 0021 addenda).
 - **MCP elicitation:** Done. Servers may ask for a form or a page to open; hooks answer first,
   then the user (ADR 0021 addendum).
@@ -103,5 +103,5 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 1. **ExitPlanMode:** done (ADR 0029 addendum).
 2. **SendMessage:** done (ADR 0020 addendum).
 3. **Scheduling:** done in `serve`, and jobs outlive the process (ADR 0040 addendum).
-4. **The missing hook events:** all are done except TeammateIdle, which needs agent teams (ADR 0021 addenda).
+4. **The missing hook events:** all are done, TeammateIdle with agent teams (ADR 0021 addenda, ADR 0046).
 5. **Speed:** a workspace snapshot cuts orientation steps (ADR 0043). **The terminal UI** v1 is done (ADR 0044).

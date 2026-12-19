@@ -535,6 +535,7 @@ drift-checked.
 | `NVIDIA_API_KEY` | key for `--provider nim`; never written to a session |
 | `RAMHARNESS_NIM_BASE_URL` | overrides the NIM base URL, for a local compatible server |
 | `RAMHARNESS_USER_HOME` | folder user-level skills, MCP servers and hooks are read from, instead of the home folder; the Harness Lab points it at each run's own folder |
+| `RAMHARNESS_AGENT_TEAMS` | `1` turns on agent teams for top-level sessions: `spawn_teammate`, `team_wait`, the shared task list, and `send_message` to teammates (ADR 0046). Claude Code's `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` works too |
 | `RAMHARNESS_AUTO_MEMORY` | `0` turns off auto memory, the per-project notes kept in `~/.ramharness/projects/<key>/memory` (ADR 0036) |
 | `GEMINI_API_KEY` | key for `--provider gemini` (Google's OpenAI-compatible endpoint; default model `gemini-3.5-flash-lite`) |
 | `RAMHARNESS_GEMINI_BASE_URL` | overrides the Gemini base URL |

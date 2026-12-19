@@ -33,6 +33,7 @@ pub mod routing_config;
 pub mod schedule;
 pub mod server;
 pub mod subagent;
+pub mod team;
 pub mod transport;
 pub mod web;
 pub mod web_search;

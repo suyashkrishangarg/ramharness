@@ -144,10 +144,15 @@ pub enum HookEvent {
     /// `hookSpecificOutput.displayContent` replaces what is shown, never
     /// what is logged or sent to the model. No matcher; it cannot block.
     MessageDisplay,
+    /// When an agent-team teammate is about to go idle after a turn:
+    /// `{teammate_name, team_name}`. Exit 2 or `decision: "block"` keeps it
+    /// working with the reason as its next prompt; `continue: false` lets it
+    /// go idle. The first hook that does either decides. No matcher.
+    TeammateIdle,
 }
 
 impl HookEvent {
-    pub const ALL: [HookEvent; 33] = [
+    pub const ALL: [HookEvent; 34] = [
         HookEvent::PreToolUse,
         HookEvent::PostToolUse,
         HookEvent::UserPromptSubmit,
@@ -181,6 +186,7 @@ impl HookEvent {
         HookEvent::DirectoryAdded,
         HookEvent::Setup,
         HookEvent::MessageDisplay,
+        HookEvent::TeammateIdle,
     ];
 
     pub fn name(self) -> &'static str {
@@ -218,6 +224,7 @@ impl HookEvent {
             HookEvent::DirectoryAdded => "DirectoryAdded",
             HookEvent::Setup => "Setup",
             HookEvent::MessageDisplay => "MessageDisplay",
+            HookEvent::TeammateIdle => "TeammateIdle",
         }
     }
 
@@ -502,6 +509,8 @@ pub struct HookOutcome {
     /// A `MessageDisplay` `displayContent`: what to show instead. Later
     /// hooks see it as their `delta`.
     pub display: Option<String>,
+    /// A `TeammateIdle` hook's `continue: false`: the teammate goes idle.
+    pub stop: bool,
 }
 
 /// What a `PreToolUse` hook said about asking the user.
@@ -884,7 +893,8 @@ impl Hooks {
             | HookEvent::PreModelSwitch
             | HookEvent::DirectoryAdded
             | HookEvent::Setup
-            | HookEvent::MessageDisplay => false,
+            | HookEvent::MessageDisplay
+            | HookEvent::TeammateIdle => false,
         });
         self.subagent = true;
         self
@@ -1071,6 +1081,13 @@ impl Hooks {
                                 && let Some(verdict) = permission_verdict(&answer)
                             {
                                 outcome.permission = Some(verdict);
+                                return outcome;
+                            }
+                            if event == HookEvent::TeammateIdle
+                                && answer.get("continue").and_then(Value::as_bool) == Some(false)
+                            {
+                                outcome.stop = true;
+                                outcome.blocked = None;
                                 return outcome;
                             }
                             if let Some(reason) = blocked_by(&answer, event) {
@@ -1872,7 +1889,7 @@ mod tests {
         let (hooks, notes) = Hooks::from_settings(
             Path::new("."),
             &json!({"hooks": {
-                "TeammateIdle": [{"hooks": [{"command": "x"}]}],
+                "CwdChanged": [{"hooks": [{"command": "x"}]}],
                 "PreToolUse": [{"matcher": "(", "hooks": [{"command": "x"}]},
                                {"hooks": [{"type": "agent"}]}]
             }}),

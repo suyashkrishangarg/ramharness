@@ -1235,6 +1235,7 @@ impl Server {
             }),
             is_subagent: false,
             subagent_type: None,
+            team: None,
             monitors: self.config.monitors,
             mode: Some(switch.clone()),
             logged_mode,

@@ -77,6 +77,8 @@ pub struct Subagents {
     children: Arc<std::sync::Mutex<std::collections::HashMap<String, Child>>>,
     /// The parent's hooks, for `WorktreeCreate` and `WorktreeRemove`.
     hooks: Arc<ram_agent::hooks::Hooks>,
+    /// The lead's agent team: `send_message` reaches teammates by name.
+    team: Option<Arc<crate::team::Team>>,
 }
 
 impl Subagents {
@@ -110,7 +112,14 @@ impl Subagents {
             mode,
             children: Arc::default(),
             hooks: Arc::new(hooks),
+            team: None,
         }
+    }
+
+    /// `send_message` also reaches this team's teammates.
+    pub fn with_team(mut self, team: Arc<crate::team::Team>) -> Self {
+        self.team = Some(team);
+        self
     }
 
     /// `send_message`: the child's next turn, from its own log.
@@ -124,6 +133,12 @@ impl Subagents {
                 .to_string()
         };
         let (to, message) = (text("to"), text("message"));
+        if let Some(team) = &self.team
+            && team.is_member(&to.to_ascii_lowercase())
+        {
+            let sent = team.deliver(crate::team::LEAD, &to.to_ascii_lowercase(), &message);
+            return Box::pin(async move { sent });
+        }
         let own = format!("{}-task-", self.parent);
         if message.is_empty() {
             return Box::pin(async { Err("invalid_arguments: `message` is empty.".to_string()) });
@@ -222,7 +237,7 @@ fn tool_result(
 }
 
 /// The child's options for an agent type: its prompt added, its tools only.
-fn options_for(options: &AgentOptions, agent: &AgentDef) -> AgentOptions {
+pub(crate) fn options_for(options: &AgentOptions, agent: &AgentDef) -> AgentOptions {
     let mut options = options.clone();
     if !agent.prompt.is_empty() {
         let prompt = match options.overrides.append_system_prompt.take() {
@@ -259,7 +274,7 @@ const CLAUDE_MODEL_NAMES: &[&str] = &["sonnet", "opus", "haiku", "fable"];
 /// there, so only an agent from the home folder may (`trusted`); a
 /// workspace's agent may change only the model, as the routing file is
 /// never read from a workspace (ADR 0025).
-fn route_for(
+pub(crate) fn route_for(
     parent: &ProviderSpec,
     models: &std::collections::BTreeMap<String, ProviderSpec>,
     agent: &AgentDef,
@@ -384,7 +399,11 @@ fn send_schema() -> ToolSchema {
 
 impl ExternalTools for Subagents {
     fn schemas(&self) -> ExternalSchemasFuture<'_> {
-        let schemas = vec![schema(&self.agents), send_schema()];
+        let mut send = send_schema();
+        if self.team.is_some() {
+            send.description.push_str(crate::team::LEAD_SEND_NOTE);
+        }
+        let schemas = vec![schema(&self.agents), send];
         Box::pin(async move { schemas })
     }
 

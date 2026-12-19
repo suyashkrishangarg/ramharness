@@ -552,15 +552,40 @@ impl ProviderSpec {
             hooks
         });
         if let Some(home) = &options.subagents {
-            agent = agent.with_external_tools(Arc::new(crate::subagent::Subagents::new(
+            let mut subagents = crate::subagent::Subagents::new(
                 self.clone(),
                 workspace.to_path_buf(),
                 options,
                 switch.clone(),
                 home.root.clone(),
                 home.parent.clone(),
-                worktree_hooks,
-            )));
+                worktree_hooks.clone(),
+            );
+            if crate::team::enabled() {
+                let team = crate::team::Team::new(crate::team::TeamParts {
+                    spec: self.clone(),
+                    workspace: workspace.to_path_buf(),
+                    options: options.clone(),
+                    root: home.root.clone(),
+                    lead_session: home.parent.clone(),
+                    mode: switch.clone(),
+                    hooks: Arc::new(worktree_hooks),
+                    agents: Arc::new(ram_agent::agents::discover(
+                        workspace,
+                        user_home().as_deref(),
+                    )),
+                });
+                agent = agent
+                    .with_team(team.lead_link())
+                    .with_external_tools(team.lead_tools());
+                subagents = subagents.with_team(team);
+            }
+            agent = agent.with_external_tools(Arc::new(subagents));
+        }
+        if let Some(seat) = &options.team {
+            agent = agent
+                .with_team(seat.link())
+                .with_external_tools(seat.tools());
         }
         if let Some(base) = &options.checkpoint_root {
             match crate::rewind::open_checkpoints(base, &root) {
@@ -834,6 +859,8 @@ pub struct AgentOptions {
     /// Folders added during the session (`session/add_dir`); kept by the
     /// server. A subagent starts with the ones added so far.
     pub session_dirs: Option<Arc<ram_agent::added_dirs::AddedDirs>>,
+    /// A teammate's place in its agent team (ADR 0046).
+    pub team: Option<crate::team::TeamSeat>,
 }
 
 /// Where a session's subagents live.

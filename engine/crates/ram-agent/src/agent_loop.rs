@@ -105,6 +105,9 @@ pub struct AgentLoop {
     edit_feedback: Option<Arc<dyn EditFeedback>>,
     /// Plugin monitors whose output the model reads.
     monitors: Option<Arc<crate::monitors::Monitors>>,
+    /// This session's place in an agent team: its messages, and for the
+    /// lead, the teammates it waits for (ADR 0046).
+    team: Option<crate::team::TeamLink>,
     /// User commands run at fixed points of the turn (ADR 0021).
     hooks: Option<Arc<Hooks>>,
     /// Background jobs; shared by the clones that run each turn, so they
@@ -190,6 +193,7 @@ impl AgentLoop {
             external: Vec::new(),
             edit_feedback: None,
             monitors: None,
+            team: None,
             hooks: None,
             jobs: Arc::new(crate::jobs::Jobs::default()),
             session_started: Arc::default(),
@@ -578,6 +582,13 @@ impl AgentLoop {
     /// skill loads), and the model reads their output before each step.
     pub fn with_monitors(mut self, monitors: Arc<crate::monitors::Monitors>) -> Self {
         self.monitors = (!monitors.is_empty()).then_some(monitors);
+        self
+    }
+
+    /// Takes part in an agent team: messages are read before each step, and
+    /// a lead waits for working teammates before ending its turn.
+    pub fn with_team(mut self, link: crate::team::TeamLink) -> Self {
+        self.team = Some(link);
         self
     }
 
@@ -1124,6 +1135,9 @@ impl AgentLoop {
             if let Some(text) = self.monitors.as_ref().and_then(|m| m.take_output()) {
                 note("monitor", text, &mut messages, &events, &cancel).await?;
             }
+            if let Some(text) = self.team.as_ref().and_then(|team| team.inbox.take()) {
+                note("team", text, &mut messages, &events, &cancel).await?;
+            }
             self.watched_changes(&mut messages, &events, &cancel)
                 .await?;
             let switch_notes = std::mem::take(
@@ -1276,6 +1290,18 @@ impl AgentLoop {
                     );
                     note("jobs", message, &mut messages, &events, &cancel).await?;
                     continue;
+                }
+                // A lead goes on while its teammates work: their messages
+                // are its next input.
+                if let Some(team) = &self.team {
+                    if let Some(text) = team.next_for_lead(&cancel).await {
+                        note("team", text, &mut messages, &events, &cancel).await?;
+                        continue;
+                    }
+                    // Esc while waiting for teammates.
+                    if cancel.is_cancelled() {
+                        return Err(CoreError::Cancelled);
+                    }
                 }
                 if stop_continues < MAX_STOP_HOOK_CONTINUES
                     && let Some(hooks) = self.hooks_for(HookEvent::Stop, None)

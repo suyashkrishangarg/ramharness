@@ -571,7 +571,7 @@ Both follow Claude Code's hooks reference (code.claude.com/docs/en/hooks).
     `final: false`.
 - **CwdChanged** does not apply. Each shell call names its own working directory, so none
   persists between calls to change.
-- Hook events: 33. TeammateIdle waits for agent teams.
+- Hook events: 33 at the time. TeammateIdle came with agent teams (ADR 0046): 34.
 - **Verified:**
   - `message_display_replaces_the_shown_text_and_setup_matches_its_trigger` (hooks);
   - `completed_lines_are_shown_through_the_hook` (chat): it checks the batches, the `index`
@@ -617,3 +617,20 @@ Both follow Claude Code's hooks reference (code.claude.com/docs/en/hooks).
     `setMode`, folders, and the refused changes.
   - Mutation checks, each failing its test: not cancelling on `interrupt`, and not applying
     the updates.
+
+## Addendum (19 December 2026): TeammateIdle
+
+- **TeammateIdle** runs when an agent-team teammate's turn ends (ADR 0046). It uses the lead's
+  hooks.
+  - **Input:** `{teammate_name, team_name, last_assistant_message}`.
+  - **Matcher:** none.
+  - **Exit 2 or `decision: "block"`:** the reason is the teammate's next prompt, at most 5 times
+    in a row.
+  - **`continue: false`** (`HookOutcome.stop`): the teammate goes idle. The first hook that
+    blocks or stops decides.
+- Agent-team `task_create` and `task_update` run TaskCreated and TaskCompleted with
+  `task_description`, `teammate_name` and `team_name` added.
+- Hook events: 34 of Claude Code's 35. CwdChanged does not apply.
+- **Verified:** `a_lead_and_a_teammate_share_tasks_and_messages` (ADR 0046). A hook that blocked
+  once kept the teammate working. Ignoring the block fails the test.
+
