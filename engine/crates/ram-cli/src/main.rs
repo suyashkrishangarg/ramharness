@@ -293,6 +293,11 @@ struct RunArgs {
     #[arg(long)]
     allow_network: bool,
 
+    /// Offer the `computer` tool: screenshots, mouse and keyboard on this
+    /// desktop, outside the sandbox (off by default; Windows).
+    #[arg(long)]
+    computer_use: bool,
+
     /// Offer the `view_image` tool even when the model's name does not say
     /// it takes images.
     #[arg(long)]
@@ -569,6 +574,11 @@ struct ServeArgs {
     /// Let sandboxed commands, `web_fetch` and `web_search` use the network (off by default).
     #[arg(long)]
     allow_network: bool,
+
+    /// Offer the `computer` tool: screenshots, mouse and keyboard on this
+    /// desktop, outside the sandbox (off by default; Windows).
+    #[arg(long)]
+    computer_use: bool,
 
     /// Offer the `view_image` tool even when the model's name does not say
     /// it takes images.
@@ -1122,6 +1132,7 @@ fn server_for(
             .with_checkpoints(!args.no_checkpoints)
             .with_monitors(true)
             .with_network(args.allow_network)
+            .with_computer_use(args.computer_use)
             .with_added_dirs(args.add_dirs.clone())
             .with_vision(args.vision)
             .with_plan_mode(args.plan)
@@ -1924,6 +1935,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         .with_checkpoints(!args.no_checkpoints)
         .with_monitors(true)
         .with_network(args.allow_network)
+        .with_computer_use(args.computer_use)
         .with_vision(args.vision)
         .with_plan_mode(args.plan)
         .with_overrides(args.tools.overrides()?);

@@ -19,6 +19,7 @@ eventsource-stream = { workspace = true }
 futures = { workspace = true, features = ["std"] }
 ram-agent = { workspace = true }
 ram-checkpoint = { workspace = true }
+ram-computer = { workspace = true }
 ram-core = { workspace = true }
 ram-events = { workspace = true }
 ram-mcp = { workspace = true }

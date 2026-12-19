@@ -590,6 +590,17 @@ impl ProviderSpec {
                 .with_team(seat.link())
                 .with_external_tools(seat.tools());
         }
+        // The desktop is outside the sandbox: only the main agent, and only
+        // when asked for.
+        if options.computer_use && !options.is_subagent && options.team.is_none() {
+            match ram_computer::desktop() {
+                Ok(desktop) => {
+                    agent =
+                        agent.with_computer(Arc::new(ram_agent::computer::Computer::new(desktop)));
+                }
+                Err(reason) => eprintln!("ramharness: --computer-use: {reason}"),
+            }
+        }
         if let Some(place) = options
             .place
             .as_ref()
@@ -880,6 +891,8 @@ pub struct AgentOptions {
     pub place: Option<Arc<crate::session_worktree::Place>>,
     /// Where a lead's team is listed for clients (`team/list`).
     pub teams: Option<Arc<crate::team::TeamDirectory>>,
+    /// Offer the `computer` tool to the main agent (ADR 0048).
+    pub computer_use: bool,
 }
 
 /// Where a session's subagents live.

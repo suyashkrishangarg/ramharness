@@ -10200,6 +10200,7 @@ dependencies = [
  "dunce",
  "eventsource-stream",
  "futures",
+ "image",
  "pretty_assertions",
  "ram-checkpoint",
  "ram-context",
@@ -10227,6 +10228,14 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "ram-computer"
+version = "0.1.0"
+dependencies = [
+ "ram-agent",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -10396,6 +10405,7 @@ dependencies = [
  "pretty_assertions",
  "ram-agent",
  "ram-checkpoint",
+ "ram-computer",
  "ram-core",
  "ram-events",
  "ram-mcp",

@@ -21,6 +21,7 @@ pub mod ask;
 pub mod automemory;
 pub mod commands;
 pub mod compact;
+pub mod computer;
 pub mod deferred;
 pub mod elicit;
 pub mod external;

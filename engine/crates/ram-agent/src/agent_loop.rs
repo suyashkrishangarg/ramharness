@@ -110,6 +110,8 @@ pub struct AgentLoop {
     team: Option<crate::team::TeamLink>,
     /// Set by a tool that ends the turn after its step (`enter_worktree`).
     turn_end: Option<Arc<crate::turn_end::TurnEnd>>,
+    /// The `computer` tool, when desktop use is on (ADR 0048).
+    computer: Option<Arc<crate::computer::Computer>>,
     /// User commands run at fixed points of the turn (ADR 0021).
     hooks: Option<Arc<Hooks>>,
     /// Background jobs; shared by the clones that run each turn, so they
@@ -197,6 +199,7 @@ impl AgentLoop {
             monitors: None,
             team: None,
             turn_end: None,
+            computer: None,
             hooks: None,
             jobs: Arc::new(crate::jobs::Jobs::default()),
             session_started: Arc::default(),
@@ -590,6 +593,46 @@ impl AgentLoop {
 
     /// Takes part in an agent team: messages are read before each step, and
     /// a lead waits for working teammates before ending its turn.
+    /// Offers the `computer` tool to a model that sees images.
+    pub fn with_computer(mut self, computer: Arc<crate::computer::Computer>) -> Self {
+        self.computer = Some(computer);
+        self
+    }
+
+    /// Whether the `computer` tool is offered.
+    fn offers_computer(&self) -> bool {
+        self.computer.is_some() && self.profile.allows(crate::image::IMAGE_TOOL)
+    }
+
+    /// Runs one `computer` call after the policy allows it.
+    async fn use_computer(
+        &self,
+        call: &ModelToolCall,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<Result<crate::computer::Answer, String>, CoreError> {
+        let Some(computer) = self.computer.clone() else {
+            return Ok(Err("the computer tool is off".to_string()));
+        };
+        let arguments: Value = match serde_json::from_str(&call.arguments) {
+            Ok(value) => value,
+            Err(err) => return Ok(Err(format!("invalid_arguments: {err}"))),
+        };
+        let request = PolicyRequest::new(call.id.clone(), call.name.clone(), ToolClass::Browser)
+            .with_arguments(arguments.clone());
+        if let Some(denial) = self
+            .check_policy(call, request, None, &mut None, events, cancel)
+            .await?
+        {
+            return Ok(Err(denial));
+        }
+        Ok(
+            tokio::task::spawn_blocking(move || computer.run(&arguments))
+                .await
+                .unwrap_or_else(|err| Err(format!("the computer call failed: {err}"))),
+        )
+    }
+
     /// Ends the turn after a step in which a tool asked for it.
     pub fn with_turn_end(mut self, end: Arc<crate::turn_end::TurnEnd>) -> Self {
         self.turn_end = Some(end);
@@ -721,6 +764,9 @@ impl AgentLoop {
         let started = Instant::now();
         let mut messages = self.initial_messages(&request.history, &request.prompt);
         let mut tools = self.profile.tools.clone();
+        if self.offers_computer() {
+            tools.push(crate::computer::schema());
+        }
         for external in &self.external {
             tools.extend(
                 external
@@ -1396,6 +1442,18 @@ impl AgentLoop {
                     internal.push(Some(
                         crate::jobs::answer(&self.jobs, &call.name, &arguments).await,
                     ));
+                    continue;
+                }
+                if call.name == crate::computer::COMPUTER_TOOL && self.offers_computer() {
+                    let answer = match self.use_computer(call, &events, &cancel).await? {
+                        Ok((text, Some(url))) => {
+                            images.push(("screenshot".to_string(), url));
+                            text
+                        }
+                        Ok((text, None)) => text,
+                        Err(message) => message,
+                    };
+                    internal.push(Some(answer));
                     continue;
                 }
                 if call.name == crate::image::IMAGE_TOOL && self.profile.allows(&call.name) {

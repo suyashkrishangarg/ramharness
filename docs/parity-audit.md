@@ -28,6 +28,7 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 | Monitor (stream a background command) | `monitor: true` on shell tools, plus plugin monitors (0022 addendum) | **Done** |
 | CronCreate / CronList / CronDelete, wakeups | `cron_create`, `cron_list`, `cron_delete` in `serve`, kept across restarts (ADR 0040) | Done |
 | Image input | `view_image`, `--vision` | Done |
+| Computer use | `--computer-use`: `computer` (screenshot, click, type, key, scroll, drag), Windows (ADR 0048) | **Done** |
 | Agent teams: TeamCreate-style teammates, SendMessage, TaskCreate/TaskGet/TaskList/TaskUpdate | `RAMHARNESS_AGENT_TEAMS=1`: `spawn_teammate`, `send_message`, `team_wait`, `task_create`, `task_get`, `task_list`, `task_update` (ADR 0046) | Done, with teammate views in `chat` (Shift+Down) |
 
 ## Hooks
@@ -94,9 +95,11 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
   - document skills for Word, Excel, PowerPoint and PDF, built in, with no extra packages
     (ADR 0041);
   - a connector directory, `ramharness connectors` (ADR 0042). Its Playwright entry gives
-    browser use.
-- **Missing:**
-  - desktop computer use.
+    browser use;
+  - desktop computer use: `--computer-use` adds a `computer` tool for screenshots, mouse and
+    keyboard. It is Windows only for now, and each call is asked about unless a mode or rule
+    allows it (ADR 0048).
+- **Missing:** nothing from this list.
 
 ## Order of work from here
 

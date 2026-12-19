@@ -134,6 +134,8 @@ pub struct ServerConfig {
     pub client_approvals: bool,
     /// Sandboxed commands and `web_fetch` may use the network.
     pub allow_network: bool,
+    /// Offer the `computer` tool on this desktop (ADR 0048).
+    pub computer_use: bool,
     /// Folders added to the workspace (`--add-dir`).
     pub added_dirs: Vec<PathBuf>,
     /// Offer `view_image` whatever the model's name says.
@@ -164,6 +166,7 @@ impl ServerConfig {
             monitors: false,
             client_approvals: false,
             allow_network: false,
+            computer_use: false,
             added_dirs: Vec::new(),
             vision: false,
             plan: false,
@@ -193,6 +196,12 @@ impl ServerConfig {
     /// Lets sandboxed commands and `web_fetch` use the network.
     pub fn with_network(mut self, allow: bool) -> Self {
         self.allow_network = allow;
+        self
+    }
+
+    /// Offers the `computer` tool: the desktop's screen, mouse and keyboard.
+    pub fn with_computer_use(mut self, on: bool) -> Self {
+        self.computer_use = on;
         self
     }
 
@@ -1265,6 +1274,7 @@ impl Server {
             routing: self.config.routing.clone(),
             variant: self.config.variant.clone(),
             allow_network: self.config.allow_network,
+            computer_use: self.config.computer_use,
             added_dirs: self.config.added_dirs.clone(),
             session_dirs: Some(session_dirs.clone()),
             vision: self.config.vision,

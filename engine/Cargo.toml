@@ -3,6 +3,7 @@ members = [
     "crates/ram-agent",
     "crates/ram-cli",
     "crates/ram-checkpoint",
+    "crates/ram-computer",
     "crates/ram-context",
     "crates/ram-core",
     "crates/ram-events",
@@ -167,6 +168,7 @@ license = "Apache-2.0"
 # Internal
 ram-agent = { path = "crates/ram-agent" }
 ram-checkpoint = { path = "crates/ram-checkpoint" }
+ram-computer = { path = "crates/ram-computer" }
 ram-context = { path = "crates/ram-context" }
 ram-core = { path = "crates/ram-core" }
 ram-events = { path = "crates/ram-events" }

@@ -61,6 +61,7 @@ the session.
 | `--variant <FILE>` | harness variant to apply (ADR 0024; see `exec` below) |
 | `--plan` | plan mode: read, then reply with a plan; nothing is changed (ADR 0029) |
 | `--allow-network` | let shell commands use the network and turn on `web_fetch` and `web_search` (ADR 0026) |
+| `--computer-use` | offer the `computer` tool to a model that sees images: screenshots, mouse and keyboard on this desktop, outside the sandbox. It is Windows only, and each call goes through the permission policy (ADR 0048) |
 | `--plugin-dir DIR` | load the Claude Code plugin in DIR for this run (any command; repeatable; ADR 0032) |
 | `--vision` | offer `view_image` to any model (ADR 0028) |
 | `--add-dir DIR` | also read and write DIR besides the workspace; its git internals, `.env` and startup files stay protected; repeatable (ADR 0045) |

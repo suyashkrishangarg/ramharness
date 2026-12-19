@@ -1,0 +1,88 @@
+# ADR 0048: Desktop computer use
+
+Status: Accepted, 19 December 2026.
+
+## Context
+
+Claude Cowork and Claude Code's computer use let the model see the screen and use the mouse and
+keyboard, so it can work in apps that have no API. ramharness could see image files
+(`view_image`) and pasted pictures. It could not look at the screen or act on it.
+
+The desktop is outside every sandbox. Whatever the model clicks or types reaches real apps, with
+the user's own rights. A screenshot can show anything that is open, and it goes to the model's
+provider.
+
+## Decision
+
+`--computer-use` (on `run`, `chat` and `serve`) offers a `computer` tool to the session's main
+agent. It is off by default.
+- Subagents and teammates never get the tool.
+- A model that does not take images is not offered it.
+
+**Actions.** They follow the action names models already know from Anthropic's computer-use
+tool:
+- `screenshot` and `cursor_position`;
+- `left_click`, `right_click`, `middle_click`, `double_click` and `triple_click`;
+- `mouse_move` and `left_click_drag`;
+- `type`, which takes at most 2,000 characters per call;
+- `key`, with chords such as `ctrl+s`;
+- `scroll`;
+- `wait`, which lasts at most 10 seconds.
+
+**Coordinates.** The screenshot is scaled so its longest side is at most 1,280 pixels, and sent
+as a PNG the model sees after the step. Coordinates are pixels in the last screenshot and are
+mapped back to the screen. A call with coordinates before any screenshot is refused. So is a
+point outside the picture.
+
+**Policy.** Every call goes through the permission policy as a `Browser` call, screenshots
+included, before anything happens:
+- read-only and workspace-write modes ask;
+- danger-full-access allows;
+- with no approver, an ask is a denial.
+
+The sandbox does not apply to these calls.
+
+**Code.** ram-agent holds the tool, the scaling and the key parser behind a `Desktop` trait. The
+new `ram-computer` crate implements that trait for Windows:
+- GDI `BitBlt` and `GetDIBits` capture the primary screen;
+- `SetCursorPos` moves the mouse;
+- `SendInput` sends buttons, the wheel and keys. Text is sent as Unicode, so the keyboard layout
+  does not matter. Named keys and chords use virtual keys, and characters go through
+  `VkKeyScanW`.
+
+Other systems get a clear refusal for now.
+
+The process is not made DPI aware. Capture and `SetCursorPos` then both use the same logical
+pixels, so clicks land where the model saw them. On a scaled display, the screenshot is less
+sharp than the screen.
+
+## Consequences
+
+- One screenshot costs roughly one image's worth of input tokens per step.
+- Only the primary screen is used.
+- The policy asks per call, unless a rule or mode allows `computer`. Approving a call can add a
+  session rule that allows it.
+
+## Evidence
+
+- Unit tests in ram-agent cover:
+  - the scaled screenshot: 2560x1440 is shown as 1280x720 and decodes as a PNG;
+  - the coordinate mapping and its two refusals;
+  - keys, text, drag and scroll reaching the desktop in order.
+- Unit tests in ram-computer cover the virtual keys and the chord order: press in order, release
+  in reverse, extended keys flagged.
+- Agent-loop tests with a fake desktop:
+  - The screenshot reaches the next request as a picture.
+  - A click at 640,360 in the picture lands at 960,540 on a 1920x1080 screen.
+  - A model that cannot see is not offered the tool.
+  - Read-only mode with no approver denies a screenshot, and the desktop is not touched.
+- Mutation checks each made a test fail:
+  - skipping the policy;
+  - ignoring vision;
+  - dropping the scale.
+- On this machine, the ignored real-desktop tests passed:
+  - The screen was captured locally: a real picture with opaque pixels.
+  - The mouse moved to (5, 7) and back.
+- No test clicks or types on the real desktop. No real screenshot was sent to a cloud model.
+- A live Gemini 3.5 Flash Lite run with `--computer-use` in read-only mode, with no approver,
+  checked that the API accepts the tool's schema and that the call was denied before any capture.
