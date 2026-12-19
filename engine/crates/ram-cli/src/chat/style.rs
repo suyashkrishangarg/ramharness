@@ -30,6 +30,75 @@ pub fn meter(used: u64, total: u64, cells: usize) -> String {
     )
 }
 
+/// Formats a compact inline diff preview (bounded to `max_lines`) for `edit`/`write`/`apply_patch`.
+pub fn diff_preview(
+    color: bool,
+    tool: &str,
+    args: &serde_json::Value,
+    cols: usize,
+    max_lines: usize,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let room = cols.saturating_sub(8);
+    let push_capped = |out: &mut Vec<String>, prefix: &str, tint: &str, line: &str| {
+        if out.len() < max_lines {
+            let shown = truncate(&format!("{prefix} {line}"), room);
+            out.push(format!("    {}", paint(color, tint, &shown)));
+        }
+    };
+    match tool {
+        "edit" => {
+            if let (Some(old), Some(new)) =
+                (args["old_string"].as_str(), args["new_string"].as_str())
+            {
+                for line in old.lines() {
+                    push_capped(&mut out, "-", RED, line);
+                }
+                for line in new.lines() {
+                    push_capped(&mut out, "+", GREEN, line);
+                }
+                let total = old.lines().count() + new.lines().count();
+                if total > max_lines {
+                    out.push(paint(
+                        color,
+                        DIM,
+                        &format!("    … {} more diff lines", total - max_lines),
+                    ));
+                }
+            }
+        }
+        "apply_patch" => {
+            if let Some(patch) = args["patch"].as_str() {
+                let mut total = 0usize;
+                for line in patch.lines() {
+                    if let Some(rest) = line.strip_prefix('+') {
+                        total += 1;
+                        push_capped(&mut out, "+", GREEN, rest);
+                    } else if let Some(rest) = line.strip_prefix('-') {
+                        total += 1;
+                        push_capped(&mut out, "-", RED, rest);
+                    } else if line.starts_with("@@")
+                        || line.starts_with("*** Update File:")
+                        || line.starts_with("*** Add File:")
+                    {
+                        total += 1;
+                        push_capped(&mut out, "·", DIM, line);
+                    }
+                }
+                if total > max_lines {
+                    out.push(paint(
+                        color,
+                        DIM,
+                        &format!("    … {} more diff lines", total - max_lines),
+                    ));
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
 /// Wraps `text` in a rounded horizontal border line of exact visible width `cols`.
 pub fn box_top(color: bool, border: &str, cols: usize, label: &str) -> String {
     let inner = cols.saturating_sub(2);

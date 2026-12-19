@@ -34,7 +34,7 @@
 | **Computer use (desktop)** | Windows | Yes, in its desktop app | — | — | — |
 | **Self-improvement loop** | Harness variants and `evolve` in the Harness Lab | — | — | — | — |
 | **Local retrieval index** | Hybrid BM25 and vector (`index`) | — | — | — | — |
-| **Interfaces** | Terminal UI, VS Code extension, headless CLI, JSON-RPC server (stdio, pipe, TCP, HTTP+SSE, WebSocket), Python and TypeScript SDKs | Terminal, IDE extensions, desktop and web apps | Terminal, IDE extension, cloud | Terminal, IDE | Terminal, desktop, IDE |
+| **Interfaces** | Native Rust desktop app (14.6 MB, zero Chromium), Terminal UI (`chat`), VS Code extension, headless CLI, JSON-RPC server (stdio, pipe, TCP, HTTP+SSE, WebSocket), Python and TypeScript SDKs | Terminal, IDE extensions, desktop and web apps | Terminal, IDE extension, cloud | Terminal, IDE | Terminal, desktop, IDE |
 | **License** | Engine: Apache-2.0 (Codex fork) | Proprietary | Apache-2.0 | Apache-2.0 | MIT |
 
 ## Where ramharness is stronger

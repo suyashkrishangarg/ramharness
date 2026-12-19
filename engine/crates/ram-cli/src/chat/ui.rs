@@ -32,6 +32,7 @@ use super::style::SELECTED;
 use super::style::YELLOW;
 use super::style::box_bottom;
 use super::style::box_top;
+use super::style::diff_preview;
 use super::style::meter;
 use super::style::paint;
 use super::style::plain;
@@ -889,9 +890,19 @@ impl<W: Write> Ui<W> {
                     self.editor.backspace();
                     self.editor.insert('\n');
                 } else {
-                    let text = self.editor.take();
-                    self.remember(&text);
-                    actions = self.submit(text);
+                    let palette = self.palette_matches();
+                    let text = self.editor.text().to_string();
+                    let exact = palette.iter().any(|(name, _)| name == text.trim());
+                    if !palette.is_empty() && !exact {
+                        let chosen = palette[self.palette_index.min(palette.len() - 1)].0.clone();
+                        self.editor.set(&format!("{chosen} "));
+                        self.palette_index = 0;
+                    } else {
+                        let text = self.editor.take();
+                        self.palette_index = 0;
+                        self.remember(&text);
+                        actions = self.submit(text);
+                    }
                 }
             }
             KeyCode::Char('c') if ctrl => {
@@ -915,8 +926,14 @@ impl<W: Write> Ui<W> {
             KeyCode::Char('e') if ctrl => self.editor.end(),
             KeyCode::Char('u') if ctrl => self.editor.kill_to_line_start(),
             KeyCode::Char('w') if ctrl => self.editor.delete_word_back(),
-            KeyCode::Char(c) if !ctrl => self.editor.insert(c),
-            KeyCode::Backspace => self.editor.backspace(),
+            KeyCode::Char(c) if !ctrl => {
+                self.editor.insert(c);
+                self.palette_index = 0;
+            }
+            KeyCode::Backspace => {
+                self.editor.backspace();
+                self.palette_index = 0;
+            }
             KeyCode::Delete => self.editor.delete(),
             KeyCode::Left => self.editor.left(),
             KeyCode::Right => self.editor.right(),
@@ -946,7 +963,10 @@ impl<W: Write> Ui<W> {
                     self.editor.down();
                 }
             }
-            KeyCode::Esc => self.editor.clear(),
+            KeyCode::Esc => {
+                self.editor.clear();
+                self.palette_index = 0;
+            }
             KeyCode::Tab => self.complete(),
             KeyCode::BackTab => actions.push(Action::Plan(!self.info.plan)),
             _ => {}
@@ -1289,8 +1309,9 @@ impl<W: Write> Ui<W> {
                 let tool = payload["tool"].as_str().unwrap_or("tool");
                 let summary = summarize(&payload["arguments"]);
                 let summary = truncate(&summary, self.cols.saturating_sub(width(tool) + 6));
+                let dot = paint(self.color, ACCENT, "●");
                 let line = format!(
-                    "● {}{}",
+                    "{dot} {}{}",
                     paint(self.color, BOLD, tool),
                     if summary.is_empty() {
                         String::new()
@@ -1298,7 +1319,10 @@ impl<W: Write> Ui<W> {
                         format!("({summary})")
                     }
                 );
-                self.commit(&[String::new(), line]);
+                let mut block = vec![String::new(), line];
+                let diff = diff_preview(self.color, tool, &payload["arguments"], self.cols, 12);
+                block.extend(diff);
+                self.commit(&block);
             }
             ram_events::kinds::TOOL_COMPLETED => {
                 let line = result_line(payload["output"].as_str().unwrap_or(""), self.cols);
