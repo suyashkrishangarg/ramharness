@@ -1,0 +1,41 @@
+name: release
+
+# Started by hand (Actions → release → Run workflow), so ordinary pushes do not spend minutes
+# on a release build. It builds the Windows x64 binary, packages it with
+# scripts/package-release.ps1 and publishes it, with the installer, as a GitHub release.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, such as v0.1.0
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust 1.99.1
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+
+      - name: Build and package
+        shell: pwsh
+        run: ./scripts/package-release.ps1
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ inputs.tag }}" `
+            (Get-ChildItem dist/*windows-x64.zip*).FullName scripts/install.ps1 `
+            --target "${{ github.sha }}" --title "ramharness ${{ inputs.tag }}" --generate-notes
