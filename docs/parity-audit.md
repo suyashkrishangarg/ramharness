@@ -24,7 +24,7 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 | MCP resources | `list_mcp_resources`, `read_mcp_resource` | Done |
 | LSP | `lsp`, diagnostics after edits | Done |
 | EnterPlanMode / ExitPlanMode | `--plan`, `session/mode`, `exit_plan_mode` with approval (ADR 0029 addendum) | Done |
-| EnterWorktree / ExitWorktree | `--worktree` flag only | **Partial** |
+| EnterWorktree / ExitWorktree | `enter_worktree` / `exit_worktree` move a running session (ADR 0047), plus `--worktree` | **Done** |
 | Monitor (stream a background command) | `monitor: true` on shell tools, plus plugin monitors (0022 addendum) | **Done** |
 | CronCreate / CronList / CronDelete, wakeups | `cron_create`, `cron_list`, `cron_delete` in `serve`, kept across restarts (ADR 0040) | Done |
 | Image input | `view_image`, `--vision` | Done |

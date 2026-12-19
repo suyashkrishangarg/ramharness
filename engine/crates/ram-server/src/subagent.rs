@@ -100,6 +100,7 @@ impl Subagents {
         options.schedules = None;
         options.model_switch = None;
         options.prompt_shell = None;
+        options.place = None;
         let agents = ram_agent::agents::discover(&workspace, user_home().as_deref());
         Self {
             spec,

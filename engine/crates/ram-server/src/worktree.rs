@@ -19,7 +19,7 @@ use ram_agent::hooks::Hooks;
 use serde_json::json;
 
 /// A worktree made for one agent.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Worktree {
     /// The worktree's root.
     pub path: PathBuf,
@@ -155,6 +155,52 @@ impl Worktree {
         let dirty = git(&self.path, &["status", "--porcelain"]).map_or(true, |s| !s.is_empty());
         let moved = git(&self.path, &["rev-parse", "HEAD"]).map_or(true, |head| head != self.base);
         dirty || moved
+    }
+
+    /// Whether a `WorktreeCreate` hook made it.
+    pub fn by_hook(&self) -> bool {
+        self.by_hook
+    }
+
+    /// What changed since it was made: `git status --short` and the new
+    /// commits, one per line; empty when nothing did.
+    pub fn changes(&self) -> String {
+        let mut lines = Vec::new();
+        if let Ok(status) = git(&self.path, &["status", "--short"]) {
+            lines.extend(status.lines().map(str::to_string));
+        }
+        if !self.base.is_empty()
+            && let Ok(log) = git(
+                &self.path,
+                &["log", "--oneline", &format!("{}..HEAD", self.base)],
+            )
+        {
+            lines.extend(log.lines().map(|line| format!("commit {line}")));
+        }
+        lines.join("\n")
+    }
+
+    /// Removes a worktree git made, and its branch, changes and all.
+    pub fn remove(&self) -> Result<(), String> {
+        let removed = git(
+            &self.repo,
+            &[
+                "worktree",
+                "remove",
+                "--force",
+                &self.path.to_string_lossy(),
+            ],
+        );
+        if let Err(err) = removed {
+            // Git may have emptied and unregistered it, then failed on the
+            // folder itself (Windows, while a handle is open): finish.
+            if self.path.exists() {
+                std::fs::remove_dir_all(&self.path)
+                    .map_err(|io| format!("{err}; then {}: {io}", self.path.display()))?;
+            }
+            let _ = git(&self.repo, &["worktree", "prune"]);
+        }
+        git(&self.repo, &["branch", "-D", &self.branch]).map(|_| ())
     }
 
     /// Removes an unchanged worktree and its branch, or keeps a changed one.

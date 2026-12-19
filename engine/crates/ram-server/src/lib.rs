@@ -32,6 +32,7 @@ pub mod rewind;
 pub mod routing_config;
 pub mod schedule;
 pub mod server;
+pub mod session_worktree;
 pub mod subagent;
 pub mod team;
 pub mod transport;

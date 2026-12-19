@@ -132,6 +132,59 @@ impl TranscriptBuilder {
         self.turn_has_steps
     }
 
+    /// [`Self::apply`] for a live turn event, as the actor logs it: model
+    /// calls, tool results and notes. Other events add nothing.
+    pub fn apply_event(&mut self, event: &crate::provider::TurnEvent, out: &mut Vec<TurnMessage>) {
+        use crate::provider::ToolStatus;
+        use crate::provider::TurnEvent;
+        match event {
+            TurnEvent::ModelCall {
+                text, tool_calls, ..
+            } => {
+                let calls: Vec<Value> = tool_calls
+                    .iter()
+                    .map(|call| {
+                        let mut logged = serde_json::json!({
+                            "id": call.id, "name": call.name, "arguments": call.arguments
+                        });
+                        if let Some(extra) = &call.extra {
+                            logged["extra_content"] = extra.clone();
+                        }
+                        logged
+                    })
+                    .collect();
+                let payload = serde_json::json!({ "text": text, "tool_calls": calls });
+                self.apply(kinds::MODEL_CALL, &payload, out);
+            }
+            TurnEvent::ToolFinished {
+                call_id,
+                status,
+                output,
+                ..
+            } => {
+                let kind = match status {
+                    ToolStatus::Completed => kinds::TOOL_COMPLETED,
+                    ToolStatus::Failed => kinds::TOOL_FAILED,
+                    ToolStatus::Denied => kinds::TOOL_DENIED,
+                };
+                let payload = serde_json::json!({ "call_id": call_id, "output": output });
+                self.apply(kind, &payload, out);
+            }
+            TurnEvent::Note {
+                source,
+                message,
+                images,
+            } => {
+                let mut payload = serde_json::json!({ "source": source, "message": message });
+                if !images.is_empty() {
+                    payload["images"] = serde_json::json!(images);
+                }
+                self.apply(kinds::CONTEXT_NOTE, &payload, out);
+            }
+            _ => {}
+        }
+    }
+
     pub fn apply(&mut self, kind: &str, payload: &Value, out: &mut Vec<TurnMessage>) {
         let text = |key: &str| payload.get(key).and_then(Value::as_str);
         match kind {

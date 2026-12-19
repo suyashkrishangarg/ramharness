@@ -1363,7 +1363,21 @@ impl AgentLoop {
             let mut internal: Vec<Option<String>> = Vec::with_capacity(reply.tool_calls.len());
             // Pictures `view_image` shows after this step's results.
             let mut images: Vec<(String, String)> = Vec::new();
-            for call in &reply.tool_calls {
+            // A call that moves the session runs alone in its step.
+            let mover = reply.tool_calls.iter().position(|call| {
+                self.external
+                    .iter()
+                    .any(|external| external.handles(&call.name) && external.ends_turn(&call.name))
+            });
+            for (index, call) in reply.tool_calls.iter().enumerate() {
+                if let Some(at) = mover.filter(|at| *at != index) {
+                    internal.push(Some(format!(
+                        "Not run: `{}` in the same step moves the session, so it runs alone. \
+                         Send this call again after the move if it is still needed.",
+                        reply.tool_calls[at].name
+                    )));
+                    continue;
+                }
                 if deferral.defers(&call.name) {
                     loaded.insert(call.name.clone());
                 }

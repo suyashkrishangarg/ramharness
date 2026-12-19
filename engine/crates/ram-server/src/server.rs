@@ -307,6 +307,10 @@ pub struct Server {
     /// Each open session's folders added with `session/add_dir`.
     session_dirs:
         std::sync::Mutex<std::collections::HashMap<String, Arc<ram_agent::added_dirs::AddedDirs>>>,
+    /// Where each open session works: its workspace or a worktree it
+    /// entered (ADR 0047).
+    places:
+        std::sync::Mutex<std::collections::HashMap<String, Arc<crate::session_worktree::Place>>>,
 }
 
 impl Server {
@@ -323,6 +327,7 @@ impl Server {
             prompt_shells: std::sync::Mutex::default(),
             schedules: std::sync::Mutex::default(),
             session_dirs: std::sync::Mutex::default(),
+            places: std::sync::Mutex::default(),
         })
     }
 
@@ -681,11 +686,12 @@ impl Server {
     async fn prompt_expansion_hooks(
         &self,
         expansion: ram_agent::commands::Expansion,
+        workspace: &Path,
         home: Option<&std::path::Path>,
     ) -> Result<String, ServerError> {
         use ram_agent::hooks::HookEvent;
         let trusted = self.config.trust == ram_policy::ProjectTrust::Trusted;
-        let (hooks, _) = ram_agent::hooks::Hooks::discover(&self.config.workspace, home, trusted);
+        let (hooks, _) = ram_agent::hooks::Hooks::discover(workspace, home, trusted);
         if !hooks.has(HookEvent::UserPromptExpansion, Some(&expansion.name)) {
             return Ok(expansion.prompt);
         }
@@ -733,45 +739,45 @@ impl Server {
             .ok_or_else(|| ServerError::SessionNotFound(params.session_id.clone()))?;
         // `/name args` runs a custom command: its template is the prompt.
         let home = crate::provider::user_home();
-        let prompt =
-            match ram_agent::commands::Commands::discover(&self.config.workspace, home.as_deref())
-                .expansion(&params.prompt)
-            {
-                Some(expansion) => {
-                    let shell = expansion.shell.clone();
-                    let (name, source) = (expansion.name.clone(), expansion.source);
-                    // A workspace's commands run shell only in a trusted
-                    // workspace; the user's own and plugins' always may.
-                    let may_run = !expansion.from_workspace
-                        || self.config.trust == ram_policy::ProjectTrust::Trusted;
-                    let mut prompt = self
-                        .prompt_expansion_hooks(expansion, home.as_deref())
-                        .await?;
-                    if !shell.is_empty() && !may_run {
-                        prompt.push_str(
-                            "\n\n[The !`...` shell commands of this command were not run: \
+        let workspace = self.workspace_for(&params.session_id);
+        let prompt = match ram_agent::commands::Commands::discover(&workspace, home.as_deref())
+            .expansion(&params.prompt)
+        {
+            Some(expansion) => {
+                let shell = expansion.shell.clone();
+                let (name, source) = (expansion.name.clone(), expansion.source);
+                // A workspace's commands run shell only in a trusted
+                // workspace; the user's own and plugins' always may.
+                let may_run = !expansion.from_workspace
+                    || self.config.trust == ram_policy::ProjectTrust::Trusted;
+                let mut prompt = self
+                    .prompt_expansion_hooks(expansion, &workspace, home.as_deref())
+                    .await?;
+                if !shell.is_empty() && !may_run {
+                    prompt.push_str(
+                        "\n\n[The !`...` shell commands of this command were not run: \
                              the workspace is not trusted.]",
-                        );
-                    } else if !shell.is_empty() {
-                        let queue = self
-                            .prompt_shells
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .get(&params.session_id)
-                            .cloned();
-                        if let Some(queue) = queue {
-                            queue.push(ram_agent::prompt_shell::Job {
-                                prompt: prompt.clone(),
-                                commands: shell,
-                                command_name: name,
-                                command_source: source.to_string(),
-                            });
-                        }
+                    );
+                } else if !shell.is_empty() {
+                    let queue = self
+                        .prompt_shells
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .get(&params.session_id)
+                        .cloned();
+                    if let Some(queue) = queue {
+                        queue.push(ram_agent::prompt_shell::Job {
+                            prompt: prompt.clone(),
+                            commands: shell,
+                            command_name: name,
+                            command_source: source.to_string(),
+                        });
                     }
-                    prompt
                 }
-                None => params.prompt,
-            };
+                prompt
+            }
+            None => params.prompt,
+        };
         let mut stream = handle.subscribe_from_current();
         let turn_id = handle.submit_with_images(prompt, params.images).await?;
 
@@ -1190,6 +1196,15 @@ impl Server {
         }
     }
 
+    /// Where a session works now: a worktree it entered, or the workspace.
+    fn workspace_for(&self, session_id: &str) -> PathBuf {
+        self.places
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(session_id)
+            .map_or_else(|| self.config.workspace.clone(), |place| place.workspace())
+    }
+
     fn provider_for(
         &self,
         name: Option<&str>,
@@ -1236,6 +1251,7 @@ impl Server {
             is_subagent: false,
             subagent_type: None,
             team: None,
+            place: None,
             monitors: self.config.monitors,
             mode: Some(switch.clone()),
             logged_mode,
@@ -1254,7 +1270,49 @@ impl Server {
                 None => None,
             },
         };
-        let provider = spec.build_for(&self.config.workspace, &options)?;
+        // The session may move into a worktree and back (ADR 0047): its
+        // agent is rebuilt for the new folder, in the mode it has then.
+        let trusted = self.config.trust == ram_policy::ProjectTrust::Trusted;
+        let (place_hooks, _) = ram_agent::hooks::Hooks::discover(
+            &self.config.workspace,
+            crate::provider::user_home().as_deref(),
+            trusted,
+        );
+        let place = Arc::new(crate::session_worktree::Place::new(
+            self.config.workspace.clone(),
+            self.config.root.join("worktrees"),
+            self.config
+                .root
+                .join(session_id)
+                .join(crate::session_worktree::WORKTREE_FILE),
+            place_hooks,
+        ));
+        let mut options = options;
+        options.place = Some(place.clone());
+        let first = spec.build_for(&place.workspace(), &options)?;
+        let rebuild: crate::session_worktree::Rebuild = {
+            let spec = spec.clone();
+            let options = options.clone();
+            let switch = switch.clone();
+            Arc::new(move |workspace: &Path| {
+                let mut options = options.clone();
+                let mode = switch.mode();
+                options.plan = mode.plan;
+                options.permission_mode = mode.permission;
+                options.logged_mode = Some(mode);
+                spec.build_for(workspace, &options)
+                    .map_err(|err| err.to_string())
+            })
+        };
+        let provider: Arc<dyn TurnProvider> = Arc::new(crate::session_worktree::Relocating::new(
+            first,
+            place.clone(),
+            rebuild,
+        ));
+        self.places
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(session_id.to_string(), place);
         self.lock_modes().insert(session_id.to_string(), switch);
         self.models
             .lock()

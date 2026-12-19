@@ -587,6 +587,17 @@ impl ProviderSpec {
                 .with_team(seat.link())
                 .with_external_tools(seat.tools());
         }
+        if let Some(place) = options
+            .place
+            .as_ref()
+            .filter(|_| !options.is_subagent && options.team.is_none())
+        {
+            agent = agent
+                .with_turn_end(place.end())
+                .with_external_tools(Arc::new(crate::session_worktree::WorktreeTools::new(
+                    place.clone(),
+                )));
+        }
         if let Some(base) = &options.checkpoint_root {
             match crate::rewind::open_checkpoints(base, &root) {
                 Ok(store) => agent = agent.with_checkpoints(Arc::new(store)),
@@ -861,6 +872,9 @@ pub struct AgentOptions {
     pub session_dirs: Option<Arc<ram_agent::added_dirs::AddedDirs>>,
     /// A teammate's place in its agent team (ADR 0046).
     pub team: Option<crate::team::TeamSeat>,
+    /// Where the session works, for `enter_worktree` and `exit_worktree`
+    /// (ADR 0047). Never for a subagent or a teammate.
+    pub place: Option<Arc<crate::session_worktree::Place>>,
 }
 
 /// Where a session's subagents live.

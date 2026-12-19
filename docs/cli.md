@@ -331,6 +331,11 @@ workspace are not in it. At the end an unchanged worktree is removed with its
 branch; a changed one is kept, and its path and branch are printed and added to
 the `--json` result as `worktree` (ADR 0023).
 
+During a session, the agent can move by itself. `enter_worktree` makes a worktree the same way
+and moves the session into it, in the same turn. `exit_worktree` moves the session back; its
+`action` is `keep` or `remove`, and `remove` needs `discard_changes: true` while there are
+changes. A resumed session opens in its worktree again (ADR 0047).
+
 `run --variant FILE` (and `exec --variant`) applies a harness variant
 (`ramharness.variant.v1`, ADR 0024): extra working rules and lessons in the
 system prompt, replacement tool descriptions, disabled tools, the step limit, the

@@ -40,6 +40,12 @@ pub trait ExternalTools: Send + Sync {
         Duration::from_secs(120)
     }
 
+    /// Whether a call to `name` ends the turn after its step (it moves the
+    /// session). Such a call runs alone: the step's other calls do not run.
+    fn ends_turn(&self, _name: &str) -> bool {
+        false
+    }
+
     /// Expands a `/name arguments` prompt this source owns (an MCP prompt);
     /// `None` when `name` is not one of its own.
     fn expand_prompt(&self, _name: &str, _arguments: &str) -> Option<ExternalCallFuture> {
