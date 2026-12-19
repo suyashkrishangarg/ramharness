@@ -23,7 +23,8 @@ so after installing the desktop app `ramharness` works in any new terminal too.
 
 ## Install
 
-Run `ramharness_<version>_x64-setup.exe`. It installs for the current user (no admin rights) to
+Download [ramharness-setup-x64.exe](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness-setup-x64.exe)
+from the latest release and run it. It installs for the current user (no admin rights) to
 `%LOCALAPPDATA%\ramharness`, adds a Start menu entry, and puts `ramharness` on PATH. Uninstall
 from Windows Settings → Apps; that also takes it off PATH. WebView2 ships with Windows 10 and 11;
 the installer fetches it if it is missing.

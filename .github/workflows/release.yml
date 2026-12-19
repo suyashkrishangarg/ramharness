@@ -1,23 +1,40 @@
 name: release
 
-# Started by hand (Actions → release → Run workflow), so ordinary pushes do not spend minutes
-# on a release build. It builds the Windows x64 binary, packages it with
-# scripts/package-release.ps1 and publishes it, with the installer, as a GitHub release.
+# Publishes a release with everything a user downloads: the desktop installer (app + engine,
+# puts `ramharness` on PATH), the CLI zip and install.ps1, the VS Code extension and checksums.
+# scripts/release-assets.ps1 builds them; run it locally to try a release without publishing.
+#
+# Start it by pushing a version tag (git tag v0.4.0 && git push origin v0.4.0), or by hand
+# (Actions → release → Run workflow) with a tag; tick `dry_run` to build everything and attach
+# the files to the run without publishing (gh workflow run release -f tag=v0.4.0 -f dry_run=true). The tag
+# must match the version in engine/Cargo.toml, desktop/ and ide/vscode/.
 
 on:
+  push:
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag, such as v0.1.0
+        description: Release tag, such as v0.4.0
         required: true
+      dry_run:
+        description: Build and attach the files to this run, without publishing a release
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   windows-x64:
     runs-on: windows-latest
-    timeout-minutes: 150
+    timeout-minutes: 180
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -27,15 +44,39 @@ jobs:
         with:
           toolchain: 1.99.1
 
-      - name: Build and package
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            engine -> target
+            desktop/src-tauri -> target
+
+      - name: Install Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build the release files
         shell: pwsh
-        run: ./scripts/package-release.ps1
+        run: ./scripts/release-assets.ps1 -Tag $env:TAG
+
+      - name: Attach the files to the run
+        uses: actions/upload-artifact@v4
+        with:
+          name: ramharness-${{ env.TAG }}
+          path: dist/release/
+          retention-days: 14
 
       - name: Publish the release
+        if: github.event.inputs.dry_run != 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ inputs.tag }}" `
-            (Get-ChildItem dist/*windows-x64.zip*).FullName scripts/install.ps1 `
-            --target "${{ github.sha }}" --title "ramharness ${{ inputs.tag }}" --generate-notes
+          $version = $env:TAG.TrimStart('v')
+          $notes = (Get-Content -Raw .github/release-notes.md).Replace('{TAG}', $env:TAG).Replace('{VERSION}', $version)
+          Set-Content -Path dist/notes.md -Value $notes -Encoding utf8
+          $flags = @('--title', "ramharness $env:TAG", '--notes-file', 'dist/notes.md', '--generate-notes', '--target', '${{ github.sha }}')
+          $flags += '--latest'
+          gh release create $env:TAG (Get-ChildItem dist/release -File).FullName @flags
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed ($LASTEXITCODE)" }

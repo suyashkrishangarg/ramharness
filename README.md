@@ -53,7 +53,7 @@ It is written in Rust and runs on Windows, Linux and macOS.
 ## Quick start
 
 **Install on Windows 10/11 x64:** download and run
-**[ramharness_0.3.0_x64-setup.exe](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness_0.3.0_x64-setup.exe)** from the
+**[ramharness-setup-x64.exe](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness-setup-x64.exe)** from the
 [latest release](https://github.com/suyashkrishangarg/ramharness/releases/latest). One installer
 gives you the desktop app and the `ramharness` command (added to your PATH), with no
 administrator rights. It is not code-signed yet, so SmartScreen may ask: **More info → Run anyway**.

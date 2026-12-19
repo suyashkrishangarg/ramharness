@@ -3,8 +3,9 @@
 Builds the release binary and packages it for download.
 
 .DESCRIPTION
-Builds `ramharness.exe` in release mode with the C runtime linked statically, so it runs on a
-machine without the Visual C++ runtime. Then it writes to `dist/`:
+Builds `ramharness.exe` in release mode. engine/.cargo/config.toml links the C runtime
+statically, so it runs on a machine without the Visual C++ runtime, and gives the main thread
+an 8 MB stack. Then it writes to `dist/`:
 - `ramharness-<version>-windows-x64.zip`, holding the exe, the README, LICENSE and NOTICE;
 - `ramharness-<version>-windows-x64.zip.sha256`.
 
@@ -29,7 +30,8 @@ if (-not $versionLine) { throw 'No workspace version in engine/Cargo.toml' }
 $version = $versionLine.Matches[0].Groups[1].Value
 
 if (-not $NoBuild) {
-    $env:RUSTFLAGS = '-C target-feature=+crt-static'
+    # No RUSTFLAGS here: it would replace the rustflags in engine/.cargo/config.toml, which
+    # already link the C runtime statically and also set the main thread's 8 MB stack.
     $env:CARGO_INCREMENTAL = '0'
     Push-Location $engine
     try {
@@ -46,6 +48,18 @@ if (-not (Test-Path $exe)) { throw "No binary at $exe" }
 # The binary must start and report the version it was built as.
 $reported = & $exe version --json | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw 'ramharness version failed' }
+if ($reported.version -ne $version) {
+    throw "The binary reports $($reported.version), engine/Cargo.toml says ${version}: rebuild it."
+}
+
+# It must not need the Visual C++ runtime DLLs, which a clean Windows does not have.
+$bytes = [IO.File]::ReadAllBytes($exe)
+$text = [Text.Encoding]::ASCII.GetString($bytes)
+foreach ($dll in 'VCRUNTIME140.dll', 'MSVCP140.dll') {
+    if ($text.IndexOf($dll, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+        throw "$exe imports $dll; the C runtime must be linked statically (engine/.cargo/config.toml)."
+    }
+}
 
 $name = "ramharness-$version-windows-x64"
 $dist = Join-Path $root 'dist'

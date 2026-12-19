@@ -30,7 +30,7 @@ decision record (ADR) in [adr/](adr/), which explains the design and how it was 
 ## 1. Install
 
 **From a release (Windows 10/11 x64).** Download and run
-[ramharness_0.3.0_x64-setup.exe](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness_0.3.0_x64-setup.exe). It installs the desktop app and the `ramharness`
+[ramharness-setup-x64.exe](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness-setup-x64.exe). It installs the desktop app and the `ramharness`
 command together, for your user only, and adds `ramharness` to your PATH. Uninstall from
 Windows Settings → Apps.
 
@@ -42,9 +42,13 @@ gh release download --repo suyashkrishangarg/ramharness --pattern install.ps1 --
 powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install.ps1"   # -Version v0.3.0, -InstallDir, -NoPath
 ```
 
-Maintainers make a release with `scripts/package-release.ps1` (CLI zip) and `npm run installer` in
-`desktop/` (installer), or with the `release`
-workflow in GitHub Actions.
+**Making a release (maintainers).** Set one version in `engine/Cargo.toml`,
+`desktop/src-tauri/tauri.conf.json`, `desktop/package.json` and `ide/vscode/package.json`, commit,
+then push a matching tag: `git tag v0.4.0 && git push origin v0.4.0`. The `release` workflow
+builds the installer, the CLI zip, the VS Code extension and checksums with
+`scripts/release-assets.ps1`, and publishes them as the latest release. To try it without
+publishing, run that script locally (files land in `dist/release/`) or start the workflow with
+`gh workflow run release -f tag=v0.4.0 -f dry_run=true`.
 
 **From source.** ramharness is built from source with Rust 1.99.1, which `engine/rust-toolchain.toml` selects
 for you. On Windows you also need the MSVC build tools.
