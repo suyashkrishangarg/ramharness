@@ -1,0 +1,155 @@
+// Tests for the parts of the extension that do not need VS Code. The session tests run the
+// real `ramharness serve --stdio` (RAMHARNESS_EXE, default: the engine's debug build) with the
+// offline echo provider. Set RAMHARNESS_LIVE=1 and GEMINI_API_KEY for the live approval test.
+
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { AgentSession, Approval, Question, serveArgs } from '../session';
+import { Transcript, summarize } from '../transcript';
+
+const EXE =
+  process.env.RAMHARNESS_EXE ?? resolve(__dirname, '../../../../engine/target/debug/ramharness.exe');
+
+function event(seq: number, kind: string, payload: Record<string, unknown>) {
+  return { seq, kind, payload };
+}
+
+test('the transcript shows a turn: prompt, streamed reply, tools and notes', () => {
+  const t = new Transcript();
+  t.apply(event(1, 'turn.started', { prompt: 'fix it' }));
+  t.apply(event(2, 'tool.started', { call_id: 'c1', tool: 'bash', arguments: '{"command":"cargo test"}' }));
+  t.apply(event(3, 'tool.completed', { call_id: 'c1', tool: 'bash', output: 'ok' }));
+  t.apply(event(4, 'item.started', { item_id: 'm1', item_type: 'message' }));
+  t.apply(event(5, 'item.delta', { item_id: 'm1', delta: 'Fix' }));
+  t.apply(event(6, 'item.delta', { item_id: 'm1', delta: 'ed.' }));
+  t.apply(event(7, 'turn.completed', { message: 'Fixed.' }));
+  assert.deepEqual(
+    t.items.map((it) => it.kind),
+    ['user', 'tool', 'assistant'],
+  );
+  const tool = t.items[1];
+  assert.ok(tool.kind === 'tool' && tool.status === 'done' && tool.summary === 'cargo test');
+  const reply = t.items[2];
+  assert.ok(reply.kind === 'assistant' && reply.text === 'Fixed.');
+  // An event seen twice (a notification and a catch-up) is applied once.
+  assert.equal(t.apply(event(5, 'item.delta', { item_id: 'm1', delta: 'again' })), false);
+});
+
+test('a reply that did not stream is still shown', () => {
+  const t = new Transcript();
+  t.apply(event(1, 'turn.started', { prompt: 'hi' }));
+  t.apply(event(2, 'turn.completed', { message: 'hello' }));
+  assert.deepEqual(t.items.at(-1), { kind: 'assistant', id: 'final-2', text: 'hello' });
+});
+
+test('a steering message shows as sent until the agent reads it', () => {
+  const t = new Transcript();
+  t.apply(event(1, 'turn.started', { prompt: 'go' }));
+  t.pendingSteer('use tabs');
+  assert.deepEqual(t.items.at(-1), { kind: 'note', source: 'steer', text: 'use tabs', pending: true });
+  t.apply(event(2, 'context.note', { source: 'steer', message: '[the user, while you worked] use tabs' }));
+  const steers = t.items.filter((it) => it.kind === 'note');
+  assert.deepEqual(steers, [{ kind: 'note', source: 'steer', text: 'use tabs' }]);
+});
+
+test('a call the policy denied shows, though it never started', () => {
+  const t = new Transcript();
+  t.apply(event(1, 'turn.started', { prompt: 'write it' }));
+  assert.equal(t.apply(event(2, 'tool.denied', { call_id: 'c9', tool: 'write', output: 'denied: read-only' })), true);
+  const item = t.items.at(-1);
+  assert.ok(item && item.kind === 'tool' && item.status === 'denied' && item.tool === 'write', JSON.stringify(item));
+});
+
+test('tool summaries name the command, path or pattern', () => {
+  assert.equal(summarize('read', { path: 'src/a.rs' }), 'src/a.rs');
+  assert.equal(summarize('grep', '{"pattern":"fn main"}'), 'fn main');
+  assert.equal(summarize('todo_write', {}), 'todo_write');
+});
+
+test('the serve command line carries the settings', () => {
+  assert.deepEqual(
+    serveArgs({ command: 'x', workspace: 'W', provider: 'gemini', permissionMode: 'read-only', extraArgs: ['--allow-network'] }),
+    ['serve', '--stdio', '--workspace', 'W', '--provider', 'gemini', '--permission-mode', 'read-only', '--allow-network'],
+  );
+});
+
+function withWorkspace<T>(run: (dir: string) => Promise<T>): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), 'rh-vscode-'));
+  return run(dir).finally(async () => {
+    // Windows can hold the folder for a moment after the sandbox's processes exit.
+    for (let attempt = 0; attempt < 40; attempt++) {
+      try {
+        rmSync(dir, { recursive: true, force: true });
+        return;
+      } catch {
+        await new Promise((done) => setTimeout(done, 250));
+      }
+    }
+  });
+}
+
+test('a session runs prompts through the real engine', { skip: !existsSync(EXE) && `no binary at ${EXE}` }, () =>
+  withWorkspace(async (dir) => {
+    const session = new AgentSession({
+      command: EXE,
+      workspace: dir,
+      provider: 'echo',
+      extraArgs: ['--root', join(dir, '.sessions')],
+    });
+    let changes = 0;
+    session.on('changed', () => changes++);
+    await session.start();
+    assert.ok(session.sessionId, 'a session id');
+    await session.send('hello there');
+    assert.equal(session.running, false);
+    const kinds = session.items.map((it) => it.kind);
+    assert.deepEqual(kinds, ['user', 'assistant'], JSON.stringify(session.items));
+    const reply = session.items[1];
+    assert.ok(reply.kind === 'assistant' && reply.text.includes('hello there'), reply.kind === 'assistant' ? reply.text : '');
+    assert.ok(changes > 0, 'the view was told');
+    // A second prompt in the same session.
+    await session.send('again');
+    assert.equal(session.items.filter((it) => it.kind === 'user').length, 2);
+    await session.dispose();
+  }),
+);
+
+const LIVE = process.env.RAMHARNESS_LIVE === '1' && !!process.env.GEMINI_API_KEY && existsSync(EXE);
+
+test('live: a write the mode does not allow is asked about, and a denial is shown', { skip: !LIVE && 'set RAMHARNESS_LIVE=1 and GEMINI_API_KEY' }, () =>
+  withWorkspace(async (dir) => {
+    const session = new AgentSession({
+      command: EXE,
+      workspace: dir,
+      provider: 'gemini',
+      permissionMode: 'read-only',
+      extraArgs: ['--root', join(dir, '.sessions')],
+    });
+    const asked: Approval[] = [];
+    session.on('approval', (approval: Approval) => {
+      asked.push(approval);
+      void session.resolveApproval(approval.id, false);
+    });
+    // The model may ask first: answer with its first option, as a user would.
+    const questions: Question[] = [];
+    session.on('question', (question: Question) => {
+      questions.push(question);
+      const answers = Object.fromEntries(
+        question.questions.map((q) => [q.question, q.options[0]?.label ?? 'yes, write it']),
+      );
+      void session.answer(question.id, answers);
+    });
+    await session.start();
+    await session.send('Create a file named note.txt containing the word hi. Use the write tool.');
+    assert.ok(asked.length > 0, `an approval was asked (questions: ${questions.length}): ` + JSON.stringify(session.items));
+    assert.ok(!existsSync(join(dir, 'note.txt')), 'the denied write did not happen');
+    assert.ok(
+      session.items.some((it) => it.kind === 'tool' && it.status === 'denied'),
+      JSON.stringify(session.items),
+    );
+    await session.dispose();
+  }),
+);

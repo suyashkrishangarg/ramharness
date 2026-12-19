@@ -42,6 +42,8 @@ It is written in Rust and runs on Windows, Linux and macOS.
 - **Steer while it works.** Type during a turn and the agent reads it at its next step.
 - **Built to be measured.** The Harness Lab benchmarks ramharness against Codex and Claude Code.
   `evolve` tunes the harness for each model and keeps only changes that score better.
+- **In VS Code.** A sidebar chat with steering, approval dialogs and the agent's questions in
+  VS Code's picker ([ide/vscode](ide/vscode/README.md)).
 - **Embeddable.** A JSON-RPC server (stdio, pipe, TCP, HTTP+SSE, WebSocket) with Python and
   TypeScript SDKs.
 
@@ -87,7 +89,7 @@ Then run `ramharness doctor` to check the sandbox, shells and keys.
 
 | Command | What it does |
 |---|---|
-| `ramharness chat` | Interactive terminal UI |
+| `ramharness chat` | Interactive terminal UI; or the [VS Code extension](ide/vscode/README.md) |
 | `ramharness run "PROMPT"` | One turn; `--continue` or `--resume` to go on with a session |
 | `ramharness serve` | JSON-RPC server for editors, apps and SDKs |
 | `ramharness rewind` | Restore the workspace to a checkpoint |
@@ -131,7 +133,7 @@ Then run `ramharness doctor` to check the sandbox, shells and keys.
 | Claude Code's skills, hooks and plugins | ✅ | ✅ | — | own format | own format |
 | Agent teams | ✅ | ✅ | — | — | — |
 | Self-tuning per model (`evolve`) | ✅ | — | — | — | — |
-| IDE extension | — | ✅ | ✅ | ✅ | ✅ |
+| IDE extension | VS Code | ✅ | ✅ | ✅ | ✅ |
 
 "—" means we found no such feature in that project's public documentation. The full comparison,
 with sources and dates, is in [docs/comparison.md](docs/comparison.md).

@@ -1,0 +1,76 @@
+{
+  "name": "ramharness",
+  "displayName": "ramharness",
+  "description": "The ramharness coding agent in VS Code: any model, local or cloud, in a sandbox.",
+  "version": "0.1.0",
+  "publisher": "ramharness",
+  "license": "Apache-2.0",
+  "repository": { "type": "git", "url": "https://github.com/suyashkrishangarg/ramharness" },
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["AI", "Chat", "Programming Languages"],
+  "main": "./out/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        { "id": "ramharness", "title": "ramharness", "icon": "media/icon.svg" }
+      ]
+    },
+    "views": {
+      "ramharness": [
+        { "type": "webview", "id": "ramharness.chat", "name": "Chat" }
+      ]
+    },
+    "commands": [
+      { "command": "ramharness.newSession", "title": "New Session", "category": "ramharness", "icon": "$(add)" },
+      { "command": "ramharness.cancel", "title": "Interrupt the Turn", "category": "ramharness", "icon": "$(debug-stop)" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "ramharness.newSession", "when": "view == ramharness.chat", "group": "navigation" },
+        { "command": "ramharness.cancel", "when": "view == ramharness.chat", "group": "navigation" }
+      ]
+    },
+    "configuration": {
+      "title": "ramharness",
+      "properties": {
+        "ramharness.path": {
+          "type": "string",
+          "default": "ramharness",
+          "description": "The ramharness executable: a name on PATH or a full path."
+        },
+        "ramharness.provider": {
+          "type": "string",
+          "default": "",
+          "description": "Provider: raminfer, ollama, nim, gemini, openai, openrouter or compatible. Empty: the routing file's default."
+        },
+        "ramharness.model": {
+          "type": "string",
+          "default": "",
+          "description": "Model id; empty for the provider's default."
+        },
+        "ramharness.permissionMode": {
+          "type": "string",
+          "enum": ["", "read-only", "workspace-write", "danger-full-access"],
+          "default": "workspace-write",
+          "description": "What runs without asking. Calls outside it are asked about in a dialog."
+        },
+        "ramharness.extraArgs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "More `ramharness serve` flags, such as [\"--allow-network\"]."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "test": "tsc -p . && node --test out/test/*.test.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "~1.90.0",
+    "typescript": "^5.6.0"
+  }
+}

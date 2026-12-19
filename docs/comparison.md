@@ -34,7 +34,7 @@
 | **Computer use (desktop)** | Windows | Yes, in its desktop app | — | — | — |
 | **Self-improvement loop** | Harness variants and `evolve` in the Harness Lab | — | — | — | — |
 | **Local retrieval index** | Hybrid BM25 and vector (`index`) | — | — | — | — |
-| **Interfaces** | Terminal UI, headless CLI, JSON-RPC server (stdio, pipe, TCP, HTTP+SSE, WebSocket), Python and TypeScript SDKs | Terminal, IDE extensions, desktop and web apps | Terminal, IDE extension, cloud | Terminal, IDE | Terminal, desktop, IDE |
+| **Interfaces** | Terminal UI, VS Code extension, headless CLI, JSON-RPC server (stdio, pipe, TCP, HTTP+SSE, WebSocket), Python and TypeScript SDKs | Terminal, IDE extensions, desktop and web apps | Terminal, IDE extension, cloud | Terminal, IDE | Terminal, desktop, IDE |
 | **License** | Engine: Apache-2.0 (Codex fork) | Proprietary | Apache-2.0 | Apache-2.0 | MIT |
 
 ## Where ramharness is stronger
@@ -56,9 +56,10 @@
 
 ## Where others are stronger today
 
-- **Interfaces.** Claude Code, Codex, Gemini CLI and OpenCode have IDE extensions, and some have
-  desktop or web apps. ramharness has a terminal UI, a server and SDKs, but no IDE extension or
-  desktop app yet.
+- **Interfaces.** Claude Code and others also have JetBrains plugins, desktop or web apps.
+  ramharness has a terminal UI, a VS Code extension, a server and SDKs, but no JetBrains plugin
+  or desktop app yet. Its VS Code extension is new and simpler than Claude Code's: no inline
+  diffs or editor selection context yet.
 - **Polish and scale of use.** The others have far more users, so their edge cases are better
   known.
 - **Computer use beyond Windows.** ramharness's desktop control is Windows only for now.

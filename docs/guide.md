@@ -139,6 +139,14 @@ ramharness run "summarize the repo" --json > events.ndjson      # NDJSON stream
 unavailable; full list in [cli.md](cli.md#exit-codes)). `exec` is the same as `run`, with Codex
 CLI's flag names, for scripts written for Codex.
 
+### VS Code
+
+The extension in [ide/vscode](../ide/vscode/README.md) adds a ramharness chat to the activity
+bar. Enter sends, and steers the agent while it works. Tool calls show as lines you can expand.
+Approvals open a dialog, and the agent's questions open VS Code's picker. Install the `.vsix`
+from the release with `code --install-extension ramharness-0.1.0.vsix`. The extension runs
+`ramharness serve --stdio` for you.
+
 ### A server: `ramharness serve`
 
 `serve` hosts the JSON-RPC control plane for editors, web apps and scripts. See §18.
