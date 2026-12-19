@@ -84,7 +84,8 @@ takes the same options as `run`, except `--json` and `--worktree`, and the promp
 - **Keys:**
   - Enter sends; Shift+Enter or Ctrl+J adds a line;
   - Esc interrupts a turn;
-  - Enter during a turn queues the prompt for when it ends;
+  - Enter during a turn steers it: the agent reads the message at its next step (ADR 0049). A
+    slash command, or a message the turn ended before reading, is queued for when it ends;
   - Up and Down walk the history, which is kept per workspace across sessions;
   - Shift+Tab toggles plan mode;
   - Alt+V (or Ctrl+V) pastes the clipboard's image as `[Image #N]`, and a pasted or dropped
@@ -494,6 +495,7 @@ its effect (in particular, wait for `session/start` before prompting).
 | `session/resume` | `session_id` | session id, directory, `turns`, `messages`, `last_seq`, `recovery`, `notice` |
 | `session/prompt` | `session_id`, `prompt`, optional `images` (up to 20 `data:image/...;base64,` URLs, 5 MB each) | terminal turn summary; streams `event` notifications |
 | `session/cancel` | `session_id` | `{ "cancelled": true }` |
+| `session/steer` | `session_id`, `message` | `{ "session_id", "queued": true }`. The running turn reads it at its next step, as a `steer` note (ADR 0049). Refused when no turn is running: send it with `session/prompt` |
 | `session/mode` | `session_id`, optional `plan` (bool), optional `permission_mode` (`read-only`, `workspace-write`, `danger-full-access`, `sandbox-only`) | the session's `plan`, `permission_mode` and whether it `changed`; neither field only reads the mode. The change applies from the next turn, which tells the model in a logged note. A client cannot raise the permissions above the server's `--permission-mode` |
 | `session/end` | `session_id` | `{ "ended": true }` |
 | `session/events` | `session_id`, optional `since` | durable events with `seq >= since` and `last_seq` |

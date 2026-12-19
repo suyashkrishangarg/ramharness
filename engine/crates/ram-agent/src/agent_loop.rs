@@ -112,6 +112,8 @@ pub struct AgentLoop {
     turn_end: Option<Arc<crate::turn_end::TurnEnd>>,
     /// The `computer` tool, when desktop use is on (ADR 0048).
     computer: Option<Arc<crate::computer::Computer>>,
+    /// Messages the user sends while a turn runs (ADR 0049).
+    steering: Option<Arc<crate::steer::Steering>>,
     /// User commands run at fixed points of the turn (ADR 0021).
     hooks: Option<Arc<Hooks>>,
     /// Background jobs; shared by the clones that run each turn, so they
@@ -200,6 +202,7 @@ impl AgentLoop {
             team: None,
             turn_end: None,
             computer: None,
+            steering: None,
             hooks: None,
             jobs: Arc::new(crate::jobs::Jobs::default()),
             session_started: Arc::default(),
@@ -593,6 +596,12 @@ impl AgentLoop {
 
     /// Takes part in an agent team: messages are read before each step, and
     /// a lead waits for working teammates before ending its turn.
+    /// Reads the user's messages sent during a turn before each step.
+    pub fn with_steering(mut self, steering: Arc<crate::steer::Steering>) -> Self {
+        self.steering = Some(steering);
+        self
+    }
+
     /// Offers the `computer` tool to a model that sees images.
     pub fn with_computer(mut self, computer: Arc<crate::computer::Computer>) -> Self {
         self.computer = Some(computer);
@@ -762,6 +771,8 @@ impl AgentLoop {
         cancel: CancellationToken,
     ) -> Result<TurnOutcome, CoreError> {
         let started = Instant::now();
+        // `session/steer` reaches this turn while it runs.
+        let steerable = self.steering.as_ref().map(crate::steer::Steering::begin);
         let mut messages = self.initial_messages(&request.history, &request.prompt);
         let mut tools = self.profile.tools.clone();
         if self.offers_computer() {
@@ -1193,6 +1204,9 @@ impl AgentLoop {
             if let Some(text) = self.team.as_ref().and_then(|team| team.inbox.take()) {
                 note("team", text, &mut messages, &events, &cancel).await?;
             }
+            if let Some(text) = self.steering.as_ref().and_then(|steering| steering.take()) {
+                note("steer", text, &mut messages, &events, &cancel).await?;
+            }
             if let Some(text) = self.jobs.take_watched() {
                 note("monitor", text, &mut messages, &events, &cancel).await?;
             }
@@ -1347,6 +1361,12 @@ impl AgentLoop {
                         running.join(", ")
                     );
                     note("jobs", message, &mut messages, &events, &cancel).await?;
+                    continue;
+                }
+                // A message the user sent during the last step is answered
+                // in this turn; with none, steering closes here.
+                if let Some(text) = steerable.as_ref().and_then(crate::steer::Running::finish) {
+                    note("steer", text, &mut messages, &events, &cancel).await?;
                     continue;
                 }
                 // A lead goes on while its teammates work: their messages

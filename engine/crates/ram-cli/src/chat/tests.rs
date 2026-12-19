@@ -307,7 +307,7 @@ async fn approvals_need_y_or_n_and_questions_take_numbers_or_text() {
 }
 
 #[test]
-fn prompts_typed_during_a_turn_are_queued_and_sent_after_it() {
+fn prompts_typed_during_a_turn_steer_it_or_are_queued_after_it() {
     let mut ui = ui();
     ui.send("go".to_string());
     let mut keys = typed("/cost");
@@ -315,7 +315,13 @@ fn prompts_typed_during_a_turn_are_queued_and_sent_after_it() {
     keys.extend(typed("second"));
     keys.push(key(KeyCode::Enter));
     keys.extend(typed("draft"));
-    assert_eq!(press(&mut ui, keys), vec![]);
+    // Words steer the running turn; a command waits for its end.
+    assert_eq!(
+        press(&mut ui, keys),
+        vec![Action::Steer("second".to_string())]
+    );
+    // The turn had just ended and refused it: it becomes the next prompt.
+    assert_eq!(ui.requeue("second".to_string()), vec![]);
     assert!(ui.running());
     // The local command is answered, then the prompt starts the next turn.
     assert_eq!(
@@ -328,7 +334,11 @@ fn prompts_typed_during_a_turn_are_queued_and_sent_after_it() {
     keys.extend(typed("third"));
     keys.push(key(KeyCode::Enter));
     keys.extend(typed("fourth"));
-    press(&mut ui, keys);
+    assert_eq!(
+        press(&mut ui, keys),
+        vec![Action::Steer("third".to_string())]
+    );
+    assert_eq!(ui.requeue("third".to_string()), vec![]);
     assert_eq!(
         press(&mut ui, vec![key(KeyCode::Esc)]),
         vec![Action::Cancel]
@@ -351,8 +361,13 @@ fn queued_prompts_show_under_the_spinner() {
     let mut keys = typed("next one");
     keys.push(key(KeyCode::Enter));
     keys.extend(typed("draft"));
-    press(&mut ui, keys);
+    assert_eq!(
+        press(&mut ui, keys),
+        vec![Action::Steer("next one".to_string())]
+    );
+    ui.requeue("next one".to_string());
     let shown = screen(ui);
+    assert!(shown.contains("  ↳ next one\n"), "{shown}");
     assert!(
         shown.ends_with("esc to interrupt\n  queued: next one\n> draft"),
         "{shown}"

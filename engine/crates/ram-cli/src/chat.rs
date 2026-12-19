@@ -231,6 +231,8 @@ pub(crate) async fn run_loop<W: Write>(
                 Action::Model(_) | Action::Mode(_) | Action::Plan(_) | Action::Clear
             )
         });
+        // Actions that turn into others, run next.
+        let mut later: Vec<Action> = Vec::new();
         for action in pending.drain(..) {
             match action {
                 Action::Prompt(prompt, images) => {
@@ -344,6 +346,16 @@ pub(crate) async fn run_loop<W: Write>(
                     });
                     poll_team(&server, &session_id, ui, &mut viewing).await;
                 }
+                Action::Steer(text) => {
+                    let params = json!({"session_id": session_id, "message": text});
+                    if server
+                        .handle("session/steer", Some(params), &NullNotifier)
+                        .await
+                        .is_err()
+                    {
+                        later.extend(ui.requeue(text));
+                    }
+                }
                 Action::TeamMessage { to, text } => {
                     let params = json!({"session_id": session_id, "to": to, "message": text});
                     if let Err(err) = server
@@ -358,6 +370,10 @@ pub(crate) async fn run_loop<W: Write>(
                     Err(err) => ui.error(&format!("/export: {err}")),
                 },
             }
+        }
+        if !later.is_empty() {
+            pending = later;
+            continue;
         }
         if refresh && let Some(line) = &status_line {
             line.refresh(ui, &tx);

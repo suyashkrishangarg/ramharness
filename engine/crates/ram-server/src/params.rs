@@ -67,6 +67,14 @@ pub struct SessionParams {
     pub session_id: String,
 }
 
+/// `session/steer`: words for the session's running turn.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SteerParams {
+    pub session_id: String,
+    pub message: String,
+}
+
 /// `team/message`: a message from the user to one of the session's
 /// teammates.
 #[derive(Debug, Default, Deserialize)]

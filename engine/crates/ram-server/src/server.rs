@@ -322,6 +322,8 @@ pub struct Server {
         std::sync::Mutex<std::collections::HashMap<String, Arc<crate::session_worktree::Place>>>,
     /// Each lead session's agent team (ADR 0046).
     teams: Arc<crate::team::TeamDirectory>,
+    /// Each open session's steering queue (ADR 0049).
+    steerings: std::sync::Mutex<std::collections::HashMap<String, Arc<ram_agent::steer::Steering>>>,
 }
 
 impl Server {
@@ -340,6 +342,7 @@ impl Server {
             session_dirs: std::sync::Mutex::default(),
             places: std::sync::Mutex::default(),
             teams: Arc::default(),
+            steerings: std::sync::Mutex::default(),
         })
     }
 
@@ -402,6 +405,7 @@ impl Server {
             "session/add_dir" => self.session_add_dir(params),
             "session/end" => self.session_end(params).await,
             "session/events" => self.session_events(params).await,
+            "session/steer" => self.session_steer(params),
             "team/list" => self.team_list(params),
             "team/message" => self.team_message(params),
             "mcp/list" => Ok(self.mcp_list()),
@@ -1068,6 +1072,31 @@ impl Server {
         }))
     }
 
+    /// `session/steer`: words for the running turn, read before its next
+    /// step (ADR 0049). Refused when no turn runs: send a prompt instead.
+    fn session_steer(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: crate::params::SteerParams = decode(params)?;
+        if params.message.trim().is_empty() {
+            return Err(ServerError::InvalidParams(
+                "message must not be empty".to_string(),
+            ));
+        }
+        let steering = self
+            .steerings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&params.session_id)
+            .cloned()
+            .ok_or_else(|| ServerError::SessionNotFound(params.session_id.clone()))?;
+        if !steering.push(&params.message) {
+            return Err(ServerError::InvalidParams(format!(
+                "no turn is running in session {}: send it with session/prompt",
+                params.session_id
+            )));
+        }
+        Ok(json!({ "session_id": params.session_id, "queued": true }))
+    }
+
     /// `team/list`: the session's agent team, if it has one (ADR 0046).
     fn team_list(&self, params: Option<Value>) -> Result<Value, ServerError> {
         let params: SessionParams = decode(params)?;
@@ -1247,6 +1276,11 @@ impl Server {
         logged_mode: Option<ram_agent::mode::Mode>,
     ) -> Result<Arc<dyn TurnProvider>, ServerError> {
         let switch = Arc::new(ram_agent::mode::ModeSwitch::default());
+        let steering = Arc::new(ram_agent::steer::Steering::default());
+        self.steerings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(session_id.to_string(), steering.clone());
         let models = Arc::new(ram_agent::model_switch::ModelSwitch::default());
         let prompt_shell = Arc::new(ram_agent::prompt_shell::PromptShell::default());
         let schedules = Arc::new(ram_agent::schedule::Schedules::persisted(
@@ -1275,6 +1309,7 @@ impl Server {
             variant: self.config.variant.clone(),
             allow_network: self.config.allow_network,
             computer_use: self.config.computer_use,
+            steering: Some(steering),
             added_dirs: self.config.added_dirs.clone(),
             session_dirs: Some(session_dirs.clone()),
             vision: self.config.vision,

@@ -590,6 +590,9 @@ impl ProviderSpec {
                 .with_team(seat.link())
                 .with_external_tools(seat.tools());
         }
+        if let Some(steering) = options.steering.clone().filter(|_| !options.is_subagent) {
+            agent = agent.with_steering(steering);
+        }
         // The desktop is outside the sandbox: only the main agent, and only
         // when asked for.
         if options.computer_use && !options.is_subagent && options.team.is_none() {
@@ -893,6 +896,9 @@ pub struct AgentOptions {
     pub teams: Option<Arc<crate::team::TeamDirectory>>,
     /// Offer the `computer` tool to the main agent (ADR 0048).
     pub computer_use: bool,
+    /// The user's messages to the running turn (`session/steer`, ADR 0049).
+    /// Never for a subagent.
+    pub steering: Option<Arc<ram_agent::steer::Steering>>,
 }
 
 /// Where a session's subagents live.

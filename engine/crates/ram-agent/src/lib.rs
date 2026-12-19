@@ -46,6 +46,7 @@ pub mod route;
 pub mod schedule;
 pub mod skills;
 pub mod snapshot;
+pub mod steer;
 pub mod team;
 pub mod todo;
 pub mod turn_end;

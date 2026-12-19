@@ -61,6 +61,8 @@ pub enum Action {
         to: String,
         text: String,
     },
+    /// Words for the running turn (`session/steer`, ADR 0049).
+    Steer(String),
 }
 
 /// One teammate, as the team line shows it.
@@ -751,12 +753,26 @@ impl<W: Write> Ui<W> {
                 }
                 KeyCode::Enter if plain_enter => {
                     let text = self.editor.take();
+                    let mut actions = Vec::new();
                     if !text.trim().is_empty() {
                         self.remember(&text);
-                        self.queued.push_back(text);
+                        if text.trim_start().starts_with('/') {
+                            // Commands wait for the turn to end.
+                            self.queued.push_back(text);
+                        } else {
+                            // Words go to the running turn (ADR 0049).
+                            let line = paint(
+                                self.color,
+                                DIM,
+                                &format!("  ↳ {}", text.trim().replace('\n', "\n    ")),
+                            );
+                            self.end_message();
+                            self.commit(&[line]);
+                            actions.push(Action::Steer(text.trim().to_string()));
+                        }
                     }
                     self.redraw();
-                    return Vec::new();
+                    return actions;
                 }
                 _ => {}
             }
@@ -920,7 +936,7 @@ impl<W: Write> Ui<W> {
                 lines.push(paint(
                     self.color,
                     DIM,
-                    "  keys: enter send · shift+enter or ctrl+j new line · esc interrupt or clear · up/down history · tab complete · shift+tab plan mode · alt+v paste image · shift+↓/↑ view teammates · ctrl+d exit",
+                    "  keys: enter send · shift+enter or ctrl+j new line · esc interrupt or clear · up/down history · tab complete · enter during a turn steers it · shift+tab plan mode · alt+v paste image · shift+↓/↑ view teammates · ctrl+d exit",
                 ));
                 self.commit(&lines);
                 return Vec::new();
@@ -1274,6 +1290,18 @@ impl<W: Write> Ui<W> {
     }
 
     /// An interrupt puts queued prompts back in the editor, unsent.
+    /// A steering message the turn did not take (it had just ended): it is
+    /// sent as the next prompt.
+    pub fn requeue(&mut self, text: String) -> Vec<Action> {
+        if self.running() {
+            self.queued.push_back(text);
+            self.redraw();
+            Vec::new()
+        } else {
+            self.send(text)
+        }
+    }
+
     fn unqueue(&mut self) {
         if self.queued.is_empty() {
             return;
