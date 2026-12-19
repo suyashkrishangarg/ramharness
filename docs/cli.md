@@ -520,7 +520,7 @@ its effect (in particular, wait for `session/start` before prompting).
 
 ```text
 {"jsonrpc":"2.0","id":1,"method":"initialize"}
-{"jsonrpc":"2.0","id":1,"result":{"protocol":"ramharness","schema_version":{"major":1,"minor":1},"capabilities":{...},"server":{"name":"ramharness","version":"0.1.0"}}}
+{"jsonrpc":"2.0","id":1,"result":{"protocol":"ramharness","schema_version":{"major":1,"minor":1},"capabilities":{...},"server":{"name":"ramharness","version":"0.2.0"}}}
 {"jsonrpc":"2.0","id":2,"method":"session/start","params":{"session_id":"demo"}}
 {"jsonrpc":"2.0","id":2,"result":{"session_id":"demo","session_dir":"...","agent_id":"ramharness","provider":"echo"}}
 {"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"session_id":"demo","prompt":"hi"}}

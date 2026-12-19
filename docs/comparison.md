@@ -50,6 +50,7 @@
   anything runs. After a crash, the session resumes without re-running a turn or a tool.
 - **Built to be measured.** The Harness Lab runs the same tasks through ramharness, Codex and
   Claude Code. `evolve` improves a variant and keeps it only if its score goes up.
+- **Measured, not claimed.** On the Aider polyglot Python set (34 exercises, tests hidden, Nemotron 3.5 Super VL 120B), ramharness passed 10 and OpenCode 13 in one run each, within run-to-run noise; ramharness took 77 s per task and OpenCode 215 s. See [harness/polyglot](../harness/polyglot/README.md).
 - **Compatible with Claude Code's ecosystem.** It reads Claude Code's settings, permission rules,
   hooks, skills, plugins, slash commands, output styles, custom agents and `.lsp.json` as they
   are. A project set up for Claude Code works without changes.
