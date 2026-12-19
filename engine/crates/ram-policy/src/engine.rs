@@ -399,6 +399,26 @@ impl PolicyEngine {
         self.trust
     }
 
+    /// A copy with `rules` added to its own, such as session rules from a
+    /// PermissionRequest hook's `updatedPermissions`. The copy's decision
+    /// log starts empty.
+    pub fn with_added_rules(&self, rules: impl IntoIterator<Item = Rule>) -> Self {
+        let mut set = self.rules.clone();
+        for rule in rules {
+            set.push(rule);
+        }
+        Self {
+            mode: self.mode,
+            rules: set,
+            protected: self.protected.clone(),
+            workspace: self.workspace.clone(),
+            trust: self.trust,
+            sandboxed: self.sandboxed,
+            capability_secret: self.capability_secret,
+            decision_log: DecisionLog::new(),
+        }
+    }
+
     pub fn rules(&self) -> &RuleSet {
         &self.rules
     }

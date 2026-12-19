@@ -1594,6 +1594,8 @@ impl AgentLoop {
                 allow: true,
                 message: None,
                 updated_input: None,
+                updated_permissions: Vec::new(),
+                interrupt: false,
             })
         } else if needs_approval
             && let Some(hooks) = self.hooks_for(HookEvent::PermissionRequest, Some(&call.name))
@@ -1606,7 +1608,13 @@ impl AgentLoop {
                     serde_json::json!({
                         "tool_name": call.name,
                         "tool_input": arguments,
-                        "permission_suggestions": [],
+                        // One suggestion: allow this tool for the session.
+                        "permission_suggestions": [{
+                            "type": "addRules",
+                            "rules": [{"toolName": call.name}],
+                            "behavior": "allow",
+                            "destination": "session",
+                        }],
                     }),
                 )
                 .await
@@ -1614,11 +1622,27 @@ impl AgentLoop {
         } else {
             None
         };
+        let mut reason = decision.reason.clone();
+        let mut interrupt = false;
         let (label, denial) = if let Some(verdict) = verdict {
             if verdict.allow {
                 *updated = verdict.updated_input;
+                if !verdict.updated_permissions.is_empty() {
+                    let home = crate::permission_updates::user_home();
+                    let notes = crate::permission_updates::apply(
+                        &verdict.updated_permissions,
+                        &crate::permission_updates::Targets {
+                            mode: self.mode.as_deref(),
+                            dirs: self.session_dirs.as_deref(),
+                            workspace: self.dispatcher.workspace().root(),
+                            home: home.as_deref(),
+                        },
+                    );
+                    reason = format!("{reason}; hook permission updates: {}", notes.join("; "));
+                }
                 ("approved", None)
             } else {
+                interrupt = verdict.interrupt;
                 (
                     "denied",
                     Some(format!(
@@ -1688,10 +1712,14 @@ impl AgentLoop {
                 call_id: call.id.clone(),
                 tool: call.name.clone(),
                 decision: label.to_string(),
-                reason: decision.reason.clone(),
+                reason,
             },
         )
         .await?;
+        if interrupt {
+            // `interrupt: true`: the hook stops the turn, as Esc would.
+            cancel.cancel();
+        }
         Ok(denial)
     }
 

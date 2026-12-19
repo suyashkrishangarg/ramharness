@@ -101,6 +101,27 @@ struct State {
     told: Mode,
     policy: Option<Arc<PolicyEngine>>,
     factory: Option<PolicyFactory>,
+    /// Session permission entries (`allow`, `Bash(npm test)`) a hook's
+    /// `updatedPermissions` added, and the rules they stand for.
+    session_entries: Vec<(String, String)>,
+    session_rules: Vec<ram_policy::rule::Rule>,
+    /// `policy` with the session rules, built once per change.
+    merged: Option<Arc<PolicyEngine>>,
+}
+
+impl State {
+    fn effective(&mut self) -> Option<Arc<PolicyEngine>> {
+        if self.session_rules.is_empty() {
+            return self.policy.clone();
+        }
+        if self.merged.is_none() {
+            self.merged = self
+                .policy
+                .as_ref()
+                .map(|policy| Arc::new(policy.with_added_rules(self.session_rules.clone())));
+        }
+        self.merged.clone()
+    }
 }
 
 /// The session's current mode, shared by the loop and its controller.
@@ -133,6 +154,9 @@ impl ModeSwitch {
                 told: mode,
                 policy,
                 factory: None,
+                session_entries: Vec::new(),
+                session_rules: Vec::new(),
+                merged: None,
             }),
         }
     }
@@ -157,7 +181,26 @@ impl ModeSwitch {
         state.mode = mode;
         state.told = told.unwrap_or(mode);
         state.policy = policy;
+        state.merged = None;
         state.factory = Some(factory);
+    }
+
+    /// The session permission entries, as `(behavior, entry)`.
+    pub fn session_entries(&self) -> Vec<(String, String)> {
+        self.lock().session_entries.clone()
+    }
+
+    /// Replaces the session permission entries and their rules; they apply
+    /// from the next turn, in every permission mode.
+    pub fn set_session_rules(
+        &self,
+        entries: Vec<(String, String)>,
+        rules: Vec<ram_policy::rule::Rule>,
+    ) {
+        let mut state = self.lock();
+        state.session_entries = entries;
+        state.session_rules = rules;
+        state.merged = None;
     }
 
     pub fn mode(&self) -> Mode {
@@ -176,6 +219,7 @@ impl ModeSwitch {
                 None => return Err("this session cannot change its permission mode".to_string()),
             };
             state.policy = policy;
+            state.merged = None;
         }
         state.mode = mode;
         Ok(())
@@ -184,9 +228,9 @@ impl ModeSwitch {
     /// What a starting turn runs with: its mode, the policy, and the note
     /// to log first when the mode changed since the model was last told.
     pub(crate) fn begin_turn(&self) -> (Mode, Option<Arc<PolicyEngine>>, Option<String>) {
-        let state = self.lock();
+        let mut state = self.lock();
         let note = (state.mode != state.told).then(|| state.mode.note());
-        (state.mode, state.policy.clone(), note)
+        (state.mode, state.effective(), note)
     }
 
     /// Records that the model was told of `mode` (logged in a note).

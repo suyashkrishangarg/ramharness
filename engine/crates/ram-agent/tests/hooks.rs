@@ -1880,3 +1880,104 @@ async fn interrupt_hooks_hear_a_cancelled_turn() {
     assert_eq!(input["source"], "user");
     assert_eq!(input["reason"], "stop");
 }
+
+/// A PermissionRequest hook's `updatedPermissions` adds a session rule, so
+/// the next turn's write runs without asking; `interrupt: true` on a denial
+/// stops the turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn permission_request_updates_rules_and_can_interrupt() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let script = "import json,sys\n\
+e=json.load(sys.stdin)\n\
+open('asked.txt','a').write(e['tool_input']['path']+'\\n')\n\
+assert e['permission_suggestions'][0]['type']=='addRules'\n\
+deny={'behavior':'deny','message':'not that','interrupt':True}\n\
+allow={'behavior':'allow','updatedPermissions':[{'type':'addRules','rules':[{'toolName':'write'}],'behavior':'allow','destination':'session'}]}\n\
+d=deny if 'stop' in e['tool_input']['path'] else allow\n\
+print(json.dumps({'hookSpecificOutput':{'hookEventName':'PermissionRequest','decision':d}}))\n";
+    std::fs::write(workspace.path().join("grant.py"), script).expect("script");
+    let settings = json!({"hooks": {"PermissionRequest": [{"matcher": "write", "hooks": [
+        {"type": "command", "command": python, "args": ["grant.py"]}
+    ]}]}});
+    let (hooks, notes) = Hooks::from_settings(workspace.path(), &settings);
+    assert!(notes.is_empty(), "{notes:?}");
+    let shells = ShellInventory::discover();
+    let mut policy = workspace_policy(workspace.path(), &shells);
+    policy.allow_unconfined = true;
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+            .expect("dispatcher"),
+    );
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(vec![
+            ModelReply {
+                tool_calls: vec![call("s1", "write", r#"{"path":"stop.txt","content":"s"}"#)],
+                ..ModelReply::default()
+            },
+            ModelReply {
+                tool_calls: vec![call("a1", "write", r#"{"path":"a.txt","content":"a"}"#)],
+                ..ModelReply::default()
+            },
+            text_reply("wrote a"),
+            ModelReply {
+                tool_calls: vec![call("b1", "write", r#"{"path":"b.txt","content":"b"}"#)],
+                ..ModelReply::default()
+            },
+            text_reply("wrote b"),
+        ])),
+        requests: Arc::new(Mutex::new(Vec::new())),
+    };
+    let engine = ram_policy::PolicyEngine::new(
+        ram_policy::PolicyConfig::new(workspace.path(), ram_policy::PermissionMode::ReadOnly)
+            .with_sandboxed(true),
+    )
+    .expect("policy");
+    let mode = ram_agent::mode::Mode {
+        plan: false,
+        permission: Some(ram_policy::PermissionMode::ReadOnly),
+    };
+    let switch = Arc::new(ram_agent::mode::ModeSwitch::new(
+        mode,
+        Some(Arc::new(engine)),
+    ));
+    let agent = AgentLoop::new(Arc::new(model), dispatcher, profile)
+        .with_hooks(hooks)
+        .with_mode(switch.clone());
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("grants"),
+    )
+    .expect("spawn");
+    let mut statuses = Vec::new();
+    for prompt in ["stop", "write a", "write b"] {
+        let summary = session
+            .prompt(prompt)
+            .await
+            .expect("prompt")
+            .wait()
+            .await
+            .expect("turn");
+        statuses.push(summary.status);
+    }
+    session.shutdown().await.expect("shutdown");
+    assert_eq!(
+        statuses,
+        vec![
+            TurnStatus::Cancelled,
+            TurnStatus::Completed,
+            TurnStatus::Completed
+        ]
+    );
+    assert!(!workspace.path().join("stop.txt").exists());
+    assert!(workspace.path().join("a.txt").is_file());
+    assert!(workspace.path().join("b.txt").is_file());
+    // The hook was asked for stop.txt and a.txt; the rule let b.txt through.
+    let asked = std::fs::read_to_string(workspace.path().join("asked.txt")).expect("asked");
+    assert_eq!(asked.lines().collect::<Vec<_>>(), ["stop.txt", "a.txt"]);
+    assert_eq!(
+        switch.session_entries(),
+        vec![("allow".to_string(), "write".to_string())]
+    );
+}

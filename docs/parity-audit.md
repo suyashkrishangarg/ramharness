@@ -49,7 +49,8 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 - **Handler fields:** `if`, `async`, `onFailure`, `args` and `shell` are Done.
 - **Decisions:**
   - allow, ask, deny and `updatedInput` are Done.
-  - PermissionRequest `updatedPermissions` and `interrupt` are **Missing**.
+  - PermissionRequest `updatedPermissions` and `interrupt` are Done (ADR 0021 addendum).
+    `setMode` to a permission mode and `removeDirectories` are refused on purpose.
 
 ## Configuration and extension
 

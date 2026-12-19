@@ -473,6 +473,11 @@ pub struct PermissionVerdict {
     pub message: Option<String>,
     /// For an approval: the call's new arguments (`updatedInput`).
     pub updated_input: Option<Value>,
+    /// For an approval: permission changes for later calls
+    /// (`updatedPermissions`; see `permission_updates`).
+    pub updated_permissions: Vec<Value>,
+    /// For a denial: stop the turn (`interrupt: true`).
+    pub interrupt: bool,
 }
 
 /// What the hooks for one event decided.
@@ -1254,6 +1259,13 @@ fn permission_verdict(answer: &Value) -> Option<PermissionVerdict> {
             .map(str::trim)
             .filter(|text| !text.is_empty())
             .map(str::to_string),
+        updated_permissions: decision
+            .get("updatedPermissions")
+            .and_then(Value::as_array)
+            .filter(|_| allow)
+            .cloned()
+            .unwrap_or_default(),
+        interrupt: !allow && decision.get("interrupt") == Some(&Value::Bool(true)),
     })
 }
 
@@ -1696,6 +1708,8 @@ mod tests {
                 allow: true,
                 message: None,
                 updated_input: None,
+                updated_permissions: Vec::new(),
+                interrupt: false,
             })
         );
         let rewrite = json!({"hookSpecificOutput": {"decision": {"behavior": "allow",
@@ -1704,15 +1718,25 @@ mod tests {
             permission_verdict(&rewrite).and_then(|verdict| verdict.updated_input),
             Some(json!({"path": "b.txt"}))
         );
-        // A denial's input is never used.
+        let update = json!({"type": "addRules", "rules": [{"toolName": "Bash"}],
+            "behavior": "allow", "destination": "session"});
+        let grant = json!({"hookSpecificOutput": {"decision": {"behavior": "allow",
+            "updatedPermissions": [update], "interrupt": true}}});
+        let verdict = permission_verdict(&grant).expect("verdict");
+        assert_eq!(verdict.updated_permissions, vec![update.clone()]);
+        assert!(!verdict.interrupt, "interrupt is for a denial only");
+        // A denial's input and permission updates are never used.
         let deny = json!({"hookSpecificOutput": {"decision": {"behavior": "deny", "message": " no ",
-            "updatedInput": {"path": "b.txt"}}}});
+            "updatedInput": {"path": "b.txt"}, "updatedPermissions": [update],
+            "interrupt": true}}});
         assert_eq!(
             permission_verdict(&deny),
             Some(PermissionVerdict {
                 allow: false,
                 message: Some("no".into()),
                 updated_input: None,
+                updated_permissions: Vec::new(),
+                interrupt: true,
             })
         );
         assert_eq!(permission_verdict(&json!({"decision": "block"})), None);

@@ -135,7 +135,7 @@ added in Claude Code's shapes:
 - `PermissionRequest` never overrides a policy denial or a protected path. It answers only the
   calls a person would have been asked about, and only from the user's own settings or a
   trusted workspace. That keeps the earlier rule: `PreToolUse` may refuse, never widen.
-  `updatedInput` and `updatedPermissions` are not applied yet.
+  `updatedInput`, `updatedPermissions` and `interrupt` are applied (addenda below).
 - `PostToolUse` now adds `additionalContext` too, not only a block reason.
 - **`http` hooks:** `{"type": "http", "url": …, "headers": {…}, "allowedEnvVars": [...]}`.
   - The event's JSON is POSTed to the URL, and a 2xx body is read like a command's stdout.
@@ -298,7 +298,7 @@ calls a tool of a connected MCP server in a command's place.
   - In plan mode, a rewritten call that is no longer read-only is refused.
   - Input that cannot be prepared fails the call with the reason.
 - **Logging:** the log records the arguments that ran.
-- **Not done:** `updatedPermissions` and `interrupt`.
+- **Not done then:** `updatedPermissions` and `interrupt` (see the addendum below).
 - **Verified:**
   - Test `a_permission_request_hook_can_approve_with_new_input`, in read-only mode with no
     approver:
@@ -582,3 +582,38 @@ Both follow Claude Code's hooks reference (code.claude.com/docs/en/hooks).
   - live with Gemini 3.5 flash lite (`run`): the hook got the whole message once, with
     `index` 0 and `final` true. The terminal showed its upper-cased version, and the session log
     kept the original.
+
+## Addendum (19 December 2026): PermissionRequest `updatedPermissions` and `interrupt`
+
+- **`updatedPermissions`:** an `allow` decision may also change the permissions for later
+  calls, as in Claude Code. Each entry is applied from the next turn on:
+  - `addRules`, `replaceRules` and `removeRules` change `{toolName, ruleContent}` rules for one
+    `behavior` (`allow`, `ask` or `deny`) at a `destination`:
+    - `session`: in memory, for this session only;
+    - `localSettings`: the workspace's `.ramharness/settings.local.json`;
+    - `projectSettings`: the workspace's `.ramharness/settings.json`;
+    - `userSettings`: `~/.ramharness/settings.json`.
+
+    A settings file keeps the change for later sessions, and the current session gets it too.
+    The rest of the file is kept; a file that is not valid JSON is left unchanged.
+  - `setMode`: `plan` turns plan mode on, and `default` (or `manual`) turns it off. Any other
+    mode is refused, because only the user may change the permission mode (`session/mode`).
+  - `addDirectories` adds folders as `/add-dir` does, with the same checks.
+    `removeDirectories` is refused: a folder stays for the session once added.
+  - What was applied and what was refused is logged with the `policy.decision` reason.
+- **Session rules** are merged into the session's policy (`PolicyEngine::with_added_rules`),
+  kept in its mode switch, and used from the next turn. A mode change keeps them.
+- **`interrupt`:** a `deny` decision with `interrupt: true` stops the turn, as Esc would. The
+  turn ends `cancelled`. `interrupt` on an `allow` is ignored.
+- **`permission_suggestions`** in the hook's input now carries one suggestion: an `addRules`
+  entry that allows the tool for the session.
+- **Verified:**
+  - `permission_request_updates_rules_and_can_interrupt` (hooks), in read-only mode with no
+    approver, over three turns:
+    - the hook denies `stop.txt` with `interrupt`, and the turn ends cancelled;
+    - it allows `a.txt` and adds a session `allow write` rule;
+    - `b.txt` is then allowed by that rule, and the hook is not asked again.
+  - `rules_mode_and_folders_are_applied_and_unsafe_changes_refused` (unit): settings files,
+    `setMode`, folders, and the refused changes.
+  - Mutation checks, each failing its test: not cancelling on `interrupt`, and not applying
+    the updates.
