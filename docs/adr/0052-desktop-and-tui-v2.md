@@ -1,6 +1,7 @@
 # ADR 0052: TUI v2.1 and Native Rust Desktop App (`eframe`/`egui` on `glow`)
 
-Status: Accepted, 20 December 2026.
+Status: Superseded by [ADR 0053](0053-tauri-desktop-and-installer.md), 20 December 2026. The egui
+app was replaced by a Tauri 2 app and the TUI palette by the monochrome brand palette.
 
 ## Context
 

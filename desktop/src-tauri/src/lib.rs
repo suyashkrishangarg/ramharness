@@ -254,7 +254,7 @@ fn resolve_engine(preferred: Option<String>) -> Option<String> {
         }
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        candidates.push(PathBuf::from(local).join("Programs").join("ramharness").join(exe_name));
+        candidates.push(PathBuf::from(local).join("ramharness").join(exe_name));
     }
     if let Some(path) = std::env::var_os("PATH") {
         for dir in std::env::split_paths(&path) {

@@ -39,6 +39,7 @@ use super::style::plain;
 use super::style::rows;
 use super::style::truncate;
 use super::style::width;
+use super::style::wrap;
 
 /// What the UI asks its controller to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +180,15 @@ pub struct Ui<W: Write> {
     focus: Option<String>,
     /// Highlighted row in the live `/` command popup.
     palette_index: usize,
+    /// Tools still running. They are drawn in the live area and printed as
+    /// one block when they end, so each result stays under its own call.
+    pending: Vec<Pending>,
+}
+
+struct Pending {
+    call_id: String,
+    tool: String,
+    args: Value,
 }
 
 impl<W: Write> Ui<W> {
@@ -213,6 +223,7 @@ impl<W: Write> Ui<W> {
             team: Vec::new(),
             focus: None,
             palette_index: 0,
+            pending: Vec::new(),
         }
     }
 
@@ -327,9 +338,16 @@ impl<W: Write> Ui<W> {
             }
             ram_events::kinds::TOOL_STARTED => {
                 let tool = payload["tool"].as_str().unwrap_or("tool");
-                let summary = summarize(&payload["arguments"]);
-                let summary = truncate(&summary, room.saturating_sub(width(tool) + 4));
-                lines.push(format!("{lead} ● {}({summary})", paint(c, BOLD, tool)));
+                let dot = paint(c, ACCENT, "●");
+                let line = tool_line(
+                    c,
+                    &dot,
+                    tool,
+                    &payload["arguments"],
+                    &self.info.workspace,
+                    room,
+                );
+                lines.push(format!("{lead} {line}"));
             }
             ram_events::kinds::TOOL_COMPLETED => {
                 let line = result_line(payload["output"].as_str().unwrap_or(""), room);
@@ -445,7 +463,13 @@ impl<W: Write> Ui<W> {
                     ..
                 } => {
                     let inner = self.cols.saturating_sub(4);
-                    lines.push(box_top(c, YELLOW, self.cols, &format!("Allow {tool}?")));
+                    let title = if matches!(tool.as_str(), "pwsh" | "bash" | "shell" | "powershell")
+                    {
+                        "Run this command?".to_string()
+                    } else {
+                        format!("Allow {}?", tool_label(tool).to_lowercase())
+                    };
+                    lines.push(box_top(c, YELLOW, self.cols, &title));
                     let sum_line = truncate(summary, inner);
                     lines.push(format!("{} {sum_line}", paint(c, YELLOW, "│")));
                     if !reason.is_empty() {
@@ -508,14 +532,26 @@ impl<W: Write> Ui<W> {
                     md.in_fence_from(&self.markdown);
                     lines.push(format!("{lead}{}", md.line(c, &self.partial)));
                 }
+                let spin = SPINNER[self.frame % SPINNER.len()];
+                for call in &self.pending {
+                    let dot = paint(c, BORDER_RUN, spin);
+                    lines.push(tool_line(
+                        c,
+                        &dot,
+                        &call.tool,
+                        &call.args,
+                        &self.info.workspace,
+                        self.cols,
+                    ));
+                }
                 let seconds = since.elapsed().as_secs();
                 lines.push(format!(
                     "{} {}",
-                    paint(c, ACCENT, SPINNER[self.frame % SPINNER.len()]),
+                    paint(c, ACCENT, spin),
                     paint(
                         c,
                         DIM,
-                        &format!("Working… {seconds}s · enter to steer · esc to interrupt")
+                        &format!("Working {seconds}s · enter to steer · esc to stop")
                     )
                 ));
                 for prompt in &self.queued {
@@ -614,9 +650,9 @@ impl<W: Write> Ui<W> {
             if self.info.model.is_empty() {
                 "model ?".to_string()
             } else {
-                self.info.model.clone()
+                short_model(&self.info.model)
             },
-            self.info.mode.clone(),
+            mode_label(&self.info.mode).to_string(),
         ];
         if self.info.plan {
             parts.push("plan mode (shift+tab)".to_string());
@@ -697,42 +733,40 @@ impl<W: Write> Ui<W> {
         self.commit(&[line]);
     }
 
-    pub fn start(&mut self, banner: &str) {
+    /// The welcome block: name, model and mode, and the folder.
+    pub fn start(&mut self) {
         let c = self.color;
-        let inner = self.cols.saturating_sub(4);
-        let title = format!("ramharness v{}", env!("CARGO_PKG_VERSION"));
+        let inner = self.cols.saturating_sub(6);
+        let bar = paint(c, BORDER_RUN, "▌");
         let model = if self.info.model.is_empty() {
-            "default model"
+            "default model".to_string()
         } else {
-            &self.info.model
+            short_model(&self.info.model)
         };
-        let greeting = format!("{}  Welcome back!", paint(c, ACCENT, "✳"));
-        let meta = truncate(
-            &format!("{model} · {} · {}", self.info.mode, self.info.workspace),
-            inner,
-        );
         let lines = vec![
-            box_top(c, ACCENT, self.cols, &title),
-            format!("{} {greeting}", paint(c, ACCENT, "│")),
+            String::new(),
             format!(
-                "{} {}",
-                paint(c, ACCENT, "│"),
-                paint(c, DIM, &truncate(banner, inner))
+                " {bar} {} {}",
+                paint(c, ACCENT, "ramharness"),
+                paint(c, DIM, env!("CARGO_PKG_VERSION"))
             ),
-            format!("{} {}", paint(c, ACCENT, "│"), paint(c, DIM, &meta)),
             format!(
-                "{} {}",
-                paint(c, ACCENT, "│"),
-                paint(
-                    c,
-                    DIM,
-                    &truncate(
-                        "enter send/steer · shift+tab plan · / commands · ctrl+d exit",
-                        inner
-                    )
-                )
+                " {bar} {}",
+                truncate(&format!("{model} · {}", mode_label(&self.info.mode)), inner)
             ),
-            box_bottom(c, ACCENT, self.cols, ""),
+            format!(
+                " {bar} {}",
+                paint(c, DIM, &short_path(&self.info.workspace, inner))
+            ),
+            String::new(),
+            paint(
+                c,
+                DIM,
+                &truncate(
+                    "  enter send · shift+tab plan · / commands · @ files · esc stop · ctrl+d exit",
+                    self.cols.saturating_sub(1),
+                ),
+            ),
             String::new(),
         ];
         self.commit(&lines);
@@ -1298,43 +1332,23 @@ impl<W: Write> Ui<W> {
             ram_events::kinds::ITEM_COMPLETED => self.end_message(),
             ram_events::kinds::TOOL_STARTED => {
                 self.end_message();
-                let tool = payload["tool"].as_str().unwrap_or("tool");
-                let summary = summarize(&payload["arguments"]);
-                let summary = truncate(&summary, self.cols.saturating_sub(width(tool) + 6));
-                let dot = paint(self.color, ACCENT, "●");
-                let line = format!(
-                    "{dot} {}{}",
-                    paint(self.color, BOLD, tool),
-                    if summary.is_empty() {
-                        String::new()
-                    } else {
-                        format!("({summary})")
-                    }
-                );
-                let mut block = vec![String::new(), line];
-                let diff = diff_preview(self.color, tool, &payload["arguments"], self.cols, 12);
-                block.extend(diff);
-                self.commit(&block);
+                self.pending.push(Pending {
+                    call_id: payload["call_id"].as_str().unwrap_or_default().to_string(),
+                    tool: payload["tool"].as_str().unwrap_or("tool").to_string(),
+                    args: payload["arguments"].clone(),
+                });
+                self.redraw();
             }
-            ram_events::kinds::TOOL_COMPLETED => {
-                let line = result_line(payload["output"].as_str().unwrap_or(""), self.cols);
-                let line = paint(self.color, DIM, &line);
-                self.commit(&[line]);
-            }
-            kind @ (ram_events::kinds::TOOL_FAILED
+            kind @ (ram_events::kinds::TOOL_COMPLETED
+            | ram_events::kinds::TOOL_FAILED
             | ram_events::kinds::TOOL_DENIED
             | ram_events::kinds::TOOL_INTERRUPTED) => {
+                self.end_message();
+                let call = self.take_pending(payload);
                 let status = kind.trim_start_matches("tool.");
                 let output = payload["output"].as_str().unwrap_or("");
-                let first = output.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
-                // Outputs often start with their status ("denied: ...").
-                let first = first
-                    .strip_prefix(status)
-                    .and_then(|rest| rest.strip_prefix(':'))
-                    .map_or(first, str::trim_start);
-                let line = truncate(&format!("  └  {status}: {first}"), self.cols - 1);
-                let line = paint(self.color, RED, &line);
-                self.commit(&[line]);
+                let block = self.tool_block(&call, status, output);
+                self.commit(&block);
             }
             ram_events::kinds::MODEL_CALL => {
                 let model = payload["model"].as_str().unwrap_or("unknown").to_string();
@@ -1358,10 +1372,99 @@ impl<W: Write> Ui<W> {
             }
             ram_events::kinds::TURN_CANCELLED | ram_events::kinds::TURN_INTERRUPTED => {
                 self.end_message();
-                let line = paint(self.color, RED, "  └  interrupted");
-                self.commit(&[line]);
+                self.flush_pending();
             }
             _ => {}
+        }
+    }
+
+    /// The running call an end event is for: by id, else the latest one.
+    fn take_pending(&mut self, payload: &Value) -> Pending {
+        let id = payload["call_id"].as_str().unwrap_or_default();
+        let at = if id.is_empty() {
+            self.pending.len().checked_sub(1)
+        } else {
+            self.pending.iter().position(|p| p.call_id == id)
+        };
+        match at {
+            Some(at) => self.pending.remove(at),
+            // A denied call never started.
+            None => Pending {
+                call_id: id.to_string(),
+                tool: payload["tool"].as_str().unwrap_or("tool").to_string(),
+                args: payload["arguments"].clone(),
+            },
+        }
+    }
+
+    /// One finished call: its line, its diff when it changed a file, and
+    /// its result.
+    fn tool_block(&self, call: &Pending, status: &str, output: &str) -> Vec<String> {
+        let c = self.color;
+        let ok = status == "completed";
+        let dot = match status {
+            "completed" => paint(c, ACCENT, "●"),
+            "denied" => paint(c, YELLOW, "●"),
+            _ => paint(c, RED, "●"),
+        };
+        let mut block = vec![
+            String::new(),
+            tool_line(
+                c,
+                &dot,
+                &call.tool,
+                &call.args,
+                &self.info.workspace,
+                self.cols,
+            ),
+        ];
+        let diff = if ok {
+            diff_preview(c, &call.tool, &call.args, self.cols, 12)
+        } else {
+            Vec::new()
+        };
+        let changed = !diff.is_empty();
+        block.extend(diff);
+        if ok {
+            // A diff says what an edit did; its "edited … 1 replacement" line adds nothing.
+            if !changed {
+                let output = relative(output, &self.info.workspace);
+                let line = match tool_summary(&call.tool, &output, true) {
+                    Some(text) => truncate(&format!("  └  {text}"), self.cols - 1),
+                    None => result_line(&output, self.cols),
+                };
+                block.push(paint(c, DIM, &line));
+            }
+        } else {
+            let output = output.trim_start();
+            let output = output
+                .strip_prefix(status)
+                .and_then(|rest| rest.strip_prefix(':'))
+                .map_or(output, str::trim_start);
+            let output = relative(output, &self.info.workspace);
+            let text = tool_summary(&call.tool, &output, false).unwrap_or_else(|| {
+                let first = output.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+                format!("{status}: {first}")
+            });
+            let line = truncate(&format!("  └  {text}"), self.cols - 1);
+            block.push(paint(
+                c,
+                if status == "denied" { YELLOW } else { RED },
+                &line,
+            ));
+        }
+        block
+    }
+
+    /// Calls still running when a turn ends were stopped with it.
+    fn flush_pending(&mut self) {
+        let calls = std::mem::take(&mut self.pending);
+        let mut lines = Vec::new();
+        for call in &calls {
+            lines.extend(self.tool_block(call, "interrupted", "stopped"));
+        }
+        if !lines.is_empty() {
+            self.commit(&lines);
         }
     }
 
@@ -1384,7 +1487,13 @@ impl<W: Write> Ui<W> {
             }
             let lead = if self.message_started { "  " } else { "● " };
             self.message_started = true;
-            lines.push(format!("{lead}{}", self.markdown.line(self.color, &line)));
+            let styled = self.markdown.line(self.color, &line);
+            for (n, part) in wrap(&styled, self.cols.saturating_sub(3))
+                .into_iter()
+                .enumerate()
+            {
+                lines.push(format!("{}{part}", if n == 0 { lead } else { "  " }));
+            }
         }
         self.commit(&lines);
     }
@@ -1438,11 +1547,28 @@ impl<W: Write> Ui<W> {
     /// starts a turn.
     pub fn turn_done(&mut self, outcome: Result<Value, String>) -> Vec<Action> {
         self.end_message();
+        self.flush_pending();
+        let elapsed = match self.phase {
+            Phase::Running { since } => Some(since.elapsed()),
+            Phase::Idle => None,
+        };
         self.phase = Phase::Idle;
         match outcome {
             Ok(result) => {
                 if let Some(error) = result["error"].as_str() {
                     self.error(error);
+                } else if let Some(elapsed) = elapsed {
+                    let took = duration(elapsed);
+                    let line = if result["status"].as_str() == Some("cancelled") {
+                        format!("  ■ Stopped after {took}")
+                    } else {
+                        match result["usage"]["total_tokens"].as_u64().filter(|n| *n > 0) {
+                            Some(n) => format!("  ✓ Worked {took} · {} tokens", tokens(n)),
+                            None => format!("  ✓ Worked {took}"),
+                        }
+                    };
+                    let line = paint(self.color, DIM, &line);
+                    self.commit(&[String::new(), line]);
                 }
             }
             Err(error) => self.error(&error),
@@ -1526,6 +1652,75 @@ pub fn summarize(arguments: &Value) -> String {
     }
 }
 
+/// What a person wants to know about a finished call, for the tools whose
+/// raw output starts with bookkeeping: how much a read read, and what a
+/// command printed (its last line when it failed, which is usually the
+/// error). `None` falls back to the output's first line.
+pub fn tool_summary(tool: &str, output: &str, ok: bool) -> Option<String> {
+    match tool {
+        "read" | "view" if ok => {
+            let head = output.lines().next()?;
+            let span = head.rsplit_once("(lines ")?.1.strip_suffix(')')?;
+            let (range, total) = span.split_once(" of ")?;
+            let (from, to) = range.split_once('-')?;
+            let (from, to): (usize, usize) = (from.parse().ok()?, to.parse().ok()?);
+            let count = to + 1 - from.min(to + 1);
+            let total: usize = total.parse().ok()?;
+            Some(if count >= total {
+                format!("{total} lines")
+            } else {
+                format!("lines {from}-{to} of {total}")
+            })
+        }
+        "bash" | "pwsh" | "powershell" | "shell" => {
+            let mut lines = output.lines();
+            let head = lines.next()?;
+            if !head.contains(" duration=") {
+                return None;
+            }
+            let exit = head.split_whitespace().next().unwrap_or("");
+            // The engine appends its own advice after what the command
+            // printed; that is for the model, not the person.
+            let body: Vec<&str> = lines
+                .map(str::trim_end)
+                .take_while(|l| *l != "Sandbox denials:" && !l.starts_with("Remedy:"))
+                .filter(|l| !l.starts_with("command_failed:"))
+                .filter(|l| !l.trim().is_empty() && *l != "stderr:" && !l.starts_with("[meter]"))
+                .collect();
+            // A failure's most telling line names an error; else its last.
+            let telling = |l: &&&str| {
+                let l = l.to_ascii_lowercase();
+                l.contains("error") || l.contains("failed") || l.contains("not found")
+            };
+            let shown = if ok {
+                body.first()
+            } else {
+                body.iter().rev().find(telling).or(body.last())
+            };
+            let more = if body.len() > 1 {
+                format!(" (+{} lines)", body.len() - 1)
+            } else {
+                String::new()
+            };
+            Some(match (ok, shown) {
+                (true, None) => "done, no output".to_string(),
+                (true, Some(line)) => format!("{}{more}", line.trim()),
+                (false, shown) => {
+                    let why = match exit.strip_prefix("exit=") {
+                        Some(code) => format!("exit {code}"),
+                        None => exit.replace('_', " "),
+                    };
+                    match shown {
+                        Some(line) => format!("{why} · {}", line.trim()),
+                        None => why,
+                    }
+                }
+            })
+        }
+        _ => None,
+    }
+}
+
 /// The dim line under a tool call: its output's first line, and how many
 /// more there are. `[meter]` lines are the model's, not the user's.
 pub fn result_line(output: &str, cols: usize) -> String {
@@ -1543,4 +1738,145 @@ pub fn result_line(output: &str, cols: usize) -> String {
     };
     let room = cols.saturating_sub(7 + width(&more));
     format!("  └  {}{more}", truncate(first.trim_end(), room))
+}
+
+/// The verb a person would use for a tool.
+pub fn tool_label(tool: &str) -> &str {
+    match tool {
+        "read" | "view" | "notebook_read" => "Read",
+        "write" => "Write",
+        "edit" | "multi_edit" | "apply_patch" | "notebook_edit" => "Edit",
+        "glob" => "Find",
+        "grep" => "Search",
+        "list_dir" => "List",
+        "bash" | "pwsh" | "powershell" | "shell" => "Run",
+        "web_fetch" => "Fetch",
+        "web_search" => "Web search",
+        "todo_write" => "Update tasks",
+        "task" => "Agent",
+        "ask_user" => "Ask",
+        "view_image" => "View image",
+        "memory" => "Memory",
+        other => other,
+    }
+}
+
+/// `● Read calc.py`: the verb in bold and what it worked on, with paths
+/// relative to the workspace.
+pub fn tool_line(
+    color: bool,
+    dot: &str,
+    tool: &str,
+    args: &Value,
+    workspace: &str,
+    cols: usize,
+) -> String {
+    let label = tool_label(tool);
+    let summary = if tool == "apply_patch" {
+        patch_files(args["patch"].as_str().unwrap_or_default()).join(", ")
+    } else {
+        summarize(args)
+    };
+    let summary = relative(&summary, workspace);
+    let summary = truncate(&summary, cols.saturating_sub(width(label) + 5));
+    if summary.is_empty() {
+        format!("{dot} {}", paint(color, BOLD, label))
+    } else {
+        format!("{dot} {} {summary}", paint(color, BOLD, label))
+    }
+}
+
+fn patch_files(patch: &str) -> Vec<&str> {
+    patch
+        .lines()
+        .filter_map(|line| {
+            line.strip_prefix("*** Update File: ")
+                .or_else(|| line.strip_prefix("*** Add File: "))
+                .or_else(|| line.strip_prefix("*** Delete File: "))
+        })
+        .collect()
+}
+
+/// `text` with the workspace prefix taken off its paths (ASCII case is
+/// ignored, as Windows paths are).
+pub fn relative(text: &str, workspace: &str) -> String {
+    let root = workspace.trim_end_matches(['\\', '/']);
+    if root.len() < 3 {
+        return text.to_string();
+    }
+    let lower = text.to_ascii_lowercase();
+    let needle = root.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(found) = lower[at..].find(&needle) {
+        let start = at + found;
+        let mut end = start + needle.len();
+        out.push_str(&text[at..start]);
+        match text[end..].chars().next() {
+            Some('\\' | '/') => end += 1,
+            _ => out.push('.'),
+        }
+        at = end;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// `nvidia/nemotron-3.5` from `nim:nvidia/nemotron-3.5`, then the last
+/// path part: `nemotron-3.5`.
+pub fn short_model(model: &str) -> String {
+    let model = model.split_once(':').map_or(model, |(_, m)| m);
+    model.rsplit('/').next().unwrap_or(model).to_string()
+}
+
+/// Permission modes in words.
+pub fn mode_label(mode: &str) -> &str {
+    match mode {
+        "read-only" => "Read only",
+        "workspace-write" => "Edit project",
+        "danger-full-access" => "Full access",
+        "sandbox-only" => "Sandbox only",
+        other => other,
+    }
+}
+
+/// The folder with the home folder as `~`, its middle cut to fit `room`.
+pub fn short_path(path: &str, room: usize) -> String {
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .unwrap_or_default();
+    let path = if home.len() > 2
+        && path
+            .to_ascii_lowercase()
+            .starts_with(&home.to_ascii_lowercase())
+    {
+        format!("~{}", &path[home.len()..])
+    } else {
+        path.to_string()
+    };
+    if width(&path) <= room {
+        return path;
+    }
+    let sep = if path.contains('\\') { '\\' } else { '/' };
+    let parts: Vec<&str> = path.split(sep).collect();
+    if parts.len() > 3 {
+        let tail = parts[parts.len() - 2..].join(&sep.to_string());
+        let short = format!("{}{sep}…{sep}{tail}", parts[0]);
+        if width(&short) <= room {
+            return short;
+        }
+    }
+    truncate(&path, room)
+}
+
+/// `41s`, `1m 48s`.
+fn duration(elapsed: std::time::Duration) -> String {
+    let secs = elapsed.as_secs();
+    if secs < 1 {
+        format!("{}ms", elapsed.as_millis())
+    } else if secs < 60 {
+        format!("{secs}s")
+    } else {
+        format!("{}m {}s", secs / 60, secs % 60)
+    }
 }

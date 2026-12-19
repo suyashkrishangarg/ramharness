@@ -2,11 +2,12 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ramharness",
   "version": "0.3.0",
+  "mainBinaryName": "ramharness-desktop",
   "identifier": "dev.ramharness.desktop",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "node scripts/prepare-engine.mjs && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "node scripts/prepare-engine.mjs --release && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -27,9 +28,28 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico", "icons/icon.png"],
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
     "shortDescription": "ramharness desktop",
-    "longDescription": "A desktop client for the ramharness agent engine."
+    "longDescription": "A desktop client for the ramharness agent engine.",
+    "externalBin": [
+      "binaries/ramharness"
+    ],
+    "publisher": "ramharness",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "./installer.nsh",
+        "displayLanguageSelector": false
+      }
+    }
   }
 }

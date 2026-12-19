@@ -6,6 +6,9 @@ Installs ramharness on Windows from a GitHub release.
 Downloads the release zip for Windows x64, checks its SHA-256, puts ramharness.exe in
 -InstallDir and adds that folder to your user PATH. It needs no administrator rights.
 
+The default folder is the one the desktop installer uses, %LOCALAPPDATA%\ramharness, so a
+machine has one ramharness whichever way it was installed.
+
 The download goes through the GitHub CLI (`gh`) when it is installed and signed in, which also
 works while the repository is private. Otherwise it uses GitHub's API, with the token in
 GITHUB_TOKEN when that is set.
@@ -21,7 +24,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
 param(
     # A release tag such as v0.1.0; the latest release when absent.
     [string]$Version = '',
-    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\ramharness'),
+    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'ramharness'),
     [string]$Repo = 'suyashkrishangarg/ramharness',
     # Do not add InstallDir to the user PATH.
     [switch]$NoPath

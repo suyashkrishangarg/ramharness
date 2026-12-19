@@ -1,0 +1,63 @@
+# ramharness desktop
+
+The desktop app for ramharness: projects and chats, tool steps with diffs, approvals, questions,
+plan mode, undo, a files/changes/tasks panel, generative UI ([OpenUI](https://www.openui.com/)) and
+full settings. It is a client of the engine: it starts `ramharness serve --stdio` and talks
+JSON-RPC to it. All agent work (models, tools, sandbox, sessions) happens in the engine.
+
+Stack: [Tauri 2](https://tauri.app/) (Rust shell, WebView2 on Windows), React 18, TypeScript, Vite.
+Design follows [docs/brand](../docs/brand): monochrome ink and paper, colour only for meaning.
+
+## The app and the CLI
+
+You install them together: one installer gives you both. Inside, they are two programs that share
+one engine:
+
+- `ramharness` (the engine and CLI, built from [engine/](../engine)) is the terminal app
+  (`ramharness chat`), the headless runner (`ramharness exec`) and the server the desktop uses.
+- `ramharness-desktop` is this app.
+
+The installer bundles the engine next to the app and adds the install folder to your user PATH,
+so after installing the desktop app `ramharness` works in any new terminal too.
+`scripts/install.ps1` (CLI only, for machines without a desktop) uses the same folder.
+
+## Install
+
+Run `ramharness_<version>_x64-setup.exe`. It installs for the current user (no admin rights) to
+`%LOCALAPPDATA%\ramharness`, adds a Start menu entry, and puts `ramharness` on PATH. Uninstall
+from Windows Settings → Apps; that also takes it off PATH. WebView2 ships with Windows 10 and 11;
+the installer fetches it if it is missing.
+
+API keys you enter in Settings → API keys are stored in Windows Credential Manager.
+
+## Build
+
+Needs Node 20+, Rust (stable, MSVC) and the Tauri prerequisites.
+
+```powershell
+# 1. The engine, which the installer bundles
+cd engine
+cargo build --release --package ramharness-cli
+
+# 2. The app
+cd ..\desktop
+npm install
+npm run tauri dev        # run from source (uses the debug or release engine)
+npm run installer        # build the installer
+```
+
+`npm run installer` copies the release engine into `src-tauri/binaries/` (via
+[scripts/prepare-engine.mjs](scripts/prepare-engine.mjs)) and writes the installer to
+`src-tauri/target/release/bundle/nsis/`. The PATH step is in
+[src-tauri/installer.nsh](src-tauri/installer.nsh).
+
+When it runs, the app looks for the engine in this order: the path set in Settings → Engine, next to
+the app, a checkout's `engine/target/{release,debug}`, `%LOCALAPPDATA%\ramharness`, then PATH.
+
+## Tests
+
+```powershell
+npm test                 # vitest: transcript reducer
+npx tsc --noEmit         # types
+cd src-tauri; cargo clippy --all-targets -- -D warnings
+```

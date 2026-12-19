@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "installer": "tauri build"
   },
   "dependencies": {
     "@openuidev/lang-core": "^1.3.1",

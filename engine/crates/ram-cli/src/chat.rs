@@ -704,7 +704,10 @@ pub(crate) async fn chat(mut args: crate::RunArgs) -> anyhow::Result<()> {
         workspace: workspace.display().to_string(),
         model: match &args.model {
             Some(model) => format!("{provider}:{model}"),
-            None => provider.clone(),
+            None => ram_server::ProviderSpec::parse(&provider, None)
+                .ok()
+                .and_then(|spec| spec.model().map(|model| format!("{provider}:{model}")))
+                .unwrap_or_else(|| provider.clone()),
         },
         mode: args
             .permission_mode
@@ -746,7 +749,7 @@ pub(crate) async fn chat(mut args: crate::RunArgs) -> anyhow::Result<()> {
             root.join("chat_history.jsonl"),
             workspace.display().to_string(),
         );
-    ui.start(&format!("· {} · {}", workspace.display(), session_id));
+    ui.start();
     let first = args
         .prompt
         .clone()

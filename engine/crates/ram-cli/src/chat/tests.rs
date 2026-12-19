@@ -236,7 +236,7 @@ fn streamed_text_and_tools_are_written_as_blocks() {
     assert!(!shown.contains("secret"), "{shown}");
     for expected in [
         "● Hello there\n  • a b\n  last\n",
-        "● read(calc.py)\n  └  line one (+1 lines)\n",
+        "● Read calc.py\n  └  line one (+1 lines)\n",
         "  └  denied: not in the workspace\n",
         "gemini:x: 1 calls, 1.6k tokens",
     ] {
@@ -349,7 +349,7 @@ fn prompts_typed_during_a_turn_steer_it_or_are_queued_after_it() {
     assert!(shown.contains("no model calls yet"), "{shown}");
     assert!(shown.contains("> second\n"), "{shown}");
     assert!(shown.contains("❯ third\n  fourth\n"), "{shown}");
-    assert!(shown.ends_with("echo · sandbox-only · /help"), "{shown}");
+    assert!(shown.ends_with("echo · Sandbox only · /help"), "{shown}");
 }
 
 #[test]
@@ -604,7 +604,7 @@ async fn live_gemini_turn_shows_tools_text_and_usage() {
     server.shutdown().await;
     let shown = screen(ui);
     eprintln!("{shown}");
-    assert!(shown.contains("● read(notes.txt)"), "{shown}");
+    assert!(shown.contains("● Read notes.txt"), "{shown}");
     assert!(shown.contains("PELICAN-42"), "{shown}");
     assert!(shown.contains("gemini:gemini-3.5-flash-lite · "), "{shown}");
 }
@@ -723,7 +723,7 @@ fn shift_down_views_teammates_and_typing_goes_to_the_viewed_one() {
 #[test]
 fn the_team_line_and_a_viewed_teammates_activity_are_shown() {
     let mut ui = ui();
-    ui.start("banner");
+    ui.start();
     ui.set_team(mates());
     ui.key(KeyEvent::new(KeyCode::Down, KeyModifiers::SHIFT));
     ui.mate_event(
@@ -747,7 +747,7 @@ fn the_team_line_and_a_viewed_teammates_activity_are_shown() {
     for expected in [
         "viewing alice: what you type goes to alice",
         "alice │ ▶ [message from lead] count the files",
-        "alice │ ● pwsh(ls)",
+        "alice │ ● Run ls",
         "alice │  └  a.txt (+1 lines)",
         "alice │ There are 2 files.",
         "alice │ ✓ done; idle",
@@ -905,4 +905,46 @@ async fn the_chat_views_a_teammate_and_writes_to_it() {
         first < shown.find("→ alice: USER-NOTE").unwrap_or(0),
         "{shown}"
     );
+}
+
+#[test]
+fn tool_summaries_say_what_a_person_wants_to_know() {
+    use super::ui::tool_summary;
+    let read = "calc.py (lines 1-6 of 6)\n     1\tdef add(a, b):\n";
+    assert_eq!(tool_summary("read", read, true).as_deref(), Some("6 lines"));
+    let part = "big.py (lines 1-200 of 900)\n";
+    assert_eq!(
+        tool_summary("read", part, true).as_deref(),
+        Some("lines 1-200 of 900")
+    );
+    let passed = "exit=0 duration=88ms backend=mxc\nTESTS PASSED\n";
+    assert_eq!(
+        tool_summary("pwsh", passed, true).as_deref(),
+        Some("TESTS PASSED")
+    );
+    let quiet = "exit=0 duration=5ms backend=mxc\n";
+    assert_eq!(
+        tool_summary("bash", quiet, true).as_deref(),
+        Some("done, no output")
+    );
+    let failed = "exit=1 duration=80ms backend=mxc\nstderr:\nTraceback\nNameError: x\n  in add\ncommand_failed: `pwsh` exited with code 1\nRemedy: retry\n";
+    assert_eq!(
+        tool_summary("pwsh", failed, false).as_deref(),
+        Some("exit 1 · NameError: x")
+    );
+    assert_eq!(tool_summary("grep", "a.py:1: x", true), None);
+}
+
+#[test]
+fn styled_text_wraps_at_spaces_and_skips_escapes() {
+    use super::style::wrap;
+    assert_eq!(
+        wrap("alpha beta gamma delta", 11),
+        vec!["alpha beta", "gamma delta"]
+    );
+    let styled = "a \x1b[1mbold\x1b[0m word here";
+    let parts = wrap(styled, 9);
+    assert_eq!(parts[0], "a \x1b[1mbold\x1b[0m");
+    assert_eq!(parts[1], "word here");
+    assert_eq!(wrap("abcdefghijkl", 8), vec!["abcdefgh", "ijkl"]);
 }

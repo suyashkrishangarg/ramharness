@@ -9,10 +9,16 @@ pub const RED: &str = "38;2;224;108;117";
 pub const GREEN: &str = "38;2;114;186;128";
 pub const YELLOW: &str = "38;2;229;192;123";
 pub const CYAN: &str = "38;2;122;180;204";
-pub const ACCENT: &str = "38;2;217;142;84";
-pub const BORDER: &str = "38;2;82;88;98";
-pub const BORDER_RUN: &str = "38;2;92;140;168";
-pub const SELECTED: &str = "1;38;2;217;142;84;48;2;42;46;54";
+/// The brand is monochrome: ink is the accent, colour only carries meaning
+/// (red removed or failed, green added, yellow needs you).
+pub const ACCENT: &str = "1;38;2;243;243;241";
+pub const BORDER: &str = "38;2;78;78;76";
+pub const BORDER_RUN: &str = "38;2;150;150;146";
+pub const SELECTED: &str = "1;38;2;12;12;12;48;2;236;236;232";
+pub const DEL_LINE: &str = "38;2;240;160;160;48;2;62;30;32";
+pub const ADD_LINE: &str = "38;2;160;222;170;48;2;26;56;36";
+/// Code in the model's text: brighter ink on a faint chip, not a hue.
+pub const CODE: &str = "38;2;226;226;220;48;2;44;44;42";
 
 /// Renders a compact context-usage bar such as `▓▓░░░░ 32%`.
 pub fn meter(used: u64, total: u64, cells: usize) -> String {
@@ -52,10 +58,10 @@ pub fn diff_preview(
                 (args["old_string"].as_str(), args["new_string"].as_str())
             {
                 for line in old.lines() {
-                    push_capped(&mut out, "-", RED, line);
+                    push_capped(&mut out, "-", DEL_LINE, line);
                 }
                 for line in new.lines() {
-                    push_capped(&mut out, "+", GREEN, line);
+                    push_capped(&mut out, "+", ADD_LINE, line);
                 }
                 let total = old.lines().count() + new.lines().count();
                 if total > max_lines {
@@ -73,10 +79,10 @@ pub fn diff_preview(
                 for line in patch.lines() {
                     if let Some(rest) = line.strip_prefix('+') {
                         total += 1;
-                        push_capped(&mut out, "+", GREEN, rest);
+                        push_capped(&mut out, "+", ADD_LINE, rest);
                     } else if let Some(rest) = line.strip_prefix('-') {
                         total += 1;
-                        push_capped(&mut out, "-", RED, rest);
+                        push_capped(&mut out, "-", DEL_LINE, rest);
                     } else if line.starts_with("@@")
                         || line.starts_with("*** Update File:")
                         || line.starts_with("*** Add File:")
@@ -90,6 +96,21 @@ pub fn diff_preview(
                         color,
                         DIM,
                         &format!("    … {} more diff lines", total - max_lines),
+                    ));
+                }
+            }
+        }
+        "write" => {
+            if let Some(content) = args["content"].as_str() {
+                for line in content.lines() {
+                    push_capped(&mut out, "+", ADD_LINE, line);
+                }
+                let total = content.lines().count();
+                if total > max_lines {
+                    out.push(paint(
+                        color,
+                        DIM,
+                        &format!("    … {} more lines", total - max_lines),
                     ));
                 }
             }
@@ -139,6 +160,59 @@ pub fn paint(color: bool, code: &str, text: &str) -> String {
     } else {
         text.to_string()
     }
+}
+
+/// Breaks styled `text` at spaces into lines of at most `room` columns,
+/// escape sequences not counted; a word longer than `room` is cut.
+pub fn wrap(text: &str, room: usize) -> Vec<String> {
+    let room = room.max(8);
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut used = 0usize;
+    // Byte offset of the last space in `line` and the columns before it.
+    let mut space: Option<(usize, usize)> = None;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            line.push(c);
+            for e in chars.by_ref() {
+                line.push(e);
+                if e.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+            continue;
+        }
+        let w = c.width().unwrap_or(0);
+        if used + w > room && c != ' ' {
+            match space.take() {
+                Some((at, before)) => {
+                    let rest = line.split_off(at + 1);
+                    line.pop();
+                    lines.push(std::mem::take(&mut line));
+                    line = rest;
+                    used -= before + 1;
+                }
+                None => {
+                    lines.push(std::mem::take(&mut line));
+                    used = 0;
+                }
+            }
+        }
+        if c == ' ' {
+            if used >= room {
+                lines.push(std::mem::take(&mut line));
+                used = 0;
+                space = None;
+                continue;
+            }
+            space = Some((line.len(), used));
+        }
+        line.push(c);
+        used += w;
+    }
+    lines.push(line);
+    lines
 }
 
 /// The columns `text` takes, escape sequences not counted.
@@ -226,12 +300,13 @@ impl Markdown {
 
     pub fn line(&mut self, color: bool, line: &str) -> String {
         let trimmed = line.trim_start();
-        if trimmed.starts_with("```") {
+        if let Some(lang) = trimmed.strip_prefix("```") {
+            // The fence itself is markup: show only the language, dim.
             self.in_fence = !self.in_fence;
-            return paint(color, DIM, line);
+            return paint(color, DIM, lang.trim());
         }
         if self.in_fence {
-            return paint(color, CYAN, line);
+            return paint(color, CODE, line);
         }
         if trimmed.starts_with('#') {
             let heading = trimmed.trim_start_matches('#').trim_start();
@@ -255,7 +330,7 @@ pub fn inline(color: bool, text: &str) -> String {
         if let Some(after) = rest.strip_prefix('`')
             && let Some(end) = after.find('`')
         {
-            out.push_str(&paint(color, CYAN, &after[..end]));
+            out.push_str(&paint(color, CODE, &after[..end]));
             rest = &after[end + 1..];
             continue;
         }
@@ -299,15 +374,12 @@ mod tests {
         assert_eq!(md.line(false, "  - item `x`"), "  • item x");
         assert_eq!(
             md.line(true, "a **b** `c` d*e"),
-            format!("a \x1b[{BOLD}mb\x1b[0m \x1b[{CYAN}mc\x1b[0m d*e")
+            format!("a \x1b[{BOLD}mb\x1b[0m \x1b[{CODE}mc\x1b[0m d*e")
         );
-        assert_eq!(
-            md.line(true, "```rust"),
-            format!("\x1b[{DIM}m```rust\x1b[0m")
-        );
+        assert_eq!(md.line(true, "```rust"), format!("\x1b[{DIM}mrust\x1b[0m"));
         assert_eq!(
             md.line(true, "# not a heading"),
-            format!("\x1b[{CYAN}m# not a heading\x1b[0m")
+            format!("\x1b[{CODE}m# not a heading\x1b[0m")
         );
         md.line(true, "```");
         assert_eq!(md.line(false, "**unclosed"), "**unclosed");
