@@ -9,6 +9,9 @@ Rules, the same for every harness:
 - The test file is hidden from the agent, as in Aider's first attempt. The agent may write and
   run its own checks.
 - The reference solution (`.meta/`) is never copied into the workspace.
+- Neither agent has the web (ramharness's network is off by default; OpenCode's web tools are
+  turned off), and each starts from a clean user folder, so the user's own skills, plugins and
+  settings do not load.
 - After the agent finishes, the original test file is copied in and run with `unittest`, so
   nothing the agent did to tests counts.
 - One attempt per task. Aider's leaderboard gives a second attempt with the test output, so
@@ -17,7 +20,7 @@ Rules, the same for every harness:
 Usage:
     python run.py --benchmark PATH/polyglot-benchmark --harness ramharness --exe PATH/ramharness.exe \
         --provider gemini --model gemini-3.5-flash-lite --jobs 4 --out results/rh
-    python run.py --benchmark ... --harness opencode --model google/gemini-3.5-flash-lite --out results/oc
+    python run.py --benchmark ... --harness opencode --model rhbench/gemini-3.5-flash-lite --out results/oc
     python run.py --report results/rh results/oc
 """
 
@@ -62,6 +65,9 @@ def prompt_for(exercise: Path, solution_files: list[str]) -> str:
 def run_agent(args, workspace: Path, root: Path, prompt: str, log: Path) -> tuple[int, float]:
     env = dict(os.environ)
     if args.harness == "ramharness":
+        # A clean user folder: none of the user's own skills, hooks or settings.
+        env["RAMHARNESS_USER_HOME"] = str(workspace.parent / "home")
+        (workspace.parent / "home").mkdir(exist_ok=True)
         command = [
             args.exe, "run", "--provider", args.provider, "--workspace", str(workspace),
             "--root", str(root), "--session-id", "task",
@@ -70,10 +76,25 @@ def run_agent(args, workspace: Path, root: Path, prompt: str, log: Path) -> tupl
             command += ["--model", args.model]
         command.append(prompt)
     elif args.harness == "opencode":
-        command = [args.exe or "opencode", "run", "--model", args.model, prompt]
-        # OpenCode's Google provider reads this name.
-        if "GEMINI_API_KEY" in env:
-            env.setdefault("GOOGLE_GENERATIVE_AI_API_KEY", env["GEMINI_API_KEY"])
+        # --standalone: its own process, so it reads this run's config and not a running
+        # OpenCode service's.
+        command = [args.exe or "opencode", "run", "--standalone", "--model", args.model, prompt]
+        # The same endpoint and model ramharness uses, without touching the user's own
+        # OpenCode config; the key comes from GEMINI_API_KEY.
+        env["OPENCODE_CONFIG"] = str(Path(__file__).with_name("opencode-gemini.json"))
+        # A clean home, so the user's own OpenCode config, skills and plugins do not load;
+        # ramharness gets the same through RAMHARNESS_USER_HOME. The package cache is kept,
+        # so providers are not downloaded again for every task.
+        home = workspace.parent / "home"
+        home.mkdir(exist_ok=True)
+        real_cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        env.update({
+            "HOME": str(home), "USERPROFILE": str(home),
+            "XDG_CONFIG_HOME": str(home / ".config"), "XDG_DATA_HOME": str(home / ".local/share"),
+            "XDG_STATE_HOME": str(home / ".local/state"), "XDG_CACHE_HOME": str(real_cache),
+            # It finds ~/.claude through the real home folder whatever HOME says.
+            "OPENCODE_DISABLE_CLAUDE_CODE": "1",
+        })
     else:
         raise SystemExit(f"unknown harness {args.harness}")
     started = time.monotonic()
@@ -89,6 +110,30 @@ def run_agent(args, workspace: Path, root: Path, prompt: str, log: Path) -> tupl
             out.write(f"\n[runner] the agent timed out after {AGENT_TIMEOUT}s\n")
             code = -1
     return code, time.monotonic() - started
+
+
+RATE_LIMIT_RETRIES = 2
+
+
+def rate_limited(log: Path) -> bool:
+    text = log.read_text(encoding="utf-8", errors="replace")
+    return "429" in text or "rate-limited" in text or "RESOURCE_EXHAUSTED" in text
+
+
+def grade(exercise: Path, workspace: Path, tests: list[str]) -> tuple[bool, str]:
+    """Runs the exercise's own tests; whatever the agent did to test files does not count."""
+    for name in tests:
+        shutil.copy(exercise / name, workspace / name)
+    modules = [Path(name).stem for name in tests]
+    try:
+        test = subprocess.run(
+            [sys.executable, "-m", "unittest", *modules], cwd=workspace,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=TEST_TIMEOUT,
+        )
+        return test.returncode == 0, (test.stdout + test.stderr)[-1500:]
+    except subprocess.TimeoutExpired:
+        return False, f"tests timed out after {TEST_TIMEOUT}s"
 
 
 def ramharness_tokens(args, root: Path) -> int | None:
@@ -109,6 +154,16 @@ def ramharness_tokens(args, root: Path) -> int | None:
     return total
 
 
+def prepare(exercise: Path, workspace: Path, solution: list[str], tests: list[str], show_tests: bool) -> None:
+    """The stub files (and the tests, with --show-tests); never `.meta/`."""
+    workspace.mkdir(parents=True)
+    for name in solution:
+        shutil.copy(exercise / name, workspace / name)
+    if show_tests:
+        for name in tests:
+            shutil.copy(exercise / name, workspace / name)
+
+
 def run_task(args, exercise: Path, out_dir: Path) -> dict:
     config = json.loads((exercise / ".meta/config.json").read_text(encoding="utf-8"))
     solution = config["files"]["solution"]
@@ -116,32 +171,26 @@ def run_task(args, exercise: Path, out_dir: Path) -> dict:
     work = Path(tempfile.mkdtemp(prefix=f"pg-{exercise.name}-"))
     workspace = work / exercise.name
     root = work / "sessions"
-    workspace.mkdir()
-    for name in solution:
-        shutil.copy(exercise / name, workspace / name)
-    if args.show_tests:
-        for name in tests:
-            shutil.copy(exercise / name, workspace / name)
+    prepare(exercise, workspace, solution, tests, args.show_tests)
     log = out_dir / f"{exercise.name}.log"
-    code, seconds = run_agent(args, workspace, root, prompt_for(exercise, solution), log)
-    # The original tests decide; whatever the agent did to test files does not count.
-    for name in tests:
-        shutil.copy(exercise / name, workspace / name)
-    modules = [Path(name).stem for name in tests]
-    try:
-        test = subprocess.run(
-            [sys.executable, "-m", "unittest", *modules], cwd=workspace,
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=TEST_TIMEOUT,
-        )
-        passed = test.returncode == 0
-        test_tail = (test.stdout + test.stderr)[-1500:]
-    except subprocess.TimeoutExpired:
-        passed, test_tail = False, f"tests timed out after {TEST_TIMEOUT}s"
-    with log.open("a", encoding="utf-8") as out:
-        out.write("\n\n[runner] tests:\n" + test_tail)
+    retries = 0
+    while True:
+        code, seconds = run_agent(args, workspace, root, prompt_for(exercise, solution), log)
+        passed, test_tail = grade(exercise, workspace, tests)
+        with log.open("a", encoding="utf-8") as out:
+            out.write("\n\n[runner] tests:\n" + test_tail)
+        # Running out of free quota is not a wrong answer: the same retry for every harness.
+        if passed or retries >= RATE_LIMIT_RETRIES or not rate_limited(log):
+            break
+        retries += 1
+        time.sleep(60)
+        shutil.copy(log, log.with_suffix(f".try{retries}.log"))
+        # A fresh start: an empty workspace and no earlier session.
+        shutil.rmtree(workspace, ignore_errors=True)
+        shutil.rmtree(root, ignore_errors=True)
+        prepare(exercise, workspace, solution, tests, args.show_tests)
     result = {
-        "task": exercise.name, "passed": passed, "agent_exit": code,
+        "task": exercise.name, "passed": passed, "agent_exit": code, "rate_limit_retries": retries,
         "seconds": round(seconds, 1), "tokens": ramharness_tokens(args, root),
     }
     shutil.rmtree(work, ignore_errors=True)
