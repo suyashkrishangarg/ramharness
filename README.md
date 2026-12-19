@@ -52,9 +52,14 @@ It is written in Rust and runs on Windows, Linux and macOS.
 
 ## Quick start
 
-**Install on Windows x64** from the [latest release](https://github.com/suyashkrishangarg/ramharness/releases/latest).
-The installer checks the download's SHA-256, puts `ramharness.exe` in your user folder and adds
-it to your PATH, with no administrator rights:
+**Install on Windows 10/11 x64:** download and run
+**[ramharness_0.3.0_x64-setup.exe](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness_0.3.0_x64-setup.exe)** from the
+[latest release](https://github.com/suyashkrishangarg/ramharness/releases/latest). One installer
+gives you the desktop app and the `ramharness` command (added to your PATH), with no
+administrator rights. It is not code-signed yet, so SmartScreen may ask: **More info → Run anyway**.
+
+**CLI only** (servers, CI): the script checks the download's SHA-256, puts `ramharness.exe` in
+`%LOCALAPPDATA%\ramharness` and adds it to your PATH:
 
 ```powershell
 gh release download --repo suyashkrishangarg/ramharness --pattern install.ps1 --dir $env:TEMP --clobber

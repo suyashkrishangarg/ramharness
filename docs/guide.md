@@ -29,16 +29,21 @@ decision record (ADR) in [adr/](adr/), which explains the design and how it was 
 
 ## 1. Install
 
-**From a release (Windows x64).** Run the installer from the latest GitHub release. It checks the
-download's SHA-256 and adds ramharness to your user PATH:
+**From a release (Windows 10/11 x64).** Download and run
+[ramharness_0.3.0_x64-setup.exe](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness_0.3.0_x64-setup.exe). It installs the desktop app and the `ramharness`
+command together, for your user only, and adds `ramharness` to your PATH. Uninstall from
+Windows Settings → Apps.
+
+**CLI only (servers, CI).** The script checks the download's SHA-256 and adds ramharness to your
+user PATH:
 
 ```powershell
 gh release download --repo suyashkrishangarg/ramharness --pattern install.ps1 --dir $env:TEMP --clobber
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install.ps1"   # -Version v0.2.0, -InstallDir, -NoPath
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install.ps1"   # -Version v0.3.0, -InstallDir, -NoPath
 ```
 
-While the repository is private, the installer needs `gh auth login` or a `GITHUB_TOKEN` with
-access. Maintainers make a release with `scripts/package-release.ps1`, or with the `release`
+Maintainers make a release with `scripts/package-release.ps1` (CLI zip) and `npm run installer` in
+`desktop/` (installer), or with the `release`
 workflow in GitHub Actions.
 
 **From source.** ramharness is built from source with Rust 1.99.1, which `engine/rust-toolchain.toml` selects
