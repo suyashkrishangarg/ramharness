@@ -378,6 +378,12 @@ pub(crate) struct ToolArgs {
     #[arg(long = "append-system-prompt", value_name = "TEXT")]
     append_system_prompt: Option<String>,
 
+    /// A file whose text is added to the end of the system prompt, after
+    /// `--append-system-prompt`; repeatable. For text too long for a command
+    /// line (Windows caps one at 32,767 characters).
+    #[arg(long = "append-system-prompt-file", value_name = "FILE")]
+    append_system_prompt_files: Vec<PathBuf>,
+
     /// Most model calls in one turn (the profile's step budget).
     #[arg(long = "max-steps", value_name = "N")]
     max_steps: Option<u32>,
@@ -389,11 +395,31 @@ pub(crate) struct ToolArgs {
 }
 
 impl ToolArgs {
+    /// `--append-system-prompt` and the text of each
+    /// `--append-system-prompt-file`, joined by blank lines.
+    fn appended_prompt(&self) -> anyhow::Result<Option<String>> {
+        let mut parts: Vec<String> = self
+            .append_system_prompt
+            .iter()
+            .filter(|p| !p.trim().is_empty())
+            .cloned()
+            .collect();
+        for path in &self.append_system_prompt_files {
+            let text = std::fs::read_to_string(path).map_err(|err| {
+                anyhow::anyhow!("--append-system-prompt-file {}: {err}", path.display())
+            })?;
+            if !text.trim().is_empty() {
+                parts.push(text);
+            }
+        }
+        Ok((!parts.is_empty()).then(|| parts.join("\n\n")))
+    }
+
     fn overrides(&self) -> anyhow::Result<ram_server::provider::SessionOverrides> {
         ram_server::provider::SessionOverrides::from_entries(
             &self.allowed_tools,
             &self.disallowed_tools,
-            self.append_system_prompt.clone(),
+            self.appended_prompt()?,
             self.max_steps,
         )
         .map(|overrides| ram_server::provider::SessionOverrides {
@@ -583,6 +609,12 @@ struct ServeArgs {
     /// Resume the session without `--plan` to carry the plan out.
     #[arg(long)]
     plan: bool,
+
+    /// Trust the workspace: let the agent run commands, hooks, plugins and
+    /// MCP servers there. Without it the project's trust is unknown and those
+    /// calls are denied. A client passes it once its user trusts the folder.
+    #[arg(long)]
+    trust_workspace: bool,
 
     /// Model id override for the provider.
     #[arg(long)]
@@ -1963,6 +1995,9 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         .with_vision(args.vision)
         .with_plan_mode(args.plan)
         .with_overrides(args.tools.overrides()?);
+    if args.trust_workspace {
+        config = config.with_trust(ram_policy::ProjectTrust::Trusted);
+    }
     let auth_token = args
         .auth_token
         .or_else(|| std::env::var("RAMHARNESS_AUTH_TOKEN").ok());
@@ -2534,6 +2569,45 @@ mod tests {
     use clap::CommandFactory;
     use pretty_assertions::assert_eq;
     use std::path::Path;
+
+    #[derive(clap::Parser)]
+    struct ToolCli {
+        #[command(flatten)]
+        tools: ToolArgs,
+    }
+
+    #[test]
+    fn appended_prompt_joins_text_and_files_in_order() {
+        use clap::Parser;
+        let temp = tempfile::tempdir().expect("tempdir");
+        let file = temp.path().join("extra.md");
+        std::fs::write(&file, "from the file\n").expect("write");
+        let cli = ToolCli::try_parse_from([
+            "t".as_ref(),
+            "--append-system-prompt".as_ref(),
+            "inline".as_ref(),
+            "--append-system-prompt-file".as_ref(),
+            file.as_os_str(),
+        ])
+        .expect("parse");
+        let joined = cli.tools.appended_prompt().expect("read");
+        assert_eq!(
+            joined.as_deref().map(str::trim_end),
+            Some("inline\n\nfrom the file")
+        );
+
+        let none = ToolCli::try_parse_from(["t"]).expect("parse");
+        assert_eq!(none.tools.appended_prompt().expect("read"), None);
+
+        let missing = temp.path().join("missing.md");
+        let bad = ToolCli::try_parse_from([
+            "t".as_ref(),
+            "--append-system-prompt-file".as_ref(),
+            missing.as_os_str(),
+        ])
+        .expect("parse");
+        assert!(bad.tools.appended_prompt().is_err());
+    }
 
     #[derive(Clone, Default)]
     struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);

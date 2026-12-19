@@ -1,0 +1,439 @@
+// Turns the engine's durable events into what the chat shows. Pure, so it is unit tested.
+//
+// Event shapes: engine/crates/ram-events/src/lib.rs (kinds) and the session logs.
+// `item_id` repeats in every turn (`msg-1`), so assistant text is keyed by turn and item.
+
+export type ToolChange =
+  | { kind: 'edit'; path: string; oldString: string; newString: string }
+  | { kind: 'write'; path: string; content: string }
+  | { kind: 'patch'; patch: string };
+
+export type ToolStatus = 'running' | 'done' | 'failed' | 'denied' | 'interrupted';
+
+export interface Todo {
+  content: string;
+  status: string;
+}
+
+export type Item =
+  | { kind: 'user'; id: string; text: string; turnId?: string }
+  | { kind: 'assistant'; id: string; text: string; streaming: boolean; turnId?: string }
+  | {
+      kind: 'tool';
+      id: string;
+      callId: string;
+      tool: string;
+      args: Record<string, unknown> | undefined;
+      summary: string;
+      status: ToolStatus;
+      output: string;
+      change?: ToolChange;
+      startedAt?: number;
+      endedAt?: number;
+    }
+  | { kind: 'note'; id: string; source: string; text: string; pending?: boolean }
+  | { kind: 'status'; id: string; text: string; tone: 'error' | 'info' }
+  | {
+      kind: 'turnEnd';
+      id: string;
+      turnId: string;
+      status: 'completed' | 'failed' | 'cancelled';
+      durationMs?: number;
+      usage?: Usage;
+      model?: string;
+      checkpoint?: string;
+    };
+
+export interface Usage {
+  input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
+  cached_input_tokens?: number;
+}
+
+export interface EngineEvent {
+  seq: number;
+  kind: string;
+  payload: Record<string, unknown>;
+  recorded_at_ms?: number;
+}
+
+const OUTPUT_LIMIT = 20000;
+const SHOWN_NOTES = new Set(['team', 'monitor', 'jobs']);
+const STEER_PREFIX = '[the user, while you worked] ';
+
+export function str(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (value === undefined || value === null) return '';
+  return JSON.stringify(value);
+}
+
+export function parseArgs(args: unknown): Record<string, unknown> | undefined {
+  if (typeof args === 'string') {
+    try {
+      const parsed = JSON.parse(args);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return args && typeof args === 'object' ? (args as Record<string, unknown>) : undefined;
+}
+
+export function extractChange(tool: string, value: Record<string, unknown> | undefined): ToolChange | undefined {
+  if (!value) return undefined;
+  const path = typeof value.path === 'string' ? value.path : typeof value.file_path === 'string' ? value.file_path : '';
+  if (tool === 'edit' && typeof value.old_string === 'string' && typeof value.new_string === 'string') {
+    return { kind: 'edit', path, oldString: value.old_string, newString: value.new_string };
+  }
+  if (tool === 'write' && typeof value.content === 'string') {
+    return { kind: 'write', path, content: value.content };
+  }
+  if (tool === 'apply_patch' && typeof value.patch === 'string') {
+    return { kind: 'patch', patch: value.patch };
+  }
+  return undefined;
+}
+
+/** One line saying what a tool call does: its path, command or pattern. */
+export function summarize(_tool: string, value: Record<string, unknown> | undefined): string {
+  if (!value) return '';
+  for (const key of ['command', 'path', 'file_path', 'pattern', 'query', 'url', 'name', 'action', 'description', 'prompt']) {
+    const v = value[key];
+    if (typeof v === 'string' && v) {
+      const text = v.replace(/\s+/g, ' ').trim();
+      return text.length > 160 ? text.slice(0, 157) + '…' : text;
+    }
+  }
+  return '';
+}
+
+export class Transcript {
+  items: Item[] = [];
+  /** Highest sequence number applied. */
+  lastSeq = -1;
+  /** Events reach a client by two routes (the prompt's stream and the attach
+   * broadcast) and may arrive out of order, so dedupe by number, not by max. */
+  private seen = new Set<number>();
+  /** Input tokens of the last model call: the context in use. */
+  contextTokens = 0;
+  totalTokens = 0;
+  model = '';
+  todos: Todo[] = [];
+  running = false;
+  turnStartedAt = 0;
+  private turnStart = new Map<string, number>();
+  private turnModel = new Map<string, string>();
+  private turnCheckpoint = new Map<string, string>();
+  private n = 0;
+
+  get title(): string {
+    const first = this.items.find((it) => it.kind === 'user');
+    return first ? first.text : '';
+  }
+
+  /** Files written or edited in this session, newest last, with their changes. */
+  changes(): { path: string; changes: ToolChange[] }[] {
+    const map = new Map<string, ToolChange[]>();
+    for (const it of this.items) {
+      if (it.kind !== 'tool' || !it.change || it.status !== 'done') continue;
+      const path = it.change.kind === 'patch' ? patchPaths(it.change.patch).join(', ') || 'patch' : it.change.path;
+      const list = map.get(path) ?? [];
+      list.push(it.change);
+      map.delete(path);
+      map.set(path, list);
+    }
+    return [...map.entries()].map(([path, changes]) => ({ path, changes }));
+  }
+
+  pendingSteer(text: string): void {
+    this.items.push({ kind: 'note', id: this.id(), source: 'steer', text, pending: true });
+  }
+
+  pushStatus(text: string, tone: 'error' | 'info' = 'error'): void {
+    this.items.push({ kind: 'status', id: this.id(), text, tone });
+  }
+
+  /** Applies one event; false when already seen or not shown. */
+  apply(event: EngineEvent): boolean {
+    if (typeof event.seq === 'number') {
+      if (this.seen.has(event.seq)) return false;
+      this.seen.add(event.seq);
+      if (event.seq > this.lastSeq) this.lastSeq = event.seq;
+    }
+    const p = event.payload ?? {};
+    const turnId = str(p.turn_id);
+    const at = event.recorded_at_ms;
+    switch (event.kind) {
+      case 'turn.started':
+        this.running = true;
+        this.turnStartedAt = at ?? Date.now();
+        if (turnId) this.turnStart.set(turnId, this.turnStartedAt);
+        this.closeStreaming();
+        this.items.push({ kind: 'user', id: this.id(), text: str(p.prompt), turnId });
+        return true;
+      case 'item.started':
+        if (p.item_type === undefined || p.item_type === 'message' || p.item_type === 'agent_message') {
+          this.assistant(turnId, str(p.item_id));
+        }
+        return true;
+      case 'item.delta':
+        this.assistant(turnId, str(p.item_id)).text += str(p.delta);
+        return true;
+      case 'item.completed': {
+        const item = this.assistant(turnId, str(p.item_id));
+        if (typeof p.text === 'string' && p.text) item.text = p.text;
+        item.streaming = false;
+        return true;
+      }
+      case 'tool.started': {
+        this.closeStreaming();
+        const tool = str(p.tool);
+        const args = parseArgs(p.arguments);
+        const early = this.items.find(
+          (it): it is Extract<Item, { kind: 'tool' }> => it.kind === 'tool' && it.callId === str(p.call_id),
+        );
+        if (early) {
+          // Its end arrived first.
+          early.args = args;
+          early.summary = summarize(tool, args);
+          early.change = extractChange(tool, args);
+          early.startedAt = at;
+          return true;
+        }
+        this.items.push({
+          kind: 'tool',
+          id: this.id(),
+          callId: str(p.call_id),
+          tool,
+          args,
+          summary: summarize(tool, args),
+          status: 'running',
+          output: '',
+          change: extractChange(tool, args),
+          startedAt: at,
+        });
+        if (tool === 'todo_write' && args && Array.isArray(args.todos)) {
+          this.todos = (args.todos as Record<string, unknown>[]).map((t) => ({
+            content: str(t.content ?? t.title ?? t.text),
+            status: str(t.status) || 'pending',
+          }));
+        }
+        return true;
+      }
+      case 'tool.completed':
+      case 'tool.failed':
+      case 'tool.denied':
+      case 'tool.interrupted': {
+        const callId = str(p.call_id);
+        let item = this.items.find(
+          (it): it is Extract<Item, { kind: 'tool' }> => it.kind === 'tool' && it.callId === callId,
+        );
+        if (!item) {
+          // A denied call never starts: the policy stops it before it runs.
+          const tool = str(p.tool);
+          const args = parseArgs(p.arguments);
+          item = {
+            kind: 'tool',
+            id: this.id(),
+            callId,
+            tool,
+            args,
+            summary: summarize(tool, args),
+            status: 'running',
+            output: '',
+            startedAt: at,
+          };
+          this.items.push(item);
+        }
+        item.status =
+          event.kind === 'tool.completed'
+            ? 'done'
+            : event.kind === 'tool.failed'
+              ? 'failed'
+              : event.kind === 'tool.denied'
+                ? 'denied'
+                : 'interrupted';
+        // The engine appends a "[meter] step …" line for the model; people don't need it.
+        const output = str(p.output ?? p.error ?? p.reason)
+          .replace(/^\[meter\][^\n]*$/gm, '')
+          .trimEnd();
+        item.output = output.length > OUTPUT_LIMIT ? output.slice(0, OUTPUT_LIMIT) + '\n…' : output;
+        item.endedAt = at;
+        return true;
+      }
+      case 'model.call': {
+        if (typeof p.model === 'string') {
+          this.model = p.model;
+          if (turnId) this.turnModel.set(turnId, p.model);
+        }
+        const usage = (p.usage ?? {}) as Usage;
+        if (typeof usage.input_tokens === 'number') this.contextTokens = usage.input_tokens;
+        if (typeof usage.total_tokens === 'number') this.totalTokens += usage.total_tokens;
+        return true;
+      }
+      case 'checkpoint.created':
+        if (turnId) this.turnCheckpoint.set(turnId, str(p.checkpoint_id ?? p.id ?? p.checkpoint));
+        return false;
+      case 'context.note': {
+        const source = str(p.source);
+        const message = str(p.message);
+        if (source === 'steer') {
+          for (const line of message.split('\n')) {
+            const text = line.startsWith(STEER_PREFIX) ? line.slice(STEER_PREFIX.length) : line;
+            const pending = this.items.findIndex((it) => it.kind === 'note' && it.pending === true && it.text === text);
+            if (pending >= 0) this.items.splice(pending, 1);
+            this.items.push({ kind: 'note', id: this.id(), source, text });
+          }
+          return true;
+        }
+        // Most notes are the harness talking to the model (mode changes,
+        // mentions, command output); only these are news for a person.
+        if (!SHOWN_NOTES.has(source)) return false;
+        this.items.push({ kind: 'note', id: this.id(), source, text: message });
+        return true;
+      }
+      case 'system.notice': {
+        const text = str(p.message ?? p.notice ?? p.text);
+        if (text) this.items.push({ kind: 'status', id: this.id(), text, tone: 'info' });
+        return !!text;
+      }
+      case 'turn.completed': {
+        const message = str(p.message);
+        if (message) {
+          const has = this.items.some(
+            (it) => it.kind === 'assistant' && it.turnId === turnId && it.text.trim() === message.trim(),
+          );
+          if (!has) {
+            const last = this.items[this.items.length - 1];
+            if (!(last && last.kind === 'assistant' && last.text.trim() === message.trim())) {
+              this.items.push({ kind: 'assistant', id: this.id(), text: message, streaming: false, turnId });
+            }
+          }
+        }
+        this.endTurn(turnId, 'completed', at, p.usage as Usage | undefined);
+        return true;
+      }
+      case 'turn.failed': {
+        const reason = str(p.error) || str(p.reason) || 'unknown error';
+        this.items.push({ kind: 'status', id: this.id(), text: reason, tone: 'error' });
+        this.endTurn(turnId, 'failed', at, p.usage as Usage | undefined);
+        return true;
+      }
+      case 'turn.cancelled':
+      case 'turn.interrupted':
+        this.endTurn(turnId, 'cancelled', at, p.usage as Usage | undefined);
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  private endTurn(turnId: string, status: 'completed' | 'failed' | 'cancelled', at?: number, usage?: Usage): void {
+    this.running = false;
+    this.closeStreaming();
+    for (const it of this.items) {
+      if (it.kind === 'tool' && it.status === 'running') it.status = 'interrupted';
+    }
+    const start = this.turnStart.get(turnId);
+    this.items.push({
+      kind: 'turnEnd',
+      id: this.id(),
+      turnId,
+      status,
+      durationMs: start !== undefined && at !== undefined ? at - start : undefined,
+      usage,
+      model: this.turnModel.get(turnId),
+      checkpoint: this.turnCheckpoint.get(turnId),
+    });
+  }
+
+  private closeStreaming(): void {
+    for (const it of this.items) if (it.kind === 'assistant') it.streaming = false;
+  }
+
+  private id(): string {
+    return `i${++this.n}`;
+  }
+
+  private assistant(turnId: string, itemId: string): Extract<Item, { kind: 'assistant' }> {
+    const key = `${turnId}/${itemId}`;
+    const found = this.items.find(
+      (it): it is Extract<Item, { kind: 'assistant' }> => it.kind === 'assistant' && it.id === key,
+    );
+    if (found) return found;
+    const item = { kind: 'assistant' as const, id: key, text: '', streaming: true, turnId };
+    this.items.push(item);
+    return item;
+  }
+}
+
+export function patchPaths(patch: string): string[] {
+  const out: string[] = [];
+  for (const line of patch.split('\n')) {
+    const m = /^\*\*\* (?:Update|Add|Delete) File: (.+)$/.exec(line.trim());
+    if (m) out.push(m[1].trim());
+  }
+  return out;
+}
+
+export interface DiffLine {
+  type: 'add' | 'del' | 'ctx' | 'hunk' | 'file';
+  text: string;
+}
+
+/** A displayable diff for a change. Edits show removed then added lines. */
+export function diffLines(change: ToolChange): DiffLine[] {
+  if (change.kind === 'edit') {
+    return lineDiff(change.oldString.split('\n'), change.newString.split('\n'));
+  }
+  if (change.kind === 'write') {
+    return change.content.split('\n').map((text) => ({ type: 'add' as const, text }));
+  }
+  const out: DiffLine[] = [];
+  for (const line of change.patch.split('\n')) {
+    if (/^\*\*\* (Begin|End) Patch/.test(line)) continue;
+    if (line.startsWith('*** ')) out.push({ type: 'file', text: line.slice(4) });
+    else if (line.startsWith('@@')) out.push({ type: 'hunk', text: line });
+    else if (line.startsWith('+')) out.push({ type: 'add', text: line.slice(1) });
+    else if (line.startsWith('-')) out.push({ type: 'del', text: line.slice(1) });
+    else out.push({ type: 'ctx', text: line.startsWith(' ') ? line.slice(1) : line });
+  }
+  return out;
+}
+
+/** A small LCS line diff, good for the sizes an edit tool sends. */
+export function lineDiff(a: string[], b: string[]): DiffLine[] {
+  if (a.length * b.length > 250000) {
+    return [...a.map((text) => ({ type: 'del' as const, text })), ...b.map((text) => ({ type: 'add' as const, text }))];
+  }
+  const m = a.length;
+  const n = b.length;
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  for (let i = m - 1; i >= 0; i--)
+    for (let j = n - 1; j >= 0; j--) dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const out: DiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) {
+      out.push({ type: 'ctx', text: a[i] });
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) out.push({ type: 'del', text: a[i++] });
+    else out.push({ type: 'add', text: b[j++] });
+  }
+  while (i < m) out.push({ type: 'del', text: a[i++] });
+  while (j < n) out.push({ type: 'add', text: b[j++] });
+  return out;
+}
+
+export function diffStats(change: ToolChange): { add: number; del: number } {
+  let add = 0;
+  let del = 0;
+  for (const l of diffLines(change)) {
+    if (l.type === 'add') add++;
+    else if (l.type === 'del') del++;
+  }
+  return { add, del };
+}

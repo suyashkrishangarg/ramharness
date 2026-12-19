@@ -1,0 +1,142 @@
+// App preferences, kept in the webview's local storage. Engine settings that
+// the CLI also reads (permissions, routing, MCP) live in the engine's own
+// files and are edited there, so the terminal and the app agree.
+
+export type Theme = 'system' | 'light' | 'dark';
+export type PermissionMode = 'default' | 'read-only' | 'workspace-write' | 'danger-full-access';
+
+export interface AppSettings {
+  theme: Theme;
+  fontSize: number;
+  chatWidth: 'narrow' | 'normal' | 'wide';
+  sendKey: 'enter' | 'ctrl-enter';
+  expandTools: boolean;
+  showTurnStats: boolean;
+  notifyOnDone: boolean;
+  reduceMotion: boolean;
+
+  enginePath: string;
+  /** Route `provider:model` new chats use; empty = the engine's routing default. */
+  defaultModel: string;
+  favoriteModels: string[];
+  permissionMode: PermissionMode;
+  planByDefault: boolean;
+  allowNetwork: boolean;
+  computerUse: boolean;
+  vision: boolean;
+  checkpoints: boolean;
+  profile: 'standard' | 'minimal' | 'chat';
+  contextWindow: string;
+  maxSteps: string;
+  outputStyle: string;
+  appendSystemPrompt: string;
+  allowedTools: string;
+  disallowedTools: string;
+  agentTeams: boolean;
+  autoMemory: boolean;
+  /** Let the agent answer with interactive UI (OpenUI) where it helps. */
+  generativeUi: boolean;
+  /** Extra environment for the engine: base URLs and the like (not keys). */
+  env: Record<string, string>;
+}
+
+export const DEFAULT_MODELS = [
+  'gemini:gemini-3.5-flash-lite',
+  'nim:nvidia/nemotron-3.5-super-vl-120b-a12b',
+  'openai:gpt-5.5',
+  'openrouter:openrouter/auto',
+  'ollama:qwen3.5:4b',
+  'raminfer:local',
+  'echo',
+];
+
+export const DEFAULTS: AppSettings = {
+  theme: 'system',
+  fontSize: 15,
+  chatWidth: 'normal',
+  sendKey: 'enter',
+  expandTools: false,
+  showTurnStats: true,
+  notifyOnDone: true,
+  reduceMotion: false,
+  enginePath: '',
+  defaultModel: '',
+  favoriteModels: DEFAULT_MODELS,
+  permissionMode: 'workspace-write',
+  planByDefault: false,
+  allowNetwork: false,
+  computerUse: false,
+  vision: false,
+  checkpoints: true,
+  profile: 'standard',
+  contextWindow: '',
+  maxSteps: '',
+  outputStyle: '',
+  appendSystemPrompt: '',
+  allowedTools: '',
+  disallowedTools: '',
+  agentTeams: false,
+  autoMemory: true,
+  generativeUi: true,
+  env: {},
+};
+
+const KEY = 'ramharness.settings.v1';
+
+export function loadSettings(): AppSettings {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) return { ...DEFAULTS, ...(JSON.parse(raw) as Partial<AppSettings>) };
+  } catch {
+    /* fall through */
+  }
+  return { ...DEFAULTS };
+}
+
+export function saveSettings(s: AppSettings): void {
+  localStorage.setItem(KEY, JSON.stringify(s));
+}
+
+/** Settings that change the engine's command line; a change restarts idle engines. */
+export function engineSignature(s: AppSettings): string {
+  return JSON.stringify([
+    s.enginePath, s.permissionMode, s.allowNetwork, s.computerUse, s.vision, s.checkpoints, s.profile,
+    s.contextWindow, s.maxSteps, s.outputStyle, s.appendSystemPrompt, s.allowedTools, s.disallowedTools,
+    s.agentTeams, s.autoMemory, s.env, s.defaultModel, s.generativeUi,
+  ]);
+}
+
+export function splitRoute(route: string): { provider: string; model: string } {
+  if (route === 'echo') return { provider: 'echo', model: '' };
+  const i = route.indexOf(':');
+  return i < 0 ? { provider: route, model: '' } : { provider: route.slice(0, i), model: route.slice(i + 1) };
+}
+
+export function serveArgs(s: AppSettings): string[] {
+  const args: string[] = [];
+  if (s.defaultModel) {
+    const { provider, model } = splitRoute(s.defaultModel);
+    if (provider) args.push('--provider', provider);
+    if (model) args.push('--model', model);
+  }
+  if (s.permissionMode !== 'default') args.push('--permission-mode', s.permissionMode);
+  if (s.allowNetwork) args.push('--allow-network');
+  if (s.computerUse) args.push('--computer-use');
+  if (s.vision) args.push('--vision');
+  if (!s.checkpoints) args.push('--no-checkpoints');
+  if (s.profile !== 'standard') args.push('--profile', s.profile);
+  if (s.contextWindow.trim()) args.push('--context-window', s.contextWindow.trim());
+  if (s.maxSteps.trim()) args.push('--max-steps', s.maxSteps.trim());
+  if (s.outputStyle.trim()) args.push('--output-style', s.outputStyle.trim());
+  if (s.appendSystemPrompt.trim()) args.push('--append-system-prompt', s.appendSystemPrompt.trim());
+  if (s.allowedTools.trim()) args.push('--allowed-tools', s.allowedTools.trim());
+  if (s.disallowedTools.trim()) args.push('--disallowed-tools', s.disallowedTools.trim());
+  return args;
+}
+
+export function engineEnv(s: AppSettings): Record<string, string> {
+  const env: Record<string, string> = { ...s.env };
+  if (s.agentTeams) env.RAMHARNESS_AGENT_TEAMS = '1';
+  if (!s.autoMemory) env.RAMHARNESS_AUTO_MEMORY = '0';
+  return env;
+}

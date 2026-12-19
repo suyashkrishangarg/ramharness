@@ -1,0 +1,166 @@
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { ask } from '@tauri-apps/plugin-dialog';
+import { renderMarkdown } from '../lib/markdown';
+import { diffLines, type ToolChange } from '../lib/transcript';
+import * as Icon from './icons';
+
+/** Closes on an outside click or Escape. */
+export function useDismiss<T extends HTMLElement>(open: boolean, close: () => void) {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) close();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        close();
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey, true);
+    };
+  }, [open, close]);
+  // A popup opening up or down gets at most the room between its anchor and
+  // the window edge, and scrolls inside it.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const anchor = el?.parentElement;
+    if (!open || !el || !anchor || !el.classList.contains('pop')) return;
+    const box = anchor.getBoundingClientRect();
+    const room = el.classList.contains('up') ? box.top - 56 : window.innerHeight - box.bottom - 12;
+    el.style.maxHeight = `${Math.max(160, Math.floor(room))}px`;
+    el.style.overflowY = 'auto';
+  }, [open]);
+  return ref;
+}
+
+export async function copyText(text: string): Promise<void> {
+  await navigator.clipboard.writeText(text);
+}
+
+export function Markdown({ text, streaming }: { text: string; streaming?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const html = renderMarkdown(text);
+  const onClick = (e: React.MouseEvent) => {
+    const el = e.target as HTMLElement;
+    const copy = el.closest('[data-copy]');
+    if (copy) {
+      const code = copy.closest('.code')?.querySelector('code')?.textContent ?? '';
+      void copyText(code);
+      copy.textContent = 'Copied';
+      setTimeout(() => (copy.textContent = 'Copy'), 1400);
+      return;
+    }
+    const link = el.closest('a[data-external]') as HTMLAnchorElement | null;
+    if (link) {
+      e.preventDefault();
+      const href = link.getAttribute('href') ?? '';
+      if (/^https?:|^mailto:/.test(href)) void openUrl(href);
+    }
+  };
+  return (
+    <div className="prose" ref={ref} onClick={onClick}>
+      <div dangerouslySetInnerHTML={{ __html: html }} />
+      {streaming && <span className="cursor" />}
+    </div>
+  );
+}
+
+export function CopyButton({ text, title = 'Copy' }: { text: string; title?: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      className="icon-btn sm"
+      title={title}
+      onClick={() => {
+        void copyText(text);
+        setDone(true);
+        setTimeout(() => setDone(false), 1200);
+      }}
+    >
+      {done ? <Icon.Check size={14} /> : <Icon.Copy size={14} />}
+    </button>
+  );
+}
+
+export function DiffView({ change }: { change: ToolChange }) {
+  const lines = diffLines(change);
+  const shown = lines.slice(0, 600);
+  return (
+    <div className="diff">
+      {shown.map((l, i) =>
+        l.type === 'hunk' ? (
+          <div key={i} className="ln hunk">{l.text}</div>
+        ) : l.type === 'file' ? (
+          <div key={i} className="ln file">{l.text}</div>
+        ) : (
+          <div key={i} className={`ln ${l.type}`}>
+            <span className="g">{l.type === 'add' ? '+' : l.type === 'del' ? '−' : ' '}</span>
+            <span>{l.text || ' '}</span>
+          </div>
+        ),
+      )}
+      {lines.length > shown.length && <div className="ln hunk">… {lines.length - shown.length} more lines</div>}
+    </div>
+  );
+}
+
+export function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label?: string }) {
+  return (
+    <button role="switch" aria-checked={on} aria-label={label} className={`switch ${on ? 'on' : ''}`} onClick={() => onChange(!on)} />
+  );
+}
+
+export function Row({ title, desc, children, stack }: { title: ReactNode; desc?: ReactNode; children?: ReactNode; stack?: boolean }) {
+  return (
+    <div className={`row ${stack ? 'stack' : ''}`}>
+      <div className="lbl">
+        <b>{title}</b>
+        {desc && <span>{desc}</span>}
+      </div>
+      {children && <div className="ctl">{children}</div>}
+    </div>
+  );
+}
+
+export function formatTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k`;
+  return String(n);
+}
+
+export function formatDuration(ms?: number): string {
+  if (ms === undefined || ms < 0) return '';
+  if (ms < 1000) return `${ms}ms`;
+  const s = ms / 1000;
+  if (s < 60) return `${s.toFixed(s < 10 ? 1 : 0)}s`;
+  const m = Math.floor(s / 60);
+  return `${m}m ${Math.round(s % 60)}s`;
+}
+
+export function relativeDay(ms: number): string {
+  const d = new Date(ms);
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  if (ms >= start) return 'Today';
+  if (ms >= start - 86400000) return 'Yesterday';
+  if (ms >= start - 6 * 86400000) return 'Previous 7 days';
+  if (ms >= start - 29 * 86400000) return 'Previous 30 days';
+  return d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+}
+
+/** Asks before a step that is hard to undo. window.confirm does not block in
+ * this webview, so every confirmation goes through this. */
+export async function confirmAction(message: string, okLabel = 'OK', danger = false): Promise<boolean> {
+  try {
+    return await ask(message, { title: 'ramharness', kind: danger ? 'warning' : 'info', okLabel, cancelLabel: 'Cancel' });
+  } catch {
+    return false;
+  }
+}

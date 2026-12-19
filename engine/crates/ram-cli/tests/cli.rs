@@ -366,8 +366,13 @@ struct StdioServer {
 
 impl StdioServer {
     fn start(root: &Path) -> Self {
+        Self::start_with(root, &[])
+    }
+
+    fn start_with(root: &Path, extra: &[&std::ffi::OsStr]) -> Self {
         let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin!("ramharness"))
             .args(["serve", "--stdio", "--provider", "echo"])
+            .args(extra)
             .arg("--root")
             .arg(root)
             .stdin(Stdio::piped())
@@ -482,6 +487,44 @@ fn serve_stdio_answers_json_rpc_and_streams_prompt_events() {
     assert_eq!(after["error"]["data"]["kind"], "session_not_found");
 
     assert_eq!(server.finish(), 0);
+}
+
+/// The prompt a workspace command expands to, after `serve` runs it.
+fn expanded_workspace_command(trust: bool) -> String {
+    let temp = tempfile::tempdir().unwrap_or_else(|err| panic!("tempdir: {err}"));
+    let workspace = temp.path().join("ws");
+    let commands = workspace.join(".ramharness").join("commands");
+    std::fs::create_dir_all(&commands).unwrap_or_else(|err| panic!("commands dir: {err}"));
+    std::fs::write(commands.join("probe.md"), "Status: !`echo hi`\n")
+        .unwrap_or_else(|err| panic!("command: {err}"));
+    let mut extra: Vec<&std::ffi::OsStr> = vec!["--workspace".as_ref(), workspace.as_os_str()];
+    if trust {
+        extra.push("--trust-workspace".as_ref());
+    }
+    let mut server = StdioServer::start_with(&temp.path().join("root"), &extra);
+    server.call(1, "initialize", None);
+    server.call(2, "session/start", Some(json!({"session_id": "trust"})));
+    let (prompt, _) = server.call(
+        3,
+        "session/prompt",
+        Some(json!({"session_id": "trust", "prompt": "/probe"})),
+    );
+    assert_eq!(prompt["result"]["status"], "completed", "{prompt}");
+    prompt["result"]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[test]
+fn serve_runs_workspace_shell_only_with_trust_workspace() {
+    let untrusted = expanded_workspace_command(false);
+    assert!(
+        untrusted.contains("the workspace is not trusted"),
+        "{untrusted}"
+    );
+    let trusted = expanded_workspace_command(true);
+    assert!(!trusted.contains("not trusted"), "{trusted}");
 }
 
 #[cfg(windows)]

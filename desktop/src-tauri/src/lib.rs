@@ -1,0 +1,440 @@
+//! The desktop shell. The UI (in `../src`) is a client of `ramharness serve --stdio`;
+//! this side only owns what a webview cannot do: child processes, files, the
+//! OS credential store. No engine logic lives here (Phases.md §13: the UI is a
+//! client, not a dependency).
+
+use std::collections::HashMap;
+use std::io::BufRead;
+use std::io::BufReader;
+use std::io::Write;
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::Child;
+use std::process::ChildStdin;
+use std::process::Command;
+use std::process::Stdio;
+use std::sync::Mutex;
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::Ordering;
+
+use serde::Serialize;
+use tauri::AppHandle;
+use tauri::Emitter;
+use tauri::State;
+
+/// Environment variables whose values are kept in the OS credential store
+/// and handed to the engine when it starts. Names match the engine's
+/// provider families (engine/crates/ram-server/src/provider/mod.rs).
+const SECRET_NAMES: &[&str] = &[
+    "GEMINI_API_KEY",
+    "OPENAI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "NVIDIA_API_KEY",
+    "RAMHARNESS_COMPATIBLE_API_KEY",
+];
+const KEYRING_SERVICE: &str = "ramharness";
+
+struct EngineProc {
+    child: Child,
+    stdin: ChildStdin,
+}
+
+#[derive(Default)]
+struct Engines {
+    next: AtomicU32,
+    procs: Mutex<HashMap<u32, EngineProc>>,
+}
+
+#[derive(Clone, Serialize)]
+struct LinePayload {
+    id: u32,
+    line: String,
+}
+
+#[derive(Clone, Serialize)]
+struct ExitPayload {
+    id: u32,
+    code: Option<i32>,
+}
+
+#[derive(Serialize)]
+struct CliOutput {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+fn no_window(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
+
+fn secret_entry(name: &str) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(KEYRING_SERVICE, name).map_err(|err| err.to_string())
+}
+
+/// Stored secrets, as environment variables.
+fn secret_env() -> Vec<(String, String)> {
+    SECRET_NAMES
+        .iter()
+        .filter_map(|name| {
+            let value = secret_entry(name).ok()?.get_password().ok()?;
+            (!value.is_empty()).then(|| ((*name).to_string(), value))
+        })
+        .collect()
+}
+
+fn apply_env(cmd: &mut Command, env: &HashMap<String, String>) {
+    for (key, value) in secret_env() {
+        cmd.env(key, value);
+    }
+    for (key, value) in env {
+        if value.is_empty() {
+            continue;
+        }
+        cmd.env(key, value);
+    }
+}
+
+#[tauri::command]
+fn engine_start(
+    app: AppHandle,
+    engines: State<'_, Engines>,
+    exe: String,
+    args: Vec<String>,
+    cwd: Option<String>,
+    env: HashMap<String, String>,
+) -> Result<u32, String> {
+    let mut cmd = Command::new(&exe);
+    cmd.args(&args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(dir) = cwd.as_deref().filter(|dir| Path::new(dir).is_dir()) {
+        cmd.current_dir(dir);
+    }
+    apply_env(&mut cmd, &env);
+    no_window(&mut cmd);
+    let mut child = cmd
+        .spawn()
+        .map_err(|err| format!("could not start {exe}: {err}"))?;
+    let stdin = child.stdin.take().ok_or("no stdin")?;
+    let stdout = child.stdout.take().ok_or("no stdout")?;
+    let stderr = child.stderr.take().ok_or("no stderr")?;
+    let id = engines.next.fetch_add(1, Ordering::Relaxed) + 1;
+
+    let out_app = app.clone();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if line.trim().is_empty() {
+                continue;
+            }
+            let _ = out_app.emit("engine-line", LinePayload { id, line });
+        }
+        let _ = out_app.emit("engine-exit", ExitPayload { id, code: None });
+    });
+    let err_app = app.clone();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines() {
+            let Ok(line) = line else { break };
+            let _ = err_app.emit("engine-stderr", LinePayload { id, line });
+        }
+    });
+    engines
+        .procs
+        .lock()
+        .map_err(|_| "engine table poisoned")?
+        .insert(id, EngineProc { child, stdin });
+    Ok(id)
+}
+
+#[tauri::command]
+fn engine_send(engines: State<'_, Engines>, id: u32, line: String) -> Result<(), String> {
+    let mut procs = engines.procs.lock().map_err(|_| "engine table poisoned")?;
+    let proc = procs.get_mut(&id).ok_or("the engine is not running")?;
+    proc.stdin
+        .write_all(line.as_bytes())
+        .and_then(|()| proc.stdin.write_all(b"\n"))
+        .and_then(|()| proc.stdin.flush())
+        .map_err(|err| format!("the engine stopped reading: {err}"))
+}
+
+#[tauri::command]
+fn engine_stop(engines: State<'_, Engines>, id: u32) -> Result<(), String> {
+    let proc = engines
+        .procs
+        .lock()
+        .map_err(|_| "engine table poisoned")?
+        .remove(&id);
+    if let Some(mut proc) = proc {
+        // Closing stdin ends `serve --stdio` cleanly; kill if it lingers.
+        drop(proc.stdin);
+        std::thread::spawn(move || {
+            for _ in 0..30 {
+                if let Ok(Some(_)) = proc.child.try_wait() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            let _ = proc.child.kill();
+            let _ = proc.child.wait();
+        });
+    }
+    Ok(())
+}
+
+/// Runs the CLI once (`ramharness skills --json`, `mcp add`, ...).
+#[tauri::command]
+async fn cli(
+    exe: String,
+    args: Vec<String>,
+    cwd: Option<String>,
+    env: HashMap<String, String>,
+) -> Result<CliOutput, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut cmd = Command::new(&exe);
+        cmd.args(&args).stdin(Stdio::null());
+        if let Some(dir) = cwd.as_deref().filter(|dir| Path::new(dir).is_dir()) {
+            cmd.current_dir(dir);
+        }
+        apply_env(&mut cmd, &env);
+        no_window(&mut cmd);
+        let output = cmd
+            .output()
+            .map_err(|err| format!("could not run {exe}: {err}"))?;
+        Ok(CliOutput {
+            code: output.status.code(),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        })
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("RAMHARNESS_USER_HOME")
+        .or_else(|| std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }))
+        .map(PathBuf::from)
+}
+
+#[tauri::command]
+fn home_dir() -> Option<String> {
+    home().map(|path| path.to_string_lossy().into_owned())
+}
+
+/// Finds the engine: a chosen path, next to this app, the installer's folder,
+/// PATH, then a source checkout's build output.
+#[tauri::command]
+fn resolve_engine(preferred: Option<String>) -> Option<String> {
+    let exe_name = if cfg!(windows) { "ramharness.exe" } else { "ramharness" };
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(path) = preferred.filter(|p| !p.trim().is_empty()) {
+        candidates.push(PathBuf::from(path));
+    }
+    if let Ok(me) = std::env::current_exe() {
+        let mut dir = me.parent().map(Path::to_path_buf);
+        if let Some(d) = &dir {
+            candidates.push(d.join(exe_name));
+        }
+        // A checkout: desktop/src-tauri/target/<profile>/ -> engine/target/<profile>/
+        for _ in 0..6 {
+            let Some(d) = dir else { break };
+            for profile in ["release", "debug"] {
+                candidates.push(d.join("engine").join("target").join(profile).join(exe_name));
+            }
+            dir = d.parent().map(Path::to_path_buf);
+        }
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        candidates.push(PathBuf::from(local).join("Programs").join("ramharness").join(exe_name));
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            candidates.push(dir.join(exe_name));
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|path| path.is_file())
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
+/// Reads a text file; a missing file is `None`.
+#[tauri::command]
+fn read_text(path: String) -> Result<Option<String>, String> {
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(format!("{path}: {err}")),
+    }
+}
+
+/// Writes a settings or memory file the user edits in the app.
+#[tauri::command]
+fn write_text(path: String, content: String) -> Result<(), String> {
+    let path = PathBuf::from(path);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    }
+    std::fs::write(&path, content).map_err(|err| format!("{}: {err}", path.display()))
+}
+
+const SKIP_DIRS: &[&str] = &[
+    ".git", "node_modules", "target", "dist", "build", ".next", "__pycache__", ".venv",
+    "venv", ".ramharness", ".trail", ".idea", ".vs", "out", ".cache",
+];
+
+#[derive(Serialize)]
+struct FileEntry {
+    path: String,
+    dir: bool,
+}
+
+/// The workspace's files, relative and `/`-separated, for `@` mentions and
+/// the file panel. Build output and dependency folders are skipped.
+#[tauri::command]
+async fn list_files(root: String, limit: Option<usize>) -> Result<Vec<FileEntry>, String> {
+    let limit = limit.unwrap_or(8000);
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(root);
+        let mut out = Vec::new();
+        let mut stack = vec![root.clone()];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
+            entries.sort_by_key(|e| e.file_name());
+            for entry in entries {
+                if out.len() >= limit {
+                    return out;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let Ok(kind) = entry.file_type() else { continue };
+                let path = entry.path();
+                let rel = path
+                    .strip_prefix(&root)
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_default();
+                if kind.is_dir() {
+                    if SKIP_DIRS.contains(&name.as_str()) {
+                        continue;
+                    }
+                    out.push(FileEntry { path: rel, dir: true });
+                    stack.push(path);
+                } else if kind.is_file() {
+                    out.push(FileEntry { path: rel, dir: false });
+                }
+            }
+        }
+        out
+    })
+    .await
+    .map_err(|err| err.to_string())
+}
+
+/// Deletes a session's log folder. Only a uuid-named folder directly under
+/// the session root.
+#[tauri::command]
+fn delete_session(root: String, session_id: String) -> Result<(), String> {
+    let valid = session_id.len() == 36
+        && session_id.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    if !valid {
+        return Err("not a session id".into());
+    }
+    let dir = Path::new(&root).join(&session_id);
+    if dir.is_dir() {
+        std::fs::remove_dir_all(&dir).map_err(|err| format!("{}: {err}", dir.display()))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn secret_status() -> HashMap<String, bool> {
+    SECRET_NAMES
+        .iter()
+        .map(|name| {
+            let set = secret_entry(name)
+                .and_then(|e| e.get_password().map_err(|err| err.to_string()))
+                .is_ok_and(|v| !v.is_empty());
+            ((*name).to_string(), set)
+        })
+        .collect()
+}
+
+#[tauri::command]
+fn secret_set(name: String, value: String) -> Result<(), String> {
+    if !SECRET_NAMES.contains(&name.as_str()) {
+        return Err(format!("{name} is not a key this app stores"));
+    }
+    let entry = secret_entry(&name)?;
+    if value.trim().is_empty() {
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(err) => Err(err.to_string()),
+        }
+    } else {
+        entry
+            .set_password(value.trim())
+            .map_err(|err| err.to_string())
+    }
+}
+
+/// Whether a key is in the app's own environment (set outside the app).
+#[tauri::command]
+fn env_present(names: Vec<String>) -> HashMap<String, bool> {
+    names
+        .into_iter()
+        .map(|name| {
+            let set = std::env::var(&name).is_ok_and(|v| !v.is_empty());
+            (name, set)
+        })
+        .collect()
+}
+
+/// A folder named on the command line (`ramharness-desktop C:\\code\\app`),
+/// opened as a project.
+#[tauri::command]
+fn launch_folder() -> Option<String> {
+    std::env::args()
+        .skip(1)
+        .find(|arg| !arg.starts_with('-') && Path::new(arg).is_dir())
+        .map(|arg| {
+            std::fs::canonicalize(&arg)
+                .map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_string())
+                .unwrap_or(arg)
+        })
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
+        .manage(Engines::default())
+        .invoke_handler(tauri::generate_handler![
+            engine_start,
+            engine_send,
+            engine_stop,
+            cli,
+            home_dir,
+            resolve_engine,
+            read_text,
+            write_text,
+            list_files,
+            delete_session,
+            secret_status,
+            secret_set,
+            env_present,
+            launch_folder,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running the ramharness desktop app");
+}
