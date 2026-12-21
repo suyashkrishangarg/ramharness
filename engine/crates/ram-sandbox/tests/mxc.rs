@@ -614,7 +614,8 @@ fn a_tapped_run_streams_its_output_before_it_ends() {
     // Prints at once, then is busy for a few seconds before printing again. On
     // Windows cmd counts by itself: starting PowerShell is refused on some builds.
     #[cfg(windows)]
-    let script = "echo first-line& (for /L %i in (1,1,1000000) do @if 1==2 echo no) & echo second-line";
+    let script =
+        "echo first-line& (for /L %i in (1,1,1000000) do @if 1==2 echo no) & echo second-line";
     #[cfg(unix)]
     let script = "echo first-line; sleep 3; echo second-line";
 
