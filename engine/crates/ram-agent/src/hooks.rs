@@ -1827,7 +1827,9 @@ mod tests {
         let display = if cfg!(windows) {
             format!("echo {answer}")
         } else {
-            format!("echo '{answer}'")
+            // printf, not echo: sh's echo turns the `\n` in the JSON into a
+            // real newline, which is not valid JSON.
+            format!("printf '%s\\n' '{answer}'")
         };
         let hooks = hooks(json!({"hooks": {
             "MessageDisplay": [{"matcher": "ignored", "hooks": [{"type": "command", "command": display}]}],

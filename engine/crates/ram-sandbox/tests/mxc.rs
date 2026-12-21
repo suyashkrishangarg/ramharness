@@ -106,8 +106,16 @@ fn shell(script: &str, cwd: &Path) -> CommandSpec {
 }
 
 fn curl(host: &str, port: u16, cwd: &Path) -> CommandSpec {
+    // The system curl: the sandbox reads only the operating system's folders,
+    // so a Homebrew curl first on PATH (`/usr/local` on Intel Macs) cannot
+    // load its libraries.
+    let program = if Path::new("/usr/bin/curl").is_file() {
+        "/usr/bin/curl"
+    } else {
+        "curl"
+    };
     let argv = vec![
-        "curl".to_string(),
+        program.to_string(),
         "--silent".to_string(),
         "--show-error".to_string(),
         "--max-time".to_string(),

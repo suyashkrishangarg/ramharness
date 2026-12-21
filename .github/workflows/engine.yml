@@ -100,7 +100,7 @@ jobs:
 
   sandbox-macos:
     name: sandbox (macos arm64)
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - name: Checkout
@@ -186,6 +186,12 @@ jobs:
       - name: Install Bubblewrap on Linux
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y bubblewrap slirp4netns iptables
+
+      # Ubuntu 24.04 can restrict unprivileged user namespaces through AppArmor, which stops
+      # Bubblewrap setting up its loopback (`RTM_NEWADDR: Operation not permitted`).
+      - name: Allow user namespaces for Bubblewrap on Linux
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
       - name: Build the engine binary
         run: cargo build -p ramharness-cli --locked

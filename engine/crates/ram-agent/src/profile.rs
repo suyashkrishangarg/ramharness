@@ -495,6 +495,9 @@ mod tests {
         assert_eq!(single.without_tool(&only).tools.len(), 1);
     }
 
+    // Windows PowerShell 5.1 exists only on Windows, and its path is told
+    // apart with Windows path rules.
+    #[cfg(windows)]
     #[test]
     fn windows_powershell_is_named_and_its_syntax_is_stated() {
         use ram_tools::shell::Shell;
