@@ -30,8 +30,10 @@ export function Palette() {
       { key: 'models', label: 'Models', icon: Icon.Cpu, run: close(() => s.openSettings('models')) },
       { key: 'keys', label: 'API keys', icon: Icon.Key, run: close(() => s.openSettings('keys')) },
       { key: 'connectors', label: 'Connectors (MCP)', icon: Icon.Plug, run: close(() => s.openSettings('connectors')) },
-      { key: 'theme', label: 'Toggle light / dark', icon: Icon.Moon, run: close(() => s.update({ theme: document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark' })) },
+      { key: 'theme', label: 'Toggle light / dark', icon: Icon.Moon, run: close(() => s.toggleTheme()) },
       { key: 'side', label: 'Toggle sidebar', hint: 'Ctrl B', icon: Icon.Sidebar, run: close(() => s.toggleSidebar()) },
+      { key: 'library', label: 'Library', icon: Icon.Library, run: close(() => s.setView('library')) },
+      { key: 'scheduled', label: 'Scheduled tasks', icon: Icon.Clock, run: close(() => s.setView('scheduled')) },
       { key: 'files', label: 'Show files', icon: Icon.Folder, run: close(() => s.setRight('files')) },
       { key: 'changes', label: 'Show changes', icon: Icon.Pencil, run: close(() => s.setRight('changes')) },
     ];

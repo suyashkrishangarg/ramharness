@@ -37,6 +37,12 @@ export const Mark = ({ size = 20, className }: P) => (
   />
 );
 
+export const Star = ({ filled, ...p }: P & { filled?: boolean }) => <I {...p}><path d="m12 4 2.4 5 5.6.7-4.1 3.8 1.1 5.5-5-2.8-5 2.8 1.1-5.5L4 9.7 9.6 9z" fill={filled ? 'currentColor' : 'none'} /></I>;
+export const Window = (p: P) => <I {...p}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M6.5 6.5h.01M9.5 6.5h.01" /></I>;
+export const Shapes = (p: P) => <I {...p}><circle cx="8" cy="8" r="4.5" /><path d="M13 13h7.5v7.5H13zM8 16l4 5H4z" /></I>;
+export const Flow = (p: P) => <I {...p}><path d="M4 4h6v5H4zM14 15h6v5h-6zM7 9v8.5h7" /></I>;
+export const Library = (p: P) => <I {...p}><path d="M4 4h4v16H4zM10 4h4v16h-4zM16.2 5l3.6-.8L22 19l-3.6.8z" /></I>;
+export const Clock = (p: P) => <I {...p}><circle cx="12" cy="12" r="8.5" /><path d="M12 7v5l3.5 2" /></I>;
 export const Plus = (p: P) => <I {...p}><path d="M12 5v14M5 12h14" /></I>;
 export const Search = (p: P) => <I {...p}><circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.2-4.2" /></I>;
 export const Sidebar = (p: P) => <I {...p}><rect x="3" y="4" width="18" height="16" rx="4" /><path d="M9 4v16" /></I>;

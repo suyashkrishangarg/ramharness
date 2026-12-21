@@ -4,6 +4,7 @@ import { joinPath, native } from '../lib/bridge';
 import { highlight, languageOf } from '../lib/markdown';
 import { useStore } from '../lib/store';
 import { diffStats } from '../lib/transcript';
+import { ArtifactPanel } from './Artifacts';
 import { CopyButton, DiffView, formatTokens } from './common';
 import { MODES } from './Composer';
 import * as Icon from './icons';
@@ -220,16 +221,52 @@ function Info() {
   );
 }
 
-const TITLES = { files: 'Files', changes: 'Changes', tasks: 'Tasks', info: 'Details' } as const;
+const TITLES = { artifacts: 'Artifacts', files: 'Files', changes: 'Changes', tasks: 'Tasks', info: 'Details' } as const;
+
+/** Drags the panel's left edge; the arrow keys move it too. */
+function Grip() {
+  const s = useStore();
+  return (
+    <div
+      className="grip"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Panel width"
+      aria-valuenow={s.rightWidth}
+      tabIndex={0}
+      onDoubleClick={() => s.setRightWidth(460)}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowLeft') s.setRightWidth(s.rightWidth + 24);
+        if (e.key === 'ArrowRight') s.setRightWidth(s.rightWidth - 24);
+      }}
+      onPointerDown={(e) => {
+        const el = e.currentTarget;
+        el.setPointerCapture(e.pointerId);
+        // A frame under the pointer would swallow the drag.
+        document.body.classList.add('dragging');
+        const move = (m: PointerEvent) => s.setRightWidth(window.innerWidth - m.clientX);
+        const stop = () => {
+          document.body.classList.remove('dragging');
+          el.removeEventListener('pointermove', move);
+        };
+        el.addEventListener('pointermove', move);
+        el.addEventListener('lostpointercapture', stop, { once: true });
+      }}
+    />
+  );
+}
 
 export function RightPanel() {
   const s = useStore();
+  const chat = s.active();
   if (!s.rightPanel) return null;
+  const tabs = (Object.keys(TITLES) as (keyof typeof TITLES)[]).filter((k) => k !== 'artifacts' || s.rightPanel === k || (chat && s.artifacts(chat).length > 0));
   return (
-    <aside className="right" aria-label={TITLES[s.rightPanel]}>
+    <aside className="right" aria-label={TITLES[s.rightPanel]} style={{ width: s.rightWidth }}>
+      <Grip />
       <div className="right-head">
         <div className="seg panel-tabs" role="tablist">
-          {(Object.keys(TITLES) as (keyof typeof TITLES)[]).map((k) => (
+          {tabs.map((k) => (
             <button key={k} role="tab" aria-selected={s.rightPanel === k} className={s.rightPanel === k ? 'on' : ''} onClick={() => s.showPanel(k)}>
               {TITLES[k]}
             </button>
@@ -245,12 +282,13 @@ export function RightPanel() {
           <Icon.X size={15} />
         </button>
       </div>
-      <div className="right-body">
+      {s.rightPanel === 'artifacts' && chat && <ArtifactPanel chat={chat} />}
+      {s.rightPanel !== 'artifacts' && <div className="right-body">
         {s.rightPanel === 'files' && <Files />}
         {s.rightPanel === 'changes' && <Changes />}
         {s.rightPanel === 'tasks' && <Tasks />}
         {s.rightPanel === 'info' && <Info />}
-      </div>
+      </div>}
     </aside>
   );
 }

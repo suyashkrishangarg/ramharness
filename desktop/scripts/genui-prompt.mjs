@@ -1,8 +1,8 @@
-// Writes the OpenUI generative-UI prompt the desktop app appends to the
-// engine's system prompt (--append-system-prompt-file). Regenerate after
+// Writes the OpenUI generative-UI reference the desktop app gives the engine as a skill
+// (src/lib/genui-skill.ts). Regenerate after
 // upgrading @openuidev/react-ui:  node scripts/genui-prompt.mjs
 //
-// The prompt goes with every turn, so it lists only the components a chat answer usually needs.
+// The model reads it before it draws, so it lists only the components a chat answer usually needs.
 // The renderer (src/components/GenUI.tsx) still knows the whole library, so a model that uses
 // another component is still drawn.
 import { writeFileSync } from 'node:fs';
@@ -57,7 +57,7 @@ let prompt = library.prompt({
 // about $variables, Query() and @Filter/@Sort pipelines, which need bindings or tools.
 prompt = prompt
   .split('\n')
-  .filter((line) => !(line.startsWith('- ') && (mentions(line) || /\$[a-z]|Query\(|@Filter|@Sort|@Each/.test(line))))
+  .filter((line) => !(line.startsWith('- ') && (mentions(line) || /realistic\/plausible/.test(line) || /\$[a-z]|Query\(|@Filter|@Sort|@Each/.test(line))))
   .join('\n');
 
 writeFileSync(new URL('../src/lib/genui-prompt.txt', import.meta.url), prompt);

@@ -2,8 +2,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { native } from '../lib/bridge';
 import type { PermissionMode } from '../lib/settings';
-import { type Attachment, type Chat, providerOf, store } from '../lib/store';
+import { type Attachment, type Chat, store } from '../lib/store';
+import { EFFORTS, type Effort, modelName, settingsLabel } from '../lib/models';
+import { ModelPicker } from './ModelPicker';
 import { formatTokens, useDismiss } from './common';
+import { MAX_FILE_CHARS, type TextFile, isText, withFiles } from '../lib/attach';
 import * as Icon from './icons';
 
 export const MODES: { id: PermissionMode; label: string; desc: string; icon: typeof Icon.Eye }[] = [
@@ -22,6 +25,8 @@ interface Cmd {
 const LOCAL: Cmd[] = [
   { name: 'clear', desc: 'Start a new chat', local: true },
   { name: 'model', desc: 'Switch the model', local: true },
+  { name: 'effort', desc: 'How long the model thinks: off, low, medium, high, max or auto', local: true },
+  { name: 'temperature', desc: 'How varied the replies are: 0 to 2, or auto', local: true },
   { name: 'plan', desc: 'Toggle plan mode', local: true },
   { name: 'mode', desc: 'Change what the agent may do', local: true },
   { name: 'cost', desc: 'Tokens used in this chat', local: true },
@@ -86,79 +91,6 @@ export function ContextRing({ used, max = 128000 }: { used: number; max?: number
   );
 }
 
-const PROVIDER_NAMES: Record<string, string> = {
-  nim: 'NVIDIA', gemini: 'Gemini', openai: 'OpenAI', openrouter: 'OpenRouter', ollama: 'Ollama',
-  raminfer: 'raminfer', compatible: 'Compatible server', echo: 'Offline test',
-};
-
-export function providerName(route: string): string {
-  const p = providerOf(route);
-  return PROVIDER_NAMES[p] ?? p;
-}
-
-/** A short display name: "nim:nvidia/nemotron-3.5-super-vl-120b-a12b" → "nemotron-3.5-super-vl-120b-a12b". */
-export function modelName(route: string): string {
-  if (!route.includes(':')) return route === 'echo' ? 'Echo (no model)' : route;
-  const model = route.slice(route.indexOf(':') + 1);
-  if (providerOf(route) === 'raminfer' && model === 'local') return 'Local model';
-  return model.includes('/') ? model.slice(model.lastIndexOf('/') + 1) : model;
-}
-
-export function ModelMenu({ chat, onClose, up = true }: { chat: Chat; onClose: () => void; up?: boolean }) {
-  const [custom, setCustom] = useState('');
-  const ref = useDismiss<HTMLDivElement>(true, onClose);
-  const s = store.settings;
-  const current = chat.model || store.defaultRoute;
-  const pick = (route: string) => {
-    if (store.readiness(route) === 'missing') {
-      store.toast(`Add a ${providerName(route)} key first.`, 'info');
-      store.openSettings('keys');
-      onClose();
-      return;
-    }
-    void store.setModel(chat, route);
-    onClose();
-  };
-  const routes = s.favoriteModels.includes(current) || !current ? s.favoriteModels : [current, ...s.favoriteModels];
-  const ready = routes.filter((m) => store.readiness(m) !== 'missing');
-  const missing = routes.filter((m) => store.readiness(m) === 'missing');
-  const row = (m: string) => {
-    const r = store.readiness(m);
-    return (
-      <button key={m} className={`opt ${r === 'missing' ? 'dim' : ''}`} onClick={() => pick(m)}>
-        <span className="main">
-          <span>{modelName(m)}</span>
-          <span className="d">
-            {providerName(m)}
-            {r === 'local' ? ' · on this computer' : r === 'missing' ? ' · add a key' : ''}
-          </span>
-        </span>
-        {current === m && <Icon.Check size={15} className="tick" />}
-      </button>
-    );
-  };
-  return (
-    <div className={`pop ${up ? 'up' : 'down'}`} ref={ref} style={{ left: 0, width: 340 }}>
-      <div className="pop-label">Model for this chat</div>
-      {ready.map(row)}
-      {missing.length > 0 && <div className="pop-label">Needs an API key</div>}
-      {missing.map(row)}
-      <div className="menu-sep" />
-      <div className="opt-input">
-        <input
-          className="input"
-          placeholder="provider:model, then Enter"
-          value={custom}
-          onChange={(e) => setCustom(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && custom.trim()) pick(custom.trim());
-          }}
-        />
-      </div>
-    </div>
-  );
-}
-
 export function ModeMenu({ chat, onClose, up = true }: { chat: Chat; onClose: () => void; up?: boolean }) {
   const ref = useDismiss<HTMLDivElement>(true, onClose);
   return (
@@ -210,10 +142,38 @@ function readImage(file: File): Promise<Attachment | null> {
   });
 }
 
+/** What can go with a message, behind one plus button. */
+function AddMenu({ onFiles, onInsert, onFolder, onClose }: { onFiles: () => void; onInsert: (text: string) => void; onFolder: () => void; onClose: () => void }) {
+  const ref = useDismiss<HTMLDivElement>(true, onClose);
+  const row = (icon: typeof Icon.Plus, label: string, desc: string, run: () => void) => {
+    const I = icon;
+    return (
+      <button className="opt" onClick={() => { onClose(); run(); }}>
+        <I size={16} />
+        <span className="main">
+          <span>{label}</span>
+          <span className="d">{desc}</span>
+        </span>
+      </button>
+    );
+  };
+  return (
+    <div className="pop up" ref={ref} style={{ left: 0, width: 340 }}>
+      {row(Icon.Paperclip, 'Add files or images', 'From anywhere; you can also drop or paste them', onFiles)}
+      {row(Icon.At, 'Mention a project file', 'Type @ and part of its name', () => onInsert('@'))}
+      {row(Icon.Slash, 'Use a command or skill', 'Type / to see them all', () => onInsert('/'))}
+      <div className="menu-sep" />
+      {row(Icon.Folder, 'Add another folder', 'The agent may work there too, in this chat', onFolder)}
+      {row(Icon.Plug, 'Connectors', 'Tools from other apps and services', () => store.openSettings('connectors'))}
+    </div>
+  );
+}
+
 export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean; focusKey?: number }) {
   const [text, setText] = useState(chat.draft);
   const [images, setImages] = useState<Attachment[]>([]);
-  const [menu, setMenu] = useState<null | 'model' | 'mode'>(null);
+  const [attached, setAttached] = useState<TextFile[]>([]);
+  const [menu, setMenu] = useState<null | 'model' | 'mode' | 'add'>(null);
   const [sel, setSel] = useState(0);
   const [cmds, setCmds] = useState<Cmd[]>(LOCAL);
   const [caret, setCaret] = useState(0);
@@ -224,6 +184,7 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
 
   useEffect(() => {
     setImages([]);
+    setAttached([]);
   }, [chat.key]);
   // A new chat, or a parent that filled `chat.draft` (a starter, "edit")
   // and bumped `focusKey`: load the draft and focus the box, without
@@ -329,6 +290,21 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
           if (arg) void store.setModel(chat, arg);
           else setMenu('model');
           return true;
+        case 'effort': {
+          const id = arg === 'auto' ? '' : (arg as Effort);
+          if (arg && EFFORTS.some((e) => e.id === id)) {
+            await store.setModelSettings(chat, { effort: id });
+            store.toast(`Effort: ${EFFORTS.find((e) => e.id === id)!.label}`, 'ok');
+          } else setMenu('model');
+          return true;
+        }
+        case 'temperature': {
+          const n = Number(arg);
+          if (arg === 'auto') await store.setModelSettings(chat, { temperature: null });
+          else if (arg && n >= 0 && n <= 2) await store.setModelSettings(chat, { temperature: n });
+          else setMenu('model');
+          return true;
+        }
         case 'plan':
           void store.setMode(chat, { plan: !chat.plan });
           return true;
@@ -369,7 +345,7 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
 
   const submit = async () => {
     const value = text.trim();
-    if (!value && !images.length) return;
+    if (!canSend) return;
     const m = /^\/(\S+)\s*([\s\S]*)$/.exec(value);
     if (m && LOCAL.some((c) => c.name === m[1] && c.local)) {
       setText('');
@@ -377,9 +353,11 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
       return;
     }
     const imgs = images;
+    const message = withFiles(value, attached);
     setText('');
     setImages([]);
-    await store.send(chat, value, imgs);
+    setAttached([]);
+    await store.send(chat, message, imgs);
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -443,14 +421,39 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
 
   const addFiles = async (list: FileList | null) => {
     if (!list) return;
-    const read = (await Promise.all([...list].map(readImage))).filter(Boolean) as Attachment[];
-    setImages((prev) => [...prev, ...read].slice(0, 20));
+    for (const file of [...list]) {
+      const image = await readImage(file);
+      if (image) {
+        setImages((prev) => [...prev, image].slice(0, 20));
+        continue;
+      }
+      const text = file.size <= MAX_FILE_CHARS * 4 ? await file.text().catch(() => '\0') : '';
+      if (!text && file.size > 0) store.toast(`${file.name} is too long to attach. Put it in the project and mention it with @.`, 'error');
+      else if (!isText(text)) store.toast(`${file.name} is not text or an image. Put it in the project and ask about it there.`, 'error');
+      else if (text.length > MAX_FILE_CHARS) store.toast(`${file.name} is too long to attach. Put it in the project and mention it with @.`, 'error');
+      else setAttached((prev) => [...prev.filter((f) => f.name !== file.name), { name: file.name, text }].slice(0, 10));
+    }
+  };
+  const insert = (what: string) => {
+    // A command starts a message; anything else goes at its end.
+    const next = what === '/' ? `/${text && ` ${text}`}` : `${text}${text && !/\s$/.test(text) ? ' ' : ''}${what}`;
+    const at = what === '/' ? 1 : next.length;
+    setText(next);
+    setCaret(at);
+    requestAnimationFrame(() => {
+      ta.current?.focus();
+      ta.current?.setSelectionRange(at, at);
+    });
+  };
+  const addFolder = async () => {
+    const dir = await openDialog({ directory: true, title: 'Add a folder to this chat' });
+    if (typeof dir === 'string') void store.addDir(chat, dir);
   };
 
   const modeInfo = MODES.find((m) => m.id === chat.mode) ?? MODES[1];
   const route = chat.model || store.defaultRoute;
-  const modelLabel = modelName(route);
-  const canSend = !!text.trim() || images.length > 0;
+  const tuned = settingsLabel(chat.effort, chat.temperature);
+  const canSend = !!text.trim() || images.length > 0 || attached.length > 0;
   const placeholder = chat.busy
     ? 'Add to what it is doing… (Enter steers, Esc stops)'
     : !chat.project
@@ -505,8 +508,17 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
             ))}
           </div>
         )}
-        {images.length > 0 && (
+        {(images.length > 0 || attached.length > 0) && (
           <div className="attachments">
+            {attached.map((f) => (
+              <div key={f.name} className="attach file-chip">
+                <Icon.File size={15} />
+                <span>{f.name}</span>
+                <button title="Remove" onClick={() => setAttached(attached.filter((x) => x !== f))}>
+                  <Icon.X size={12} />
+                </button>
+              </div>
+            ))}
             {images.map((im, i) => (
               <div key={i} className="attach">
                 <img src={im.dataUrl} alt={im.name} />
@@ -533,10 +545,13 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
           aria-label="Message"
         />
         <div className="composer-bar">
-          <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={(e) => void addFiles(e.target.files)} />
-          <button className="icon-btn" title="Attach images" onClick={() => fileInput.current?.click()}>
-            <Icon.Paperclip size={17} />
-          </button>
+          <input ref={fileInput} type="file" multiple hidden onChange={(e) => { void addFiles(e.target.files).then(() => { if (fileInput.current) fileInput.current.value = ''; }); }} />
+          <div style={{ position: 'relative' }}>
+            <button className={`icon-btn ${menu === 'add' ? 'on' : ''}`} title="Add files, folders and more" aria-haspopup="menu" aria-expanded={menu === 'add'} disabled={!chat.project} onClick={() => setMenu(menu === 'add' ? null : 'add')}>
+              <Icon.Plus size={18} />
+            </button>
+            {menu === 'add' && <AddMenu onFiles={() => fileInput.current?.click()} onInsert={insert} onFolder={() => void addFolder()} onClose={() => setMenu(null)} />}
+          </div>
           <div className="mode-wrap" style={{ position: 'relative' }}>
             <button className={`chip-btn ${chat.plan ? 'on' : ''}`} onClick={() => setMenu(menu === 'mode' ? null : 'mode')} title="What the agent may do (Shift+Tab: plan)">
               {chat.plan ? <Icon.Plan size={15} /> : <modeInfo.icon size={15} />}
@@ -546,18 +561,15 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
             {menu === 'mode' && <ModeMenu chat={chat} onClose={() => setMenu(null)} />}
           </div>
           <div className="grow" />
-          {chat.transcript.contextTokens > 0 && <ContextRing used={chat.transcript.contextTokens} max={Number(s.contextWindow) || 128000} />}
+          {chat.transcript.contextTokens > 0 && <ContextRing used={chat.transcript.contextTokens} max={store.contextWindow(route)} />}
           <div style={{ position: 'relative' }}>
-            <button className="chip-btn" onClick={() => setMenu(menu === 'model' ? null : 'model')} title="Model">
-              <span>{modelLabel}</span>
+            <button className="chip-btn model-chip" onClick={() => setMenu(menu === 'model' ? null : 'model')} title={`${route}: model, effort and temperature`} aria-haspopup="dialog" aria-expanded={menu === 'model'}>
+              <span className="name">{modelName(route)}</span>
+              {tuned && <span className="tuned">{tuned}</span>}
               <Icon.ChevronDown size={13} />
             </button>
             {menu === 'model' && (
-              <div style={{ position: 'absolute', right: 0, bottom: 0 }}>
-                <div style={{ position: 'relative', left: -300 }}>
-                  <ModelMenu chat={chat} onClose={() => setMenu(null)} />
-                </div>
-              </div>
+              <ModelPicker chat={chat} current={route} onPick={(r) => void store.setModel(chat, r)} onClose={() => setMenu(null)} />
             )}
           </div>
           {chat.busy && !canSend ? (
@@ -571,11 +583,6 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
           )}
         </div>
       </div>
-      {!hero && (
-        <div className="composer-hint">
-          {s.sendKey === 'enter' ? 'Enter to send · Shift+Enter for a new line' : 'Ctrl+Enter to send'} · @ files · / commands · Ctrl+K
-        </div>
-      )}
     </div>
   );
 }

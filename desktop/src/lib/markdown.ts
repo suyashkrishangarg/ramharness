@@ -1,6 +1,7 @@
 // Markdown to sanitized HTML, with highlighted code blocks.
 
 import { Marked, type Tokens } from 'marked';
+import { mathExtension } from './math';
 import DOMPurify from 'dompurify';
 import hljs from 'highlight.js/lib/common';
 
@@ -49,6 +50,8 @@ const marked = new Marked({
     },
   },
 });
+
+marked.use(mathExtension);
 
 export function renderMarkdown(text: string): string {
   const html = marked.parse(text, { async: false }) as string;

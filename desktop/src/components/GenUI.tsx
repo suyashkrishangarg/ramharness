@@ -4,6 +4,7 @@
 import { Component, useCallback, useState, type ReactNode } from 'react';
 import { BuiltinActionType, Renderer, type ParseResult } from '@openuidev/react-lang';
 import { parseErrors } from '../lib/genui-errors';
+import { GENUI_DARK, GENUI_LIGHT } from '../lib/genui-theme';
 import { ThemeProvider } from '@openuidev/react-ui';
 import { openuiLibrary } from '@openuidev/react-ui/genui-lib';
 import '@openuidev/react-ui/index.css';
@@ -58,7 +59,7 @@ export default function GenUI({ code, streaming, dark, onSend }: GenUIProps) {
         </div>
       )}
       <div className="genui">
-        <ThemeProvider mode={dark ? 'dark' : 'light'}>
+        <ThemeProvider mode={dark ? 'dark' : 'light'} lightTheme={GENUI_LIGHT} darkTheme={GENUI_DARK}>
           <Renderer
             response={code}
             library={openuiLibrary}

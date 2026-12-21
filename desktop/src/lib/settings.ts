@@ -2,6 +2,8 @@
 // the CLI also reads (permissions, routing, MCP) live in the engine's own
 // files and are edited there, so the terminal and the app agree.
 
+import type { Effort } from './models';
+
 export type Theme = 'system' | 'light' | 'dark';
 export type PermissionMode = 'default' | 'read-only' | 'workspace-write' | 'danger-full-access';
 
@@ -19,6 +21,9 @@ export interface AppSettings {
   /** Route `provider:model` new chats use; empty = the engine's routing default. */
   defaultModel: string;
   favoriteModels: string[];
+  /** Reasoning effort and temperature new chats start with; '' and null: the model's own. */
+  effort: Effort;
+  temperature: number | null;
   permissionMode: PermissionMode;
   planByDefault: boolean;
   allowNetwork: boolean;
@@ -64,6 +69,8 @@ export const DEFAULTS: AppSettings = {
   enginePath: '',
   defaultModel: '',
   favoriteModels: DEFAULT_MODELS,
+  effort: '',
+  temperature: null,
   permissionMode: 'workspace-write',
   planByDefault: false,
   allowNetwork: false,
@@ -106,7 +113,7 @@ export function engineSignature(s: AppSettings): string {
   return JSON.stringify([
     s.enginePath, s.permissionMode, s.allowNetwork, s.computerUse, s.browser, s.vision, s.checkpoints, s.profile,
     s.contextWindow, s.maxSteps, s.outputStyle, s.appendSystemPrompt, s.allowedTools, s.disallowedTools,
-    s.agentTeams, s.autoMemory, s.env, s.defaultModel, s.generativeUi,
+    s.agentTeams, s.autoMemory, s.env, s.generativeUi,
   ]);
 }
 

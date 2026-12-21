@@ -7,7 +7,9 @@ import { DEFAULTS, type PermissionMode } from '../lib/settings';
 import { type SettingsPage, store, useStore } from '../lib/store';
 import type { UpdateState } from '../lib/updater';
 import { Row, Switch, confirmAction, useDismiss } from '../components/common';
-import { MODES, modelName, providerName } from '../components/Composer';
+import { MODES } from '../components/Composer';
+import { ModelPicker, ModelTuning } from '../components/ModelPicker';
+import { modelName, providerName } from '../lib/models';
 import * as Icon from '../components/icons';
 
 /** Add-ons share one page, with a tab each. */
@@ -221,39 +223,15 @@ function JsonFile({ path, title, desc, template }: { path: string; title: string
 
 function DefaultModel() {
   const s = useStore();
-  const v = s.settings;
-  const known = v.favoriteModels.includes(v.defaultModel) || !v.defaultModel;
-  const [custom, setCustom] = useState(!known);
-  const label = (m: string) => {
-    const r = s.readiness(m);
-    const note = r === 'missing' ? ' (needs a key)' : r === 'local' ? ' (on this computer)' : '';
-    return `${modelName(m)} · ${providerName(m)}${note}`;
-  };
+  const [open, setOpen] = useState(false);
+  const route = s.defaultRoute;
   return (
-    <div style={{ display: 'grid', gap: 8, justifyItems: 'end' }}>
-      <select
-        className="select"
-        value={custom ? '__custom' : v.defaultModel}
-        onChange={(e) => {
-          if (e.target.value === '__custom') return setCustom(true);
-          setCustom(false);
-          s.update({ defaultModel: e.target.value });
-        }}
-      >
-        {!v.defaultModel && <option value="">{label(s.engineDefault)} (engine default)</option>}
-        {v.favoriteModels.map((m) => <option key={m} value={m}>{label(m)}</option>)}
-        <option value="__custom">Other model…</option>
-      </select>
-      {custom && (
-        <input
-          className="input"
-          autoFocus
-          defaultValue={v.defaultModel}
-          placeholder="provider:model, e.g. ollama:qwen3.5:4b"
-          onBlur={(e) => s.update({ defaultModel: e.target.value.trim() })}
-          onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-        />
-      )}
+    <div style={{ position: 'relative' }}>
+      <button className="btn" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {modelName(route)} <span className="faint">{providerName(route)}</span>
+        <Icon.ChevronDown size={13} />
+      </button>
+      {open && <ModelPicker up={false} current={route} onPick={(r) => s.update({ defaultModel: r })} onClose={() => setOpen(false)} />}
     </div>
   );
 }
@@ -261,13 +239,20 @@ function DefaultModel() {
 function Models() {
   const s = useStore();
   const v = s.settings;
-  const [fav, setFav] = useState(v.favoriteModels.join('\n'));
   const styles = useCli<{ selected: string; styles: { name: string; description: string; source: string }[] }>(['output-styles']);
   return (
     <Page title="Models" lead="Which model new chats use, and how the agent works with it.">
       <Section title="Default">
         <Row title="Model for new chats" desc="Each chat can switch from the message box.">
           <DefaultModel />
+        </Row>
+        <Row stack title="How it answers" desc="What new chats start with. Each chat can change it from the model button in the message box.">
+          <ModelTuning
+            route={s.defaultRoute}
+            effort={v.effort}
+            temperature={v.temperature}
+            onChange={(patch) => s.update(patch)}
+          />
         </Row>
         <Row title="Agent profile" desc="Standard has file tools; minimal has one shell tool; chat has no tools.">
           <select className="select" value={v.profile} onChange={(e) => s.update({ profile: e.target.value as typeof v.profile })}>
@@ -288,22 +273,22 @@ function Models() {
           </select>
         </Row>
       </Section>
-      <Section title="Models in the picker">
-        <Row stack title="One per line, as provider:model" desc="These show in the message box's model menu, for example ollama:qwen3.5:4b.">
-          <textarea className="textarea" rows={7} value={fav} onChange={(e) => setFav(e.target.value)} spellCheck={false} />
-          <div className="save-bar">
-            <button className="btn sm" onClick={() => setFav(DEFAULTS.favoriteModels.join('\n'))}>Defaults</button>
-            <button
-              className="btn sm primary"
-              onClick={() => {
-                s.update({ favoriteModels: fav.split('\n').map((x) => x.trim()).filter(Boolean) });
-                s.toast('Saved', 'ok');
-              }}
-            >
-              Save
+      <Section title="Your models" lead="Starred models come first in the model menu. Star or unstar them there, or remove them here.">
+        {v.favoriteModels.map((m) => (
+          <div key={m} className="list-item">
+            <div className="lbl">
+              <b>{modelName(m)}</b>
+              <span>
+                {providerName(m)}
+                {s.readiness(m) === 'missing' ? ' · needs an API key' : ''} · <code>{m}</code>
+              </span>
+            </div>
+            <button className="icon-btn sm" title="Remove" onClick={() => s.toggleFavorite(m)}>
+              <Icon.X size={14} />
             </button>
           </div>
-        </Row>
+        ))}
+        {!v.favoriteModels.length && <div className="empty-note">No starred models yet.</div>}
       </Section>
       {s.home && (
         <JsonFile
@@ -332,7 +317,7 @@ function KeyRow({ k, stored, inEnv, onChange }: { k: (typeof KEYS)[number]; stor
       await native.secretSet(k.name, value);
       setVal('');
       onChange();
-      void store.refreshKeys();
+      void store.refreshKeys().then(() => store.loadCatalog(true));
       store.toast(value ? `${k.provider} key saved` : `${k.provider} key removed`, 'ok');
       void store.restartIdleEngines();
     } catch (e) {

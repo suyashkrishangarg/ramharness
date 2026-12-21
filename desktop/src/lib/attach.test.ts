@@ -1,0 +1,13 @@
+import { describe, expect, it } from 'vitest';
+import { splitFiles, withFiles } from './attach';
+
+describe('attached files', () => {
+  it('come back as names, with the message as it was written', () => {
+    const prompt = withFiles('Sum this up', [{ name: 'a "b".csv', text: 'x,y\n1,2' }, { name: 'n.txt', text: 'has </attached-file> in it' }]);
+    expect(prompt).toContain('x,y\n1,2');
+    expect(splitFiles(prompt)).toEqual({ text: 'Sum this up', files: ["a 'b'.csv", 'n.txt'] });
+  });
+  it('leaves an ordinary message alone', () => {
+    expect(splitFiles('hello <b>')).toEqual({ text: 'hello <b>', files: [] });
+  });
+});

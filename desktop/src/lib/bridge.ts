@@ -29,6 +29,9 @@ export const native = {
   deleteSession: (root: string, sessionId: string) => invoke<void>('delete_session', { root, sessionId }),
   secretStatus: () => invoke<Record<string, boolean>>('secret_status'),
   secretSet: (name: string, value: string) => invoke<void>('secret_set', { name, value }),
+  /** Keeps a page the model made; returns the address its sandboxed frame loads. */
+  artifactPut: (key: string, html: string, folder: string | null, network: boolean) =>
+    invoke<string>('artifact_put', { key, html, folder, network }),
   launchFolder: () => invoke<string | null>('launch_folder'),
   envPresent: (names: string[]) => invoke<Record<string, boolean>>('env_present', { names }),
 };
@@ -49,6 +52,15 @@ export function joinPath(...parts: string[]): string {
     .filter(Boolean)
     .map((p, i) => (i === 0 ? p.replace(/[\\/]+$/, '') : p.replace(/^[\\/]+|[\\/]+$/g, '')))
     .join(sep);
+}
+
+/** `path` as seen from `root`; unchanged when it is somewhere else. */
+export function relativeTo(root: string, path: string): string {
+  const plain = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
+  const base = `${plain(root)}/`;
+  const full = plain(path);
+  const same = root.includes('\\') ? full.toLowerCase().startsWith(base.toLowerCase()) : full.startsWith(base);
+  return root && same ? full.slice(base.length) : path;
 }
 
 export function baseName(path: string): string {

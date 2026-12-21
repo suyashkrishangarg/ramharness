@@ -170,9 +170,6 @@ export function Sidebar() {
           <Icon.Mark size={22} />
           ramharness
         </div>
-        <button className="icon-btn" title="Hide sidebar (Ctrl+B)" onClick={() => s.toggleSidebar()}>
-          <Icon.Sidebar size={17} />
-        </button>
       </div>
 
       <div style={{ position: 'relative' }}>
@@ -194,6 +191,15 @@ export function Sidebar() {
         <button className="side-item" onClick={() => s.setPalette(true)}>
           <Icon.Search size={17} /> Search <span className="kbd">Ctrl K</span>
         </button>
+        <button className={`side-item ${s.view === 'library' ? 'on' : ''}`} onClick={() => s.setView('library')}>
+          <Icon.Library size={17} /> Library
+        </button>
+        <button className={`side-item ${s.view === 'scheduled' ? 'on' : ''}`} onClick={() => s.setView('scheduled')}>
+          <Icon.Clock size={17} /> Scheduled
+        </button>
+        <button className="side-item" onClick={() => s.openSettings('plugins')}>
+          <Icon.Plug size={17} /> Plugins and skills
+        </button>
       </div>
 
       <div className="side-scroll">
@@ -201,7 +207,7 @@ export function Sidebar() {
           <div className="side-group">
             <div className="side-label">Pinned</div>
             {pinned.map((r) => (
-              <ChatRow key={r.session_id} row={r} active={active?.sessionId === r.session_id} busy={busyIds.has(r.session_id)} />
+              <ChatRow key={r.session_id} row={r} active={s.view === 'chat' && active?.sessionId === r.session_id} busy={busyIds.has(r.session_id)} />
             ))}
           </div>
         )}
@@ -209,7 +215,7 @@ export function Sidebar() {
           <div className="side-group" key={label}>
             <div className="side-label">{label}</div>
             {rows.map((r) => (
-              <ChatRow key={r.session_id} row={r} active={active?.sessionId === r.session_id} busy={busyIds.has(r.session_id)} />
+              <ChatRow key={r.session_id} row={r} active={s.view === 'chat' && active?.sessionId === r.session_id} busy={busyIds.has(r.session_id)} />
             ))}
           </div>
         ))}
@@ -224,7 +230,7 @@ export function Sidebar() {
             </button>
             {showOther &&
               other.map((r) => (
-                <ChatRow key={r.session_id} row={r} active={active?.sessionId === r.session_id} busy={busyIds.has(r.session_id)} />
+                <ChatRow key={r.session_id} row={r} active={s.view === 'chat' && active?.sessionId === r.session_id} busy={busyIds.has(r.session_id)} />
               ))}
           </div>
         )}
@@ -253,9 +259,9 @@ export function Sidebar() {
         <button
           className="icon-btn"
           title="Theme"
-          onClick={() => s.update({ theme: document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark' })}
+          onClick={() => s.toggleTheme()}
         >
-          {document.documentElement.dataset.theme === 'dark' ? <Icon.Sun size={17} /> : <Icon.Moon size={17} />}
+          {s.dark ? <Icon.Sun size={17} /> : <Icon.Moon size={17} />}
         </button>
         <button className="icon-btn" title="Settings (Ctrl+,)" onClick={() => s.openSettings('general')}>
           <Icon.Gear size={17} />

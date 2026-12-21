@@ -31,7 +31,20 @@ export function cutShort(finishReason: unknown): string | null {
 }
 
 export type Item =
-  | { kind: 'user'; id: string; text: string; turnId?: string }
+  | {
+      kind: 'user';
+      id: string;
+      text: string;
+      turnId?: string;
+      /** Sent while a turn ran; the agent reads it at its next step. */
+      steer?: boolean;
+      /** A steer the agent has not read yet. */
+      pending?: boolean;
+      /** The turn was stopped before the agent read it: it was never answered. */
+      unread?: boolean;
+      images?: string[];
+    }
+  | { kind: 'thinking'; id: string; text: string; streaming: boolean; startedAt?: number; endedAt?: number }
   | { kind: 'assistant'; id: string; text: string; streaming: boolean; turnId?: string }
   | {
       kind: 'tool';
@@ -46,7 +59,7 @@ export type Item =
       startedAt?: number;
       endedAt?: number;
     }
-  | { kind: 'note'; id: string; source: string; text: string; pending?: boolean }
+  | { kind: 'note'; id: string; source: string; text: string }
   | { kind: 'status'; id: string; text: string; tone: 'error' | 'info' }
   | {
       kind: 'turnEnd';
@@ -76,6 +89,7 @@ export interface EngineEvent {
 const OUTPUT_LIMIT = 20000;
 const SHOWN_NOTES = new Set(['team', 'monitor', 'jobs']);
 const STEER_PREFIX = '[the user, while you worked] ';
+const STEER_SPLIT = /\n(?=\[the user, while you worked\] )/;
 
 export function str(value: unknown): string {
   if (typeof value === 'string') return value;
@@ -134,9 +148,17 @@ export class Transcript {
   contextTokens = 0;
   totalTokens = 0;
   model = '';
+  /** Settings the model refused on its last call (`temperature`, `effort`). */
+  ignored: string[] = [];
+  /** Pictures of the prompt about to start; the log does not repeat them. */
+  nextImages: string[] = [];
   todos: Todo[] = [];
   running = false;
+  /** See `activityOf`. */
+  activity = '';
   turnStartedAt = 0;
+  /** When the current model step began, for how long it thought. */
+  private stepAt = 0;
   private turnStart = new Map<string, number>();
   private turnModel = new Map<string, string>();
   private turnCheckpoint = new Map<string, string>();
@@ -162,7 +184,7 @@ export class Transcript {
   }
 
   pendingSteer(text: string): void {
-    this.items.push({ kind: 'note', id: this.id(), source: 'steer', text, pending: true });
+    this.items.push({ kind: 'user', id: this.id(), text, steer: true, pending: true });
   }
 
   pushStatus(text: string, tone: 'error' | 'info' = 'error'): void {
@@ -177,6 +199,7 @@ export class Transcript {
       if (event.seq > this.lastSeq) this.lastSeq = event.seq;
     }
     const p = event.payload ?? {};
+    this.activity = activityOf(event.kind, p);
     const turnId = str(p.turn_id);
     const at = event.recorded_at_ms;
     switch (event.kind) {
@@ -184,13 +207,35 @@ export class Transcript {
         this.running = true;
         this.turnStartedAt = at ?? Date.now();
         if (turnId) this.turnStart.set(turnId, this.turnStartedAt);
+        this.stepAt = this.turnStartedAt;
         this.closeStreaming();
-        this.items.push({ kind: 'user', id: this.id(), text: str(p.prompt), turnId });
+        this.items.push({
+          kind: 'user',
+          id: this.id(),
+          text: str(p.prompt),
+          turnId,
+          ...(this.nextImages.length ? { images: this.nextImages } : {}),
+        });
+        this.nextImages = [];
         return true;
       case 'item.started':
         if (p.item_type === undefined || p.item_type === 'message' || p.item_type === 'agent_message') {
           this.assistant(turnId, str(p.item_id));
         }
+        return true;
+      case 'reasoning.delta': {
+        const last = this.items[this.items.length - 1];
+        if (last?.kind === 'thinking' && last.streaming) {
+          last.text += str(p.delta);
+          last.endedAt = at;
+        } else {
+          this.closeStreaming();
+          this.items.push({ kind: 'thinking', id: this.id(), text: str(p.delta), streaming: true, startedAt: this.stepAt || at, endedAt: at });
+        }
+        return true;
+      }
+      case 'tool.input':
+        this.closeThinking(at);
         return true;
       case 'item.delta':
         this.assistant(turnId, str(p.item_id)).text += str(p.delta);
@@ -203,6 +248,7 @@ export class Transcript {
       }
       case 'tool.started': {
         this.closeStreaming();
+        this.stepAt = 0;
         const tool = str(p.tool);
         const args = parseArgs(p.arguments);
         const early = this.items.find(
@@ -275,6 +321,7 @@ export class Transcript {
           .trimEnd();
         item.output = output.length > OUTPUT_LIMIT ? output.slice(0, OUTPUT_LIMIT) + '\n…' : output;
         item.endedAt = at;
+        this.stepAt = at ?? 0;
         return true;
       }
       case 'model.call': {
@@ -284,6 +331,9 @@ export class Transcript {
         }
         const usage = (p.usage ?? {}) as Usage;
         if (typeof usage.input_tokens === 'number') this.contextTokens = usage.input_tokens;
+        const settings = p.settings as { ignored?: string[] } | undefined;
+        this.ignored = settings?.ignored ?? [];
+        this.closeThinking(at);
         if (typeof usage.total_tokens === 'number') this.totalTokens += usage.total_tokens;
         const notice = cutShort(p.finish_reason);
         if (notice) this.items.push({ kind: 'status', id: this.id(), text: notice, tone: 'info' });
@@ -296,11 +346,13 @@ export class Transcript {
         const source = str(p.source);
         const message = str(p.message);
         if (source === 'steer') {
-          for (const line of message.split('\n')) {
-            const text = line.startsWith(STEER_PREFIX) ? line.slice(STEER_PREFIX.length) : line;
-            const pending = this.items.findIndex((it) => it.kind === 'note' && it.pending === true && it.text === text);
-            if (pending >= 0) this.items.splice(pending, 1);
-            this.items.push({ kind: 'note', id: this.id(), source, text });
+          // One message per prefix; a message may itself hold several lines.
+          for (const part of message.split(STEER_SPLIT)) {
+            const text = part.startsWith(STEER_PREFIX) ? part.slice(STEER_PREFIX.length) : part;
+            const at = this.items.findIndex((it) => it.kind === 'user' && it.pending === true && it.text === text);
+            if (at >= 0) this.items.splice(at, 1);
+            this.closeStreaming();
+            this.items.push({ kind: 'user', id: this.id(), text, steer: true });
           }
           return true;
         }
@@ -351,6 +403,11 @@ export class Transcript {
     this.closeStreaming();
     for (const it of this.items) {
       if (it.kind === 'tool' && it.status === 'running') it.status = 'interrupted';
+      if (it.kind === 'user' && it.pending) {
+        // The engine drops what a stopped turn did not read; the words stay here.
+        it.pending = false;
+        it.unread = true;
+      }
     }
     const start = this.turnStart.get(turnId);
     this.items.push({
@@ -366,7 +423,16 @@ export class Transcript {
   }
 
   private closeStreaming(): void {
-    for (const it of this.items) if (it.kind === 'assistant') it.streaming = false;
+    for (const it of this.items) if (it.kind === 'assistant' || it.kind === 'thinking') it.streaming = false;
+  }
+
+  /** The model answered: what it thought is complete. */
+  private closeThinking(at?: number): void {
+    for (const it of this.items) {
+      if (it.kind !== 'thinking' || !it.streaming) continue;
+      it.streaming = false;
+      it.endedAt ??= at;
+    }
   }
 
   private id(): string {
@@ -383,6 +449,18 @@ export class Transcript {
     this.items.push(item);
     return item;
   }
+}
+
+/** What the model is doing between events you can see: it thinks, or it is still writing a
+ * long tool call (`tool.input`). Empty when an event showed the outcome. */
+export function activityOf(kind: string, p: Record<string, unknown>): string {
+  if (kind === 'reasoning.delta') return 'Thinking';
+  if (kind !== 'tool.input') return '';
+  const tool = str(p.tool);
+  const target = str(p.target);
+  const size = Number(p.bytes) >= 1024 ? ` (${Math.round(Number(p.bytes) / 1024)} KB)` : '';
+  if (/^(write|edit|multi_edit|apply_patch|notebook_edit)/.test(tool)) return `Writing ${target || 'a change'}${size}`;
+  return `Preparing ${tool.replace(/_/g, ' ')}`;
 }
 
 export function patchPaths(patch: string): string[] {

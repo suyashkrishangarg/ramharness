@@ -32,6 +32,46 @@ describe('Transcript', () => {
     expect(replies).toEqual(['reply t1', 'reply t2']);
   });
 
+  it('keeps what the user says while it works as their own message', () => {
+    seq = 0;
+    const t = new Transcript();
+    t.apply(ev('turn.started', { turn_id: 't', prompt: 'hi' }));
+    t.pendingSteer('what is the date?');
+    t.pendingSteer('two\nlines');
+    const note = '[the user, while you worked] what is the date?\n[the user, while you worked] two\nlines';
+    t.apply(ev('context.note', { turn_id: 't', source: 'steer', message: note }));
+    t.apply(ev('turn.completed', { turn_id: 't', message: 'Tuesday' }));
+    const said = t.items.filter((i) => i.kind === 'user');
+    expect(said.map((i) => [i.text, !!i.pending, !!i.steer])).toEqual([
+      ['hi', false, false],
+      ['what is the date?', false, true],
+      ['two\nlines', false, true],
+    ]);
+  });
+
+  it('keeps a message the agent never read when the turn is stopped', () => {
+    seq = 0;
+    const t = new Transcript();
+    t.apply(ev('turn.started', { turn_id: 't', prompt: 'hi' }));
+    t.pendingSteer('and this');
+    t.apply(ev('turn.cancelled', { turn_id: 't' }));
+    const last = t.items.filter((i) => i.kind === 'user').pop();
+    expect(last).toMatchObject({ text: 'and this', pending: false, unread: true });
+  });
+
+  it('gathers what the model thought and times it', () => {
+    seq = 0;
+    const t = new Transcript();
+    const at = (e: EngineEvent, ms: number): EngineEvent => ({ ...e, recorded_at_ms: ms });
+    t.apply(at(ev('turn.started', { turn_id: 't', prompt: 'x' }), 1000));
+    t.apply(at(ev('reasoning.delta', { turn_id: 't', item_id: 'm', delta: 'First ' }), 2000));
+    t.apply(at(ev('reasoning.delta', { turn_id: 't', item_id: 'm', delta: 'then.' }), 5000));
+    t.apply(at(ev('model.call', { turn_id: 't', text: 'ok', settings: { ignored: ['temperature'] } }), 6000));
+    const thought = t.items.find((i) => i.kind === 'thinking');
+    expect(thought).toMatchObject({ text: 'First then.', streaming: false, startedAt: 1000, endedAt: 5000 });
+    expect(t.ignored).toEqual(['temperature']);
+  });
+
   it('marks a tool done when its end arrives, and ignores a repeat', () => {
     seq = 0;
     const t = new Transcript();
@@ -68,6 +108,19 @@ describe('lineDiff', () => {
   it('finds the changed line', () => {
     const d = lineDiff(['a', 'b', 'c'], ['a', 'B', 'c']);
     expect(d.filter((l) => l.type !== 'ctx').map((l) => `${l.type}:${l.text}`)).toEqual(['del:b', 'add:B']);
+  });
+});
+
+describe('activity', () => {
+  it('says which file is being written and ends the thought', () => {
+    const t = new Transcript();
+    t.apply({ seq: 1, kind: 'turn.started', payload: { prompt: 'x', turn_id: 'a' }, recorded_at_ms: 1000 });
+    t.apply({ seq: 2, kind: 'reasoning.delta', payload: { turn_id: 'a', delta: 'Hm.' }, recorded_at_ms: 2000 });
+    t.apply({ seq: 3, kind: 'tool.input', payload: { turn_id: 'a', tool: 'write', target: 'a.html', bytes: 5000 }, recorded_at_ms: 9000 });
+    expect(t.activity).toBe('Writing a.html (5 KB)');
+    expect(t.items[1]).toMatchObject({ kind: 'thinking', streaming: false, endedAt: 2000 });
+    t.apply({ seq: 4, kind: 'model.call', payload: { turn_id: 'a' }, recorded_at_ms: 9500 });
+    expect(t.activity).toBe('');
   });
 });
 

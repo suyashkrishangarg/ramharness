@@ -4,24 +4,13 @@ import { Palette, Toasts } from './components/Palette';
 import { RightPanel } from './components/RightPanel';
 import { Sidebar, pickProject } from './components/Sidebar';
 import { useStore } from './lib/store';
+import { Library } from './components/Artifacts';
+import { Scheduled } from './components/Scheduled';
+import { Titlebar } from './components/Titlebar';
 import { Settings } from './settings/Settings';
-
-function useTheme(theme: string) {
-  useEffect(() => {
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const apply = () => {
-      const dark = theme === 'dark' || (theme === 'system' && mq.matches);
-      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    };
-    apply();
-    mq.addEventListener('change', apply);
-    return () => mq.removeEventListener('change', apply);
-  }, [theme]);
-}
 
 export function App() {
   const s = useStore();
-  useTheme(s.settings.theme);
   useEffect(() => {
     document.documentElement.style.setProperty('--fs', `${s.settings.fontSize}px`);
     document.documentElement.classList.toggle('reduce-motion', s.settings.reduceMotion);
@@ -51,16 +40,24 @@ export function App() {
     };
   }, []);
 
-  if (!s.ready) return <div className="app" />;
   return (
-    <div className="app">
-      <Sidebar />
-      <main className="main">
-        <div className="split">
-          <ChatView />
-          <RightPanel />
+    <div className="window">
+      <Titlebar />
+      {s.ready && (
+        <div className="app">
+          <Sidebar />
+          <main className="main">
+            {s.view === 'library' && <Library />}
+            {s.view === 'scheduled' && <Scheduled />}
+            {s.view === 'chat' && (
+              <div className="split">
+                <ChatView />
+                <RightPanel />
+              </div>
+            )}
+          </main>
         </div>
-      </main>
+      )}
       <Settings />
       <Palette />
       <Toasts />

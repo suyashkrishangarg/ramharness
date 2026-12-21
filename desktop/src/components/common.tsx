@@ -33,7 +33,11 @@ export function useDismiss<T extends HTMLElement>(open: boolean, close: () => vo
     const anchor = el?.parentElement;
     if (!open || !el || !anchor || !el.classList.contains('pop')) return;
     const box = anchor.getBoundingClientRect();
-    const room = el.classList.contains('up') ? box.top - 56 : window.innerHeight - box.bottom - 12;
+    // The scroller that holds the popup cuts it off too, not only the window.
+    let clip = anchor.parentElement;
+    while (clip && !/(auto|scroll|hidden)/.test(getComputedStyle(clip).overflowY)) clip = clip.parentElement;
+    const view = clip?.getBoundingClientRect() ?? { top: 0, bottom: window.innerHeight };
+    const room = el.classList.contains('up') ? box.top - Math.max(0, view.top) - 14 : Math.min(window.innerHeight, view.bottom) - box.bottom - 12;
     el.style.maxHeight = `${Math.max(160, Math.floor(room))}px`;
     el.style.overflowY = 'auto';
   }, [open]);

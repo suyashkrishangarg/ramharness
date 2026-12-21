@@ -18,12 +18,14 @@
         "height": 860,
         "minWidth": 760,
         "minHeight": 520,
-        "decorations": true,
+        "decorations": false,
+        "dragDropEnabled": false,
+        "shadow": true,
         "center": true
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' data: blob: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src ipc: http://ipc.localhost; frame-src artifact: http://artifact.localhost; font-src 'self' data:"
     }
   },
   "bundle": {

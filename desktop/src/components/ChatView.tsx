@@ -35,11 +35,30 @@ export function ChatView() {
     if (el && stick) el.scrollTop = el.scrollHeight;
   });
   useEffect(() => setStick(true), [chat?.key]);
+  // Charts, diagrams and pictures arrive after the text and push the end down.
+  const thread = useRef<HTMLDivElement>(null);
+  const stuck = useRef(true);
+  const lastTop = useRef(0);
+  stuck.current = stick;
+  useEffect(() => {
+    if (!thread.current) return;
+    const watch = new ResizeObserver(() => {
+      const el = scroller.current;
+      if (el && stuck.current) el.scrollTop = el.scrollHeight;
+    });
+    watch.observe(thread.current);
+    return () => watch.disconnect();
+  }, [chat?.key, items === 0]);
 
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
-    setStick(el.scrollHeight - el.scrollTop - el.clientHeight < 80);
+    const end = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    // Only a person scrolling up lets go of the end; a reply that grows faster than the scroll
+    // event arrives does not.
+    if (end) setStick(true);
+    else if (el.scrollTop < lastTop.current - 1) setStick(false);
+    lastTop.current = el.scrollTop;
   };
 
   if (!chat) return <div className="chat" />;
@@ -51,14 +70,9 @@ export function ChatView() {
   const topbar = (
     <div className="topbar">
       {!s.sidebar && (
-        <>
-          <button className="icon-btn" title="Show sidebar (Ctrl+B)" onClick={() => s.toggleSidebar()}>
-            <Icon.Sidebar size={17} />
-          </button>
-          <button className="icon-btn" title="New chat (Ctrl+N)" onClick={() => s.newChat()}>
-            <Icon.Plus size={17} />
-          </button>
-        </>
+        <button className="icon-btn" title="New chat (Ctrl+N)" onClick={() => s.newChat()}>
+          <Icon.Plus size={17} />
+        </button>
       )}
       {project && <span className="crumb">{project.name}</span>}
       {project && title && <span className="crumb">/</span>}
@@ -67,7 +81,7 @@ export function ChatView() {
       {chat.busy && <span className="pill"><span className="dot busy" /> Working</span>}
       <span className="spacer" />
       {project && (
-        <button className={`icon-btn ${s.rightPanel ? 'on' : ''}`} title="Files, changes and tasks (Ctrl+B for the sidebar)" onClick={() => s.togglePanel()}>
+        <button className={`icon-btn ${s.rightPanel ? 'on' : ''}`} title="Artifacts, files, changes and tasks" onClick={() => s.togglePanel()}>
           <Icon.PanelRight size={16} />
         </button>
       )}
@@ -144,7 +158,7 @@ export function ChatView() {
     <div className={`chat ${widthClass}`}>
       {topbar}
       <div className="scroll" ref={scroller} onScroll={onScroll}>
-        <div className="thread">
+        <div className="thread" ref={thread}>
           {chat.loading && <div className="thinking"><span className="spin" /> Loading chat…</div>}
           <Thread
             chat={chat}

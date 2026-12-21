@@ -3,6 +3,8 @@
 //! OS credential store. No engine logic lives here (Phases.md §13: the UI is a
 //! client, not a dependency).
 
+mod artifacts;
+
 use std::collections::HashMap;
 use std::io::BufRead;
 use std::io::BufReader;
@@ -20,6 +22,7 @@ use std::sync::atomic::Ordering;
 use serde::Serialize;
 use tauri::AppHandle;
 use tauri::Emitter;
+use tauri::Manager;
 use tauri::State;
 
 /// Environment variables whose values are kept in the OS credential store
@@ -421,6 +424,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .manage(Engines::default())
+        .manage(artifacts::Pages::default())
         .invoke_handler(tauri::generate_handler![
             engine_start,
             engine_send,
@@ -436,7 +440,12 @@ pub fn run() {
             secret_set,
             env_present,
             launch_folder,
+            artifacts::artifact_put,
         ])
+        .register_uri_scheme_protocol("artifact", |context, request| {
+            let pages = context.app_handle().state::<artifacts::Pages>();
+            artifacts::serve(&pages, request.uri().path())
+        })
         .run(tauri::generate_context!())
         .expect("error while running the ramharness desktop app");
 }
