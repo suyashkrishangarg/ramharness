@@ -39,7 +39,7 @@ user PATH:
 
 ```powershell
 gh release download --repo suyashkrishangarg/ramharness --pattern install.ps1 --dir $env:TEMP --clobber
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install.ps1"   # -Version v0.3.0, -InstallDir, -NoPath
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install.ps1"   # -Version v0.3.1, -InstallDir, -NoPath
 ```
 
 **Making a release (maintainers).** Set one version in `engine/Cargo.toml`,
