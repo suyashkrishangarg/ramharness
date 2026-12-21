@@ -34,8 +34,7 @@ other agents for full access for that reason (https://lite.ego.app/document/en/d
 - **Finding the program.** `RAMHARNESS_EGO_BROWSER`, else `ego-browser` on PATH (ego lite's
   onboarding puts it there). Missing, an outdated version without a guide, or no network each
   give an error with a remedy.
-- **Installing ego lite stays the user's step.** Its installer needs administrator approval on
-  Windows and is a third-party download, so ramharness does not run it.
+- **Installing ego lite** was first left to the user. The addendum below changes that.
 
 ## Consequences
 
@@ -54,3 +53,22 @@ other agents for full access for that reason (https://lite.ego.app/document/en/d
   `browser {"guide": true}`, then sent a `taskSpace`/`page.goto`/`page.title` script, which
   arrived on stdin, and answered with the title.
 - Not yet run against the real ego lite app, which is not installed on the test machine.
+
+## Addendum, 21 December 2026: the installer sets ego lite up
+
+- **The owner's decision:** the installer takes care of the dependencies, ego lite and trail
+  included, every time.
+- **`scripts/setup-deps.ps1`**, bundled with the desktop installer (run from its post-install
+  hook) and in the CLI zip (run by `install.ps1`, `-NoDependencies` skips it):
+  - Node.js LTS through winget when `npm` is missing;
+  - trail with `npm install -g @trailhq/trail-code`;
+  - ego lite through its own install script from the ego-lite repository, which checks the
+    installer's Authenticode signature before running it.
+  Each step is skipped when its tool is there. A failed step is logged and does not fail the
+  install. `install.sh` installs trail with npm and, on macOS, runs ego lite's install script.
+- **Finding it before PATH refreshes:** the engine also looks for
+  `%USERPROFILE%\.local\share\ego\active_version_dir\ego-browser.exe` (where ego lite 0.6.5
+  put it) and ego lite's Application folders. The desktop app's Browser setting is on by default.
+- **Verified** on the development machine: the script found Node.js and trail, and installed
+  ego lite 0.6.5 (one administrator prompt). `ego-browser skill` printed guide v2.3.1. A live NIM
+  run reached the real `ego-browser`, which asked for its first-run onboarding.

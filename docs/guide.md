@@ -31,15 +31,19 @@ decision record (ADR) in [adr/](adr/), which explains the design and how it was 
 
 **From a release (Windows 10/11 x64).** Download and run
 [ramharness-setup-x64.exe](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness-setup-x64.exe). It installs the desktop app and the `ramharness`
-command together, for your user only, and adds `ramharness` to your PATH. Uninstall from
-Windows Settings → Apps.
+command together, for your user only, and adds `ramharness` to your PATH. Then it installs the
+tools ramharness works with, skipping any you have: Node.js (when npm is missing), trail, and the
+ego lite browser (its installer asks for administrator approval once, and ego lite shows a short
+onboarding the first time). A step that fails is logged in
+`%LOCALAPPDATA%\ramharness\setup-deps.log` and does not stop the install; run
+`setup-deps.ps1` from the install folder to try again. Uninstall from Windows Settings → Apps.
 
-**CLI only (servers, CI).** The script checks the download's SHA-256 and adds ramharness to your
-user PATH:
+**CLI only (servers, CI).** The script checks the download's SHA-256, adds ramharness to your
+user PATH and runs the same setup of Node.js, trail and ego lite (`-NoDependencies` skips it):
 
 ```powershell
 gh release download --repo suyashkrishangarg/ramharness --pattern install.ps1 --dir $env:TEMP --clobber
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install.ps1"   # -Version v0.3.1, -InstallDir, -NoPath
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install.ps1"   # -Version v0.3.2, -InstallDir, -NoPath, -NoDependencies
 ```
 
 **Linux and macOS (x64 and arm64), CLI only.** Releases from v0.3.2 carry a tarball per platform.

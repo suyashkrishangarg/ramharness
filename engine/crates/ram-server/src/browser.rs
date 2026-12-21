@@ -83,10 +83,59 @@ pub fn find_program() -> Option<PathBuf> {
     } else {
         &["ego-browser"]
     };
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
-        .find(|candidate| candidate.is_file())
+    if let Some(found) = std::env::var_os("PATH").and_then(|path| {
+        std::env::split_paths(&path)
+            .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+            .find(|candidate| candidate.is_file())
+    }) {
+        return Some(found);
+    }
+    installed_copy()
+}
+
+/// ego lite's own install folders on Windows, `<Application>\<version>\
+/// ego-browser.exe`, per user or per machine: just after installing, PATH is
+/// only updated for new terminals.
+fn installed_copy() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    // Where its onboarding keeps the current version (seen with ego lite 0.6).
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        let active = PathBuf::from(profile)
+            .join(".local")
+            .join("share")
+            .join("ego")
+            .join("active_version_dir")
+            .join("ego-browser.exe");
+        if active.is_file() {
+            return Some(active);
+        }
+    }
+    let roots = ["LOCALAPPDATA", "ProgramFiles", "ProgramFiles(x86)"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(|base| {
+            PathBuf::from(base)
+                .join("Citro Labs")
+                .join("ego lite")
+                .join("Application")
+        });
+    let mut found: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for root in roots {
+        let Ok(entries) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let candidate = entry.path().join("ego-browser.exe");
+            if let Ok(meta) = std::fs::metadata(&candidate) {
+                let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+                found.push((modified, candidate));
+            }
+        }
+    }
+    found.sort();
+    found.pop().map(|(_, path)| path)
 }
 
 pub fn schema() -> ToolSchema {

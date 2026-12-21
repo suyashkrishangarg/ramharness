@@ -6,7 +6,8 @@ Builds the release binary and packages it for download.
 Builds `ramharness.exe` in release mode. engine/.cargo/config.toml links the C runtime
 statically, so it runs on a machine without the Visual C++ runtime, and gives the main thread
 an 8 MB stack. Then it writes to `dist/`:
-- `ramharness-<version>-windows-x64.zip`, holding the exe, the README, LICENSE and NOTICE;
+- `ramharness-<version>-windows-x64.zip`, holding the exe, the README, LICENSE, NOTICE and
+  setup-deps.ps1;
 - `ramharness-<version>-windows-x64.zip.sha256`.
 
 Run it from a shell where cargo and the MSVC build tools are available.
@@ -70,6 +71,8 @@ Copy-Item $exe $stage
 Copy-Item (Join-Path $root 'README.md') $stage
 Copy-Item (Join-Path $engine 'LICENSE') $stage
 Copy-Item (Join-Path $engine 'NOTICE') $stage
+# install.ps1 runs it after installing: Node.js, trail and ego lite.
+Copy-Item (Join-Path $PSScriptRoot 'setup-deps.ps1') $stage
 
 $zip = Join-Path $dist "$name.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }

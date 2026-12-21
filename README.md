@@ -57,7 +57,8 @@ It is written in Rust and runs on Windows, Linux and macOS.
 **[ramharness-setup-x64.exe](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness-setup-x64.exe)** from the
 [latest release](https://github.com/suyashkrishangarg/ramharness/releases/latest). One installer
 gives you the desktop app and the `ramharness` command (added to your PATH), with no
-administrator rights. It is not code-signed yet, so SmartScreen may ask: **More info → Run anyway**.
+administrator rights. It also sets up Node.js, trail and the ego lite browser (ego lite asks for
+administrator approval once). It is not code-signed yet, so SmartScreen may ask: **More info → Run anyway**.
 
 **Linux and macOS (x64 and arm64):** the CLI, with `install.sh` from the release (from v0.3.2;
 see the [guide](docs/guide.md#1-install)).

@@ -753,7 +753,7 @@ function About() {
         </div>
         <div>
           <div style={{ font: '600 22px var(--display)', letterSpacing: '-0.02em' }}>ramharness</div>
-          <div className="muted">Desktop 0.3.1 · a model-agnostic coding agent</div>
+          <div className="muted">Desktop 0.3.2 · a model-agnostic coding agent</div>
         </div>
       </div>
       <Section>

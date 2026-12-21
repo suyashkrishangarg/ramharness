@@ -5,6 +5,9 @@ Installs ramharness on Windows from a GitHub release.
 .DESCRIPTION
 Downloads the release zip for Windows x64, checks its SHA-256, puts ramharness.exe in
 -InstallDir and adds that folder to your user PATH. It needs no administrator rights.
+Then it runs setup-deps.ps1 from the zip, which installs Node.js (when npm is missing), trail and
+the ego lite browser; ego lite's installer asks for administrator approval once. -NoDependencies
+skips that.
 
 The default folder is the one the desktop installer uses, %LOCALAPPDATA%\ramharness, so a
 machine has one ramharness whichever way it was installed.
@@ -27,7 +30,9 @@ param(
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'ramharness'),
     [string]$Repo = 'suyashkrishangarg/ramharness',
     # Do not add InstallDir to the user PATH.
-    [switch]$NoPath
+    [switch]$NoPath,
+    # Do not install Node.js, trail and ego lite (setup-deps.ps1).
+    [switch]$NoDependencies
 )
 
 $ErrorActionPreference = 'Stop'
@@ -96,6 +101,11 @@ try {
     }
 
     $reported = & $exe version --json | ConvertFrom-Json
+    $deps = Join-Path $InstallDir 'setup-deps.ps1'
+    if (-not $NoDependencies -and (Test-Path $deps)) {
+        Write-Host ""
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $deps
+    }
     Write-Host ""
     Write-Host "ramharness $($reported.version) is installed at $exe"
     Write-Host "Next: set a provider key (for example GEMINI_API_KEY) and run 'ramharness chat --provider gemini'."

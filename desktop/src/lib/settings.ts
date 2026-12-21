@@ -68,7 +68,8 @@ export const DEFAULTS: AppSettings = {
   planByDefault: false,
   allowNetwork: false,
   computerUse: false,
-  browser: false,
+  // The installer sets up ego lite, so the browser tool is on unless turned off.
+  browser: true,
   vision: false,
   checkpoints: true,
   profile: 'standard',
