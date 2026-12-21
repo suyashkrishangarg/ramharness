@@ -307,3 +307,17 @@ worth keeping, which automatic clearing cannot do.
 - **Live (Gemini 3.5 Flash Lite):** the model read a 4,000-line log in two parts, found the odd
   line, and called `forget` with `keep_last: 0` and the finding in `note`. Three outputs,
   about 30,000 tokens, were cleared, and the answer was right.
+
+## Addendum, 22 December 2026: tools that live in two places
+
+Some programs on `PATH` only start another one the sandbox could not read, so they failed there:
+
+- **A virtual environment's Python** starts the installation named in its `pyvenv.cfg`. That folder is now
+  readable too, for environments on `PATH` and for `.venv` and `venv` in the workspace. The agent can write that
+  file, so the folder must be a Python installation (interpreter and standard library together) and may
+  not hold the workspace or your home.
+- **rustup's `cargo` and `rustc`** start the toolchain in `~/.rustup`. It is readable, and `RUSTUP_HOME` is set.
+  `~/.cargo` itself stays hidden, because it can hold a registry token.
+- **Oracle's `java`** on `PATH` is a launcher that hangs in a Windows container. The JDK's own folder takes its place.
+
+`ram-tools/tests/mxc.rs` starts each of these inside the sandbox when it is installed.

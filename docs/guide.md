@@ -257,6 +257,11 @@ it.
 `selected` is `local`: commands are not confined. There, use `--permission-mode` to be asked
 first, or set `RAMHARNESS_REQUIRE_SANDBOX=1` to refuse to run without a sandbox.
 
+Commands can read, not change, the developer tools on your `PATH` (Python, Node.js, Git, Rust, Go,
+Java and others), so the agent can build and test. That includes the Python installation behind a
+virtual environment, on `PATH` or in the project's `.venv` or `venv` folder, and rustup's toolchains.
+`RAMHARNESS_SANDBOX_TOOLCHAINS=0` turns this off.
+
 When the sandbox blocks something, the model gets a structured explanation with a remedy instead
 of a bare error ([platform-matrix.md](platform-matrix.md), ADR 0007). Protected paths stay
 protected even inside the workspace: git internals, `.env` files, and shell startup files.

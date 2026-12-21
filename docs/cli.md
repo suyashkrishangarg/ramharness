@@ -124,6 +124,17 @@ Lists recent sessions from `index.db`, newest update first. Each row carries
 the session id, status, event count, last sequence number, timestamps and the
 session directory.
 
+### `ramharness usage [--days N] [--utc-offset MINUTES] [--json] [--root DIR]`
+
+Adds up the tokens of every model call in the session logs of the last N days (30). Text output has a
+line per model. `--json` has a row per session, day and model: `session_id`, `day` (days since 1970,
+shifted by `--utc-offset`), `model`, `calls`, `input_tokens`, `cached_input_tokens`, `output_tokens`.
+
+### `ramharness search <TEXT> [--limit N] [--json] [--root DIR]`
+
+Finds the sessions in which you or the agent said the text, latest first, with the words around the
+first match. Case and line breaks do not matter. Use `--text=...` for text that starts with a dash.
+
 ### `ramharness log <SESSION_ID> [--full] [--json] [--root DIR]`
 
 Replays the durable event log of one session. Without `--full` each payload is
@@ -567,6 +578,7 @@ drift-checked.
 
 | Variable | Effect |
 | --- | --- |
+| `RAMHARNESS_SANDBOX_TOOLCHAINS` | `0` hides the developer tools outside the workspace from sandboxed commands |
 | `RAMHARNESS_HOME` | base directory; sessions default to `$RAMHARNESS_HOME/ram-events` |
 | `NVIDIA_API_KEY` | key for `--provider nim`; never written to a session |
 | `RAMHARNESS_NIM_BASE_URL` | overrides the NIM base URL, for a local compatible server |

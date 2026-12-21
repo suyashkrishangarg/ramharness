@@ -92,7 +92,25 @@ pub fn workspace_policy(workspace: &Path, shells: &ShellInventory) -> SandboxPol
     // are exposed read-only so the agent can build and test its work.
     // RAMHARNESS_SANDBOX_TOOLCHAINS=0 turns this off.
     if std::env::var("RAMHARNESS_SANDBOX_TOOLCHAINS").map_or(true, |value| value != "0") {
-        for directory in toolchain_dirs(&canonical, std::env::var_os("PATH").as_deref()) {
+        let on_path = toolchain_dirs(&canonical, std::env::var_os("PATH").as_deref());
+        let venvs = on_path
+            .iter()
+            .filter_map(|directory| directory.parent().map(Path::to_path_buf))
+            .chain([".venv", "venv"].map(|name| canonical.join(name)));
+        for directory in venvs.flat_map(|venv| python_venv_dirs(&canonical, &venv)) {
+            if !policy.readonly_roots.contains(&directory) {
+                policy = policy.with_readonly_root(directory);
+            }
+        }
+        // The programs in `.cargo/bin` only start the toolchain rustup keeps here.
+        if let Some(rustup) = rustup_home(&on_path) {
+            policy.environment.insert(
+                "RUSTUP_HOME".to_string(),
+                rustup.to_string_lossy().into_owned(),
+            );
+            policy = policy.with_readonly_root(rustup);
+        }
+        for directory in on_path {
             if !policy.readonly_roots.contains(&directory) {
                 policy = policy.with_readonly_root(&directory);
             }
@@ -316,6 +334,7 @@ pub fn toolchain_dirs(workspace: &Path, path: Option<&std::ffi::OsStr>) -> Vec<P
                 || directory.join(format!("{name}.exe")).is_file()
                 || directory.join(format!("{name}.cmd")).is_file()
         });
+        let directory = jdk_behind_launcher(&directory).unwrap_or(directory);
         let directory = dunce::canonicalize(&directory).unwrap_or(directory);
         if has_tool && !found.contains(&directory) {
             for library in homebrew_dirs(&directory) {
@@ -327,6 +346,98 @@ pub fn toolchain_dirs(workspace: &Path, path: Option<&std::ffi::OsStr>) -> Vec<P
         }
     }
     found
+}
+
+/// The JDK's own `bin` for the folder of launchers Oracle's installer puts on
+/// PATH (`Common Files/Oracle/Java/javapath`): those hang in a container, the
+/// programs they start do not.
+fn jdk_behind_launcher(directory: &Path) -> Option<PathBuf> {
+    if !directory.ends_with("Oracle/Java/javapath") {
+        return None;
+    }
+    let has_java = |bin: &PathBuf| bin.join("java.exe").is_file();
+    let named = std::env::var_os("JAVA_HOME").map(|home| PathBuf::from(home).join("bin"));
+    if let Some(bin) = named.filter(has_java) {
+        return Some(bin);
+    }
+    let program_files = directory.ancestors().nth(4)?;
+    std::fs::read_dir(program_files.join("Java"))
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path().join("bin"))
+        .filter(has_java)
+        .max_by_key(|bin| bin.metadata().and_then(|meta| meta.modified()).ok())
+}
+
+/// What the Python of a virtual environment needs to start: the environment
+/// itself, and the installation its `pyvenv.cfg` names. Empty when `venv` is
+/// not one.
+///
+/// The agent can write that file when the environment is in the workspace, so
+/// what it names must be a Python installation (its interpreter beside its
+/// standard library), and never a folder that holds the workspace or the
+/// user's home.
+fn python_venv_dirs(workspace: &Path, venv: &Path) -> Vec<PathBuf> {
+    let Ok(text) = std::fs::read_to_string(venv.join("pyvenv.cfg")) else {
+        return Vec::new();
+    };
+    let base = text.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        (key.trim() == "home").then(|| PathBuf::from(value.trim()))
+    });
+    let Some(base) = base.and_then(|home| dunce::canonicalize(home).ok()) else {
+        return Vec::new();
+    };
+    let install = if base.join("python.exe").is_file() && base.join("Lib").join("os.py").is_file() {
+        Some(base)
+    } else if base.join("python3").is_file() {
+        // `<prefix>/bin`, with the library in `<prefix>/lib/python3.x`.
+        base.parent()
+            .filter(|prefix| has_python_library(prefix))
+            .map(Path::to_path_buf)
+    } else {
+        None
+    };
+    let Some(install) = install else {
+        return Vec::new();
+    };
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from);
+    if workspace.starts_with(&install) || home.is_some_and(|home| home.starts_with(&install)) {
+        return Vec::new();
+    }
+    let mut dirs = vec![install];
+    if !workspace.starts_with(venv) && !venv.starts_with(workspace) {
+        dirs.push(dunce::canonicalize(venv).unwrap_or_else(|_| venv.to_path_buf()));
+    }
+    dirs
+}
+
+fn has_python_library(prefix: &Path) -> bool {
+    std::fs::read_dir(prefix.join("lib"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| {
+            entry.file_name().to_string_lossy().starts_with("python3")
+                && entry.path().join("os.py").is_file()
+        })
+}
+
+/// Rustup's folder of toolchains, when its `cargo` is on PATH. It holds
+/// compilers and settings, no credentials (those are in `.cargo`).
+fn rustup_home(on_path: &[PathBuf]) -> Option<PathBuf> {
+    let bin = on_path
+        .iter()
+        .find(|dir| dir.join("rustup").is_file() || dir.join("rustup.exe").is_file())?;
+    let folder = std::env::var_os("RUSTUP_HOME")
+        .map(PathBuf::from)
+        .or_else(|| Some(bin.parent()?.parent()?.join(".rustup")))?;
+    folder
+        .join("toolchains")
+        .is_dir()
+        .then(|| dunce::canonicalize(&folder).unwrap_or(folder))
 }
 
 /// A Homebrew prefix's library folders, when `bin` is that prefix's `bin`
@@ -641,6 +752,73 @@ mod tests {
         assert_eq!(found, vec![canonical]);
         // A folder that contains the workspace is never exposed.
         assert!(toolchain_dirs(&workspace, Some(&path)).is_empty());
+    }
+
+    #[test]
+    fn oracles_java_launchers_give_way_to_the_jdk() {
+        if std::env::var_os("JAVA_HOME").is_some() {
+            return;
+        }
+        let temp = tempfile::tempdir().expect("tempdir");
+        let launchers = temp.path().join("Common Files/Oracle/Java/javapath");
+        std::fs::create_dir_all(&launchers).expect("launchers");
+        assert_eq!(jdk_behind_launcher(&launchers), None);
+        let bin = temp.path().join("Java").join("jdk-26").join("bin");
+        std::fs::create_dir_all(&bin).expect("jdk");
+        std::fs::write(bin.join("java.exe"), "").expect("java");
+        assert_eq!(jdk_behind_launcher(&launchers), Some(bin.clone()));
+        assert_eq!(jdk_behind_launcher(&bin), None);
+    }
+
+    #[test]
+    fn a_venv_exposes_its_python_and_nothing_else() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = dunce::canonicalize(temp.path()).expect("canonical");
+        let workspace = root.join("work");
+        let venv = workspace.join(".venv");
+        std::fs::create_dir_all(&venv).expect("venv");
+        let names = |home: &Path| {
+            std::fs::write(
+                venv.join("pyvenv.cfg"),
+                format!("home = {}\nversion = 3\n", home.display()),
+            )
+            .expect("cfg");
+            python_venv_dirs(&workspace, &venv)
+        };
+
+        let windows = root.join("py");
+        std::fs::create_dir_all(windows.join("Lib")).expect("lib");
+        std::fs::write(windows.join("python.exe"), "").expect("exe");
+        assert_eq!(names(&windows), Vec::<PathBuf>::new());
+        std::fs::write(windows.join("Lib").join("os.py"), "").expect("os.py");
+        assert_eq!(names(&windows), vec![windows.clone()]);
+
+        let unix = root.join("opt");
+        std::fs::create_dir_all(unix.join("lib").join("python3.12")).expect("lib");
+        std::fs::create_dir_all(unix.join("bin")).expect("bin");
+        std::fs::write(unix.join("bin").join("python3"), "").expect("exe");
+        std::fs::write(unix.join("lib").join("python3.12").join("os.py"), "").expect("os.py");
+        assert_eq!(names(&unix.join("bin")), vec![unix.clone()]);
+
+        // A folder of secrets is not a Python, whatever the file says.
+        let secrets = root.join(".ssh");
+        std::fs::create_dir_all(&secrets).expect("ssh");
+        assert_eq!(names(&secrets), Vec::<PathBuf>::new());
+        // Nor may it be a folder around the workspace.
+        std::fs::create_dir_all(root.join("Lib")).expect("lib");
+        std::fs::write(root.join("Lib").join("os.py"), "").expect("os.py");
+        std::fs::write(root.join("python.exe"), "").expect("exe");
+        assert_eq!(names(&root), Vec::<PathBuf>::new());
+
+        // An environment outside the workspace comes along itself.
+        let far = root.join("far");
+        std::fs::create_dir_all(&far).expect("far");
+        std::fs::write(
+            far.join("pyvenv.cfg"),
+            format!("home={}", windows.display()),
+        )
+        .expect("cfg");
+        assert_eq!(python_venv_dirs(&workspace, &far), vec![windows, far]);
     }
 
     #[test]

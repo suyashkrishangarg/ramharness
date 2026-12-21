@@ -34,6 +34,7 @@ mod chat;
 mod exec_alias;
 mod recent;
 mod update;
+mod usage;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -96,6 +97,53 @@ enum Command {
         limit: u32,
 
         /// Print a JSON array instead of text.
+        #[arg(long)]
+        json: bool,
+
+        /// Session root; defaults to RAMHARNESS_HOME/ram-events.
+        #[arg(long)]
+        root: Option<PathBuf>,
+    },
+
+    /// Tokens used, by session, day and model, from the session logs.
+    Usage {
+        /// How many days back to read.
+        #[arg(long, default_value_t = 30)]
+        days: u32,
+
+        /// Minutes east of UTC, to split days the way the clock on the wall does.
+        #[arg(long, default_value_t = 0, allow_negative_numbers = true)]
+        utc_offset: i64,
+
+        /// Print JSON instead of text.
+        #[arg(long)]
+        json: bool,
+
+        /// Session root; defaults to RAMHARNESS_HOME/ram-events.
+        #[arg(long)]
+        root: Option<PathBuf>,
+    },
+
+    /// Find the sessions in which you or the agent said something.
+    Search {
+        /// The words to look for, in this order.
+        #[arg(value_name = "TEXT", required_unless_present = "words")]
+        text: Option<String>,
+
+        /// The same, for text that starts with a dash.
+        #[arg(
+            long = "text",
+            value_name = "TEXT",
+            id = "words",
+            conflicts_with = "text"
+        )]
+        words: Option<String>,
+
+        /// Maximum number of sessions to print.
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+
+        /// Print JSON instead of text.
         #[arg(long)]
         json: bool,
 
@@ -850,6 +898,24 @@ fn main() -> std::process::ExitCode {
             Command::Doctor(args) => doctor(args)?,
             Command::Exec(exec_cli) => exec_alias::run(*exec_cli).await?,
             Command::Sessions { limit, json, root } => sessions(limit, json, root).await?,
+            Command::Usage {
+                days,
+                utc_offset,
+                json,
+                root,
+            } => usage::usage(&session_root(root)?, days, utc_offset, json)?,
+            Command::Search {
+                text,
+                words,
+                limit,
+                json,
+                root,
+            } => usage::search(
+                &session_root(root)?,
+                &text.or(words).unwrap_or_default(),
+                limit,
+                json,
+            )?,
             Command::Rewind(args) => rewind(args)?,
             Command::Log {
                 session_id,

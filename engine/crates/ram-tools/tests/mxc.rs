@@ -51,6 +51,56 @@ fn pwsh_available(tools: &ToolDispatcher) -> bool {
     false
 }
 
+/// Whether `program` starts outside the sandbox: then it must start inside.
+fn installed(program: &str) -> bool {
+    std::process::Command::new(program)
+        .arg("--version")
+        .output()
+        .is_ok_and(|output| output.status.success())
+}
+
+#[test]
+fn developer_tools_start_in_the_sandbox() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    // A project's own environment holds only a launcher for the real Python.
+    let venv = installed("python")
+        && std::process::Command::new("python")
+            .args(["-m", "venv", "--without-pip", ".venv"])
+            .current_dir(temp.path())
+            .status()
+            .is_ok_and(|status| status.success());
+    let Some(tools) = mxc_dispatcher(&temp, false) else {
+        return;
+    };
+    if !pwsh_available(&tools) {
+        return;
+    }
+    let mut commands: Vec<&str> = [
+        ("python", "python -c 'import json, ssl; print(1)'"),
+        ("node", "node -e 'console.log(1)'"),
+        ("git", "git --version"),
+        ("cargo", "cargo --version"),
+        ("rustc", "rustc --version"),
+        ("java", "java --version"),
+        ("go", "go version"),
+        ("uv", "uv --version"),
+    ]
+    .into_iter()
+    .filter_map(|(program, command)| installed(program).then_some(command))
+    .collect();
+    if venv {
+        commands.push(r".\.venv\Scripts\python.exe -c 'import json, ssl; print(1)'");
+    }
+    let failed: Vec<String> = commands
+        .iter()
+        .filter_map(|command| {
+            let result = tools.run(&ToolCall::new("c1", "pwsh", json!({ "command": command })));
+            (!result.ok).then(|| format!("{command}: {}", result.output))
+        })
+        .collect();
+    assert!(failed.is_empty(), "{}", failed.join("\n---\n"));
+}
+
 #[test]
 fn pwsh_runs_through_mxc() {
     let temp = tempfile::tempdir().expect("tempdir");
