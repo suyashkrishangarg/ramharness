@@ -72,6 +72,8 @@ export const Pencil = (p: P) => <I {...p}><path d="M15.5 4.5a2.1 2.1 0 0 1 3 3L8
 export const Trash = (p: P) => <I {...p}><path d="M4 7h16M9.5 7V5h5v2M6 7l1 12.5A1.5 1.5 0 0 0 8.5 21h7a1.5 1.5 0 0 0 1.5-1.5L18 7" /></I>;
 export const Pin = (p: P) => <I {...p}><path d="M9 4h6l-1 5 3 3H7l3-3zM12 12v8" /></I>;
 export const Dots = (p: P) => <I {...p}><circle cx="5.5" cy="12" r="1" fill="currentColor" /><circle cx="12" cy="12" r="1" fill="currentColor" /><circle cx="18.5" cy="12" r="1" fill="currentColor" /></I>;
+export const Mic = (p: P) => <I {...p}><rect x="9" y="3.5" width="6" height="10.5" rx="3" /><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5" /></I>;
+export const Speaker = (p: P) => <I {...p}><path d="M4.5 9.5v5h3l4.5 4v-13l-4.5 4z" /><path d="M15.5 9.2a4 4 0 0 1 0 5.6M18.2 6.7a7.5 7.5 0 0 1 0 10.6" /></I>;
 export const Terminal = (p: P) => <I {...p}><rect x="3" y="4.5" width="18" height="15" rx="3.5" /><path d="m7.5 10 2.5 2-2.5 2M12.5 14.5h4" /></I>;
 export const Eye = (p: P) => <I {...p}><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="2.8" /></I>;
 export const Globe = (p: P) => <I {...p}><circle cx="12" cy="12" r="8.5" /><path d="M3.5 12h17M12 3.5c2.4 2.5 3.5 5.3 3.5 8.5s-1.1 6-3.5 8.5c-2.4-2.5-3.5-5.3-3.5-8.5s1.1-6 3.5-8.5z" /></I>;
@@ -84,6 +86,7 @@ export const Book = (p: P) => <I {...p}><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v1
 export const Hook = (p: P) => <I {...p}><path d="M12 3v10a4 4 0 1 1-4-4" /><circle cx="12" cy="3" r="0.6" fill="currentColor" /></I>;
 export const Bot = (p: P) => <I {...p}><rect x="4.5" y="8" width="15" height="11" rx="4" /><path d="M12 4.5V8M9 13h.01M15 13h.01" /></I>;
 export const Slash = (p: P) => <I {...p}><rect x="3.5" y="3.5" width="17" height="17" rx="4.5" /><path d="m14.5 7.5-5 9" /></I>;
+export const Chart = (p: P) => <I {...p}><path d="M4 20h16M7 16.5v-5M12 16.5v-10M17 16.5v-7" /></I>;
 export const Brain = (p: P) => <I {...p}><path d="M9 4.5a3 3 0 0 0-3 3v.2A3 3 0 0 0 4.5 13 3 3 0 0 0 6 18a3 3 0 0 0 6 .5v-14A3 3 0 0 0 9 4.5zM15 4.5a3 3 0 0 1 3 3v.2a3 3 0 0 1 1.5 5.3A3 3 0 0 1 18 18a3 3 0 0 1-6 .5" /></I>;
 export const Keyboard = (p: P) => <I {...p}><rect x="2.5" y="6" width="19" height="12" rx="3" /><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M8 14h8" /></I>;
 export const Info = (p: P) => <I {...p}><circle cx="12" cy="12" r="8.5" /><path d="M12 11v5M12 8h.01" /></I>;

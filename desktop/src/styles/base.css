@@ -109,6 +109,11 @@ a { color: inherit; }
 .overlay { position: fixed; inset: 0; z-index: 60; background: var(--veil); display: grid; place-items: center; animation: fade 0.12s; }
 @keyframes fade { from { opacity: 0; } }
 .modal { background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-xl); box-shadow: var(--shadow-pop); overflow: hidden; animation: pop-in 0.14s var(--ease); }
+.ask { width: min(420px, calc(100vw - 40px)); padding: 20px; margin: auto; color: var(--text); }
+.ask::backdrop { background: var(--veil); }
+.ask b { font-weight: 600; font-size: 15px; }
+.ask p { margin: 6px 0 0; color: var(--muted); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; white-space: pre-line; }
+.ask .save-bar { margin-top: 18px; }
 
 .toasts { position: fixed; bottom: 18px; right: 18px; z-index: 80; display: grid; gap: 8px; justify-items: end; }
 .toast { background: var(--ink); color: var(--on-ink); padding: 9px 14px; border-radius: var(--r); font-size: var(--t-m); box-shadow: var(--shadow-pop); max-width: 420px; white-space: pre-wrap; overflow-wrap: anywhere; animation: pop-in 0.16s var(--ease); }

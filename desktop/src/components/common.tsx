@@ -1,6 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { ask } from '@tauri-apps/plugin-dialog';
 import type { LineNote } from '../lib/attach';
 import { renderMarkdown } from '../lib/markdown';
 import { diffLines, type ToolChange } from '../lib/transcript';
@@ -11,11 +10,14 @@ export function useDismiss<T extends HTMLElement>(open: boolean, close: () => vo
   const ref = useRef<T>(null);
   useEffect(() => {
     if (!open) return;
+    // A question on top is answered first.
+    const asking = () => !!document.querySelector('dialog[open]');
     const onDown = (e: MouseEvent) => {
+      if (asking()) return;
       if (ref.current && !ref.current.contains(e.target as Node)) close();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !asking()) {
         e.stopPropagation();
         close();
       }
@@ -208,12 +210,32 @@ export function relativeDay(ms: number): string {
   return d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 }
 
-/** Asks before a step that is hard to undo. window.confirm does not block in
- * this webview, so every confirmation goes through this. */
-export async function confirmAction(message: string, okLabel = 'OK', danger = false): Promise<boolean> {
-  try {
-    return await ask(message, { title: 'ramharness', kind: danger ? 'warning' : 'info', okLabel, cancelLabel: 'Cancel' });
-  } catch {
-    return false;
-  }
+/** Asks before a step that is hard to undo. The question is the title, what follows it the text. */
+export function confirmAction(message: string, okLabel = 'OK', danger = false): Promise<boolean> {
+  const [, question, rest] = /^(.*?[?:])\s+([\s\S]*)$/.exec(message) ?? [null, message, ''];
+  const box = document.createElement('dialog');
+  box.className = 'modal ask';
+  const add = (parent: Element, tag: string, className: string, text: string) => {
+    const el = document.createElement(tag);
+    el.className = className;
+    el.textContent = text;
+    parent.append(el);
+    return el;
+  };
+  add(box, 'b', '', question);
+  if (rest) add(box, 'p', '', rest);
+  const form = add(box, 'form', 'save-bar', '') as HTMLFormElement;
+  form.method = 'dialog';
+  const cancel = add(form, 'button', 'btn', 'Cancel') as HTMLButtonElement;
+  const ok = add(form, 'button', danger ? 'btn danger' : 'btn primary', okLabel) as HTMLButtonElement;
+  ok.value = 'ok';
+  document.body.append(box);
+  return new Promise((resolve) => {
+    box.addEventListener('close', () => {
+      box.remove();
+      resolve(box.returnValue === 'ok');
+    });
+    box.showModal();
+    (danger ? cancel : ok).focus();
+  });
 }

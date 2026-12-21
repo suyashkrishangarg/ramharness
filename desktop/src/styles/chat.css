@@ -132,10 +132,10 @@
 @keyframes sway { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
 
 /* an empty chat */
-.hero { flex: 1; display: grid; align-items: center; padding: 8px 24px 40px; overflow-y: auto; }
+.hero { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; padding: 8px 24px 40px; overflow-y: auto; }
 .hero-inner { width: min(700px, 100%); margin: 0 auto; }
 .hero h1 { font: 600 32px/1.15 var(--pixel); margin: 26px 0 18px; text-align: center; }
-.starters { display: grid; justify-items: start; gap: 1px; margin-top: 18px; }
+.starters { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 1px; margin-top: 18px; }
 .starters button { display: flex; align-items: center; gap: 12px; max-width: 100%; padding: 6px 10px; border-radius: var(--r-sm); color: var(--muted); font-size: 14px; text-align: left; }
 .starters button:hover { background: var(--hover); color: var(--text); }
 .starters svg { flex: none; }
@@ -171,3 +171,10 @@
 .genui-error { font-size: 13px; color: var(--muted); padding: 10px 14px; border: 1px dashed var(--line-strong); border-radius: var(--r); margin: 8px 0; }
 .genui-error code { font: 12px var(--mono); display: block; margin-top: 4px; }
 .genui-error ul { margin: 4px 0 0; padding-left: 16px; }
+
+/* find in the chat */
+.find { position: absolute; z-index: 6; top: calc(var(--bar-h) + 6px); right: 20px; display: flex; align-items: center; gap: 4px; padding: 5px 6px 5px 12px; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--r); box-shadow: var(--shadow-pop); font-size: var(--t-m); }
+.find input { width: 190px; border: 0; outline: 0; background: none; color: var(--text); font: inherit; }
+.find .d { min-width: 64px; font-size: var(--t-s); color: var(--muted); text-align: right; }
+::highlight(found) { background-color: var(--warn-bg); }
+::highlight(found-now) { background-color: var(--spark); color: var(--on-accent); }

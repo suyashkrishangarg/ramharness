@@ -16,6 +16,10 @@ export interface AppSettings {
   showTurnStats: boolean;
   notifyOnDone: boolean;
   reduceMotion: boolean;
+  /** Closing the window leaves the app in the tray, so scheduled tasks still run. */
+  stayInTray: boolean;
+  /** Keys that open the quick question box from anywhere; empty: off. */
+  quickKeys: string;
 
   enginePath: string;
   /** Route `provider:model` new chats use; empty = the engine's routing default. */
@@ -65,6 +69,8 @@ export const DEFAULTS: AppSettings = {
   showTurnStats: true,
   notifyOnDone: true,
   reduceMotion: false,
+  stayInTray: false,
+  quickKeys: 'Ctrl+Alt+Space',
   enginePath: '',
   defaultModel: '',
   favoriteModels: DEFAULT_MODELS,

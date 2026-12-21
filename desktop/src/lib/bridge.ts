@@ -23,6 +23,19 @@ export const native = {
     invoke<CliOutput>('cli', { exe, args, cwd, env }),
   /** Runs the user's `git` or `gh` in a folder. */
   tool: (name: 'git' | 'gh', args: string[], cwd: string) => invoke<CliOutput>('tool', { name, args, cwd }),
+  /** The code editors on this computer: the command and the name of each. */
+  editors: () => invoke<[string, string][]>('editors'),
+  openInEditor: (command: string, folder: string, file?: string) => invoke<void>('open_in_editor', { command, folder, file }),
+  /** Opens Windows' voice typing for the focused text box. */
+  dictate: () => invoke<void>('dictate'),
+  termOpen: (cwd: string, cols: number, rows: number) => invoke<number>('term_open', { cwd, cols, rows }),
+  termWrite: (id: number, text: string) => invoke<void>('term_write', { id, text }),
+  termResize: (id: number, cols: number, rows: number) => invoke<void>('term_resize', { id, cols, rows }),
+  termClose: (id: number) => invoke<void>('term_close', { id }),
+  /** Sets the keys that open the quick question box from anywhere; '' for none. */
+  quickKeys: (keys: string) => invoke<void>('quick_keys', { keys }),
+  quickAsk: (text: string | null) => invoke<void>('quick_ask', { text }),
+  stayInTray: (on: boolean) => invoke<void>('stay_in_tray', { on }),
   homeDir: () => invoke<string | null>('home_dir'),
   resolveEngine: (preferred?: string) => invoke<string | null>('resolve_engine', { preferred }),
   readText: (path: string) => invoke<string | null>('read_text', { path }),
@@ -46,6 +59,13 @@ export function onEngineStderr(fn: (id: number, line: string) => void): Promise<
 }
 export function onEngineExit(fn: (id: number) => void): Promise<UnlistenFn> {
   return listen<{ id: number }>('engine-exit', (e) => fn(e.payload.id));
+}
+
+export function onTermData(fn: (id: number, text: string) => void): Promise<UnlistenFn> {
+  return listen<[number, string]>('term-data', (e) => fn(...e.payload));
+}
+export function onTermExit(fn: (id: number) => void): Promise<UnlistenFn> {
+  return listen<number>('term-exit', (e) => fn(e.payload));
 }
 
 export function joinPath(...parts: string[]): string {

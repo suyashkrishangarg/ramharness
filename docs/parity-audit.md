@@ -98,16 +98,16 @@ has most of what these need; the app does not show it yet.
 | Ask on the side without touching the chat | Done |
 | Changes since the last commit, not only this chat's edits; commit, push, open a pull request | Done |
 | Pull request state and checks beside the chat | Done |
-| Terminal pane | Missing |
-| Preview pane for a local server | Missing |
-| A chat in its own worktree | Missing |
-| Open the folder or a file in an editor | Missing |
-| Turn connectors, web access and the reply style on or off from the + menu | Missing |
-| Instructions for a project, edited in the app | Missing |
-| Tray icon, and a quick question from anywhere with a shortcut | Missing |
-| Find in the chat | Missing |
-| Usage: tokens by day, model and project | Missing |
-| Read an answer aloud, dictate a message | Missing |
+| Terminal pane | Done |
+| Preview pane for a local server | Done |
+| A chat in its own worktree | Done |
+| Open the folder or a file in an editor | Done |
+| Web access and the reply style from the + menu, with a link to the connectors | Done |
+| Instructions for a project, edited in the app | Done |
+| Tray icon, and a quick question from anywhere with a shortcut | Done |
+| Find in the chat, and search what was said in every chat | Done |
+| Usage: tokens by day, model and project | Done |
+| Read an answer aloud, dictate a message (dictation on Windows) | Done |
 
 ## Where ramharness goes further
 

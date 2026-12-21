@@ -4,6 +4,8 @@
 //! client, not a dependency).
 
 mod artifacts;
+mod quick;
+mod terminal;
 mod tools;
 
 use std::collections::HashMap;
@@ -424,8 +426,12 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .setup(|app| Ok(quick::setup(app)?))
         .manage(Engines::default())
         .manage(artifacts::Pages::default())
+        .manage(terminal::Terminals::default())
+        .manage(quick::StayInTray::default())
         .invoke_handler(tauri::generate_handler![
             engine_start,
             engine_send,
@@ -443,6 +449,16 @@ pub fn run() {
             launch_folder,
             artifacts::artifact_put,
             tools::tool,
+            tools::editors,
+            tools::open_in_editor,
+            tools::dictate,
+            terminal::term_open,
+            terminal::term_write,
+            terminal::term_resize,
+            terminal::term_close,
+            quick::quick_keys,
+            quick::quick_ask,
+            quick::stay_in_tray,
         ])
         .register_uri_scheme_protocol("artifact", |context, request| {
             let pages = context.app_handle().state::<artifacts::Pages>();

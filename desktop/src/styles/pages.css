@@ -37,6 +37,30 @@
 .addon-tabs { margin: 0 0 18px; }
 .count { font-size: var(--t-s); color: var(--muted); min-width: 18px; }
 
+/* usage */
+.usage-range { margin: 0 0 18px; }
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin: 0 0 22px; }
+.tiles dt { font-size: var(--t-s); color: var(--muted); }
+.tiles dd { margin: 0; font-size: 26px; font-weight: 600; line-height: 1.25; }
+.tiles span { font-size: var(--t-s); color: var(--muted); }
+.days { margin: 0 0 28px; }
+.days-note { font-size: var(--t-s); color: var(--muted); min-height: 20px; margin-bottom: 14px; }
+.days-note b { color: var(--text); font-weight: 500; margin-right: 6px; }
+.days-plot { position: relative; height: 150px; margin-right: 44px; border-bottom: 1px solid var(--line-strong); }
+.days-plot .grid-line { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); }
+.days-plot .grid-line i { position: absolute; left: calc(100% + 8px); top: -8px; font: 11.5px var(--font); color: var(--muted); }
+.days-cols { position: absolute; inset: 0; display: flex; }
+.days-cols button { flex: 1; min-width: 0; height: 100%; padding: 0 1px; display: flex; align-items: flex-end; justify-content: center; border-radius: 0; }
+.days-cols button span { width: 100%; max-width: 24px; background: var(--accent); border-radius: 4px 4px 0 0; }
+.days-cols button.on { background: var(--hover); }
+.days-ends { display: flex; justify-content: space-between; margin: 6px 44px 0 0; font-size: 11.5px; color: var(--muted); }
+.usage-table { width: 100%; border-collapse: collapse; font-size: var(--t-m); }
+.usage-table th { font-weight: 400; font-size: var(--t-s); color: var(--muted); padding: 8px 0 8px 16px; text-align: right; }
+.usage-table td { padding: 9px 0 9px 16px; text-align: right; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.usage-table th:first-child, .usage-table td:first-child { text-align: left; padding-left: 0; width: 50%; white-space: normal; overflow-wrap: anywhere; }
+.usage-table td i { display: block; height: 4px; margin-top: 5px; min-width: 2px; background: var(--accent); border-radius: 0 2px 2px 0; }
+.more-rows { margin-top: 10px; }
+
 .palette { width: min(600px, calc(100vw - 40px)); align-self: start; margin-top: 12vh; background: var(--raised); }
 .palette input { width: 100%; border: 0; outline: none; background: transparent; padding: 15px 18px; font-size: 15px; border-bottom: 1px solid var(--line); }
 .palette .list { max-height: 420px; overflow-y: auto; padding: 5px; }

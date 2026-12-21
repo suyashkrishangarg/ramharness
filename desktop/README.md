@@ -2,7 +2,8 @@
 
 The desktop app for ramharness: projects and chats, tool steps with diffs, approvals, questions,
 plan mode, undo, editing a sent message, side chats, artifacts, scheduled tasks, Git changes with
-commit and pull requests, a panel for files and tasks, generative UI ([OpenUI](https://www.openui.com/)) and
+commit and pull requests, chats in their own worktree, a terminal, a preview of your local server, a
+quick question from any app, token usage, generative UI ([OpenUI](https://www.openui.com/)) and
 full settings. It is a client of the engine: it starts `ramharness serve --stdio` and talks
 JSON-RPC to it. All agent work (models, tools, sandbox, sessions) happens in the engine.
 

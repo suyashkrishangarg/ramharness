@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Suspense, lazy, useMemo, useState } from 'react';
 import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener';
 import type { LineNote } from '../lib/attach';
 import { joinPath, native } from '../lib/bridge';
@@ -10,6 +10,7 @@ import { CopyButton, type DiffNotes, DiffView, formatTokens } from './common';
 import { MODES } from './Composer';
 import { GitChanges } from './GitChanges';
 import { Menu } from './Menu';
+import { Preview } from './Preview';
 import { SideChat } from './SideChat';
 import * as Icon from './icons';
 
@@ -88,7 +89,7 @@ function Files() {
           <button className="btn sm" onClick={() => mention(preview.path)}>
             <Icon.At size={13} /> Mention
           </button>
-          <button className="icon-btn sm" title="Open" onClick={() => void openPath(joinPath(project, preview.path))}>
+          <button className="icon-btn sm" title={s.editors[0] ? `Open in ${s.editors[0][1]}` : 'Open'} onClick={() => void (s.editors[0] ? s.openInEditor(project, joinPath(project, preview.path)) : openPath(joinPath(project, preview.path)))}>
             <Icon.External size={14} />
           </button>
         </div>
@@ -243,11 +244,17 @@ function Info() {
 const VIEWS = {
   side: { label: 'Side chat', icon: Icon.Comment, kbd: 'Ctrl ;' },
   changes: { label: 'Changes', icon: Icon.Diff, kbd: 'Ctrl Shift E' },
+  terminal: { label: 'Terminal', icon: Icon.Terminal, kbd: 'Ctrl `' },
+  preview: { label: 'Preview', icon: Icon.Globe, kbd: undefined },
   files: { label: 'Files', icon: Icon.Folder, kbd: 'Ctrl Shift F' },
   artifacts: { label: 'Artifacts', icon: Icon.Shapes, kbd: undefined },
   tasks: { label: 'Tasks', icon: Icon.Tasks, kbd: undefined },
   info: { label: 'Details', icon: Icon.Info, kbd: undefined },
 } as const;
+
+/** Panels that fill the space themselves. */
+const OWN_BODY = new Set<keyof typeof VIEWS>(['artifacts', 'side', 'terminal', 'preview']);
+const TerminalPane = lazy(() => import('./Terminal').then((m) => ({ default: m.TerminalPane })));
 
 /** Drags the panel's left edge; the arrow keys move it too. */
 function Grip() {
@@ -322,7 +329,9 @@ export function RightPanel() {
       </header>
       {s.rightPanel === 'artifacts' && chat && <ArtifactPanel chat={chat} />}
       {s.rightPanel === 'side' && chat && <SideChat key={chat.key} chat={chat} />}
-      {s.rightPanel !== 'artifacts' && s.rightPanel !== 'side' && <div className="right-body">
+      {s.rightPanel === 'terminal' && chat && (s.isTrusted(chat.project) ? <Suspense fallback={null}><TerminalPane chat={chat} /></Suspense> : <div className="right-body"><div className="empty-note">Trust this folder to open a terminal in it.</div></div>)}
+      {s.rightPanel === 'preview' && chat && <Preview key={chat.key} chat={chat} />}
+      {!OWN_BODY.has(s.rightPanel) && <div className="right-body">
         {s.rightPanel === 'files' && <Files />}
         {s.rightPanel === 'changes' && <Changes />}
         {s.rightPanel === 'tasks' && <Tasks />}

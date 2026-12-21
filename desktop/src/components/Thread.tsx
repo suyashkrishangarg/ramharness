@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { hasParts, splitParts } from '../lib/genui';
 import { type Item } from '../lib/transcript';
 import { diffStats } from '../lib/transcript';
@@ -6,6 +6,7 @@ import { relativeTo } from '../lib/bridge';
 import type { Chat } from '../lib/store';
 import { store } from '../lib/store';
 import { modelName } from '../lib/models';
+import { speech } from '../lib/speech';
 import { ArtifactCard, InlineDiagram } from './Artifacts';
 import { CopyButton, DiffView, Markdown, confirmAction, formatDuration, formatTokens } from './common';
 import * as Icon from './icons';
@@ -246,6 +247,15 @@ function ErrorLine({ text }: { text: string }) {
   );
 }
 
+function ReadAloud({ id, text }: { id: string; text: string }) {
+  const reading = useSyncExternalStore(speech.subscribe, speech.current) === id;
+  return (
+    <button className="icon-btn sm" title={reading ? 'Stop reading' : 'Read aloud'} onClick={() => speech.toggle(id, text)}>
+      {reading ? <Icon.Stop size={14} /> : <Icon.Speaker size={14} />}
+    </button>
+  );
+}
+
 function TurnEnd({ item, chat, turn, answer, last }: { item: Extract<Item, { kind: 'turnEnd' }>; chat: Chat; turn: number; answer?: string; last: boolean }) {
   const u = item.usage;
   const facts = store.settings.showTurnStats
@@ -259,6 +269,7 @@ function TurnEnd({ item, chat, turn, answer, last }: { item: Extract<Item, { kin
     <div className={`turn-end ${last ? 'last' : ''}`}>
       <span className="acts">
         {answer && <CopyButton text={answer} title="Copy answer" />}
+        {answer && <ReadAloud id={item.id} text={answer} />}
         {turn >= 0 && !chat.busy && !chat.from && (
           <button className="icon-btn sm" title="Try again: this reply is kept as another version" onClick={() => void store.resend(chat, turn, chat.transcript.prompts()[turn].text)}>
             <Icon.Retry size={14} />

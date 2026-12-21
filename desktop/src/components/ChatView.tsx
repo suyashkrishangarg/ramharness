@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type Chat, store, useStore } from '../lib/store';
 import { Topbar } from './Chrome';
 import { Composer } from './Composer';
+import { Find } from './Find';
 import { Menu } from './Menu';
 import { ApprovalCard, QuestionCard } from './Prompts';
 import { Scene } from './Scene';
@@ -35,13 +36,13 @@ function ChatBar({ chat }: { chat: Chat }) {
   const [editing, setEditing] = useState(false);
   const title = s.chatTitle(chat);
   const id = chat.sessionId;
-  const project = s.projects.find((p) => p.path === chat.project);
+  const project = s.projectAt(chat.project);
   useEffect(() => setEditing(false), [chat.key]);
   return (
     <Topbar>
       {id && title ? (
         <>
-          {project && <span className="crumb">{project.name}<span className="slash">/</span></span>}
+          {project && <span className="crumb">{project.name}{project.path !== chat.project && ' (worktree)'}<span className="slash">/</span></span>}
           {editing ? (
             <span className="title editing"><ChatTitle id={id} title={title} editing onDone={() => setEditing(false)} /></span>
           ) : (
@@ -139,6 +140,7 @@ export function ChatView() {
   return (
     <div className={`chat ${s.settings.chatWidth}`}>
       <ChatBar chat={chat} />
+      {s.findOpen && !empty && <Find key={chat.key} thread={thread} version={chat.transcript.items.length} onClose={() => s.setFind(false)} />}
       {empty ? (
         <div className="hero">
           <div className="hero-inner">

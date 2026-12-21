@@ -30,6 +30,8 @@ export function App() {
       else if (k === 'b') { e.preventDefault(); s.toggleSidebar(); }
       else if (k === 'o') { e.preventDefault(); void pickProject(); }
       else if (k === ';') { e.preventDefault(); s.setRight('side'); }
+      else if (k === '`') { e.preventDefault(); s.setRight('terminal'); }
+      else if (k === 'f' && !e.shiftKey) { e.preventDefault(); if (s.view === 'chat') s.setFind(true); }
       else if (k === 'j') { e.preventDefault(); s.togglePanel(); }
       else if (k === 'e' && e.shiftKey) { e.preventDefault(); s.setRight('changes'); }
       else if (k === 'f' && e.shiftKey) { e.preventDefault(); s.setRight('files'); }

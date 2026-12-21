@@ -49,7 +49,7 @@ function ChatRow({ id }: { id: string }) {
   const active = s.view === 'chat' && s.active()?.sessionId === id;
   const waiting = !!chat && chat.approvals.length + chat.questions.length > 0;
   const open = () => void s.openSession(id);
-  const project = s.projects.find((p) => p.path === s.meta[id]?.project)?.name;
+  const project = s.projectAt(s.meta[id]?.project)?.name;
   return (
     <div
       role="button"
@@ -148,12 +148,12 @@ function Chats() {
         loose.push(r);
         continue;
       }
-      if (scope === 'project' && meta.project !== s.folder) continue;
+      if (scope === 'project' && s.homeOf(meta.project) !== s.folder) continue;
       if (meta.pinned) {
         pinned.push(r);
         continue;
       }
-      const key = group === 'date' ? relativeDay(r.updated_at_ms) : (s.projects.find((p) => p.path === meta.project)?.name ?? (meta.project === s.looseFolder ? 'No folder' : 'Other folders'));
+      const key = group === 'date' ? relativeDay(r.updated_at_ms) : (s.projectAt(meta.project)?.name ?? (meta.project === s.looseFolder ? 'No folder' : 'Other folders'));
       groups.set(key, [...(groups.get(key) ?? []), r]);
     }
     return { pinned, groups: [...groups.entries()], loose };

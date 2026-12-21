@@ -1,6 +1,6 @@
 // A chat, and what the app keeps about it.
 
-import type { LineNote } from './attach';
+import type { LineNote, TextFile } from './attach';
 import type { Branch } from './branches';
 import type { ModelSettings } from './models';
 import type { AppSettings, PermissionMode } from './settings';
@@ -82,8 +82,14 @@ export class Chat {
   plan: boolean;
   mode: PermissionMode;
   draft = '';
+  /** Make a worktree for it when it starts. */
+  worktree = false;
   /** Comments on changes, sent with the next message. */
   notes: LineNote[] = [];
+  /** Text another part of the app adds to the next message; the composer takes it. */
+  attach: TextFile | null = null;
+  /** The address in the preview pane; empty: the last one the chat mentioned. */
+  preview = '';
   /** The open side chat, by its session. */
   side: string | null = null;
   /** In a side chat: where its own messages start; the ones before are the chat's. */

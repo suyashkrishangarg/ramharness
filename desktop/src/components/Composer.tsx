@@ -1,6 +1,7 @@
 // The message box, and under it what the next message runs with: folder, permissions, model.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { native } from '../lib/bridge';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { MAX_FILE_CHARS, type TextFile, isText, withFiles, withNotes } from '../lib/attach';
 import { BUILT_IN, commandsFor, isLocal, rank } from '../lib/commands';
@@ -19,6 +20,13 @@ export const MODES: { id: PermissionMode; label: string; desc: string; icon: typ
   { id: 'danger-full-access', label: 'Full access', desc: 'Does everything without asking', icon: Icon.Zap },
   { id: 'default', label: 'Sandbox only', desc: 'The sandbox is the only limit', icon: Icon.Shield },
 ];
+
+/** The engine's own output styles; a folder's or a plugin's are chosen in Settings. */
+const STYLES = [
+  ['default', 'Normal', 'Does the task and replies briefly'],
+  ['explanatory', 'Explain', 'Says why, and how the code works'],
+  ['learning', 'Teach', 'Leaves small parts for you to write'],
+] as const;
 
 function modeEntries(chat: Chat): MenuEntry[] {
   return [
@@ -90,6 +98,13 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
       el.setSelectionRange(chat.draft.length, chat.draft.length);
     }
   }, [chat.key, focusKey]);
+  useEffect(() => {
+    if (!chat.attach) return;
+    const file = chat.attach;
+    chat.attach = null;
+    setAttached((prev) => [...prev.filter((f) => f.name !== file.name), file]);
+    ta.current?.focus();
+  });
   useEffect(() => {
     chat.draft = text;
   }, [text, chat]);
@@ -336,7 +351,12 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
     { label: 'Use a command or skill', icon: Icon.Slash, kbd: '/', run: () => insert('/') },
     'line',
     { label: 'Let it use another folder…', icon: Icon.Folder, run: () => void addFolder() },
+    { label: 'Instructions for this folder', desc: 'Its AGENTS.md, read before every chat', icon: Icon.Book, run: () => store.openSettings('memory') },
     { label: 'Connectors', icon: Icon.Plug, run: () => store.openSettings('connectors') },
+    'line',
+    { label: 'Web access', desc: 'Lets commands and tools reach the internet', icon: Icon.Globe, on: s.allowNetwork, run: () => store.update({ allowNetwork: !s.allowNetwork }) },
+    { heading: 'Reply style' },
+    ...STYLES.map(([id, label, desc]) => ({ label, desc, on: (s.outputStyle || 'default') === id, run: () => store.update({ outputStyle: id === 'default' ? '' : id }) })),
   ];
 
   const mode = MODES.find((m) => m.id === chat.mode) ?? MODES[1];
@@ -430,6 +450,18 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => { void addFiles(e.target.files).then(() => { if (fileInput.current) fileInput.current.value = ''; }); }} />
           <Menu title="Add files, folders and more" side="up" width={270} items={addEntries}><Icon.Plus size={18} /></Menu>
           <span className="grow" />
+          {navigator.userAgent.includes('Windows') && (
+            <button
+              className="icon-btn"
+              title="Dictate (Win+H)"
+              onClick={() => {
+                ta.current?.focus();
+                native.dictate().catch((e) => store.toast(String(e), 'error'));
+              }}
+            >
+              <Icon.Mic size={17} />
+            </button>
+          )}
           {chat.busy && !canSend ? (
             <button className="send" title="Stop (Esc)" onClick={() => void store.cancel(chat)}><Icon.Stop size={16} /></button>
           ) : (
@@ -439,9 +471,9 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
       </div>
       <div className="under">
         {hero && (
-          <Menu className="chip-btn" title="The folder to work in" width={320} items={projectEntries}>
+          <Menu className="chip-btn" title="The folder to work in" width={320} items={() => projectEntries(chat)}>
             <Icon.Folder size={15} />
-            <span>{project?.name ?? 'No folder'}</span>
+            <span>{project?.name ?? 'No folder'}{chat.worktree && ', new worktree'}</span>
             <Icon.ChevronDown size={13} />
           </Menu>
         )}

@@ -63,10 +63,8 @@ export function GitChanges({ chat, notes }: { chat: Chat; notes: (path: string) 
       setError((e as Error).message ?? String(e));
     }
   }, [folder, trusted]);
-  // Read again when a turn ends and when the user comes back from somewhere else.
-  useEffect(() => {
-    if (!chat.busy) void read();
-  }, [read, chat.busy]);
+  // Read again when a turn starts or ends, and when the user comes back from somewhere else.
+  useEffect(() => void read(), [read, chat.busy]);
   useEffect(() => {
     const again = () => void read();
     window.addEventListener('focus', again);

@@ -12,6 +12,8 @@ import { ModelPicker } from '../components/ModelPicker';
 import { ModelTuning } from '../components/ModelTuning';
 import { modelName, patched, providerName } from '../lib/models';
 import * as Icon from '../components/icons';
+import { Loading, Page, Section, useCli } from './parts';
+import { Usage } from './Usage';
 
 /** Add-ons share one page, with a tab each. */
 const ADDONS: { id: SettingsPage; label: string }[] = [
@@ -48,6 +50,7 @@ const NAV: { group: string; items: { id: SettingsPage; label: string; icon: type
       { id: 'keys', label: 'API keys', icon: Icon.Key },
       { id: 'permissions', label: 'Permissions', icon: Icon.Shield },
       { id: 'memory', label: 'Memory', icon: Icon.Brain },
+      { id: 'usage', label: 'Usage', icon: Icon.Chart },
     ],
   },
   {
@@ -66,53 +69,6 @@ const NAV: { group: string; items: { id: SettingsPage; label: string; icon: type
     ],
   },
 ];
-
-function Page({ title, lead, children }: { title: string; lead?: ReactNode; children: ReactNode }) {
-  return (
-    <>
-      <h3>{title}</h3>
-      {lead && <p className="lead">{lead}</p>}
-      {children}
-    </>
-  );
-}
-
-function Section({ title, children, action, lead }: { title?: string; children: ReactNode; action?: ReactNode; lead?: ReactNode }) {
-  return (
-    <div className="section">
-      {(title || action) && (
-        <div style={{ display: 'flex', alignItems: 'center', marginBottom: lead ? 2 : 8 }}>
-          {title && <h4 style={{ flex: 1, margin: 0 }}>{title}</h4>}
-          {action}
-        </div>
-      )}
-      {lead && <p className="section-lead">{lead}</p>}
-      <div className="card">{children}</div>
-    </div>
-  );
-}
-
-function useCli<T>(args: string[], deps: unknown[] = []) {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [n, setN] = useState(0);
-  useEffect(() => {
-    let live = true;
-    setError(null);
-    store
-      .cliJson<T>(args)
-      .then((d) => live && setData(d))
-      .catch((e) => live && setError(String(e.message ?? e)));
-    return () => {
-      live = false;
-    };
-  }, [n, store.activeProject, ...deps]);
-  return { data, error, reload: useCallback(() => setN((x) => x + 1), []) };
-}
-
-function Loading({ error }: { error: string | null }) {
-  return <div className="row"><div className="lbl"><span>{error ? `Could not load: ${error}` : 'Loading…'}</span></div></div>;
-}
 
 // ---- pages -----------------------------------------------------------------
 
@@ -171,6 +127,14 @@ function General() {
         </Row>
         <Row title="Notifications" desc="When the app is in the background and the agent finishes or needs you.">
           <Switch on={v.notifyOnDone} onChange={(x) => s.update({ notifyOnDone: x })} />
+        </Row>
+      </Section>
+      <Section title="In the background">
+        <Row title="Keep running in the tray" desc="Closing the window hides it, and scheduled tasks still run. Quit from the tray icon.">
+          <Switch on={v.stayInTray} onChange={(x) => s.update({ stayInTray: x })} />
+        </Row>
+        <Row title="Quick question" desc="Ctrl+Alt+Space opens a small box from any app. What you ask starts a chat.">
+          <Switch on={!!v.quickKeys} onChange={(x) => s.update({ quickKeys: x ? DEFAULTS.quickKeys : '' })} />
         </Row>
       </Section>
       <Section title="Reset">
@@ -707,6 +671,9 @@ const SHORTCUTS: [string, string][] = [
   ['Ctrl+B', 'Show or hide the sidebar'],
   ['Ctrl+O', 'Open a project folder'],
   ['Ctrl+J', 'Show or hide the panel'],
+  ['Ctrl+`', 'Terminal'],
+  ['Ctrl+F', 'Find in the chat'],
+  ['Ctrl+Alt+Space', 'Ask something from any app'],
   ['Ctrl+;', 'Ask on the side'],
   ['Ctrl+Shift+E', 'Changes panel'],
   ['Ctrl+Shift+F', 'Files panel'],
@@ -817,6 +784,7 @@ export function Settings() {
           {page === 'permissions' && <Permissions />}
           {page === 'connectors' && <Connectors />}
           {page === 'memory' && <Memory />}
+          {page === 'usage' && <Usage />}
           {page === 'engine' && <Engine />}
           {page === 'shortcuts' && <Shortcuts />}
           {page === 'about' && <About />}

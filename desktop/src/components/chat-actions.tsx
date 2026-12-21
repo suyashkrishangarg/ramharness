@@ -15,7 +15,7 @@ export async function pickProject(): Promise<void> {
 }
 
 /** The folders to work in, with one more to open. */
-export function projectEntries(): MenuEntry[] {
+export function projectEntries(chat: Chat): MenuEntry[] {
   const list = store.projects.map((p) => ({
     label: p.name,
     desc: p.path,
@@ -27,6 +27,18 @@ export function projectEntries(): MenuEntry[] {
     { label: 'No folder', desc: 'Just chat; files it makes go in your ramharness folder', icon: Icon.Comment, on: !store.activeProject, run: () => store.selectProject(null) },
     ...(list.length ? [{ heading: 'Folders' }, ...list] : []),
     'line',
+    ...(store.repos.has(chat.project)
+      ? [{
+          label: 'Work in a new worktree',
+          desc: 'A second copy from the last commit, on its own branch',
+          icon: Icon.Branch,
+          on: chat.worktree,
+          run: () => {
+            chat.worktree = !chat.worktree;
+            store.emit();
+          },
+        }]
+      : []),
     { label: 'Open a folder…', icon: Icon.Plus, kbd: 'Ctrl O', run: () => void pickProject() },
   ];
 }
@@ -59,6 +71,7 @@ export function chatEntries(id: string, rename: () => void, open?: Chat): (MenuE
     !!open && 'line',
     !!open && { label: 'Save as Markdown…', icon: Icon.Download, run: () => void exportChat(open) },
     !!open && { label: 'Copy chat id', icon: Icon.Copy, run: () => void copyText(id).then(() => store.toast('Copied', 'ok')) },
+    !!open?.project && !!store.editors[0] && { label: `Open in ${store.editors[0][1]}`, icon: Icon.External, run: () => void store.openInEditor(open.project) },
     !!open?.project && { label: 'Open the folder', icon: Icon.Folder, run: () => void openPath(open.project) },
     'line',
     {

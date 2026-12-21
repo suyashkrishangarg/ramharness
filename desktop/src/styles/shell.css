@@ -115,3 +115,17 @@ button.title:hover, button.title.open { background: var(--hover); }
 .kv { display: grid; grid-template-columns: 100px 1fr; gap: 9px 12px; font-size: 13px; margin: 6px 0 0; }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; overflow-wrap: anywhere; }
+
+/* the terminal and the preview fill the panel */
+.term { position: relative; flex: 1; min-height: 0; display: flex; padding: 2px 0 10px 14px; }
+.term-holder, .term-screen { flex: 1; min-width: 0; height: 100%; }
+.term > .btn { position: absolute; right: 18px; bottom: 16px; z-index: 6; background: var(--raised); }
+.preview { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 2px 14px 14px; }
+.preview .input { flex: 1; }
+.preview iframe { flex: 1; width: 100%; border: 1px solid var(--line); border-radius: var(--r); background: #fff; }
+.preview-found { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+
+/* the box that opens from anywhere */
+.quick { height: 100vh; display: flex; align-items: flex-start; gap: 12px; padding: 16px; background: var(--raised); border: 1px solid var(--line-strong); }
+.quick textarea { flex: 1; height: 100%; border: 0; outline: 0; background: none; color: var(--text); font: inherit; resize: none; }
+.quick .send { align-self: flex-end; }

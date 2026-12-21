@@ -1,5 +1,6 @@
-//! Runs the user's own `git` and `gh` for the Changes panel. Unlike the
-//! engine they are not handed the app's stored keys.
+//! Runs the user's own programs: `git` and `gh` for the Changes panel, and
+//! their code editor. Unlike the engine they are not handed the app's stored
+//! keys.
 
 use std::path::Path;
 use std::process::Command;
@@ -42,6 +43,96 @@ pub async fn tool(name: String, args: Vec<String>, cwd: String) -> Result<CliOut
     })
     .await
     .map_err(|err| err.to_string())?
+}
+
+/// Editors that take a folder and `--goto file:line`: command and name.
+const EDITORS: &[(&str, &str)] = &[
+    ("code", "VS Code"),
+    ("cursor", "Cursor"),
+    ("windsurf", "Windsurf"),
+    ("codium", "VSCodium"),
+    ("zed", "Zed"),
+];
+
+fn find(command: &str) -> Option<std::path::PathBuf> {
+    let names: Vec<String> = if cfg!(windows) {
+        ["exe", "cmd"].iter().map(|ext| format!("{command}.{ext}")).collect()
+    } else {
+        vec![command.to_string()]
+    };
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+        .find(|path| path.is_file())
+}
+
+/// The editors on this computer, as `[command, name]`.
+#[tauri::command]
+pub fn editors() -> Vec<(&'static str, &'static str)> {
+    EDITORS
+        .iter()
+        .copied()
+        .filter(|(command, _)| find(command).is_some())
+        .collect()
+}
+
+/// Opens a folder, or a file at a line in it.
+#[tauri::command]
+pub fn open_in_editor(command: String, folder: String, file: Option<String>) -> Result<(), String> {
+    if !EDITORS.iter().any(|(known, _)| *known == command) {
+        return Err(format!("{command} is not an editor this app knows"));
+    }
+    let exe = find(&command).ok_or_else(|| format!("{command} is not installed"))?;
+    if !Path::new(&folder).is_dir() {
+        return Err(format!("{folder} is not a folder"));
+    }
+    let mut cmd = Command::new(exe);
+    cmd.arg(&folder);
+    if let Some(file) = file {
+        if command != "zed" {
+            cmd.arg("--goto");
+        }
+        cmd.arg(file);
+    }
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    no_window(&mut cmd);
+    cmd.spawn().map(drop).map_err(|err| err.to_string())
+}
+
+/// Opens Windows' own voice typing (Win+H), which types into the focused text
+/// box.
+#[cfg(windows)]
+#[tauri::command]
+pub fn dictate() -> Result<(), String> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse as keys;
+
+    let key = |vk: u16, flags: u32| keys::INPUT {
+        r#type: keys::INPUT_KEYBOARD,
+        Anonymous: keys::INPUT_0 {
+            ki: keys::KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 },
+        },
+    };
+    let h = u16::from(b'H');
+    let inputs = [
+        key(keys::VK_LWIN, 0),
+        key(h, 0),
+        key(h, keys::KEYEVENTF_KEYUP),
+        key(keys::VK_LWIN, keys::KEYEVENTF_KEYUP),
+    ];
+    // SAFETY: `inputs` is a live array of the given length and element size.
+    let sent = unsafe {
+        keys::SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<keys::INPUT>() as i32)
+    };
+    if sent as usize == inputs.len() {
+        Ok(())
+    } else {
+        Err("Windows did not open voice typing".into())
+    }
+}
+
+#[cfg(not(windows))]
+#[tauri::command]
+pub fn dictate() -> Result<(), String> {
+    Err("Voice typing is only wired up on Windows".into())
 }
 
 #[cfg(test)]

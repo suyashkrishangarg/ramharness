@@ -45,6 +45,8 @@ async function run(name: 'git' | 'gh', cwd: string, args: string[]): Promise<str
   return out.stdout;
 }
 
+export const git = (folder: string, args: string[]) => run('git', folder, args);
+
 const STATES: Record<string, FileChange['state']> = { A: 'added', D: 'deleted', R: 'renamed', C: 'added', U: 'conflict' };
 
 /** Reads `git status --porcelain=v2 --branch -z`. */

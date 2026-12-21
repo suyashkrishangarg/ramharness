@@ -1,7 +1,10 @@
 // App state: projects, chats, engines and the UI around them. Components read it
 // through `useStore()` and call its methods; every change bumps `version`.
 
+import { chatOf } from './usage';
+import { addWorktree, isRepo, removeWorktree } from './worktree';
 import { useSyncExternalStore } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
 import { type Attachment, Chat, type Project, type Question, type SessionMeta, type SessionRow } from './chat';
@@ -54,7 +57,7 @@ export interface LibraryEntry {
   at: number;
 }
 
-export type RightPanel = null | 'side' | 'artifacts' | 'changes' | 'files' | 'tasks' | 'info';
+export type RightPanel = null | 'side' | 'terminal' | 'preview' | 'artifacts' | 'changes' | 'files' | 'tasks' | 'info';
 export type SettingsPage =
   | 'general'
   | 'models'
@@ -67,9 +70,16 @@ export type SettingsPage =
   | 'agents'
   | 'commands'
   | 'memory'
+  | 'usage'
   | 'engine'
   | 'shortcuts'
   | 'about';
+
+export interface ChatMatch {
+  session_id: string;
+  who: 'you' | 'agent';
+  text: string;
+}
 
 export interface Toast {
   id: number;
@@ -102,6 +112,8 @@ interface SavedUi {
 const CATALOG_KEY = 'ramharness.models.v2';
 const LIBRARY_KEY = 'ramharness.artifacts.v1';
 const SCHEDULES_KEY = 'ramharness.schedules.v1';
+/** Folders of worktrees made for chats, to the project each belongs to. */
+const WORKTREES_KEY = 'ramharness.worktrees.v1';
 const LIBRARY_MAX = 500;
 
 function readJson<T>(key: string, fallback: T): T {
@@ -199,7 +211,7 @@ export class Store {
     setTimeout(() => {
       this.toasts = this.toasts.filter((t) => t.id !== id);
       this.emit();
-    }, tone === 'error' ? 7000 : 3500);
+    }, Math.max(tone === 'error' ? 7000 : 3500, text.length * 70));
   }
 
   // ---- start up -------------------------------------------------------------
@@ -224,6 +236,9 @@ export class Store {
     if (this.activeProject && !this.projects.some((p) => p.path === this.activeProject)) this.activeProject = null;
     this.ready = true;
     this.emit();
+    void native.editors().then((list) => { this.editors = list ?? []; this.emit(); }, () => undefined);
+    void listen<string>('quick-ask', (e) => this.quickAsk(e.payload)).catch(() => undefined);
+    this.applyShell();
     // Only inside the app: a browser preview has no updater.
     if ('__TAURI_INTERNALS__' in window) setTimeout(() => void this.updater.check(false), 8000);
     await this.refreshSessions();
@@ -237,6 +252,27 @@ export class Store {
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => this.applyTheme());
     this.runDueSchedules();
     setInterval(() => this.runDueSchedules(), 20_000);
+  }
+
+  /** Tells the native side about the tray and the quick question keys. */
+  private applyShell(): void {
+    void native.stayInTray(this.settings.stayInTray).catch(() => undefined);
+    void native.quickKeys(this.settings.quickKeys).catch((e) => this.toast(String(e), 'error'));
+  }
+
+  /** A question from the box that opens anywhere: a new chat without a folder. */
+  private quickAsk(text: string): void {
+    this.selectProject(null);
+    this.newChat();
+    const chat = this.active();
+    if (chat) void this.send(chat, text);
+  }
+
+  /** Code editors found on this computer, as [command, name]. */
+  editors: [string, string][] = [];
+  async openInEditor(folder: string, file?: string): Promise<void> {
+    const [command] = this.editors[0] ?? [];
+    if (command) await native.openInEditor(command, folder, file).catch((e) => this.toast(String(e), 'error'));
   }
 
   private applyTheme(): void {
@@ -297,7 +333,7 @@ export class Store {
     this.view = 'chat';
     this.activeChat = chat.key;
     if (chat.sessionId && this.meta[chat.sessionId]?.unread) this.setMeta(chat.sessionId, { unread: false });
-    const project = this.projects.some((p) => p.path === chat.project) ? chat.project : null;
+    const project = this.projectAt(chat.project)?.path ?? null;
     if (project !== this.activeProject) {
       this.activeProject = project;
       this.persistUi();
@@ -510,6 +546,7 @@ export class Store {
   update(patch: Partial<AppSettings>): void {
     this.settings = { ...this.settings, ...patch };
     saveSettings(this.settings);
+    if ('stayInTray' in patch || 'quickKeys' in patch) this.applyShell();
     if ('theme' in patch) this.dark = applyTheme(this.settings.theme);
     const sig = engineSignature(this.settings);
     if (sig !== this.signature) {
@@ -555,9 +592,28 @@ export class Store {
     this.selectProject(path);
   }
 
+  private worktrees = readJson<Record<string, string>>(WORKTREES_KEY, {});
+  /** Projects that are Git repositories with a commit to start a worktree from. */
+  repos = new Set<string>();
+
+  private saveWorktrees(next: Record<string, string>): void {
+    this.worktrees = next;
+    localStorage.setItem(WORKTREES_KEY, JSON.stringify(next));
+  }
+
+  /** The project a folder belongs to: itself, or the one its worktree was made from. */
+  homeOf(path: string): string {
+    return this.worktrees[path] ?? path;
+  }
+
+  projectAt(path: string | undefined): Project | undefined {
+    const home = path && this.homeOf(path);
+    return this.projects.find((p) => p.path === home);
+  }
+
   isTrusted(path: string | null): boolean {
     // The app made the loose folder itself, so there is nothing in it to distrust.
-    return path === this.looseFolder || this.projects.some((p) => p.path === path && p.trusted === true);
+    return path === this.looseFolder || this.projectAt(path ?? undefined)?.trusted === true;
   }
 
   /** Records the trust decision and restarts the folder's engine with it. */
@@ -601,8 +657,10 @@ export class Store {
     }
     // A chat that has not started moves along, with what was typed in it.
     const chat = this.active();
-    if (chat && !chat.sessionId && !chat.busy) chat.project = this.folder;
-    else this.newChat();
+    if (chat && !chat.sessionId && !chat.busy) {
+      chat.project = this.folder;
+      chat.worktree = false;
+    } else this.newChat();
     this.emit();
   }
 
@@ -611,9 +669,16 @@ export class Store {
     return this.activeProject ?? this.looseFolder;
   }
 
+  /** The folder for chats without a project is made when something first needs it. */
+  async makeFolder(path: string): Promise<void> {
+    if (path !== this.looseFolder) return;
+    await native.writeText(joinPath(path, '.ramharness-chats'), 'Chats in the ramharness app that have no project folder keep their files here.\n');
+  }
+
   async loadFiles(path: string): Promise<void> {
     try {
       this.files.set(path, await native.listFiles(path, 12000));
+      if (path !== this.looseFolder && (await isRepo(path))) this.repos.add(path);
       this.emit();
     } catch {
       /* not fatal */
@@ -648,7 +713,7 @@ export class Store {
         await native.writeText(file, prompt.join('\n\n'));
         args.push('--append-system-prompt-file', file);
       }
-      if (project === this.looseFolder) await native.writeText(joinPath(project, '.ramharness-chats'), 'Chats in the ramharness app that have no project folder keep their files here.\n');
+      await this.makeFolder(project);
       const engine = await Engine.start({
         exe: this.exe,
         workspace: project,
@@ -804,6 +869,15 @@ export class Store {
     this.emit();
   }
 
+  /** Chats in which either side said `text`, with the words around it. */
+  async searchChats(text: string): Promise<ChatMatch[]> {
+    const { matches } = await this.cliJson<{ matches: ChatMatch[] }>(['search', `--text=${text}`], true);
+    const seen = new Set<string>();
+    return matches
+      .map((m) => ({ ...m, session_id: chatOf(m.session_id) }))
+      .filter((m) => !this.meta[m.session_id]?.deleted && !seen.has(m.session_id) && seen.add(m.session_id));
+  }
+
   /** Fills in titles of listed sessions from their first prompt, a few at a time. */
   async fillTitles(ids: string[]): Promise<void> {
     const todo = ids.filter((id) => !this.meta[id]?.title && !this.titling.has(id)).slice(0, 6);
@@ -856,6 +930,7 @@ export class Store {
       return;
     }
     const project = this.meta[sessionId]?.project ?? this.folder;
+    if (!this.files.has(project)) void this.loadFiles(project);
     const chat = new Chat(sessionId, project, this.settings);
     chat.sessionId = sessionId;
     chat.modelSettings = this.meta[sessionId]?.modelSettings ?? this.settings.modelSettings;
@@ -882,6 +957,13 @@ export class Store {
   /** Makes sure the chat has a live engine session it can prompt. */
   private async prepare(chat: Chat): Promise<Engine> {
     if (!chat.project) throw new Error('Open a project folder first.');
+    if (chat.worktree && !chat.sessionId) {
+      const project = chat.project;
+      chat.project = await addWorktree(project, joinPath(this.home!, '.ramharness', 'worktrees'), chat.optimistic?.text ?? '');
+      chat.worktree = false;
+      this.saveWorktrees({ ...this.worktrees, [chat.project]: project });
+      void this.loadFiles(chat.project);
+    }
     const engine = await this.ensureEngine(chat.project);
     if (chat.live && chat.sessionId) return engine;
     if (!chat.sessionId) {
@@ -1208,7 +1290,24 @@ export class Store {
 
   /** Deletes a chat with its other versions and side chats. */
   async deleteSession(sessionId: string): Promise<void> {
+    const folder = this.meta[sessionId]?.project;
     await Promise.all(family(this.meta, sessionId).map((id) => this.deleteOne(id)));
+    if (folder && this.worktrees[folder]) await this.dropWorktree(folder);
+  }
+
+  /** Removes a chat's worktree once no chat uses it, unless work in it would be lost. */
+  private async dropWorktree(folder: string): Promise<void> {
+    if (Object.values(this.meta).some((m) => m.project === folder && !m.deleted)) return;
+    const engine = this.engines.get(folder);
+    this.engines.delete(folder);
+    await engine?.stop();
+    try {
+      await removeWorktree(this.homeOf(folder), folder);
+      const { [folder]: _, ...rest } = this.worktrees;
+      this.saveWorktrees(rest);
+    } catch {
+      this.toast(`The chat's worktree has work in it, so it was kept: ${folder}`);
+    }
   }
 
   private async deleteOne(sessionId: string): Promise<void> {
@@ -1260,6 +1359,11 @@ export class Store {
     this.paletteOpen = false;
     this.emit();
   }
+  findOpen = false;
+  setFind(open: boolean): void {
+    this.findOpen = open;
+    this.emit();
+  }
   setPalette(open: boolean): void {
     this.paletteOpen = open;
     this.emit();
@@ -1272,8 +1376,9 @@ export class Store {
     return native.cli(this.exe, args, project, engineEnv(this.settings));
   }
 
-  async cliJson<T>(args: string[]): Promise<T> {
-    const ws = this.activeProject;
+  /** Runs an engine command that prints JSON; `anywhere` is for one that does not look at a folder. */
+  async cliJson<T>(args: string[], anywhere = false): Promise<T> {
+    const ws = anywhere ? null : this.activeProject;
     const out = await this.cli(ws ? [...args, '--json', '--workspace', ws] : [...args, '--json']);
     if (out.code !== 0) throw new Error(out.stderr.trim() || `ramharness ${args.join(' ')} failed`);
     return JSON.parse(out.stdout) as T;
