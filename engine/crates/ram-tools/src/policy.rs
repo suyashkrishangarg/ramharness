@@ -96,6 +96,14 @@ pub fn workspace_policy(workspace: &Path, shells: &ShellInventory) -> SandboxPol
             if !policy.readonly_roots.contains(&directory) {
                 policy = policy.with_readonly_root(&directory);
             }
+            // Homebrew's git reads `<prefix>/etc/gitconfig` and stops if it
+            // cannot (a missing one is fine). Only that file, not the rest
+            // of `<prefix>/etc`, and not on PATH.
+            if let Some(config) = homebrew_git_config(&directory)
+                && !policy.readonly_roots.contains(&config)
+            {
+                policy = policy.with_readonly_root(config);
+            }
             search_dirs.push(directory);
         }
     }
@@ -341,6 +349,20 @@ pub fn homebrew_dirs(bin: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Homebrew git's system config, `<prefix>/etc/gitconfig`, when `bin` is a
+/// Homebrew prefix's `bin` and the file exists. Git refuses to run when that
+/// file exists but cannot be read, as inside the sandbox on macOS CI.
+pub fn homebrew_git_config(bin: &Path) -> Option<PathBuf> {
+    let prefix = bin.parent()?;
+    if bin.file_name().is_none_or(|name| name != "bin") || !prefix.join("Cellar").is_dir() {
+        return None;
+    }
+    let config = prefix.join("etc").join("gitconfig");
+    config
+        .is_file()
+        .then(|| dunce::canonicalize(&config).unwrap_or(config))
+}
+
 /// Puts `dirs` first on the sandbox's PATH and exposes them read-only: a
 /// plugin's `bin/` folder, for example.
 pub fn with_path_dirs(mut policy: SandboxPolicy, dirs: &[PathBuf]) -> SandboxPolicy {
@@ -499,6 +521,33 @@ mod tests {
         std::fs::create_dir(plain.path().join("bin")).expect("dir");
         assert!(
             homebrew_dirs(&plain.path().join("bin")).is_empty(),
+            "no Cellar, no Homebrew"
+        );
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)] // a test: a failed setup should panic
+    fn a_homebrew_bin_brings_only_its_git_config_file_when_there_is_one() {
+        let prefix = tempfile::tempdir().expect("dir");
+        for name in ["bin", "Cellar", "etc"] {
+            std::fs::create_dir(prefix.path().join(name)).expect("dir");
+        }
+        let bin = dunce::canonicalize(prefix.path().join("bin")).expect("path");
+        assert_eq!(homebrew_git_config(&bin), None, "no file, nothing to read");
+
+        let config = prefix.path().join("etc").join("gitconfig");
+        std::fs::write(&config, "[core]\n").expect("write");
+        assert_eq!(
+            homebrew_git_config(&bin),
+            Some(dunce::canonicalize(&config).expect("path"))
+        );
+
+        let plain = tempfile::tempdir().expect("dir");
+        std::fs::create_dir_all(plain.path().join("etc")).expect("dir");
+        std::fs::write(plain.path().join("etc").join("gitconfig"), "").expect("write");
+        assert_eq!(
+            homebrew_git_config(&plain.path().join("bin")),
+            None,
             "no Cellar, no Homebrew"
         );
     }

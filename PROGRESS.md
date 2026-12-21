@@ -2495,12 +2495,17 @@ Not released yet; ready for v0.3.3 once the updater secrets are set (docs/releas
   hickory-proto (the network proxy that uses it never starts; DNSSEC is not built), chrono
   (unmaintained) and curve25519-dalek (AVX-512 backend only). The ram-* crates were added as
   reqwest and async-trait wrappers. Windows AppContainer tests failed on runners because their
-  `TEMP` is an 8.3 short path; reproduced and fixed in the backend. The Homebrew library folders
-  are now exposed with its `bin` (macOS git). Linux recovery waits for `SIGKILL`. The egress and
+  `TEMP` is an 8.3 short path, and then because Windows PowerShell read the runner's machine
+  module path (`C:\Modules\...`, unreadable in a container); both found on a runner and fixed in
+  the backend. The Homebrew library folders and its `etc/gitconfig` are now exposed with its `bin`
+  (macOS git). Three ram-tools tests that assumed Windows are fixed, and CI runs with
+  `--no-fail-fast` so one failing binary no longer hides the next. Linux recovery waits for `SIGKILL`. The egress and
   window-station flakes are fixed. Details: docs/platform-matrix.md, "Findings, 21 December 2026".
 - **Still open:** Linux ARM64 allowed network (slirp4netns timeout) is unexplained, and Windows 10
   ARM64 is unverified (no runner). Ubuntu 24.04's AppArmor limit now gets a hint in the
-  command's output rather than a silent failure.
+  command's output rather than a silent failure. In the AppContainer fallback (no MXC), Windows
+  PowerShell 5.1 starts at `C:\` and cannot enter the workspace, so its relative paths miss;
+  needs a decision on granting read on the workspace's parent folders.
 
 ## 21. Open owner decisions
 

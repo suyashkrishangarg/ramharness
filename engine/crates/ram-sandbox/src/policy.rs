@@ -384,11 +384,21 @@ pub fn required_windows_environment(
     let system32 = format!("{system_root}\\System32");
     vec![
         ("SystemRoot".to_string(), system_root.clone()),
-        ("SystemDrive".to_string(), system_drive),
+        ("SystemDrive".to_string(), system_drive.clone()),
         ("windir".to_string(), system_root.clone()),
         ("PATH".to_string(), format!("{system32};{system_root}")),
         ("COMSPEC".to_string(), format!("{system32}\\cmd.exe")),
         ("PATHEXT".to_string(), ".COM;.EXE;.BAT;.CMD".to_string()),
+        // Without it Windows PowerShell takes the machine's module path from
+        // the registry. One folder there the container cannot read (GitHub's
+        // runners list `C:\Modules\az_*` first) stops command discovery, so
+        // even `Set-Content` is "not recognized", after a 20 second search.
+        (
+            "PSModulePath".to_string(),
+            format!(
+                "{system32}\\WindowsPowerShell\\v1.0\\Modules;{system_drive}\\Program Files\\WindowsPowerShell\\Modules"
+            ),
+        ),
         (
             "TEMP".to_string(),
             writable_root.to_string_lossy().into_owned(),
@@ -510,5 +520,15 @@ mod tests {
             .map(|(_, value)| value.clone())
             .expect("LOCALAPPDATA");
         assert!(Path::new(&local_app_data).starts_with(&root));
+        let modules = entries
+            .iter()
+            .find(|(key, _)| key == "PSModulePath")
+            .map(|(_, value)| value.clone())
+            .expect("PSModulePath");
+        assert_eq!(
+            modules,
+            "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules;C:\\Program Files\\WindowsPowerShell\\Modules",
+            "the system's own module folders, never the machine's list"
+        );
     }
 }

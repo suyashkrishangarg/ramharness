@@ -109,7 +109,9 @@ Before claiming full 8-combination GA coverage:
   `--add-dir`. *Changed 21 December 2026:* when a Homebrew `bin` is exposed as a toolchain folder,
   its `Cellar`, `opt` and `lib` are exposed read-only too, because Homebrew's own programs load
   their libraries from there. `macos-15`'s Homebrew git stopped at `libpcre2-8.0.dylib`, which
-  failed three `git_sandbox` tests.
+  failed three `git_sandbox` tests. With its libraries loaded, that git then stopped at
+  `/opt/homebrew/etc/gitconfig` ("Operation not permitted": git ignores a missing system config
+  but not an unreadable one), so that one file is readable too, not the rest of `<prefix>/etc`.
 
 ## Findings, 21 December 2026 (CI fixes)
 
@@ -142,3 +144,23 @@ Before claiming full 8-combination GA coverage:
 - **Timing tests under load.** Two pre-started process tests measured "counted from the send, not
   the start" with 200–400 ms margins, which a loaded machine can use up. The margins are now 1.5 s,
   with the same meaning. 0 failures in 60 runs under four parallel copies of the suite.
+- **Windows PowerShell's module path.** With the short-path fix in, the runner tests still failed:
+  `Set-Content` "is not recognized", or the command timed out. A diagnostic run on a runner
+  (Windows Server 2025) showed why. With no `PSModulePath` in its environment, Windows PowerShell
+  takes the machine's list from the registry, and the runner's list starts with
+  `C:\Modules\az_15.6.1`, which an AppContainer cannot read. Command discovery then gives up
+  after about 20 s, so no cmdlet outside the core loads; `Import-Module` by path still works and
+  PowerShell 7 is not affected. The sandbox now sets `PSModulePath` to the system's own module
+  folders (`System32\WindowsPowerShell\v1.0\Modules` and `Program Files\WindowsPowerShell\Modules`).
+  Any machine with an unreadable folder in its module path would have failed the same way.
+- **Known gap: Windows PowerShell's location under AppContainer.** Inside the AppContainer
+  fallback (used when MXC is not installed), Windows PowerShell 5.1 starts at `C:\` and cannot
+  `Set-Location` into the workspace ("Access is denied"): its file provider reads the folders
+  above the workspace, which the container may not. The process's own directory is right, so
+  `cmd` and absolute paths work, but a relative path in a 5.1 command resolves
+  against `C:\`. Not fixed: granting read on the user's parent folders is a policy change of its
+  own. Whether MXC's Windows container (the default when installed) does the same is not checked.
+- **One failure hid the next.** `cargo test` stops at the first failing test binary, so on Linux
+  the recovery failure hid three ram-tools tests that assumed Windows (a backslash path, `cmd.exe`,
+  and an edit through a symlink that skipped the resolve step the tool does). They are fixed, and
+  CI's big test steps now pass `--no-fail-fast`.
