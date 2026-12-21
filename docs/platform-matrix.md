@@ -175,8 +175,14 @@ Before claiming full 8-combination GA coverage:
     affected.
   - **Not fixed, still failing:** git inside MXC stops with `could not open '/dev/null' for
     reading and writing: Permission denied` (three `git_sandbox` tests), and a streamed `cmd`
-    run prints "Access is denied." where it starts PowerShell. These would affect Windows 11
-    24H2 users on MXC too. They need a 26100 machine to investigate; none is available here.
+    run prints "Access is denied." where it starts PowerShell. After a warm pwsh call, the next
+    call can fail inside MXC with "Failed to apply DACL ACEs: state file I/O error ... (os error
+    2)". These would affect Windows 11 24H2 users on MXC too. They need a 26100 machine to
+    investigate; none is available here.
+- **Windows ARM64 is now measured.** The `windows-11-arm` runner (build 26200) passes the MXC
+  suite except an allowed network: the request to the host is cut off (`curl: (56) Recv failure:
+  Connection was aborted`). Like the Linux ARM64 timeout, unexplained. Windows 10 ARM64 is still
+  unverified.
 - **macOS test assumptions.** A policy test compared `/var/...` with the canonical
   `/private/var/...` root; it now uses the canonical path, as the engine does. A scheduler
   ordering test used 10 ms steps, within a busy runner's jitter; now 40 ms.
