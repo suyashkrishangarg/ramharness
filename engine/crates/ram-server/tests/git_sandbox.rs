@@ -36,7 +36,10 @@ fn shell_with(
 ) -> (bool, String, bool) {
     let (dispatcher, shells) = agent_dispatcher(workspace, false, sandbox_root)
         .unwrap_or_else(|err| panic!("dispatcher: {err}"));
-    let tool = if shells.shell_for("pwsh").is_some() {
+    // The commands are PowerShell on Windows and POSIX sh elsewhere. A pwsh
+    // on a Unix PATH also lives outside the sandbox's system folders
+    // (/opt/microsoft, /usr/local), so Unix uses bash.
+    let tool = if cfg!(windows) && shells.shell_for("pwsh").is_some() {
         "pwsh"
     } else {
         "bash"
