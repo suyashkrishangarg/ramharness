@@ -309,7 +309,8 @@ mod tests {
     fn discovery_finds_a_real_shell_on_this_host() {
         let inventory = ShellInventory::discover();
         assert!(inventory.bash.is_some() || inventory.pwsh.is_some());
-        assert!(inventory.cmd.is_some());
+        // cmd.exe exists only on Windows.
+        assert_eq!(inventory.cmd.is_some(), cfg!(windows));
         if let Some(bash) = &inventory.bash {
             assert!(!is_wsl_stub(&bash.program));
         }

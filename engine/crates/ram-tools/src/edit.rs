@@ -675,7 +675,13 @@ mod tests {
         if !created {
             return;
         }
-        edit(&request(link.clone(), "old", "new"), 1024).expect("edit");
+        // The tool resolves paths before it edits (`WorkspacePath::resolve`
+        // follows the link and checks its target is in the workspace), so
+        // the edit writes the target and the link stays a link. `edit`
+        // itself never follows links: a caller that skipped the check must
+        // not reach outside the workspace through one.
+        let resolved = crate::path::canonicalize_best_effort(&link);
+        edit(&request(resolved, "old", "new"), 1024).expect("edit");
         assert!(
             link.symlink_metadata()
                 .expect("link")

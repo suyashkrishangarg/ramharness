@@ -624,7 +624,15 @@ mod tests {
 
     #[test]
     fn lexical_normalization_handles_parent_components() {
-        let normalized = normalize_lexically(Path::new("C:\\work\\repo\\..\\other\\.\\file.txt"));
-        assert_eq!(normalized, PathBuf::from("C:\\work\\other\\file.txt"));
+        // Backslashes separate components only on Windows.
+        let (raw, expected) = if cfg!(windows) {
+            (
+                "C:\\work\\repo\\..\\other\\.\\file.txt",
+                "C:\\work\\other\\file.txt",
+            )
+        } else {
+            ("/work/repo/../other/./file.txt", "/work/other/file.txt")
+        };
+        assert_eq!(normalize_lexically(Path::new(raw)), PathBuf::from(expected));
     }
 }
