@@ -1,10 +1,10 @@
-## What's new in v0.3.2
+## What's new in v0.3.3
 
-- **Undo a turn in VS Code.** A turn that changed files has an **Undo changes** button that puts them back as they were before it. The desktop app's undo now works while the chat is open, too.
-- **A browser on your own computer.** The new `browser` tool drives [ego lite](https://github.com/citrolabs/ego-lite), a Chromium browser made for agents, where you may already be signed in. Each use is asked about unless you allow it. On in the desktop app (Settings → Browser); `--browser` in the CLI.
-- **The installer sets up the extras.** After installing ramharness it installs Node.js (if npm is missing), [trail](https://www.npmjs.com/package/@trailhq/trail-code), and ego lite. ego lite's installer asks for administrator approval once, and opens its short onboarding the first time.
-- **Linux and macOS.** The CLI now ships for Linux and macOS, x64 and arm64, with `install.sh`.
-- **Scheduled prompts in `ramharness chat`.** A job that fires while chat is open shows as its own turn.
+- **Updates.** The desktop app checks for a new version when it starts and downloads it quietly; **Restart to update** appears in the sidebar and waits until no turn is running. Settings → About has **Check for updates**. In the terminal, `ramharness update` installs the newest release (`--check` only looks), after checking its SHA-256, and `ramharness chat` mentions a new version once a day (`RAMHARNESS_NO_UPDATE_CHECK=1` turns that off). The VS Code extension offers the new `.vsix` once a day. Updates to the desktop app are signed, and the app installs only an update signed with the project's key. This release is the first that can update itself: from v0.3.2, install it by hand once.
+- **Today's date.** The agent is told the weekday, date, local time and time zone, so it stops answering with a date from its training.
+- **Cut-short replies.** When a reply stops at the model's output limit, or is filtered, the TUI, desktop and VS Code say so.
+- **Generative UI fixes.** Link buttons in generated interfaces open their link, and an interface that could not be drawn says why under the reply.
+- **Smaller fixes.** A cancelled turn's queued message no longer leaks into the next turn. Clicking a starter prompt fills and focuses the message box. In the sandbox, Windows PowerShell no longer fails when the machine's module path includes a folder the sandbox cannot read, and Homebrew's git works on macOS.
 
 ## Install (Windows 10/11, x64)
 
