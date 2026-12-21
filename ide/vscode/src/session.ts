@@ -70,6 +70,10 @@ export class AgentSession extends EventEmitter {
     return this.turns > 0;
   }
 
+  get activity(): string {
+    return this.transcript.activity;
+  }
+
   get items(): readonly Item[] {
     return this.transcript.items;
   }

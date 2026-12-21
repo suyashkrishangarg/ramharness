@@ -232,6 +232,7 @@ class ChatView implements vscode.WebviewViewProvider {
     this.post({
       type: 'state',
       items: this.session?.items ?? [],
+      activity: this.session?.activity ?? '',
       running: this.session?.running ?? false,
     });
   }

@@ -100,6 +100,8 @@ export function cutShort(finishReason: unknown): string | undefined {
 
 export class Transcript {
   readonly items: Item[] = [];
+  /** See `activityOf`. */
+  activity = '';
   private lastSeq = 0;
 
   /** The last event applied. */
@@ -126,6 +128,12 @@ export class Transcript {
     }
     this.lastSeq = event.seq;
     const p = event.payload ?? {};
+    const before = this.activity;
+    this.activity = activityOf(event.kind, p);
+    return this.show(event, p) || this.activity !== before;
+  }
+
+  private show(event: EngineEvent, p: Record<string, unknown>): boolean {
     switch (event.kind) {
       case 'model.call': {
         const notice = cutShort(p.finish_reason);
@@ -238,4 +246,16 @@ export class Transcript {
     this.items.push(item);
     return item;
   }
+}
+
+/** What the model is doing between events you can see: it thinks, or it is still writing a
+ * long tool call (`tool.input`). Empty when an event showed the outcome. */
+export function activityOf(kind: string, p: Record<string, unknown>): string {
+  if (kind === 'reasoning.delta') return 'Thinking';
+  if (kind !== 'tool.input') return '';
+  const tool = str(p.tool);
+  const target = str(p.target);
+  const size = Number(p.bytes) >= 1024 ? ` (${Math.round(Number(p.bytes) / 1024)} KB)` : '';
+  if (/^(write|edit|multi_edit|apply_patch|notebook_edit)/.test(tool)) return `Writing ${target || 'a change'}${size}`;
+  return `Preparing ${tool.replace(/_/g, ' ')}`;
 }

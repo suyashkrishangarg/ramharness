@@ -88,11 +88,11 @@
     if (atBottom) log.scrollTop = log.scrollHeight;
   }
 
-  function setRunning(value) {
+  function setRunning(value, activity) {
     running = value;
     stop.hidden = !value;
     send.textContent = value ? 'Steer' : 'Send';
-    status.textContent = value ? 'Working…' : '';
+    status.textContent = value ? (activity || 'Working') + '…' : '';
     status.classList.toggle('working', value);
   }
 
@@ -121,7 +121,7 @@
   window.addEventListener('message', (event) => {
     const message = event.data;
     if (message.type === 'state') {
-      setRunning(message.running);
+      setRunning(message.running, message.activity);
       render(message.items);
     } else if (message.type === 'status') {
       status.textContent = message.text;
