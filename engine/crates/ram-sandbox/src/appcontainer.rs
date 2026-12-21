@@ -7,11 +7,11 @@
 
 #![cfg(windows)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::c_void;
 use std::io;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
@@ -206,197 +206,217 @@ impl AppContainerAcl {
     /// Grants access on a path to the AppContainer SID.
     #[allow(clippy::not_unsafe_ptr_arg_deref)]
     pub fn grant_path_access(path: &Path, sid: PSID, write: bool) -> io::Result<()> {
-        let wide_path = to_wide(path.as_os_str());
-        let mut old_dacl: *mut ACL = std::ptr::null_mut();
-        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-
-        let ret = unsafe {
-            GetNamedSecurityInfoW(
-                wide_path.as_ptr(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &mut old_dacl,
-                std::ptr::null_mut(),
-                &mut sd,
-            )
-        };
-        if ret != ERROR_SUCCESS {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!(
-                    "GetNamedSecurityInfoW failed: {ret} ({}) on {}",
-                    io::Error::from_raw_os_error(ret as i32),
-                    path.display()
-                ),
-            ));
-        }
-
-        let is_dir = path.is_dir();
-        let mut explicit: EXPLICIT_ACCESS_W = unsafe { std::mem::zeroed() };
-        explicit.grfAccessPermissions = if write {
+        let permissions = if write {
             FILE_ALL_ACCESS
         } else {
             FILE_GENERIC_READ | FILE_GENERIC_EXECUTE
         };
-        explicit.grfAccessMode = GRANT_ACCESS;
-        explicit.grfInheritance = if is_dir {
-            CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE
-        } else {
-            0
-        };
-        explicit.Trustee = TRUSTEE_W {
-            pMultipleTrustee: std::ptr::null_mut(),
-            MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
-            TrusteeForm: TRUSTEE_IS_SID,
-            TrusteeType: TRUSTEE_IS_WELL_KNOWN_GROUP,
-            ptstrName: sid as *mut u16,
-        };
-
-        let mut new_dacl: *mut ACL = std::ptr::null_mut();
-        let ret = unsafe { SetEntriesInAclW(1, &explicit, old_dacl, &mut new_dacl) };
-        if ret != ERROR_SUCCESS {
-            unsafe { LocalFree(sd as _) };
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!(
-                    "SetEntriesInAclW failed: {ret} ({}) on {}",
-                    io::Error::from_raw_os_error(ret as i32),
-                    path.display()
-                ),
-            ));
+        match edit_path_access(path, sid, permissions, GRANT_ACCESS) {
+            // Unelevated callers cannot change the access lists of read-only
+            // system roots (like C:\\Windows), but Windows already lets every
+            // app container read them.
+            Err((_, 5)) if !write => Ok(()),
+            result => result.map_err(|error| path_error(path, error)),
         }
-
-        let ret = unsafe {
-            SetNamedSecurityInfoW(
-                wide_path.as_ptr() as *mut u16,
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                new_dacl,
-                std::ptr::null_mut(),
-            )
-        };
-
-        unsafe {
-            LocalFree(new_dacl as _);
-            LocalFree(sd as _);
-        }
-
-        if ret != ERROR_SUCCESS {
-            // For read-only system roots (like C:\Windows), unelevated callers
-            // cannot modify system DACLs, but Windows already grants read access
-            // to all AppContainers via the built-in ALL APPLICATION PACKAGES SID.
-            if !write && ret == 5 {
-                return Ok(());
-            }
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                format!(
-                    "SetNamedSecurityInfoW failed: {ret} ({}) on {}",
-                    io::Error::from_raw_os_error(ret as i32),
-                    path.display()
-                ),
-            ));
-        }
-
-        Ok(())
     }
 
-    /// Grants access on the current WindowStation and Desktop to the AppContainer SID.
-    /// This allows Windows console, User32 and PowerShell to initialize without 0xC0000142.
+    /// Lets the AppContainer use the current window station and desktop, which
+    /// the console, User32 and PowerShell need to start (0xC0000142 without).
+    ///
+    /// On a normal sign-in Windows already lets every app container in
+    /// (`ALL APPLICATION PACKAGES`), and nothing is changed. That matters: an
+    /// entry for one container on the interactive desktop makes Chromium's
+    /// GPU process crash at start, so for as long as it is there no Chromium
+    /// app (Brave, Edge, WebView2 and with it our own desktop app) can open a
+    /// window. Only stations without the general entry, such as a service's,
+    /// get one for this SID.
     #[allow(clippy::not_unsafe_ptr_arg_deref)]
     pub fn grant_window_station_and_desktop(sid: PSID) -> io::Result<()> {
-        unsafe {
-            let hwinsta = GetProcessWindowStation();
-            if !hwinsta.is_null() {
-                let _ = set_handle_access(hwinsta, sid, 0x0000_037F, GRANT_ACCESS);
-            }
-            let hdesk = GetThreadDesktop(GetCurrentThreadId());
-            if !hdesk.is_null() {
-                let _ = set_handle_access(hdesk, sid, 0x0000_01FF, GRANT_ACCESS);
+        let (station, desktop) = station_and_desktop();
+        for (handle, access) in [(station, 0x0000_037F), (desktop, 0x0000_01FF)] {
+            if !handle.is_null() && !handle_lists(handle, ALL_APPLICATION_PACKAGES)? {
+                unsafe { set_handle_access(handle, sid, access, GRANT_ACCESS)? };
             }
         }
         Ok(())
     }
 
-    /// Whether the current window station's DACL has an entry for the SID
-    /// written as `sid` (`S-1-15-2-…`). For checks and `doctor`.
+    /// Whether the current window station or desktop has an entry for the SID
+    /// written as `sid` (`S-1-15-2-…`).
     pub fn window_station_lists(sid: &str) -> io::Result<bool> {
-        use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
-        use windows_sys::Win32::Security::{
-            ACE_HEADER, ACL_SIZE_INFORMATION, AclSizeInformation, EqualSid, GetAce,
-            GetAclInformation,
-        };
-        let wide = to_wide(sid);
-        let mut psid: PSID = std::ptr::null_mut();
-        if unsafe { ConvertStringSidToSidW(wide.as_ptr(), &mut psid) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let mut dacl: *mut ACL = std::ptr::null_mut();
-        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-        let ret = unsafe {
-            GetSecurityInfo(
-                GetProcessWindowStation(),
-                SE_WINDOW_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &mut dacl,
-                std::ptr::null_mut(),
-                &mut sd,
-            )
-        };
-        if ret != ERROR_SUCCESS {
-            unsafe { LocalFree(psid as _) };
-            return Err(io::Error::from_raw_os_error(ret as i32));
-        }
-        let mut found = false;
-        let mut info: ACL_SIZE_INFORMATION = unsafe { std::mem::zeroed() };
-        let size = u32::try_from(std::mem::size_of::<ACL_SIZE_INFORMATION>()).unwrap_or(0);
-        if !dacl.is_null()
-            && unsafe { GetAclInformation(dacl, (&raw mut info).cast(), size, AclSizeInformation) }
-                != 0
-        {
-            for i in 0..info.AceCount {
-                let mut ace: *mut std::ffi::c_void = std::ptr::null_mut();
-                if unsafe { GetAce(dacl, i, &mut ace) } == 0 {
-                    continue;
-                }
-                // Every ACCESS_ALLOWED/DENIED ACE is a header, a mask, then the SID.
-                let ace_sid = unsafe {
-                    ace.cast::<u8>()
-                        .add(std::mem::size_of::<ACE_HEADER>() + std::mem::size_of::<u32>())
-                };
-                if unsafe { EqualSid(ace_sid.cast(), psid) } != 0 {
-                    found = true;
-                    break;
-                }
-            }
-        }
-        unsafe {
-            LocalFree(sd as _);
-            LocalFree(psid as _);
-        }
-        Ok(found)
+        let (station, desktop) = station_and_desktop();
+        Ok(handle_lists(station, sid)? || handle_lists(desktop, sid)?)
+    }
+
+    /// Removes what [`Self::grant_path_access`] added for `sid` on `path`.
+    #[allow(clippy::not_unsafe_ptr_arg_deref)]
+    pub fn revoke_path_access(path: &Path, sid: PSID) -> io::Result<()> {
+        edit_path_access(path, sid, 0, REVOKE_ACCESS).map_err(|error| path_error(path, error))
     }
 
     /// Removes what [`Self::grant_window_station_and_desktop`] added for `sid`.
     #[allow(clippy::not_unsafe_ptr_arg_deref)]
     pub fn revoke_window_station_and_desktop(sid: PSID) {
-        unsafe {
-            let hwinsta = GetProcessWindowStation();
-            if !hwinsta.is_null() {
-                let _ = set_handle_access(hwinsta, sid, 0, REVOKE_ACCESS);
-            }
-            let hdesk = GetThreadDesktop(GetCurrentThreadId());
-            if !hdesk.is_null() {
-                let _ = set_handle_access(hdesk, sid, 0, REVOKE_ACCESS);
+        let (station, desktop) = station_and_desktop();
+        for handle in [station, desktop] {
+            if !handle.is_null() {
+                let _ = unsafe { set_handle_access(handle, sid, 0, REVOKE_ACCESS) };
             }
         }
     }
+}
+
+/// One change to a path's access list. An error names the Windows call and its code.
+fn edit_path_access(
+    path: &Path,
+    sid: PSID,
+    permissions: u32,
+    mode: ACCESS_MODE,
+) -> Result<(), (&'static str, u32)> {
+    let wide_path = to_wide(path.as_os_str());
+    let mut old_dacl: *mut ACL = std::ptr::null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+
+    let ret = unsafe {
+        GetNamedSecurityInfoW(
+            wide_path.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut old_dacl,
+            std::ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    if ret != ERROR_SUCCESS {
+        return Err(("GetNamedSecurityInfoW", ret));
+    }
+
+    let is_dir = path.is_dir();
+    let mut explicit: EXPLICIT_ACCESS_W = unsafe { std::mem::zeroed() };
+    explicit.grfAccessPermissions = permissions;
+    explicit.grfAccessMode = mode;
+    explicit.grfInheritance = if is_dir {
+        CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE
+    } else {
+        0
+    };
+    explicit.Trustee = TRUSTEE_W {
+        pMultipleTrustee: std::ptr::null_mut(),
+        MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
+        TrusteeForm: TRUSTEE_IS_SID,
+        TrusteeType: TRUSTEE_IS_WELL_KNOWN_GROUP,
+        ptstrName: sid as *mut u16,
+    };
+
+    let mut new_dacl: *mut ACL = std::ptr::null_mut();
+    let ret = unsafe { SetEntriesInAclW(1, &explicit, old_dacl, &mut new_dacl) };
+    if ret != ERROR_SUCCESS {
+        unsafe { LocalFree(sd as _) };
+        return Err(("SetEntriesInAclW", ret));
+    }
+
+    let ret = unsafe {
+        SetNamedSecurityInfoW(
+            wide_path.as_ptr() as *mut u16,
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            new_dacl,
+            std::ptr::null_mut(),
+        )
+    };
+
+    unsafe {
+        LocalFree(new_dacl as _);
+        LocalFree(sd as _);
+    }
+
+    if ret != ERROR_SUCCESS {
+        return Err(("SetNamedSecurityInfoW", ret));
+    }
+
+    Ok(())
+}
+
+fn path_error(path: &Path, (call, code): (&str, u32)) -> io::Error {
+    let reason = io::Error::from_raw_os_error(code as i32);
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        format!("{call} failed: {code} ({reason}) on {}", path.display()),
+    )
+}
+
+/// The SID Windows gives every app container.
+const ALL_APPLICATION_PACKAGES: &str = "S-1-15-2-1";
+
+fn station_and_desktop() -> (HANDLE, HANDLE) {
+    unsafe {
+        (
+            GetProcessWindowStation(),
+            GetThreadDesktop(GetCurrentThreadId()),
+        )
+    }
+}
+
+/// Whether the access list of a window station or desktop names `sid`.
+fn handle_lists(handle: HANDLE, sid: &str) -> io::Result<bool> {
+    use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
+    use windows_sys::Win32::Security::{
+        ACE_HEADER, ACL_SIZE_INFORMATION, AclSizeInformation, EqualSid, GetAce, GetAclInformation,
+    };
+    let wide = to_wide(sid);
+    let mut psid: PSID = std::ptr::null_mut();
+    if unsafe { ConvertStringSidToSidW(wide.as_ptr(), &mut psid) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    let ret = unsafe {
+        GetSecurityInfo(
+            handle,
+            SE_WINDOW_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut dacl,
+            std::ptr::null_mut(),
+            &mut sd,
+        )
+    };
+    if ret != ERROR_SUCCESS {
+        unsafe { LocalFree(psid as _) };
+        return Err(io::Error::from_raw_os_error(ret as i32));
+    }
+    let mut found = false;
+    let mut info: ACL_SIZE_INFORMATION = unsafe { std::mem::zeroed() };
+    let size = u32::try_from(std::mem::size_of::<ACL_SIZE_INFORMATION>()).unwrap_or(0);
+    if !dacl.is_null()
+        && unsafe { GetAclInformation(dacl, (&raw mut info).cast(), size, AclSizeInformation) } != 0
+    {
+        for i in 0..info.AceCount {
+            let mut ace: *mut std::ffi::c_void = std::ptr::null_mut();
+            if unsafe { GetAce(dacl, i, &mut ace) } == 0 {
+                continue;
+            }
+            // Every ACCESS_ALLOWED/DENIED ACE is a header, a mask, then the SID.
+            let ace_sid = unsafe {
+                ace.cast::<u8>()
+                    .add(std::mem::size_of::<ACE_HEADER>() + std::mem::size_of::<u32>())
+            };
+            if unsafe { EqualSid(ace_sid.cast(), psid) } != 0 {
+                found = true;
+                break;
+            }
+        }
+    }
+    unsafe {
+        LocalFree(sd as _);
+        LocalFree(psid as _);
+    }
+    Ok(found)
 }
 
 /// Serializes changes to the window station's and desktop's access lists.
@@ -602,6 +622,21 @@ pub struct AppContainerBackend {
     profile: Arc<AppContainerProfile>,
     limits: AppContainerLimits,
     allow_network: bool,
+    /// Paths whose access list names this container's SID, to undo at the end:
+    /// a deleted profile's entries would otherwise stay on the user's folders.
+    granted: Mutex<BTreeSet<PathBuf>>,
+}
+
+impl Drop for AppContainerBackend {
+    fn drop(&mut self) {
+        let granted = self
+            .granted
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for path in granted.iter().filter(|path| path.exists()) {
+            let _ = AppContainerAcl::revoke_path_access(path, self.profile.sid());
+        }
+    }
 }
 
 impl std::fmt::Debug for AppContainerBackend {
@@ -624,6 +659,7 @@ impl AppContainerBackend {
             profile: Arc::new(profile),
             limits: AppContainerLimits::default(),
             allow_network: false,
+            granted: Mutex::default(),
         })
     }
 
@@ -639,6 +675,15 @@ impl AppContainerBackend {
 
     pub fn profile(&self) -> &AppContainerProfile {
         &self.profile
+    }
+
+    fn grant(&self, path: &Path, write: bool) -> io::Result<()> {
+        AppContainerAcl::grant_path_access(path, self.profile.sid(), write)?;
+        self.granted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(path.to_path_buf());
+        Ok(())
     }
 
     fn run(
@@ -658,14 +703,14 @@ impl AppContainerBackend {
         // 1. Apply DACL grants for all policy writable roots
         for root in &policy.writable_roots {
             if root.exists() {
-                AppContainerAcl::grant_path_access(root, self.profile.sid(), true)?;
+                self.grant(root, true)?;
             }
         }
 
         // 2. Apply DACL grants for all policy readonly roots
         for root in &policy.readonly_roots {
             if root.exists() {
-                AppContainerAcl::grant_path_access(root, self.profile.sid(), false)?;
+                self.grant(root, false)?;
             }
         }
 
@@ -676,7 +721,7 @@ impl AppContainerBackend {
         let cwd = dunce::canonicalize(spec.cwd()).unwrap_or_else(|_| spec.cwd().to_path_buf());
         if cwd.exists() {
             let write = policy.allows_write(&cwd);
-            AppContainerAcl::grant_path_access(&cwd, self.profile.sid(), write)?;
+            self.grant(&cwd, write)?;
         }
 
         // 4. Grant WindowStation and Desktop access for Console/PowerShell User32 initialization

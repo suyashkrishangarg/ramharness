@@ -130,6 +130,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let spec = CommandSpec::new(command_argv, run_cwd, Duration::from_millis(timeout_ms))?;
 
     let outcome = backend.execute(&spec, &policy)?;
+    // `process::exit` below runs no destructors: without this the profile and
+    // every access it was granted would stay on the machine.
+    drop(backend);
 
     // Emit stdout and stderr from child
     if !outcome.stdout.is_empty() {

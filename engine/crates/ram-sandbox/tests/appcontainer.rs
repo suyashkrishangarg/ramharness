@@ -333,20 +333,69 @@ fn appcontainer_output_reaches_the_tap_while_the_command_runs() {
     assert!(token.tapped().unwrap_or_default().contains("tap-late"));
 }
 
+/// Whether any single app container (not the two built-in groups) has an entry
+/// on `path`'s access list.
+fn has_container_entry(path: &std::path::Path, sid: &str) -> bool {
+    let out = std::process::Command::new("icacls")
+        .arg(path)
+        .output()
+        .expect("icacls");
+    String::from_utf8_lossy(&out.stdout).contains(sid)
+}
+
 #[test]
-fn a_deleted_profile_leaves_no_entry_on_the_window_station() {
-    use ram_sandbox::{AppContainerAcl, AppContainerProfile};
-    let name = format!("ramharness_test_winsta_{}", std::process::id());
-    let profile = AppContainerProfile::create_or_open(&name, "ramharness test").expect("profile");
-    let sid = profile.sid_string().to_string();
-    AppContainerAcl::grant_window_station_and_desktop(profile.sid()).expect("grant");
+fn a_run_leaves_the_interactive_desktop_and_the_workspace_as_they_were() {
+    use ram_sandbox::AppContainerAcl;
+    let workspace = tempdir().expect("tempdir");
+    let ws_path = long_path(workspace.path());
+    let backend = test_backend("leaves_nothing");
+    let sid = backend.profile().sid_string().to_string();
+    let spec = CommandSpec::new(
+        vec!["cmd.exe".into(), "/c".into(), "echo hi".into()],
+        &ws_path,
+        Duration::from_secs(15),
+    )
+    .expect("spec");
+    let outcome = backend
+        .execute(&spec, &SandboxPolicy::windows_process_container(&ws_path))
+        .expect("execute");
+    assert!(outcome.outcome.is_success(), "{:?}", outcome.outcome);
+
+    // An entry for one container on the interactive desktop stops every
+    // Chromium app from starting, so there must be none even now.
+    if AppContainerAcl::window_station_lists("S-1-15-2-1").expect("read") {
+        assert!(!AppContainerAcl::window_station_lists(&sid).expect("read"));
+    }
+    drop(backend);
+    assert!(!AppContainerAcl::window_station_lists(&sid).expect("read"));
+    assert!(!has_container_entry(&ws_path, &sid));
+}
+
+#[test]
+fn the_helper_cleans_up_after_itself() {
+    use ram_sandbox::AppContainerAcl;
+    let workspace = tempdir().expect("tempdir");
+    let ws_path = long_path(workspace.path());
+    let name = format!("ramharness_test_helper_{}", std::process::id());
+    let sid = {
+        let probe = AppContainerBackend::new(name.as_str()).expect("probe");
+        probe.profile().sid_string().to_string()
+    };
+    let status = std::process::Command::new(env!("CARGO_BIN_EXE_ram-appcontainer-helper"))
+        .args(["--profile", &name, "--workspace"])
+        .arg(&ws_path)
+        .args(["--", "cmd.exe", "/c", "exit 3"])
+        .status()
+        .expect("helper");
+    assert_eq!(status.code(), Some(3));
+    assert!(!AppContainerAcl::window_station_lists(&sid).expect("read"));
+    assert!(!has_container_entry(&ws_path, &sid));
+    let profile = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").expect("LOCALAPPDATA"))
+        .join("Packages")
+        .join(&name);
     assert!(
-        AppContainerAcl::window_station_lists(&sid).expect("read"),
-        "granted"
-    );
-    drop(profile);
-    assert!(
-        !AppContainerAcl::window_station_lists(&sid).expect("read"),
-        "still listed after drop"
+        !profile.exists(),
+        "profile folder left at {}",
+        profile.display()
     );
 }
