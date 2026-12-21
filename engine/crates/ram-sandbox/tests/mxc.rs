@@ -611,9 +611,10 @@ fn a_tapped_run_streams_its_output_before_it_ends() {
     let root = root_of(&temp);
     let policy = policy(&root);
 
-    // Prints at once, then waits about 3 s before printing again.
+    // Prints at once, then is busy for a few seconds before printing again. On
+    // Windows cmd counts by itself: starting PowerShell is refused on some builds.
     #[cfg(windows)]
-    let script = "echo first-line& C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -Command Start-Sleep -Seconds 3 & echo second-line";
+    let script = "echo first-line& (for /L %i in (1,1,1000000) do @if 1==2 echo no) & echo second-line";
     #[cfg(unix)]
     let script = "echo first-line; sleep 3; echo second-line";
 

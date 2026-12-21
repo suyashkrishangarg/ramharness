@@ -173,12 +173,15 @@ Before claiming full 8-combination GA coverage:
     "not supported by this version of Windows". MXC fails closed in both cases, which is right;
     the tests now skip with the reason printed. Capture is opt-in, so ordinary commands are not
     affected.
-  - **Not fixed, still failing:** git inside MXC stops with `could not open '/dev/null' for
-    reading and writing: Permission denied` (three `git_sandbox` tests), and a streamed `cmd`
-    run prints "Access is denied." where it starts PowerShell. After a warm pwsh call, the next
-    call can fail inside MXC with "Failed to apply DACL ACEs: state file I/O error ... (os error
-    2)". These would affect Windows 11 24H2 users on MXC too. They need a 26100 machine to
-    investigate; none is available here.
+  - **git inside MXC does not work there.** It stops with `could not open '/dev/null'`: Windows
+    resets the null device at every boot to a state these builds do not open to sandboxed
+    programs, and only an administrator can change it. ramharness now says so in the command's
+    output and in `ramharness doctor` (`sandbox.warnings`), and the three `git_sandbox` tests
+    skip with that reason. Build 26300 opens the device.
+  - **State file error, fixed.** "Failed to apply DACL ACEs: state file I/O error" (os error 2 or
+    80) came from two commands starting in the same clock tick: MXC names its state file from the
+    process id and the time, so both used one file. ramharness now starts them one after another.
+  - Windows PowerShell 5.1 started by `cmd` is refused ("Access is denied."). Not investigated.
 - **Windows ARM64 is now measured.** The `windows-11-arm` runner (build 26200) passes the MXC
   suite except an allowed network: the request to the host is cut off (`curl: (56) Recv failure:
   Connection was aborted`). Like the Linux ARM64 timeout, unexplained. Windows 10 ARM64 is still

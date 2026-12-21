@@ -96,6 +96,7 @@ fn sandbox() -> Value {
         // What `build_dispatcher` really uses. `local` is no sandbox at all.
         "selected": if available { "mxc" } else { "local" },
         "confined": available,
+        "warnings": sandbox_warnings(available),
         "network_egress": {
             "mode": "fail-closed",
             "egress_proxy_enforceable": probe.proxy_enforcement().unwrap_or(false),
@@ -106,6 +107,18 @@ fn sandbox() -> Value {
             },
         },
     })
+}
+
+/// Limits of a working sandbox that the user would otherwise meet as a
+/// puzzling failure.
+fn sandbox_warnings(available: bool) -> Vec<&'static str> {
+    if available && ram_sandbox::null_device_open_to_sandbox() == Some(false) {
+        vec![
+            "this Windows build does not let sandboxed programs open the null device (NUL), so git cannot run in the sandbox; newer Windows 11 builds allow it",
+        ]
+    } else {
+        Vec::new()
+    }
 }
 
 fn shells() -> Value {

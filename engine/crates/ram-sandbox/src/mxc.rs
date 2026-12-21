@@ -170,6 +170,7 @@ impl MxcProbe {
             "minimum_windows_build": MIN_WINDOWS_BUILD,
             "proxy_enforcement": self.proxy_enforcement(),
             "reason": self.reason,
+            "null_device_open": null_device_open_to_sandbox(),
             "warnings": self
                 .support
                 .bubblewrap_network
@@ -660,13 +661,19 @@ impl MxcRun {
         let pty = policy.pty;
         let child = if pty {
             let process = BlockingPool::global()
-                .run(move || mxc_sdk::v1::spawn_with_pty(request, pty_options()))
+                .run(move || {
+                    let _turn = start_turn();
+                    mxc_sdk::v1::spawn_with_pty(request, pty_options())
+                })
                 .map_err(|error| backend_error(error.to_string()))?
                 .map_err(|error| backend_error(error.to_string()))?;
             MxcChild::Pty(process)
         } else {
             let process = BlockingPool::global()
-                .run(move || mxc_sdk::v1::spawn(request, spawn_options()))
+                .run(move || {
+                    let _turn = start_turn();
+                    mxc_sdk::v1::spawn(request, spawn_options())
+                })
                 .map_err(|error| backend_error(error.to_string()))?
                 .map_err(|error| backend_error(error.to_string()))?;
             MxcChild::Plain(process)
@@ -745,6 +752,7 @@ impl MxcRun {
         warnings.extend(denial_warnings);
         let mut stderr = stderr;
         explain_namespace_failure(&mut stderr, &mut warnings);
+        explain_null_device_failure(&mut stderr, &mut warnings);
 
         Ok(CommandOutcome {
             outcome,
@@ -899,6 +907,68 @@ fn pty_options() -> SpawnWithPtyOptions {
     }
 }
 
+/// Lets one MXC start run at a time in this process, each on its own clock tick.
+///
+/// On Windows MXC names the file that records a run's folder permissions from
+/// the process id and the time. Two starts in one clock tick got the same
+/// file and removed each other's ("state file I/O error", os error 2 or 80).
+#[cfg(windows)]
+fn start_turn() -> std::sync::MutexGuard<'static, std::time::SystemTime> {
+    use std::sync::Mutex;
+    use std::sync::PoisonError;
+    use std::time::SystemTime;
+    use std::time::UNIX_EPOCH;
+
+    static LAST: Mutex<SystemTime> = Mutex::new(UNIX_EPOCH);
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    while SystemTime::now() == *last {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    *last = SystemTime::now();
+    last
+}
+
+#[cfg(not(windows))]
+fn start_turn() {}
+
+/// Whether sandboxed programs may open the null device (`NUL`).
+///
+/// Some Windows 11 24H2 builds (26100) refuse it, and git stops without it.
+/// `None` means the device's permissions could not be read, or the host does
+/// not have this limit.
+pub fn null_device_open_to_sandbox() -> Option<bool> {
+    #[cfg(windows)]
+    {
+        mxc_sdk::mxc_common::filesystem_dacl::null_device_appcontainer_grants()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// The line added when a command failed because the null device is closed.
+pub const NULL_DEVICE_HINT: &str = "ramharness: this Windows build does not let sandboxed programs \
+open the null device (NUL), which git needs, so git cannot run in the sandbox here. Newer Windows 11 \
+builds allow it. Do not repeat the command. Tell the user, and give them the git command to run";
+
+/// Adds [`NULL_DEVICE_HINT`] when git stopped for that reason.
+fn explain_null_device_failure(stderr: &mut Vec<u8>, warnings: &mut Vec<String>) {
+    let text = String::from_utf8_lossy(stderr);
+    if text.contains("could not open '/dev/null'") && !text.contains(NULL_DEVICE_HINT) {
+        add_hint(NULL_DEVICE_HINT, stderr, warnings);
+    }
+}
+
+fn add_hint(hint: &str, stderr: &mut Vec<u8>, warnings: &mut Vec<String>) {
+    if !stderr.ends_with(b"\n") && !stderr.is_empty() {
+        stderr.push(b'\n');
+    }
+    stderr.extend_from_slice(hint.as_bytes());
+    stderr.push(b'\n');
+    warnings.push(hint.to_string());
+}
+
 fn backend_error(message: impl Into<String>) -> SandboxError {
     SandboxError::Backend {
         backend: "mxc",
@@ -933,12 +1003,7 @@ fn explain_namespace_failure(stderr: &mut Vec<u8>, warnings: &mut Vec<String>) {
     {
         return;
     }
-    if !stderr.ends_with(b"\n") && !stderr.is_empty() {
-        stderr.push(b'\n');
-    }
-    stderr.extend_from_slice(NAMESPACE_HINT.as_bytes());
-    stderr.push(b'\n');
-    warnings.push(NAMESPACE_HINT.to_string());
+    add_hint(NAMESPACE_HINT, stderr, warnings);
 }
 
 fn outcome_from_result(
@@ -956,6 +1021,7 @@ fn outcome_from_result(
     warnings.extend(denial_warnings);
     let mut stderr = result.stderr;
     explain_namespace_failure(&mut stderr, &mut warnings);
+    explain_null_device_failure(&mut stderr, &mut warnings);
     CommandOutcome {
         outcome,
         stdout: result.stdout,
@@ -1469,6 +1535,19 @@ mod tests {
         explain_namespace_failure(&mut plain, &mut warnings);
         assert_eq!(plain, b"ls: cannot access x".to_vec());
     }
+
+    #[test]
+    fn git_without_a_null_device_gets_an_explanation_once() {
+        let mut stderr =
+            b"fatal: could not open '/dev/null' for reading and writing: Permission denied\n"
+                .to_vec();
+        let mut warnings = Vec::new();
+        explain_null_device_failure(&mut stderr, &mut warnings);
+        explain_null_device_failure(&mut stderr, &mut warnings);
+        assert!(String::from_utf8_lossy(&stderr).contains(NULL_DEVICE_HINT));
+        assert_eq!(warnings.len(), 1);
+    }
+
     use mxc_sdk::v1::BubblewrapNetworkSupport;
     use pretty_assertions::assert_eq;
     use std::path::PathBuf;

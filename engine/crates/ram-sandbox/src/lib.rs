@@ -81,6 +81,7 @@ pub use mxc::MxcBackend;
 pub use mxc::MxcContainment;
 pub use mxc::MxcProbe;
 pub use mxc::MxcRun;
+pub use mxc::null_device_open_to_sandbox;
 pub use policy::NetworkMode;
 pub use policy::SandboxPolicy;
 pub use policy::SandboxPolicyError;

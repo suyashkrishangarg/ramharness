@@ -23,6 +23,15 @@ fn git(dir: &Path, args: &[&str]) {
     assert!(status.success(), "git {args:?}");
 }
 
+/// Git cannot run in the sandbox where Windows closes the null device to it.
+fn null_device_closed() -> bool {
+    let closed = ram_sandbox::null_device_open_to_sandbox() == Some(false);
+    if closed {
+        eprintln!("skipping: this Windows build closes the null device to sandboxed programs");
+    }
+    closed
+}
+
 /// Runs one shell command in `workspace` through the session's dispatcher.
 fn shell(workspace: &Path, command: &str) -> (bool, String, bool) {
     shell_with(workspace, None, command)
@@ -109,6 +118,9 @@ fn check(workspace: &Path, config: &Path) {
 
 #[test]
 fn git_commits_in_a_repository_but_cannot_change_its_config() {
+    if null_device_closed() {
+        return;
+    }
     let temp = tempfile::tempdir().expect("tempdir");
     let repo_dir = temp.path().join("repo");
     repo(&repo_dir);
@@ -117,6 +129,9 @@ fn git_commits_in_a_repository_but_cannot_change_its_config() {
 
 #[test]
 fn git_commits_in_a_linked_worktree_but_cannot_change_the_shared_config() {
+    if null_device_closed() {
+        return;
+    }
     let temp = tempfile::tempdir().expect("tempdir");
     let repo_dir = temp.path().join("repo");
     repo(&repo_dir);
@@ -140,6 +155,9 @@ fn git_commits_in_a_linked_worktree_but_cannot_change_the_shared_config() {
 /// profile, and the repository gains nothing but what the command wrote.
 #[test]
 fn a_sandbox_profile_keeps_home_and_temp_out_of_the_workspace() {
+    if null_device_closed() {
+        return;
+    }
     let temp = tempfile::tempdir().expect("tempdir");
     let repo_dir = temp.path().join("repo");
     repo(&repo_dir);
