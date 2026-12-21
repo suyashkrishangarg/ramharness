@@ -14,7 +14,7 @@ This document records the exact support tier for every platform combination. A c
 | --- | --- | --- | --- | --- | --- |
 | 1 | Windows 11 (build ≥ 22000) | x64 | MXC `processcontainer` | **Verified** | Local dev host (build 26200) & CI `engine` (`windows-latest`) |
 | 2 | Windows 11 | ARM64 | MXC `processcontainer` | **Partly verified** | CI `extended (windows arm64)` on `windows-11-arm`, run 50831855730: live sandbox suite 11/11. The AppContainer tests failed there as they did on the x64 runner: the runner's `TEMP` is an 8.3 short path (`C:\Users\RUNNER~1`), which PowerShell inside an AppContainer cannot expand. Reproduced locally and fixed on 21 December 2026 (see Findings); not yet re-run on this runner |
-| 3 | Windows 10 (22H2, build < 22000) | x64 | `AppContainerBackend` (`ram-appcontainer-helper`) | **Verified** | Local & CI (`tests/appcontainer.rs`, 8/8 pass) |
+| 3 | Windows 10 (22H2, build < 22000) | x64 | `AppContainerBackend` (`ram-appcontainer-helper`) | **Library only** | The backend passes `tests/appcontainer.rs` (11/11), but the engine does not run commands in it: on Windows 10 they are not sandboxed |
 | 4 | Windows 10 (22H2) | ARM64 | `AppContainerBackend` | **Unverified** | No ARM64 Windows 10 hardware, and GitHub has no Windows 10 ARM64 runner |
 | 5 | Linux (5.13+) | x64 | MXC `bubblewrap` | **Verified** | WSL Ubuntu & CI `sandbox-linux` (`ubuntu-latest`) |
 | 6 | Linux (5.13+) | ARM64 | MXC `bubblewrap` | **Partly verified** | CI `extended (linux arm64)` on `ubuntu-24.04-arm`, run 50831855730: live sandbox suite 10/11 after lifting AppArmor's user-namespace limit; an allowed network request through slirp4netns timed out |

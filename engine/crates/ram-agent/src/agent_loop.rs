@@ -1257,7 +1257,7 @@ impl AgentLoop {
                                     !self.jobs.is_empty() || !crate::jobs::is_job_tool(&tool.name)
                                 })
                                 .collect(),
-                            sampling,
+                            sampling: sampling.clone(),
                         },
                         StreamTarget {
                             events: events.clone(),
@@ -1311,7 +1311,7 @@ impl AgentLoop {
                     usage: reply.usage,
                     cached_input_tokens: reply.cached_input_tokens,
                     finish_reason: reply.finish_reason.clone(),
-                    settings: settings_json(sampling, reply.sampling),
+                    settings: settings_json(&sampling, &reply.sampling),
                     text: reply.text.clone(),
                     tool_calls: reply
                         .tool_calls
@@ -2636,8 +2636,8 @@ impl AgentLoop {
 /// `model.call`'s `settings`: what the provider accepted, and in `ignored`
 /// what it refused. `None` when nothing was asked for.
 fn settings_json(
-    asked: crate::sampling::Sampling,
-    applied: crate::sampling::Sampling,
+    asked: &crate::sampling::Sampling,
+    applied: &crate::sampling::Sampling,
 ) -> Option<serde_json::Value> {
     if asked.is_default() {
         return None;

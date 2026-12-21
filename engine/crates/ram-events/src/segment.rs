@@ -435,8 +435,22 @@ impl SessionLog {
         kind: impl Into<String>,
         payload: Value,
     ) -> Result<EventEnvelope, EventLogError> {
+        self.append_at(kind, payload, None)
+    }
+
+    /// [`Self::append`], keeping the time an event copied from another log
+    /// was recorded.
+    fn append_at(
+        &mut self,
+        kind: impl Into<String>,
+        payload: Value,
+        recorded_at_ms: Option<i64>,
+    ) -> Result<EventEnvelope, EventLogError> {
         let (payload, blobs) = self.maybe_offload(payload)?;
         let mut event = EventEnvelope::new(self.next_seq, kind, payload);
+        if let Some(at) = recorded_at_ms {
+            event.recorded_at_ms = at;
+        }
         event.session_id = self.session_id.clone();
         event.agent_id = self.agent_id.clone();
         event.blobs = blobs;
@@ -781,6 +795,45 @@ fn string_field(event: &EventEnvelope, field: &str) -> Option<String> {
         .get(field)
         .and_then(Value::as_str)
         .map(str::to_string)
+}
+
+/// Copies the start of one session's log into a new session, `target`: every
+/// event before `before_seq`, or before the turn still running when there is
+/// no `before_seq`. The source is only read. Returns the events copied.
+///
+/// Events keep their numbers, times and payloads, so what refers to them
+/// (checkpoints, call ids) still does. A cut inside a turn is closed by the
+/// usual repair when the new session opens.
+pub fn fork_session(
+    root: impl AsRef<Path>,
+    source: &str,
+    target: &str,
+    before_seq: Option<u64>,
+) -> Result<u64, EventLogError> {
+    let root = root.as_ref();
+    validate_session_id(source)?;
+    validate_session_id(target)?;
+    let replay = replay_session(root.join(source), true)?;
+    let before = before_seq
+        .or_else(|| {
+            let open = replay.interrupted_turns.iter();
+            open.map(|turn| turn.started_seq).min()
+        })
+        .unwrap_or(u64::MAX);
+    let agent_id = replay
+        .events
+        .first()
+        .map_or(crate::DEFAULT_AGENT_ID, |event| event.agent_id.as_str());
+    let (mut log, _) = SessionLog::open(root, target, agent_id)?;
+    for event in replay.events.iter().take_while(|event| event.seq < before) {
+        log.append_at(
+            event.kind.clone(),
+            event.payload.clone(),
+            Some(event.recorded_at_ms),
+        )?;
+    }
+    log.sync()?;
+    Ok(log.event_count())
 }
 
 /// Replays every segment of a session in order.

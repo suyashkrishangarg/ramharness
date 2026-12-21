@@ -7,7 +7,7 @@ ramharness runs an AI agent that reads, edits and runs code. It works with local
 raminfer or Ollama) and with cloud models (NVIDIA NIM, Gemini, OpenAI, OpenRouter, or any
 OpenAI-compatible API), and it can route between them. It reads Claude Code's settings, skills,
 hooks, plugins, slash commands and custom agents as they are. Every command runs in an
-operating-system sandbox, on Windows as well. Every step is written to a durable log you can
+operating-system sandbox, on Windows 11 as well. Every step is written to a durable log you can
 replay.
 
 It is written in Rust and runs on Windows, Linux and macOS.
@@ -19,8 +19,8 @@ It is written in Rust and runs on Windows, Linux and macOS.
   - escalation to a stronger model when a turn struggles;
   - a cheap model for summaries;
   - a tuned prompt and tool set for each model.
-- **Safe by default.** An OS sandbox for every command (MXC, AppContainer, bubblewrap,
-  Seatbelt). The network is off until you allow it. Permission modes and Claude Code's rule
+- **Safe by default.** An OS sandbox for every command on Windows 11 (MXC), Linux (bubblewrap)
+  and macOS (Seatbelt); Windows 10 has none yet. The network is off until you allow it. Permission modes and Claude Code's rule
   syntax.
 - **Nothing is lost.** A durable, replayable event log. Crash recovery never re-runs a tool.
   Checkpoints and rewind.
@@ -175,7 +175,7 @@ with sources and dates, is in [docs/comparison.md](docs/comparison.md).
             │
       ram-agent: the agent loop ── context management, hooks, skills, subagents, MCP, LSP
             │
-      ram-tools ── ram-policy (permissions) ── ram-sandbox (MXC, AppContainer, bwrap, Seatbelt)
+      ram-tools ── ram-policy (permissions) ── ram-sandbox (MXC, bwrap, Seatbelt)
 ```
 
 The engine is a refactored fork of OpenAI's Codex CLI, rebuilt as a "seam kernel": each

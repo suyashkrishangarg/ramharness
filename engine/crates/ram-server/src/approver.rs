@@ -11,9 +11,11 @@
 //! A denial or the timeout means no answer.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use ram_agent::Approver;
 use ram_agent::approval::ApprovalFuture;
+use ram_policy::ApprovalOutcome;
 use ram_policy::ApprovalRegistry;
 use ram_policy::ApprovalRequest;
 use serde_json::Value;
@@ -29,40 +31,104 @@ pub struct ClientApprover {
     pub session_id: String,
 }
 
+/// How long clients have to answer. `RAMHARNESS_APPROVAL_TIMEOUT_SECS` changes it for clients
+/// that show a request until the user answers, such as the desktop app.
+fn approval_timeout() -> Duration {
+    timeout_from(
+        std::env::var("RAMHARNESS_APPROVAL_TIMEOUT_SECS")
+            .ok()
+            .as_deref(),
+    )
+}
+
+fn timeout_from(value: Option<&str>) -> Duration {
+    value
+        .and_then(|text| text.trim().parse().ok())
+        .filter(|secs| (1..=MAX_TIMEOUT_SECS).contains(secs))
+        .map_or(ram_policy::DEFAULT_APPROVAL_TIMEOUT, Duration::from_secs)
+}
+
+const MAX_TIMEOUT_SECS: u64 = 7 * 24 * 60 * 60;
+
+/// A request clients can see. Dropping it unanswered (the turn was cancelled, or time ran out)
+/// wakes the waiting thread and tells clients to take it down.
+struct Pending {
+    approvals: Arc<ApprovalRegistry>,
+    broadcaster: Arc<BroadcastHub>,
+    session_id: String,
+    id: ram_policy::ApprovalId,
+    answered: bool,
+}
+
+impl Pending {
+    async fn outcome(mut self) -> Option<ApprovalOutcome> {
+        let approvals = self.approvals.clone();
+        let id = self.id;
+        let outcome = tokio::task::spawn_blocking(move || approvals.wait(id))
+            .await
+            .ok()?
+            .ok()?;
+        self.answered = outcome.client().is_some();
+        Some(outcome)
+    }
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if self.answered {
+            return;
+        }
+        let _ = self.approvals.cancel(self.id);
+        self.broadcaster.broadcast(
+            &self.session_id,
+            "approval/resolved",
+            json!({ "session_id": self.session_id, "approval_id": self.id.get(), "approved": false }),
+        );
+    }
+}
+
+impl ClientApprover {
+    /// Registers `request` and tells the session's clients about it.
+    fn show(&self, method: &str, request: ApprovalRequest, mut params: Value) -> Option<Pending> {
+        let id = request.id;
+        params["session_id"] = json!(self.session_id);
+        params["timeout_secs"] = json!(request.timeout.as_secs());
+        self.approvals.register(request).ok()?;
+        self.broadcaster.broadcast(&self.session_id, method, params);
+        Some(Pending {
+            approvals: self.approvals.clone(),
+            broadcaster: self.broadcaster.clone(),
+            session_id: self.session_id.clone(),
+            id,
+            answered: false,
+        })
+    }
+}
+
 impl Approver for ClientApprover {
     fn ask(&self, tool: &str, summary: &str, reason: &str) -> ApprovalFuture {
-        let request = ApprovalRequest::with_default_timeout(
+        let request = ApprovalRequest::new(
             Uuid::new_v4().to_string(),
             tool,
             format!("{summary} ({reason})"),
             Value::Null,
+            approval_timeout(),
         );
-        let id = request.id;
-        let registered = self.approvals.register(request.clone()).is_ok();
-        if registered {
-            self.broadcaster.broadcast(
-                &self.session_id,
-                "approval/request",
-                json!({
-                    "session_id": self.session_id,
-                    "approval_id": id.get(),
-                    "tool": request.tool,
-                    "summary": request.summary,
-                    "arguments": request.arguments,
-                    "timeout_secs": request.timeout.as_secs(),
-                }),
-            );
-        }
-        let approvals = self.approvals.clone();
+        let params = json!({
+            "approval_id": request.id.get(),
+            "tool": request.tool,
+            "summary": request.summary,
+            "arguments": request.arguments,
+        });
+        let pending = self.show("approval/request", request, params);
         Box::pin(async move {
-            if !registered {
-                return false;
+            match pending {
+                Some(pending) => pending
+                    .outcome()
+                    .await
+                    .is_some_and(|outcome| outcome.is_approved()),
+                None => false,
             }
-            tokio::task::spawn_blocking(move || approvals.wait(id))
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .is_some_and(|outcome| outcome.is_approved())
         })
     }
 
@@ -84,31 +150,11 @@ impl Approver for ClientApprover {
             json!({ "questions": questions }),
             ram_agent::ask::ANSWER_TIMEOUT,
         );
-        let id = request.id;
-        let registered = self.approvals.register(request.clone()).is_ok();
-        if registered {
-            self.broadcaster.broadcast(
-                &self.session_id,
-                "ask/question",
-                json!({
-                    "session_id": self.session_id,
-                    "question_id": id.get(),
-                    "questions": questions,
-                    "timeout_secs": request.timeout.as_secs(),
-                }),
-            );
-        }
-        let approvals = self.approvals.clone();
+        let params = json!({ "question_id": request.id.get(), "questions": questions });
+        let pending = self.show("ask/question", request, params);
         Box::pin(async move {
-            if !registered {
-                return None;
-            }
-            match tokio::task::spawn_blocking(move || approvals.wait(id))
-                .await
-                .ok()?
-                .ok()?
-            {
-                ram_policy::ApprovalOutcome::Approved {
+            match pending?.outcome().await? {
+                ApprovalOutcome::Approved {
                     arguments,
                     edited: true,
                     ..
@@ -190,5 +236,24 @@ mod tests {
             ApprovalDecision::Deny { reason: None },
         );
         assert_eq!(approver.question(&questions).await, None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_cancelled_turn_takes_its_request_down() {
+        let approver = approver();
+        let asked = approver.ask("pwsh", "run tests", "commands need approval");
+        assert_eq!(approver.approvals.pending().unwrap().len(), 1);
+        drop(asked);
+        assert_eq!(approver.approvals.pending().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn the_time_to_answer_comes_from_the_client_and_stays_bounded() {
+        let default = ram_policy::DEFAULT_APPROVAL_TIMEOUT;
+        assert_eq!(timeout_from(None), default);
+        assert_eq!(timeout_from(Some("86400")), Duration::from_secs(86_400));
+        for bad in ["0", "-1", "soon", "99999999999"] {
+            assert_eq!(timeout_from(Some(bad)), default);
+        }
     }
 }

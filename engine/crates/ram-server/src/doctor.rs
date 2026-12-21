@@ -84,12 +84,8 @@ fn sandbox() -> Value {
             },
             {
                 "name": "appcontainer",
-                "available": cfg!(windows),
-                "reason": if cfg!(windows) {
-                    None
-                } else {
-                    Some("Windows only (Windows 10 22H2 / Windows 11)")
-                },
+                "available": false,
+                "reason": "built and tested, but the engine does not run commands in it yet",
             },
             {
                 "name": "local",
@@ -97,13 +93,9 @@ fn sandbox() -> Value {
                 "requires": "allow_unconfined",
             },
         ],
-        "selected": if available {
-            "mxc"
-        } else if cfg!(windows) {
-            "appcontainer"
-        } else {
-            "local"
-        },
+        // What `build_dispatcher` really uses. `local` is no sandbox at all.
+        "selected": if available { "mxc" } else { "local" },
+        "confined": available,
         "network_egress": {
             "mode": "fail-closed",
             "egress_proxy_enforceable": probe.proxy_enforcement().unwrap_or(false),

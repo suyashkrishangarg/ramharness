@@ -396,9 +396,8 @@ questions for the user. The user reviews the plan and resumes the session to car
 /// installed. Models write PowerShell 7 syntax by default; a 2B model looped
 /// 35 times on `cd x && python ...` before this was said (2026-12-16).
 const WINDOWS_POWERSHELL: &str = "Run a command in Windows PowerShell 5.1 inside the sandbox. \
-This is not PowerShell 7: `&&` and `||` are parse errors. Chain commands with `;`, or with \
-`cmd1; if ($?) { cmd2 }` when the second must run only after the first succeeds. Commands \
-already start in the workspace, so `cd` is rarely needed.";
+This is not PowerShell 7: `||`, `??` and `a ? b : c` are parse errors. Commands already start \
+in the workspace, so leave out `cd`.";
 
 /// Shell tools this host can run, preferred one first.
 fn available_shells(shells: &ShellInventory) -> Vec<&'static str> {
@@ -519,7 +518,7 @@ mod tests {
             .iter()
             .find(|tool| tool.name == "pwsh")
             .unwrap();
-        assert!(pwsh.description.contains("`&&` and `||` are parse errors"));
+        assert!(pwsh.description.contains("`||`, `??` and"));
         assert!(
             profile
                 .system_prompt

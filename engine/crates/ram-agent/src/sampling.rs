@@ -1,155 +1,404 @@
-//! How the model answers: its reasoning effort and temperature (ADR 0056).
+//! How the model answers: its effort, temperature and every other setting a
+//! provider's API takes (ADR 0056).
 //!
-//! Both are unset by default, which sends nothing and leaves the provider's
-//! own defaults. A session's settings are shared by its loop, its subagents
-//! and the server, and a change applies from the next model call.
+//! Settings are unset by default, which sends nothing and leaves the
+//! provider's own defaults. One table, [`SETTINGS`], says what each is, what
+//! it takes and which providers know it; the clients draw their controls from
+//! it. A setting that is not in the table is sent as it was given, so a new
+//! one works before we know it. A session's settings are shared by its loop,
+//! its subagents and the server, and a change applies from the next call.
 
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use serde_json::Map;
 use serde_json::Value;
 use serde_json::json;
 
-/// How long a reasoning model thinks before it answers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Effort {
-    /// Answer without thinking first, where the model allows it.
-    Off,
-    Low,
-    Medium,
-    High,
-    /// The most the provider offers.
-    Max,
+/// What a setting takes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Kind {
+    Number {
+        min: f64,
+        max: f64,
+        step: f64,
+    },
+    Whole {
+        min: i64,
+        max: i64,
+    },
+    Choice(&'static [&'static str]),
+    Switch,
+    /// Up to four pieces of text.
+    Texts,
 }
 
-impl Effort {
-    pub const NAMES: &'static str = "off, low, medium, high or max";
+/// One setting a provider's API takes.
+#[derive(Debug, Clone, Copy)]
+pub struct Setting {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub help: &'static str,
+    pub kind: Kind,
+    /// Providers whose API documents it (`openrouter` says it per model).
+    pub providers: &'static [&'static str],
+}
 
-    pub fn parse(text: &str) -> Option<Self> {
-        match text.trim().to_ascii_lowercase().as_str() {
-            "off" | "none" => Some(Self::Off),
-            "low" => Some(Self::Low),
-            "medium" => Some(Self::Medium),
-            "high" => Some(Self::High),
-            "max" | "xhigh" => Some(Self::Max),
-            _ => None,
+const ALL: &[&str] = &[
+    "raminfer",
+    "nim",
+    "openai",
+    "openrouter",
+    "gemini",
+    "ollama",
+    "compatible",
+];
+
+pub const SETTINGS: &[Setting] = &[
+    Setting {
+        name: "effort",
+        label: "Effort",
+        help: "How long it thinks before it answers",
+        kind: Kind::Choice(&["off", "low", "medium", "high", "max"]),
+        providers: ALL,
+    },
+    Setting {
+        name: "temperature",
+        label: "Temperature",
+        help: "Low is steady and exact, high is more varied",
+        kind: Kind::Number {
+            min: 0.0,
+            max: 2.0,
+            step: 0.1,
+        },
+        providers: ALL,
+    },
+    Setting {
+        name: "thinking_budget",
+        label: "Thinking limit",
+        help: "The most tokens it may spend on thinking",
+        kind: Kind::Whole {
+            min: 0,
+            max: 1_000_000,
+        },
+        providers: &["nim", "openrouter"],
+    },
+    Setting {
+        name: "top_p",
+        label: "Top P",
+        help: "Picks only from the likeliest words that add up to this share",
+        kind: Kind::Number {
+            min: 0.0,
+            max: 1.0,
+            step: 0.05,
+        },
+        providers: ALL,
+    },
+    Setting {
+        name: "top_k",
+        label: "Top K",
+        help: "Picks only from this many of the likeliest words",
+        kind: Kind::Whole { min: 0, max: 1000 },
+        providers: &["raminfer", "nim", "openrouter", "compatible"],
+    },
+    Setting {
+        name: "min_p",
+        label: "Min P",
+        help: "Leaves out words this much less likely than the best one",
+        kind: Kind::Number {
+            min: 0.0,
+            max: 1.0,
+            step: 0.01,
+        },
+        providers: &["raminfer", "nim", "openrouter", "compatible"],
+    },
+    Setting {
+        name: "frequency_penalty",
+        label: "Frequency penalty",
+        help: "Above 0, words it used often become less likely",
+        kind: Kind::Number {
+            min: -2.0,
+            max: 2.0,
+            step: 0.1,
+        },
+        providers: &["nim", "openai", "openrouter", "ollama", "compatible"],
+    },
+    Setting {
+        name: "presence_penalty",
+        label: "Presence penalty",
+        help: "Above 0, words it used at all become less likely",
+        kind: Kind::Number {
+            min: -2.0,
+            max: 2.0,
+            step: 0.1,
+        },
+        providers: &["nim", "openai", "openrouter", "ollama", "compatible"],
+    },
+    Setting {
+        name: "repetition_penalty",
+        label: "Repetition penalty",
+        help: "Above 1, it repeats itself less",
+        kind: Kind::Number {
+            min: 0.0,
+            max: 2.0,
+            step: 0.05,
+        },
+        providers: &["nim", "openrouter", "compatible"],
+    },
+    Setting {
+        name: "max_tokens",
+        label: "Longest answer",
+        help: "The most tokens in one answer, thinking included",
+        kind: Kind::Whole {
+            min: 1,
+            max: 1_000_000,
+        },
+        providers: ALL,
+    },
+    Setting {
+        name: "stop",
+        label: "Stop words",
+        help: "It stops writing when it reaches one of these",
+        kind: Kind::Texts,
+        providers: ALL,
+    },
+    Setting {
+        name: "seed",
+        label: "Seed",
+        help: "The same number gives closer to the same answer again",
+        kind: Kind::Whole {
+            min: 0,
+            max: i64::MAX,
+        },
+        providers: &[
+            "raminfer",
+            "nim",
+            "openai",
+            "openrouter",
+            "ollama",
+            "compatible",
+        ],
+    },
+    Setting {
+        name: "verbosity",
+        label: "Verbosity",
+        help: "How much it writes",
+        kind: Kind::Choice(&["low", "medium", "high"]),
+        providers: &["openai", "openrouter"],
+    },
+    Setting {
+        name: "service_tier",
+        label: "Service tier",
+        help: "Flex is cheaper and slower, priority costs more and is faster",
+        kind: Kind::Choice(&["auto", "default", "flex", "priority"]),
+        providers: &["openai"],
+    },
+    Setting {
+        name: "parallel_tool_calls",
+        label: "Several tools at once",
+        help: "Whether it may ask for more than one tool in a step",
+        kind: Kind::Switch,
+        providers: &["nim", "openai", "openrouter", "compatible"],
+    },
+];
+
+/// Body fields the harness itself writes.
+const RESERVED: &[&str] = &[
+    "ignored",
+    "messages",
+    "model",
+    "n",
+    "session_id",
+    "stream",
+    "stream_options",
+    "tool_choice",
+    "tools",
+];
+
+impl Setting {
+    pub fn named(name: &str) -> Option<&'static Self> {
+        SETTINGS.iter().find(|setting| setting.name == name)
+    }
+
+    /// For clients: what to draw. `raminfer` and others share the shape.
+    pub fn json(&self) -> Value {
+        let mut value = json!({
+            "name": self.name,
+            "label": self.label,
+            "help": self.help,
+        });
+        let kind = match self.kind {
+            Kind::Number { min, max, step } => {
+                json!({"kind": "number", "min": min, "max": max, "step": step})
+            }
+            Kind::Whole { min, max } => json!({"kind": "whole", "min": min, "max": max}),
+            Kind::Choice(choices) => json!({"kind": "choice", "choices": choices}),
+            Kind::Switch => json!({"kind": "switch"}),
+            Kind::Texts => json!({"kind": "texts"}),
+        };
+        if let (Value::Object(value), Value::Object(kind)) = (&mut value, kind) {
+            value.extend(kind);
+        }
+        value
+    }
+
+    /// The value as it is kept, or what is allowed.
+    fn check(&self, value: &Value) -> Result<Value, String> {
+        let name = self.name;
+        match self.kind {
+            Kind::Number { min, max, .. } => value
+                .as_f64()
+                .filter(|number| (min..=max).contains(number))
+                // Keeps 0.1 + 0.2 from reaching a provider as 0.30000000000000004.
+                .map(|number| json!((number * 1000.0).round() / 1000.0))
+                .ok_or_else(|| format!("{name} {value} is not between {min} and {max}")),
+            Kind::Whole { min, max } => value
+                .as_i64()
+                .filter(|number| (min..=max).contains(number))
+                .map(|number| json!(number))
+                .ok_or_else(|| format!("{name} {value} is not a whole number from {min} up")),
+            Kind::Choice(choices) => {
+                let word = value.as_str().unwrap_or_default().trim().to_lowercase();
+                // Two other names for the ends of the effort scale.
+                let word = match (name, word.as_str()) {
+                    ("effort", "none") => "off",
+                    ("effort", "xhigh") => "max",
+                    (_, word) => word,
+                };
+                choices
+                    .contains(&word)
+                    .then(|| json!(word))
+                    .ok_or_else(|| format!("unknown {name} {value}; use {}", choices.join(", ")))
+            }
+            Kind::Switch => value
+                .is_boolean()
+                .then(|| value.clone())
+                .ok_or_else(|| format!("{name} is true or false")),
+            Kind::Texts => {
+                let list: Vec<Value> = match value {
+                    Value::String(text) => vec![json!(text)],
+                    Value::Array(list) => list.clone(),
+                    _ => Vec::new(),
+                };
+                let fine = (1..=4).contains(&list.len())
+                    && list
+                        .iter()
+                        .all(|item| item.as_str().is_some_and(|text| !text.is_empty()));
+                fine.then(|| json!(list))
+                    .ok_or_else(|| format!("{name} takes one to four pieces of text"))
+            }
         }
     }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
-            Self::Max => "max",
-        }
-    }
-
-    /// The word a provider's `reasoning_effort` uses.
-    fn wire(self, provider: &str) -> &'static str {
-        match self {
-            Self::Off => "none",
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
-            // Only these two have a step above `high`.
-            Self::Max if matches!(provider, "openai" | "openrouter") => "xhigh",
-            Self::Max => "high",
-        }
-    }
 }
 
-/// The sampling temperature, 0 to 2, kept in hundredths.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Temperature(u16);
-
-impl Temperature {
-    pub fn new(value: f64) -> Option<Self> {
-        (0.0..=2.0)
-            .contains(&value)
-            .then(|| Self((value * 100.0).round() as u16))
-    }
-
-    pub fn value(self) -> f64 {
-        f64::from(self.0) / 100.0
-    }
-}
-
-/// One session's settings; `None` is the provider's default.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Sampling {
-    pub effort: Option<Effort>,
-    pub temperature: Option<Temperature>,
-}
+/// One session's settings by name; an absent one is the provider's default.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sampling(BTreeMap<String, Value>);
 
 impl Sampling {
-    /// Reads the two settings as a client or a flag gives them.
-    pub fn parse(effort: Option<&str>, temperature: Option<f64>) -> Result<Self, String> {
-        Ok(Self {
-            effort: effort
-                .map(|text| {
-                    Effort::parse(text)
-                        .ok_or_else(|| format!("unknown effort {text:?}; use {}", Effort::NAMES))
-                })
-                .transpose()?,
-            temperature: temperature
-                .map(|value| {
-                    Temperature::new(value)
-                        .ok_or_else(|| format!("temperature {value} is not between 0 and 2"))
-                })
-                .transpose()?,
-        })
+    /// Reads settings as a client or a flag gives them. `null` unsets one.
+    pub fn parse(given: &Map<String, Value>) -> Result<Self, String> {
+        let mut settings = BTreeMap::new();
+        for (name, value) in given {
+            if value.is_null() {
+                continue;
+            }
+            if RESERVED.contains(&name.as_str()) {
+                return Err(format!("{name} is set by ramharness"));
+            }
+            let value = match Setting::named(name) {
+                Some(setting) => setting.check(value)?,
+                None => value.clone(),
+            };
+            settings.insert(name.clone(), value);
+        }
+        Ok(Self(settings))
+    }
+
+    /// `value` as typed on a command line: JSON where it is JSON, else text.
+    pub fn typed(value: &str) -> Value {
+        serde_json::from_str(value).unwrap_or_else(|_| json!(value))
     }
 
     pub fn is_default(&self) -> bool {
-        *self == Self::default()
+        self.0.is_empty()
     }
 
-    /// `{effort, temperature}` with only the settings that are set.
+    /// The settings that are set, by name.
     pub fn json(&self) -> Map<String, Value> {
-        let mut map = Map::new();
-        if let Some(effort) = self.effort {
-            map.insert("effort".to_string(), json!(effort.as_str()));
+        self.0.clone().into_iter().collect()
+    }
+
+    pub(crate) fn names(&self) -> impl Iterator<Item = &String> {
+        self.0.keys()
+    }
+
+    pub(crate) fn without<'a>(&self, names: impl IntoIterator<Item = &'a String>) -> Self {
+        let mut left = self.clone();
+        for name in names {
+            left.0.remove(name);
         }
-        if let Some(temperature) = self.temperature {
-            map.insert("temperature".to_string(), json!(temperature.value()));
-        }
-        map
+        left
     }
 
     /// Adds the settings to a Chat Completions body, in the provider's words.
-    pub(crate) fn add_to_body(self, provider: &str, body: &mut Map<String, Value>) {
-        if let Some(effort) = self.effort {
-            let word = effort.wire(provider);
-            if provider == "openrouter" {
-                // One shape for every model behind it.
-                body.insert("reasoning".to_string(), json!({ "effort": word }));
-            } else {
-                body.insert("reasoning_effort".to_string(), json!(word));
+    pub(crate) fn add_to_body(&self, provider: &str, body: &mut Map<String, Value>) {
+        let mut reasoning = Map::new();
+        for (name, value) in &self.0 {
+            match (name.as_str(), provider) {
+                ("effort", _) => {
+                    let word = match value.as_str().unwrap_or_default() {
+                        "off" => "none",
+                        // Only these two have a step above `high`.
+                        "max" if matches!(provider, "openai" | "openrouter") => "xhigh",
+                        "max" => "high",
+                        word => word,
+                    };
+                    if provider == "openrouter" {
+                        // One shape for every model behind it.
+                        reasoning.insert("effort".to_string(), json!(word));
+                    } else {
+                        body.insert("reasoning_effort".to_string(), json!(word));
+                    }
+                }
+                ("thinking_budget", "openrouter") => {
+                    // It takes a limit or an effort, not both; the limit is exact.
+                    reasoning.remove("effort");
+                    reasoning.insert("max_tokens".to_string(), value.clone());
+                }
+                ("thinking_budget", _) => {
+                    body.insert("reasoning_budget".to_string(), value.clone());
+                }
+                ("max_tokens", "openai") => {
+                    body.insert("max_completion_tokens".to_string(), value.clone());
+                }
+                _ => {
+                    body.insert(name.clone(), value.clone());
+                }
             }
         }
-        if let Some(temperature) = self.temperature {
-            body.insert("temperature".to_string(), json!(temperature.value()));
+        if !reasoning.is_empty() {
+            body.insert("reasoning".to_string(), Value::Object(reasoning));
         }
     }
 
     /// What is left after a provider refused a request with `error`: without
-    /// the setting the error names, or without either when it names neither.
-    pub(crate) fn without_refused(self, error: &str) -> Self {
+    /// the settings the error names, or without any when it names none.
+    pub(crate) fn without_refused(&self, error: &str) -> Self {
         let error = error.to_ascii_lowercase();
-        let temperature = self.temperature.is_some() && error.contains("temperature");
-        let effort = self.effort.is_some()
-            && ["reasoning", "effort", "thinking"]
+        let named = |name: &String| match name.as_str() {
+            "effort" => ["reasoning_effort", "effort", "thinking"]
                 .iter()
-                .any(|word| error.contains(word));
-        if !temperature && !effort {
+                .any(|word| error.contains(word)),
+            "thinking_budget" => error.contains("budget"),
+            "max_tokens" => error.contains("max_tokens") || error.contains("max_completion_tokens"),
+            other => error.contains(other),
+        };
+        let refused: Vec<&String> = self.0.keys().filter(|name| named(name)).collect();
+        if refused.is_empty() {
             return Self::default();
         }
-        Self {
-            effort: self.effort.filter(|_| !effort),
-            temperature: self.temperature.filter(|_| !temperature),
-        }
+        self.without(refused)
     }
 }
 
@@ -163,10 +412,10 @@ impl SharedSampling {
     }
 
     pub fn get(&self) -> Sampling {
-        *self
-            .0
+        self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     pub fn set(&self, sampling: Sampling) {
@@ -182,57 +431,87 @@ mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
 
-    fn body(sampling: Sampling, provider: &str) -> Value {
+    fn settings(value: Value) -> Sampling {
+        Sampling::parse(value.as_object().expect("an object")).expect("valid settings")
+    }
+
+    fn body(value: Value, provider: &str) -> Value {
         let mut body = Map::new();
-        sampling.add_to_body(provider, &mut body);
+        settings(value).add_to_body(provider, &mut body);
         Value::Object(body)
     }
 
     #[test]
     fn unset_settings_send_nothing() {
-        assert_eq!(body(Sampling::default(), "nim"), json!({}));
+        assert_eq!(body(json!({"effort": null}), "nim"), json!({}));
     }
 
     #[test]
     fn each_provider_gets_its_own_words() {
-        let max = Sampling::parse(Some("max"), Some(0.2)).expect("valid");
+        let given = json!({"effort": "max", "temperature": 0.2, "max_tokens": 9});
         assert_eq!(
-            body(max, "openai"),
-            json!({"reasoning_effort": "xhigh", "temperature": 0.2})
+            body(given.clone(), "openai"),
+            json!({"reasoning_effort": "xhigh", "temperature": 0.2, "max_completion_tokens": 9})
         );
         assert_eq!(
-            body(max, "nim"),
-            json!({"reasoning_effort": "high", "temperature": 0.2})
+            body(given, "nim"),
+            json!({"reasoning_effort": "high", "temperature": 0.2, "max_tokens": 9})
         );
-        let off = Sampling::parse(Some("off"), None).expect("valid");
         assert_eq!(
-            body(off, "openrouter"),
+            body(json!({"effort": "off"}), "openrouter"),
             json!({"reasoning": {"effort": "none"}})
         );
-        assert_eq!(body(off, "gemini"), json!({"reasoning_effort": "none"}));
+        let limited = json!({"effort": "low", "thinking_budget": 500});
+        assert_eq!(
+            body(limited.clone(), "openrouter"),
+            json!({"reasoning": {"max_tokens": 500}})
+        );
+        assert_eq!(
+            body(limited, "nim"),
+            json!({"reasoning_effort": "low", "reasoning_budget": 500})
+        );
     }
 
     #[test]
-    fn a_refusal_drops_the_setting_it_names() {
-        let both = Sampling::parse(Some("low"), Some(1.0)).expect("valid");
-        let left = both.without_refused("Unsupported value: 'temperature' does not support 1");
-        assert_eq!(left.json(), *json!({"effort": "low"}).as_object().unwrap());
-        let left = both.without_refused("Unknown name \"reasoning_effort\"");
+    fn a_setting_we_do_not_know_is_sent_as_it_is() {
         assert_eq!(
-            left.json(),
-            *json!({"temperature": 1.0}).as_object().unwrap()
+            body(json!({"top_a": 0.1, "logit_bias": {"5": 1}}), "openrouter"),
+            json!({"top_a": 0.1, "logit_bias": {"5": 1}})
         );
+    }
+
+    #[test]
+    fn a_refusal_drops_only_the_settings_it_names() {
+        let both = settings(json!({"effort": "low", "temperature": 1.0, "min_p": 0.1}));
+        let left = both.without_refused("Unsupported value: 'temperature' does not support 1");
+        assert_eq!(left, settings(json!({"effort": "low", "min_p": 0.1})));
+        let left = both
+            .without_refused("The min_p and logit_bias sampling parameters are not yet supported");
+        assert_eq!(left, settings(json!({"effort": "low", "temperature": 1.0})));
+        let left = both.without_refused("Unknown name \"reasoning_effort\"");
+        assert_eq!(left, settings(json!({"temperature": 1.0, "min_p": 0.1})));
         assert!(both.without_refused("bad request").is_default());
     }
 
     #[test]
     fn wrong_values_say_what_is_allowed() {
-        assert!(
-            Sampling::parse(Some("huge"), None)
-                .unwrap_err()
-                .contains("off, low, medium")
-        );
-        assert!(Sampling::parse(None, Some(2.5)).is_err());
-        assert!(Sampling::parse(None, Some(f64::NAN)).is_err());
+        for (given, said) in [
+            (json!({"effort": "huge"}), "off, low, medium"),
+            (json!({"temperature": 2.5}), "between 0 and 2"),
+            (json!({"top_k": 1.5}), "whole number"),
+            (json!({"stop": []}), "one to four"),
+            (json!({"parallel_tool_calls": "yes"}), "true or false"),
+            (json!({"messages": []}), "set by ramharness"),
+        ] {
+            let error = Sampling::parse(given.as_object().expect("an object")).unwrap_err();
+            assert!(error.contains(said), "{error}");
+        }
+    }
+
+    #[test]
+    fn typed_values_are_json_or_text() {
+        assert_eq!(Sampling::typed("0.5"), json!(0.5));
+        assert_eq!(Sampling::typed("high"), json!("high"));
+        assert_eq!(Sampling::typed("[\"a\"]"), json!(["a"]));
     }
 }

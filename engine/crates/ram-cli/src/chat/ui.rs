@@ -54,11 +54,8 @@ pub enum Action {
     Clear,
     Model(String),
     Mode(String),
-    /// The model's effort and temperature; `None` is its default.
-    Settings {
-        effort: Option<String>,
-        temperature: Option<f64>,
-    },
+    /// All the model settings, by name; an absent one is its default.
+    Settings(serde_json::Map<String, serde_json::Value>),
     Plan(bool),
     /// Add a folder to the session (`/add-dir`).
     AddDir(String),
@@ -112,9 +109,22 @@ pub struct Info {
     pub model: String,
     pub mode: String,
     pub plan: bool,
-    /// The reasoning effort and temperature set, if any.
-    pub effort: Option<String>,
-    pub temperature: Option<f64>,
+    /// The model settings that are set, by name.
+    pub settings: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Info {
+    /// `effort: high · top_p: 0.9`.
+    pub fn settings_text(&self) -> String {
+        if self.settings.is_empty() {
+            return "every setting is the model's own default".to_string();
+        }
+        let shown = self.settings.iter().map(|(name, value)| {
+            let value = value.as_str().map_or(value.to_string(), str::to_string);
+            format!("{name}: {value}")
+        });
+        shown.collect::<Vec<_>>().join(" · ")
+    }
 }
 
 const COMMANDS: &[(&str, &str)] = &[
@@ -130,6 +140,10 @@ const COMMANDS: &[(&str, &str)] = &[
     (
         "/temperature",
         "how varied the replies are: /temperature 0 to 2, or auto",
+    ),
+    (
+        "/set",
+        "any setting the model takes: /set lists them, /set top_p 0.9, /set top_p auto",
     ),
     ("/mode", "show or set the permission mode"),
     ("/plan", "toggle plan mode"),
@@ -1103,6 +1117,46 @@ impl<W: Write> Ui<W> {
         actions
     }
 
+    /// `/set`: lists the settings the model's provider takes, or changes one.
+    fn set(&mut self, name: &str, value: &str) -> Vec<Action> {
+        use ram_agent::sampling::Kind;
+        use ram_agent::sampling::SETTINGS;
+        if value.is_empty() {
+            let provider = self.info.model.split(':').next().unwrap_or_default();
+            let lines: Vec<String> = SETTINGS
+                .iter()
+                .filter(|setting| {
+                    setting.name == name
+                        || (name.is_empty() && setting.providers.contains(&provider))
+                })
+                .map(|setting| {
+                    let takes = match setting.kind {
+                        Kind::Number { min, max, .. } => format!("{min} to {max}"),
+                        Kind::Whole { min, .. } => format!("{min} or more"),
+                        Kind::Choice(choices) => choices.join(", "),
+                        Kind::Switch => "true, false".to_string(),
+                        Kind::Texts => "text, or [\"a\", \"b\"]".to_string(),
+                    };
+                    format!("{}: {} ({takes})", setting.name, setting.help)
+                })
+                .collect();
+            let set = self.info.settings_text();
+            self.note(&format!(
+                "{set}\n{}\n/set <name> <value>, or auto for the model's default",
+                lines.join("\n")
+            ));
+            return Vec::new();
+        }
+        let mut settings = self.info.settings.clone();
+        if value == "auto" {
+            settings.remove(name);
+        } else {
+            let value = ram_agent::sampling::Sampling::typed(value);
+            settings.insert(name.to_string(), value);
+        }
+        vec![Action::Settings(settings)]
+    }
+
     /// Handles what was typed: a local command, or a prompt for the session.
     fn submit(&mut self, text: String) -> Vec<Action> {
         let trimmed = text.trim();
@@ -1178,36 +1232,12 @@ impl<W: Write> Ui<W> {
                 return Vec::new();
             }
             "/model" => return vec![Action::Model(rest.to_string())],
-            "/effort" | "/temperature" if rest.is_empty() => {
-                let effort = self.info.effort.as_deref().unwrap_or("auto").to_string();
-                let temperature = self
-                    .info
-                    .temperature
-                    .map_or("auto".to_string(), |value| value.to_string());
-                self.note(&format!(
-                    "effort: {effort} (off, low, medium, high, max, auto) · temperature: {temperature} (0 to 2, auto)"
-                ));
-                return Vec::new();
-            }
-            "/effort" => {
-                return vec![Action::Settings {
-                    effort: (rest != "auto").then(|| rest.to_string()),
-                    temperature: self.info.temperature,
-                }];
-            }
-            "/temperature" => {
-                let temperature = match (rest, rest.parse::<f64>()) {
-                    ("auto", _) => None,
-                    (_, Ok(value)) => Some(value),
-                    _ => {
-                        self.note("usage: /temperature <0 to 2>, or auto");
-                        return Vec::new();
-                    }
+            "/set" | "/effort" | "/temperature" => {
+                let (name, value) = match command {
+                    "/set" => rest.split_once(char::is_whitespace).unwrap_or((rest, "")),
+                    named => (named.trim_start_matches('/'), rest),
                 };
-                return vec![Action::Settings {
-                    effort: self.info.effort.clone(),
-                    temperature,
-                }];
+                return self.set(name, value.trim());
             }
             "/mode" if rest.is_empty() => {
                 let mode = self.info.mode.clone();

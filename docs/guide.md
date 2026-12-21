@@ -242,16 +242,20 @@ Code's syntax: `--disallowed-tools "Bash(rm:*)"`.
 
 ### The sandbox
 
-Every shell command runs in an operating-system sandbox. The sandbox lets a command write only
+On Windows 11, Linux and macOS, every shell command runs in an operating-system sandbox. The sandbox lets a command write only
 inside the workspace (and folders added with `--add-dir`), and it has no network unless you allow
 it.
 
 | Platform | Sandbox |
 |---|---|
 | Windows 11 | MXC ProcessContainer |
-| Windows 10 | AppContainer with a Job Object |
+| Windows 10 | None yet: commands run with your own rights |
 | Linux | bubblewrap |
 | macOS | Seatbelt |
+
+`ramharness doctor` shows which one is in use. On Windows 10, or on Linux without bubblewrap,
+`selected` is `local`: commands are not confined. There, use `--permission-mode` to be asked
+first, or set `RAMHARNESS_REQUIRE_SANDBOX=1` to refuse to run without a sandbox.
 
 When the sandbox blocks something, the model gets a structured explanation with a remedy instead
 of a bare error ([platform-matrix.md](platform-matrix.md), ADR 0007). Protected paths stay
@@ -503,7 +507,8 @@ without changes.
 - `--escalate-to ROUTE`: a stronger model the turn moves to after 3 failed tool calls or 12
   steps.
 - `--summarizer ROUTE`: a cheaper model for compaction summaries.
-- `/model provider:model` in `chat` switches the model mid-session.
+- `/model provider:model` in `chat` switches the model mid-session. `/set NAME VALUE` (or `--set
+  NAME=VALUE`) changes any setting the model takes; `ramharness models --json` lists them.
 
 A route is `provider` or `provider:model`. A routing file, `~/.ramharness/routing.json`, sets
 all of these once (ADR 0025):

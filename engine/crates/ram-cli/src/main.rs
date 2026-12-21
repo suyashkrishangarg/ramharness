@@ -425,6 +425,11 @@ pub(crate) struct ToolArgs {
     /// Sampling temperature, 0 to 2. Default: the provider's own.
     #[arg(long, value_name = "NUMBER")]
     temperature: Option<f64>,
+
+    /// Any other setting the provider's API takes, such as `top_p=0.9`;
+    /// repeatable. `ramharness models --json` lists them per provider.
+    #[arg(long = "set", value_name = "NAME=VALUE")]
+    settings: Vec<String>,
 }
 
 impl ToolArgs {
@@ -449,8 +454,23 @@ impl ToolArgs {
     }
 
     fn sampling(&self) -> anyhow::Result<ram_agent::sampling::Sampling> {
-        ram_agent::sampling::Sampling::parse(self.effort.as_deref(), self.temperature)
-            .map_err(anyhow::Error::msg)
+        let mut given = serde_json::Map::new();
+        for entry in &self.settings {
+            let (name, value) = entry
+                .split_once('=')
+                .ok_or_else(|| anyhow::anyhow!("--set {entry}: use NAME=VALUE"))?;
+            given.insert(
+                name.trim().to_string(),
+                ram_agent::sampling::Sampling::typed(value.trim()),
+            );
+        }
+        if let Some(effort) = &self.effort {
+            given.insert("effort".to_string(), serde_json::json!(effort));
+        }
+        if let Some(temperature) = self.temperature {
+            given.insert("temperature".to_string(), serde_json::json!(temperature));
+        }
+        ram_agent::sampling::Sampling::parse(&given).map_err(anyhow::Error::msg)
     }
 
     fn overrides(&self) -> anyhow::Result<ram_server::provider::SessionOverrides> {
@@ -2171,8 +2191,13 @@ fn doctor(args: DoctorArgs) -> anyhow::Result<()> {
         }
     }
     println!(
-        "sandbox {}",
-        report["sandbox"]["selected"].as_str().unwrap_or("-")
+        "sandbox {}{}",
+        report["sandbox"]["selected"].as_str().unwrap_or("-"),
+        if report["sandbox"]["confined"] == false {
+            " (none: commands run with your own rights)"
+        } else {
+            ""
+        }
     );
     Ok(())
 }

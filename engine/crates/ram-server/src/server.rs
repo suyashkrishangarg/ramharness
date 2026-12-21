@@ -369,8 +369,6 @@ impl Server {
             .unwrap_or_else(|| "default".to_string());
         let sandbox_seam_name = if ram_sandbox::MxcProbe::detect().is_available() {
             "mxc"
-        } else if cfg!(windows) {
-            "appcontainer"
         } else {
             "local"
         }
@@ -447,6 +445,7 @@ impl Server {
             "session/list" => self.session_list(params).await,
             "session/start" => self.session_start(params).await,
             "session/resume" => self.session_resume(params).await,
+            "session/fork" => self.session_fork(params).await,
             "session/attach" => self.session_attach(params).await,
             "session/prompt" => self.session_prompt(params, notifier).await,
             "session/cancel" => self.session_cancel(params).await,
@@ -750,6 +749,32 @@ impl Server {
         }))
     }
 
+    /// `session/fork`: copies a session up to a turn into a new one, which
+    /// the client then resumes. The original is not touched, and may be open
+    /// or even running (ADR 0058).
+    async fn session_fork(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: crate::params::ForkParams = decode(params)?;
+        validate_session_id(&params.session_id)
+            .map_err(|err| ServerError::InvalidParams(err.to_string()))?;
+        if !has_segments(&self.config.root.join(&params.session_id)) {
+            return Err(ServerError::SessionNotFound(params.session_id));
+        }
+        let root = self.config.root.clone();
+        let (source, before) = (params.session_id.clone(), params.before_seq);
+        let target = Uuid::new_v4().to_string();
+        let copy = target.clone();
+        let events = tokio::task::spawn_blocking(move || {
+            ram_events::segment::fork_session(root, &source, &copy, before)
+        })
+        .await
+        .map_err(|err| ServerError::InvalidParams(err.to_string()))??;
+        Ok(json!({
+            "session_id": target,
+            "forked_from": params.session_id,
+            "events": events,
+        }))
+    }
+
     /// Runs `UserPromptExpansion` hooks on an expanded command: a block
     /// refuses the prompt, and added context goes after the expanded text,
     /// in the logged prompt.
@@ -1023,8 +1048,8 @@ impl Server {
         Ok(result)
     }
 
-    /// `session/settings`: the session's reasoning effort and temperature,
-    /// from its next model call. A setting the model refuses is dropped for
+    /// `session/settings`: the session's model settings, from its next
+    /// model call. A setting the model refuses is dropped for
     /// that model and named in `model.call`'s `settings.ignored`.
     fn session_settings(&self, params: Option<Value>) -> Result<Value, ServerError> {
         let params: crate::params::SettingsParams = decode(params)?;
@@ -1035,16 +1060,13 @@ impl Server {
             .get(&params.session_id)
             .cloned()
             .ok_or_else(|| ServerError::SessionNotFound(params.session_id.clone()))?;
-        let sampling =
-            ram_agent::sampling::Sampling::parse(params.effort.as_deref(), params.temperature)
-                .map_err(ServerError::InvalidParams)?;
+        let sampling = ram_agent::sampling::Sampling::parse(&params.settings)
+            .map_err(ServerError::InvalidParams)?;
         let changed = shared.get() != sampling;
+        let mut result = sampling.json();
+        result.insert("session_id".to_string(), json!(params.session_id));
+        let result = Value::Object(result);
         shared.set(sampling);
-        let result = json!({
-            "session_id": params.session_id,
-            "effort": sampling.effort.map(ram_agent::sampling::Effort::as_str),
-            "temperature": sampling.temperature.map(ram_agent::sampling::Temperature::value),
-        });
         if changed {
             self.broadcaster
                 .broadcast(&params.session_id, "session/settings", result.clone());
@@ -1436,7 +1458,7 @@ impl Server {
             .insert(session_id.to_string(), steering.clone());
         let models = Arc::new(ram_agent::model_switch::ModelSwitch::default());
         let sampling = Arc::new(ram_agent::sampling::SharedSampling::new(
-            self.config.sampling,
+            self.config.sampling.clone(),
         ));
         let prompt_shell = Arc::new(ram_agent::prompt_shell::PromptShell::default());
         let schedules = Arc::new(ram_agent::schedule::Schedules::persisted(

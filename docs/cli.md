@@ -55,6 +55,7 @@ the session.
 | `--continue` | resume the last session `run` used in this workspace (kept in `<root>/recent-sessions.json`; worktree runs are not recorded) |
 | `--provider <NAME>` | `echo`, `raminfer`, `nim`, `openai`, `openrouter`, `gemini`, `ollama` or `compatible`; default: the routing file's `default`, else `echo` (see the [guide](guide.md#2-models-and-providers)) |
 | `--model <ID>` | model override for the provider |
+| `--set NAME=VALUE` | a model setting, repeatable: `--set temperature=0.3 --set effort=low` (ADR 0056) |
 | `--root <DIR>` | session root |
 | `--workspace <DIR>` | workspace recorded in diagnostics; defaults to the current directory |
 | `--variant <FILE>` | harness variant to apply (ADR 0024; see `exec` below) |
@@ -510,10 +511,13 @@ its effect (in particular, wait for `session/start` before prompting).
 | `doctor` | none | the same report as `ramharness doctor --json` |
 | `session/start` | optional `session_id`, `agent_id`, `provider` | session id, directory, agent and provider |
 | `session/resume` | `session_id` | session id, directory, `turns`, `messages`, `last_seq`, `recovery`, `notice` |
+| `session/fork` | `session_id`, optional `before_seq` (the `seq` of a `turn.started`) | `session_id` of the copy, `forked_from`, `events`. Copies the log up to that turn, or every finished turn, into a new session to resume. The original is only read (ADR 0058) |
 | `session/prompt` | `session_id`, `prompt`, optional `images` (up to 20 `data:image/...;base64,` URLs, 5 MB each) | terminal turn summary; streams `event` notifications |
 | `session/cancel` | `session_id` | `{ "cancelled": true }` |
 | `session/steer` | `session_id`, `message` | `{ "session_id", "queued": true }`. The running turn reads it at its next step, as a `steer` note (ADR 0049). Refused when no turn is running: send it with `session/prompt` |
 | `session/mode` | `session_id`, optional `plan` (bool), optional `permission_mode` (`read-only`, `workspace-write`, `danger-full-access`, `sandbox-only`) | the session's `plan`, `permission_mode` and whether it `changed`; neither field only reads the mode. The change applies from the next turn, which tells the model in a logged note. A client cannot raise the permissions above the server's `--permission-mode` |
+| `session/model` | `session_id`, `model` (a route such as `nim:<id>`), optional `confirm` (bool) | the session's model from its next turn; PreModelSwitch hooks may refuse it (ADR 0021) |
+| `session/settings` | `session_id` and any of the provider's settings, by name (`temperature`, `effort`, `top_p`, ...) | the settings now in force. They replace the earlier ones, from the next model call. `ramharness models --json` lists what each provider takes (ADR 0056) |
 | `session/end` | `session_id` | `{ "ended": true }` |
 | `session/rewind` | `session_id`, optional `checkpoint` (an id from `checkpoint.created`; default the latest), optional `apply` (bool) | `checkpoint_id`, `plan`, `warnings`, `noop`, `applied`. Without `apply` it only plans. An open session is rewound between turns (a running turn gets `TurnBusy`), and the next turn's model is told (ADR 0011) |
 | `session/events` | `session_id`, optional `since` | durable events with `seq >= since` and `last_seq` |

@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use ram_agent::sampling::SETTINGS;
+use ram_agent::sampling::Setting;
 use serde_json::Value;
 use serde_json::json;
 
@@ -24,6 +26,10 @@ pub struct ModelInfo {
     /// Whether it takes images.
     pub vision: Option<bool>,
     pub free: Option<bool>,
+    /// When it came out, in Unix seconds.
+    pub created: Option<u64>,
+    /// The settings it takes, by our names.
+    pub settings: Option<Vec<&'static str>>,
 }
 
 impl ModelInfo {
@@ -43,6 +49,12 @@ impl ModelInfo {
             if let Some(flag) = flag {
                 value[key] = json!(flag);
             }
+        }
+        if let Some(created) = self.created {
+            value["created"] = json!(created);
+        }
+        if let Some(settings) = &self.settings {
+            value["settings"] = json!(settings);
         }
         value
     }
@@ -83,11 +95,32 @@ fn parse(answer: &Value) -> Vec<ModelInfo> {
                     .pointer("/pricing/prompt")
                     .and_then(Value::as_str)
                     .map(|price| price.parse::<f64>() == Ok(0.0)),
+                created: entry["created"].as_u64(),
+                settings: entry["supported_parameters"].as_array().map(|named| {
+                    let takes = |word: &str| named.iter().any(|item| item.as_str() == Some(word));
+                    SETTINGS
+                        .iter()
+                        .map(|setting| setting.name)
+                        .filter(|name| match *name {
+                            "effort" | "thinking_budget" => takes("reasoning"),
+                            other => takes(other),
+                        })
+                        .collect()
+                }),
             })
         })
         .collect();
     models.sort_by(|a, b| a.id.cmp(&b.id));
     models.dedup_by(|a, b| a.id == b.id);
+    // One date for every model (NVIDIA's list) says nothing about any of them.
+    if models
+        .windows(2)
+        .all(|pair| pair[0].created == pair[1].created)
+    {
+        for model in &mut models {
+            model.created = None;
+        }
+    }
     models
 }
 
@@ -117,6 +150,9 @@ fn chats(id: &str) -> bool {
         "canary",
         "lyria",
         "-audio",
+        "gliner",
+        "translate",
+        "-detector",
     ];
     let id = id.to_ascii_lowercase();
     !OTHER.iter().any(|word| id.contains(word))
@@ -170,6 +206,11 @@ pub async fn catalog(only: Option<&str>) -> Result<Value, super::ProviderError> 
                 "name": spec.name(),
                 "configured": configured,
                 "default_model": spec.model(),
+                "settings": SETTINGS
+                    .iter()
+                    .filter(|setting| setting.providers.contains(&spec.name()))
+                    .map(Setting::json)
+                    .collect::<Vec<_>>(),
                 "models": [],
             });
             if configured {
@@ -193,8 +234,8 @@ mod tests {
     #[test]
     fn reads_what_a_provider_says_and_drops_models_that_do_not_chat() {
         let models = parse(&json!({"data": [
-            {"id": "z/plain"},
-            {"id": "a/rich", "name": "Rich", "context_length": 200000,
+            {"id": "z/plain", "created": 5},
+            {"id": "a/rich", "created": 7, "name": "Rich", "context_length": 200000,
              "supported_parameters": ["reasoning", "tools"],
              "architecture": {"input_modalities": ["text"]},
              "pricing": {"prompt": "0"}},
@@ -207,9 +248,12 @@ mod tests {
         assert_eq!(
             models[0].json(),
             json!({"id": "a/rich", "name": "Rich", "context_window": 200000,
-                   "reasoning": true, "vision": false, "free": true})
+                   "reasoning": true, "vision": false, "free": true, "created": 7,
+                   "settings": ["effort", "thinking_budget"]})
         );
-        assert_eq!(models[2].json(), json!({"id": "z/plain"}));
+        assert_eq!(models[2].json(), json!({"id": "z/plain", "created": 5}));
+        let same = parse(&json!({"data": [{"id": "a", "created": 1}, {"id": "b", "created": 1}]}));
+        assert_eq!(same[0].json(), json!({"id": "a"}));
     }
 
     #[test]

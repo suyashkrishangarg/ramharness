@@ -347,11 +347,8 @@ pub(crate) async fn run_loop<W: Write>(
                             listen(&server, &session_id, &tx, display.clone());
                             ui.info.session = session_id.clone();
                             ui.note(&format!("new session {session_id}"));
-                            if ui.info.effort.is_some() || ui.info.temperature.is_some() {
-                                later.push(Action::Settings {
-                                    effort: ui.info.effort.clone(),
-                                    temperature: ui.info.temperature,
-                                });
+                            if !ui.info.settings.is_empty() {
+                                later.push(Action::Settings(ui.info.settings.clone()));
                             }
                         }
                         Err(err) => {
@@ -366,26 +363,18 @@ pub(crate) async fn run_loop<W: Write>(
                 Action::Mode(mode) => {
                     set_mode(&server, &session_id, json!({"permission_mode": mode}), ui).await;
                 }
-                Action::Settings {
-                    effort,
-                    temperature,
-                } => {
-                    let params = json!({"session_id": session_id, "effort": effort,
-                        "temperature": temperature});
+                Action::Settings(settings) => {
+                    let mut params = json!(settings);
+                    params["session_id"] = json!(session_id);
                     match server
                         .handle("session/settings", Some(params), &NullNotifier)
                         .await
                     {
                         Ok(result) => {
-                            ui.info.effort = result["effort"].as_str().map(str::to_string);
-                            ui.info.temperature = result["temperature"].as_f64();
-                            ui.note(&format!(
-                                "effort: {} · temperature: {} (from the next step)",
-                                ui.info.effort.as_deref().unwrap_or("auto"),
-                                ui.info
-                                    .temperature
-                                    .map_or("auto".to_string(), |value| value.to_string()),
-                            ));
+                            ui.info.settings = result.as_object().cloned().unwrap_or_default();
+                            ui.info.settings.remove("session_id");
+                            let set = ui.info.settings_text();
+                            ui.note(&format!("{set} (from the next step)"));
                         }
                         Err(err) => ui.error(&err.to_string()),
                     }
@@ -794,8 +783,7 @@ pub(crate) async fn chat(mut args: crate::RunArgs) -> anyhow::Result<()> {
             .permission_mode
             .clone()
             .unwrap_or_else(|| "sandbox-only".to_string()),
-        effort: args.tools.effort.clone(),
-        temperature: args.tools.temperature,
+        settings: args.tools.sampling()?.json(),
         plan: args.plan,
     };
     let color = std::env::var_os("NO_COLOR").is_none();

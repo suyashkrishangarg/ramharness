@@ -235,7 +235,7 @@ fn choose_containment(
                 None,
                 Some(format!(
                     "MXC ProcessContainer needs Windows 11 build {MIN_WINDOWS_BUILD} or newer; \
-                     this host reports build {build}. Windows 10 uses the AppContainer backend (C3.2)."
+                     this host reports build {build}. Windows 10 has no sandbox yet."
                 )),
             );
         }

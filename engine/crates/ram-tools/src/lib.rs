@@ -18,6 +18,7 @@
 //! refuses to a sandboxed process.
 
 pub mod args;
+pub mod chain;
 pub mod dispatch;
 pub mod edit;
 pub mod error;

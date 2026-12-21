@@ -67,6 +67,17 @@ pub struct SessionParams {
     pub session_id: String,
 }
 
+/// `session/fork`: a new session that starts as a copy of another.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForkParams {
+    pub session_id: String,
+    /// The `seq` of the `turn.started` to stop before; absent copies every
+    /// finished turn.
+    #[serde(default)]
+    pub before_seq: Option<u64>,
+}
+
 /// `session/steer`: words for the session's running turn.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -132,16 +143,14 @@ pub struct ModelParams {
     pub confirm: bool,
 }
 
-/// `session/settings`: how the model answers, from its next call. Both
-/// values replace what was set; an absent one is the provider's default.
+/// `session/settings`: how the model answers, from its next call. The values
+/// replace all that were set; an absent one is the provider's default.
 #[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SettingsParams {
     pub session_id: String,
-    /// `off`, `low`, `medium`, `high` or `max`.
-    pub effort: Option<String>,
-    /// 0 to 2.
-    pub temperature: Option<f64>,
+    /// By name, as `ram_agent::sampling::SETTINGS` lists them.
+    #[serde(flatten)]
+    pub settings: serde_json::Map<String, serde_json::Value>,
 }
 
 /// `mcp/login` and `mcp/logout`: an HTTP MCP server by name.

@@ -17,6 +17,7 @@
 //! - Reasoning text may stream in `delta.reasoning_content` or `delta.reasoning`.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use eventsource_stream::Eventsource;
@@ -59,14 +60,7 @@ pub struct OpenAiChatClient {
     /// Mark `cache_control` breakpoints (see the module docs).
     cache_breakpoints: bool,
     /// Settings this model refused; they are not sent again.
-    refused: std::sync::Arc<std::sync::Mutex<Refused>>,
-}
-
-/// Settings a model answered with HTTP 400.
-#[derive(Debug, Clone, Copy, Default)]
-struct Refused {
-    effort: bool,
-    temperature: bool,
+    refused: std::sync::Arc<std::sync::Mutex<BTreeSet<String>>>,
 }
 
 /// Whether a provider and model cache only at explicit `cache_control`
@@ -178,7 +172,7 @@ impl OpenAiChatClient {
                 .collect();
             body.insert("tools".to_string(), Value::Array(tools));
         }
-        self.accepted(request.sampling)
+        self.accepted(&request.sampling)
             .add_to_body(&self.name, &mut body);
         for (key, value) in &self.extra {
             body.insert(key.clone(), value.clone());
@@ -187,15 +181,11 @@ impl OpenAiChatClient {
     }
 
     /// `sampling` without the settings this model has refused.
-    fn accepted(&self, sampling: Sampling) -> Sampling {
-        let refused = *self.lock_refused();
-        Sampling {
-            effort: sampling.effort.filter(|_| !refused.effort),
-            temperature: sampling.temperature.filter(|_| !refused.temperature),
-        }
+    fn accepted(&self, sampling: &Sampling) -> Sampling {
+        sampling.without(self.lock_refused().iter())
     }
 
-    fn lock_refused(&self) -> std::sync::MutexGuard<'_, Refused> {
+    fn lock_refused(&self) -> std::sync::MutexGuard<'_, BTreeSet<String>> {
         self.refused
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -207,7 +197,7 @@ impl OpenAiChatClient {
         stream: &StreamTarget,
         cancel: &CancellationToken,
     ) -> Result<ModelReply, Attempt> {
-        let sent = self.accepted(request.sampling);
+        let sent = self.accepted(&request.sampling);
         let mut builder = self
             .client
             .post(self.endpoint())
@@ -411,17 +401,15 @@ impl ModelClient for OpenAiChatClient {
             let mut attempt = 1;
             // Settings dropped to see whether the call then works.
             let mut dropped: Option<Sampling> = None;
-            let asked = client.accepted(request.sampling);
+            let asked = client.accepted(&request.sampling);
             let mut request = request;
             loop {
                 match client.stream_once(&request, &stream, &cancel).await {
                     Ok(reply) => {
                         // The call works without them: this model refuses them.
                         if let Some(left) = dropped {
-                            let mut refused = client.lock_refused();
-                            refused.effort |= asked.effort.is_some() && left.effort.is_none();
-                            refused.temperature |=
-                                asked.temperature.is_some() && left.temperature.is_none();
+                            let gone = asked.without(left.names());
+                            client.lock_refused().extend(gone.names().cloned());
                         }
                         return Ok(reply);
                     }
@@ -433,14 +421,13 @@ impl ModelClient for OpenAiChatClient {
                             client.model,
                             request
                                 .sampling
-                                .json()
-                                .keys()
-                                .filter(|key| !left.json().contains_key(*key))
+                                .without(left.names())
+                                .names()
                                 .cloned()
                                 .collect::<Vec<_>>()
                                 .join(" and ")
                         );
-                        request.sampling = left;
+                        request.sampling = left.clone();
                         dropped = Some(left);
                     }
                     Err(Attempt::RateLimited(_, wait)) if attempt < client.rate_limit_attempts => {

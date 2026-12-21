@@ -701,6 +701,10 @@ impl ToolDispatcher {
         } else {
             Resource::shell("workspace", cwd.clone(), ResourceAccess::Execute)
         };
+        let script = match shell.is_windows_powershell() {
+            true => crate::chain::and_chains(&args.command).unwrap_or(args.command),
+            false => args.command,
+        };
         Ok(ToolPlan {
             call_id: call.id.clone(),
             tool: call.name.clone(),
@@ -709,7 +713,7 @@ impl ToolDispatcher {
             action: ToolAction::Shell(ShellRequest {
                 tool: call.name.clone(),
                 shell: shell.clone(),
-                script: args.command,
+                script,
                 cwd,
                 timeout: Duration::from_millis(timeout_ms),
             }),
@@ -1183,7 +1187,7 @@ fn msys2_container_limitation(tool: &str, outcome: &CommandOutcome) -> Option<To
     ))
 }
 
-/// Windows PowerShell 5.1 rejects `&&` and `||`, which models write by habit.
+/// Windows PowerShell 5.1 rejects `||`, and any `&&` that [`crate::chain`] left alone.
 /// The generic "fix the command" remedy did not help a 2B model, which sent
 /// `cd <dir> && python ...` 35 times (2026-12-16); this one says what to do.
 fn windows_powershell_chaining(tool: &str, outcome: &CommandOutcome) -> Option<ToolFailure> {
@@ -1196,7 +1200,7 @@ fn windows_powershell_chaining(tool: &str, outcome: &CommandOutcome) -> Option<T
     }
     Some(ToolFailure::new(
         ToolErrorCode::CommandFailed,
-        "Windows PowerShell 5.1 does not support `&&` or `||`, so the command did not run at all.",
+        "Windows PowerShell 5.1 could not read this use of `&&` or `||`, so the command did not run at all.",
         "Chain with `;` instead, or `cmd1; if ($?) { cmd2 }` when cmd2 must wait for cmd1 to succeed. Commands already start in the workspace, so drop any `cd <dir> &&` prefix: for example send `python test.py`, not `cd <dir> && python test.py`.",
     ))
 }

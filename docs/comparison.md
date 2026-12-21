@@ -16,7 +16,7 @@
 |---|---|---|---|---|---|
 | **Models** | Any OpenAI-compatible API: NVIDIA NIM, Gemini, OpenAI, OpenRouter, Ollama, raminfer (local) | Claude models | OpenAI models, plus other providers by configuration | Gemini models | 75+ providers, local models |
 | **Routing between models** | Fallback chains, escalation to a stronger model, a separate summarizer model, per-model variants | Model switching, a fallback model, subagents on other Claude models | Provider configuration | — | Per-agent model choice |
-| **Sandbox for every command** | Yes: MXC on Windows 11, AppContainer on Windows 10, bubblewrap on Linux, Seatbelt on macOS | Opt-in sandbox; not on native Windows | Yes | Yes, container or Seatbelt | — |
+| **Sandbox for every command** | Yes on Windows 11 (MXC), Linux (bubblewrap) and macOS (Seatbelt); not yet on Windows 10 | Opt-in sandbox; not on native Windows | Yes | Yes, container or Seatbelt | — |
 | **Permission modes and rules** | Read-only, workspace-write, full access; Claude Code's rule syntax | Yes | Approval modes | Yes | Yes |
 | **Durable, replayable session log** | Every model input and event logged; `log --full` replays it | Session transcripts | Session files | Session files | Sessions on disk |
 | **Crash recovery** | Marks interrupted work, reaps orphaned processes, never re-runs a tool | Resume | Resume | Resume | — |
