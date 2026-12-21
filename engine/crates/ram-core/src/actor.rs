@@ -1160,6 +1160,39 @@ fn record_turn_event(
                 false,
             )?;
         }
+        TurnEvent::ReasoningDelta { item_id, delta } => {
+            record(
+                log,
+                bus,
+                kinds::REASONING_DELTA,
+                json!({
+                    "turn_id": turn_id,
+                    "item_id": item_id,
+                    "delta": delta,
+                }),
+                false,
+            )?;
+        }
+        TurnEvent::ToolInput {
+            item_id,
+            tool,
+            target,
+            bytes,
+        } => {
+            record(
+                log,
+                bus,
+                kinds::TOOL_INPUT,
+                json!({
+                    "turn_id": turn_id,
+                    "item_id": item_id,
+                    "tool": tool,
+                    "target": target,
+                    "bytes": bytes,
+                }),
+                false,
+            )?;
+        }
         TurnEvent::ItemCompleted { item_id, text } => {
             record(
                 log,
@@ -1325,6 +1358,7 @@ fn record_turn_event(
             text,
             tool_calls,
             finish_reason,
+            settings,
         } => {
             let calls: Vec<Value> = tool_calls
                 .iter()
@@ -1350,6 +1384,9 @@ fn record_turn_event(
             }
             if let Some(reason) = finish_reason {
                 payload["finish_reason"] = json!(reason);
+            }
+            if let Some(settings) = settings {
+                payload["settings"] = settings;
             }
             // Durable: the step is part of the model-visible conversation.
             record(log, bus, kinds::MODEL_CALL, payload.clone(), true)?;
@@ -1460,11 +1497,18 @@ fn record(
     payload: Value,
     durable: bool,
 ) -> Result<Arc<EventEnvelope>, CoreError> {
-    let event = if durable {
+    // The log keeps a large payload in its blob store; whoever is listening
+    // gets the payload itself, since it cannot follow the reference.
+    let full = payload.clone();
+    let mut event = if durable {
         log.append_committed(kind, payload)?
     } else {
         log.append(kind, payload)?
     };
+    if event.is_offloaded() {
+        event.payload = full;
+        event.blobs.clear();
+    }
     let event = Arc::new(event);
     bus.publish(event.clone());
     Ok(event)

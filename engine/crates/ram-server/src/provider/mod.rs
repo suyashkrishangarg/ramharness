@@ -9,6 +9,7 @@
 //!   there is no gateway in the engine path, and the key is read from the
 //!   environment at build time, never stored in a session.
 
+pub mod catalog;
 pub mod echo;
 pub mod openai;
 
@@ -457,7 +458,8 @@ impl ProviderSpec {
         // Plan mode and the policy live in the switch, so a client can
         // change them between turns (`session/mode`).
         let switch = options.mode.clone().unwrap_or_default();
-        let mut agent = AgentLoop::new(client, Arc::new(dispatcher), profile);
+        let mut agent = AgentLoop::new(client, Arc::new(dispatcher), profile)
+            .with_sampling(options.sampling.clone());
         if let Some(spec) = &options.routing.summarizer {
             agent = agent.with_summarizer(spec.chat_client()?);
         }
@@ -929,6 +931,9 @@ pub struct AgentOptions {
     /// The session's model switch (`session/model`); kept by the server.
     /// Never for a subagent.
     pub model_switch: Option<Arc<ram_agent::model_switch::ModelSwitch>>,
+    /// Reasoning effort and temperature (`session/settings`); subagents
+    /// share it.
+    pub sampling: Arc<ram_agent::sampling::SharedSampling>,
     /// Slash commands' `` !`command` `` lines for the session's turns; kept
     /// by the server. Never for a subagent.
     pub prompt_shell: Option<Arc<ram_agent::prompt_shell::PromptShell>>,

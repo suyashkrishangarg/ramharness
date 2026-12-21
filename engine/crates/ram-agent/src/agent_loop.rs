@@ -129,6 +129,8 @@ pub struct AgentLoop {
     mode: Option<Arc<crate::mode::ModeSwitch>>,
     /// A user-requested model (`session/model`), read as each turn starts.
     model_switch: Option<Arc<crate::model_switch::ModelSwitch>>,
+    /// Reasoning effort and temperature, read at every model call.
+    sampling: Arc<crate::sampling::SharedSampling>,
     /// Slash commands' `` !`command` `` lines, handed over by the server.
     prompt_shell: Option<Arc<crate::prompt_shell::PromptShell>>,
     /// Folders added during the session (`/add-dir`).
@@ -209,6 +211,7 @@ impl AgentLoop {
             model_state: Arc::default(),
             mode: None,
             model_switch: None,
+            sampling: Arc::default(),
             prompt_shell: None,
             session_dirs: None,
             mode_note: None,
@@ -552,6 +555,11 @@ impl AgentLoop {
             text.push_str(output.replace("\r\n", "\n").trim_end());
         }
         Ok(text)
+    }
+
+    pub fn with_sampling(mut self, sampling: Arc<crate::sampling::SharedSampling>) -> Self {
+        self.sampling = sampling;
+        self
     }
 
     pub fn with_model_switch(mut self, switch: Arc<crate::model_switch::ModelSwitch>) -> Self {
@@ -1231,8 +1239,10 @@ impl AgentLoop {
             }
             let item_id = format!("msg-{step}");
             let mut overflow_retried = false;
+            let mut sampling;
             let reply = loop {
                 bytes_at_call = message_bytes(&messages);
+                sampling = self.sampling.get();
                 let result = client
                     .complete(
                         ModelRequest {
@@ -1247,6 +1257,7 @@ impl AgentLoop {
                                     !self.jobs.is_empty() || !crate::jobs::is_job_tool(&tool.name)
                                 })
                                 .collect(),
+                            sampling,
                         },
                         StreamTarget {
                             events: events.clone(),
@@ -1300,6 +1311,7 @@ impl AgentLoop {
                     usage: reply.usage,
                     cached_input_tokens: reply.cached_input_tokens,
                     finish_reason: reply.finish_reason.clone(),
+                    settings: settings_json(sampling, reply.sampling),
                     text: reply.text.clone(),
                     tool_calls: reply
                         .tool_calls
@@ -2083,6 +2095,7 @@ impl AgentLoop {
                         ChatMessage::user(input),
                     ],
                     tools: Vec::new(),
+                    sampling: Default::default(),
                 },
                 StreamTarget {
                     events: sink,
@@ -2618,6 +2631,28 @@ impl AgentLoop {
         }
         Ok(results)
     }
+}
+
+/// `model.call`'s `settings`: what the provider accepted, and in `ignored`
+/// what it refused. `None` when nothing was asked for.
+fn settings_json(
+    asked: crate::sampling::Sampling,
+    applied: crate::sampling::Sampling,
+) -> Option<serde_json::Value> {
+    if asked.is_default() {
+        return None;
+    }
+    let mut settings = applied.json();
+    let ignored: Vec<String> = asked
+        .json()
+        .keys()
+        .filter(|key| !settings.contains_key(*key))
+        .cloned()
+        .collect();
+    if !ignored.is_empty() {
+        settings.insert("ignored".to_string(), serde_json::json!(ignored));
+    }
+    Some(serde_json::Value::Object(settings))
 }
 
 impl TurnProvider for AgentLoop {

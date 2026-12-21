@@ -134,6 +134,11 @@ pub mod kinds {
     pub const TURN_INTERRUPTED: &str = "turn.interrupted";
     pub const ITEM_STARTED: &str = "item.started";
     pub const ITEM_DELTA: &str = "item.delta";
+    /// The model's reasoning as it streams, when the provider sends it.
+    /// For people to read; replay does not send it back to the model.
+    pub const REASONING_DELTA: &str = "reasoning.delta";
+    /// The model is still writing a tool call (`tool`, `target`, `bytes`).
+    pub const TOOL_INPUT: &str = "tool.input";
     pub const ITEM_COMPLETED: &str = "item.completed";
     pub const ITEM_FAILED: &str = "item.failed";
     /// A tool plan passed policy and is about to spawn. Logged and synced

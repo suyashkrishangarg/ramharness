@@ -40,6 +40,7 @@ fn ui() -> Ui<Vec<u8>> {
             model: "echo".to_string(),
             mode: "sandbox-only".to_string(),
             plan: false,
+            ..Info::default()
         },
     )
 }

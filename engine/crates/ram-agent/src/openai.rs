@@ -38,6 +38,7 @@ use crate::model::ModelReply;
 use crate::model::ModelRequest;
 use crate::model::ModelToolCall;
 use crate::model::StreamTarget;
+use crate::sampling::Sampling;
 
 const MAX_ERROR_BODY: usize = 600;
 
@@ -57,6 +58,15 @@ pub struct OpenAiChatClient {
     extra: serde_json::Map<String, Value>,
     /// Mark `cache_control` breakpoints (see the module docs).
     cache_breakpoints: bool,
+    /// Settings this model refused; they are not sent again.
+    refused: std::sync::Arc<std::sync::Mutex<Refused>>,
+}
+
+/// Settings a model answered with HTTP 400.
+#[derive(Debug, Clone, Copy, Default)]
+struct Refused {
+    effort: bool,
+    temperature: bool,
 }
 
 /// Whether a provider and model cache only at explicit `cache_control`
@@ -98,6 +108,7 @@ impl OpenAiChatClient {
             max_attempts: 3,
             rate_limit_attempts: RATE_LIMIT_ATTEMPTS,
             extra: serde_json::Map::new(),
+            refused: std::sync::Arc::default(),
         }
     }
 
@@ -167,10 +178,27 @@ impl OpenAiChatClient {
                 .collect();
             body.insert("tools".to_string(), Value::Array(tools));
         }
+        self.accepted(request.sampling)
+            .add_to_body(&self.name, &mut body);
         for (key, value) in &self.extra {
             body.insert(key.clone(), value.clone());
         }
         Value::Object(body)
+    }
+
+    /// `sampling` without the settings this model has refused.
+    fn accepted(&self, sampling: Sampling) -> Sampling {
+        let refused = *self.lock_refused();
+        Sampling {
+            effort: sampling.effort.filter(|_| !refused.effort),
+            temperature: sampling.temperature.filter(|_| !refused.temperature),
+        }
+    }
+
+    fn lock_refused(&self) -> std::sync::MutexGuard<'_, Refused> {
+        self.refused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     async fn stream_once(
@@ -179,6 +207,7 @@ impl OpenAiChatClient {
         stream: &StreamTarget,
         cancel: &CancellationToken,
     ) -> Result<ModelReply, Attempt> {
+        let sent = self.accepted(request.sampling);
         let mut builder = self
             .client
             .post(self.endpoint())
@@ -234,6 +263,8 @@ impl OpenAiChatClient {
             }
             return if status.is_server_error() {
                 Err(Attempt::Retryable(message))
+            } else if matches!(status.as_u16(), 400 | 422) && !sent.is_default() {
+                Err(Attempt::Refused(message, sent.without_refused(&body)))
             } else {
                 Err(Attempt::Fatal(CoreError::Provider(message)))
             };
@@ -280,7 +311,32 @@ impl OpenAiChatClient {
                     truncate(&error.to_string())
                 ))));
             }
-            if let Some(text) = acc.apply(&chunk) {
+            let text = acc.apply(&chunk);
+            if let Some(delta) = acc.take_reasoning(text.is_some() || !acc.calls.is_empty()) {
+                send(
+                    stream,
+                    cancel,
+                    TurnEvent::ReasoningDelta {
+                        item_id: stream.item_id.clone(),
+                        delta,
+                    },
+                )
+                .await?;
+            }
+            if let Some((tool, target, bytes)) = acc.take_tool_progress() {
+                send(
+                    stream,
+                    cancel,
+                    TurnEvent::ToolInput {
+                        item_id: stream.item_id.clone(),
+                        tool,
+                        target,
+                        bytes,
+                    },
+                )
+                .await?;
+            }
+            if let Some(text) = text {
                 if !acc.emitted {
                     acc.emitted = true;
                     send(
@@ -318,7 +374,20 @@ impl OpenAiChatClient {
                 break;
             }
         }
-        Ok(acc.finish())
+        if let Some(delta) = acc.take_reasoning(true) {
+            send(
+                stream,
+                cancel,
+                TurnEvent::ReasoningDelta {
+                    item_id: stream.item_id.clone(),
+                    delta,
+                },
+            )
+            .await?;
+        }
+        let mut reply = acc.finish();
+        reply.sampling = sent;
+        Ok(reply)
     }
 }
 
@@ -340,10 +409,40 @@ impl ModelClient for OpenAiChatClient {
         let client = self.clone();
         Box::pin(async move {
             let mut attempt = 1;
+            // Settings dropped to see whether the call then works.
+            let mut dropped: Option<Sampling> = None;
+            let asked = client.accepted(request.sampling);
+            let mut request = request;
             loop {
                 match client.stream_once(&request, &stream, &cancel).await {
-                    Ok(reply) => return Ok(reply),
+                    Ok(reply) => {
+                        // The call works without them: this model refuses them.
+                        if let Some(left) = dropped {
+                            let mut refused = client.lock_refused();
+                            refused.effort |= asked.effort.is_some() && left.effort.is_none();
+                            refused.temperature |=
+                                asked.temperature.is_some() && left.temperature.is_none();
+                        }
+                        return Ok(reply);
+                    }
                     Err(Attempt::Fatal(err)) => return Err(err),
+                    Err(Attempt::Refused(reason, left)) => {
+                        eprintln!(
+                            "ramharness: {}:{} refused the request; trying without {}: {reason}",
+                            client.name,
+                            client.model,
+                            request
+                                .sampling
+                                .json()
+                                .keys()
+                                .filter(|key| !left.json().contains_key(*key))
+                                .cloned()
+                                .collect::<Vec<_>>()
+                                .join(" and ")
+                        );
+                        request.sampling = left;
+                        dropped = Some(left);
+                    }
                     Err(Attempt::RateLimited(_, wait)) if attempt < client.rate_limit_attempts => {
                         let delay = wait.unwrap_or_else(|| rate_limit_backoff(attempt));
                         attempt += 1;
@@ -468,9 +567,74 @@ pub struct Accumulator {
     pub emitted: bool,
     /// Text plus reasoning length at the last loop check.
     checked: usize,
+    /// Bytes of `reasoning` already streamed.
+    reasoning_sent: usize,
+    /// The call last reported by `take_tool_progress`, whether its target
+    /// was known, and its size then.
+    reported: Option<(u64, bool, usize)>,
+}
+
+/// Reasoning is streamed in pieces of at least this many bytes, so a long
+/// thought does not write one log record per token.
+const REASONING_PIECE: usize = 120;
+
+/// A long tool call is reported again each time it grows by this much.
+const TOOL_INPUT_PIECE: usize = 2048;
+
+/// The file or command a tool call names, read from arguments that are still
+/// arriving. `None` until the whole value is there.
+fn early_target(arguments: &str) -> Option<String> {
+    // These come first in practice; looking further would find the same words
+    // inside a file's contents.
+    let head: String = arguments.chars().take(400).collect();
+    ["path", "file_path", "command"].iter().find_map(|key| {
+        let (_, rest) = head.split_once(&format!("\"{key}\""))?;
+        let value = rest.trim_start().strip_prefix(':')?.trim_start();
+        serde_json::Deserializer::from_str(value)
+            .into_iter::<String>()
+            .next()?
+            .ok()
+    })
 }
 
 impl Accumulator {
+    /// Reasoning not streamed yet, once there is enough of it or `all`.
+    fn take_reasoning(&mut self, all: bool) -> Option<String> {
+        let waiting = self.reasoning.get(self.reasoning_sent..)?;
+        if waiting.is_empty() || (!all && waiting.len() < REASONING_PIECE) {
+            return None;
+        }
+        let piece = waiting.to_string();
+        self.reasoning_sent = self.reasoning.len();
+        Some(piece)
+    }
+
+    /// The tool call being written, when there is something new to say: it
+    /// started, its target became known, or it grew by another piece.
+    fn take_tool_progress(&mut self) -> Option<(String, Option<String>, u64)> {
+        let (&index, call) = self.calls.last_key_value()?;
+        if call.name.is_empty() {
+            return None;
+        }
+        let bytes = call.arguments.len();
+        let known = match self.reported {
+            Some((at, known, last)) if at == index => {
+                let due = bytes >= last + TOOL_INPUT_PIECE;
+                if !due && (known || bytes > 600) {
+                    return None;
+                }
+                if !due && early_target(&call.arguments).is_none() {
+                    return None;
+                }
+                known
+            }
+            _ => false,
+        };
+        let target = early_target(&call.arguments);
+        self.reported = Some((index, known || target.is_some(), bytes));
+        Some((call.name.clone(), target, bytes as u64))
+    }
+
     /// Applies one chunk; returns visible text to stream, if any.
     pub fn apply(&mut self, chunk: &Value) -> Option<String> {
         if let Some(usage) = chunk.get("usage").filter(|usage| !usage.is_null()) {
@@ -611,11 +775,15 @@ impl Accumulator {
             cached_input_tokens: self.cached,
             finish_reason: self.finish_reason,
             model: None,
+            sampling: Sampling::default(),
         }
     }
 }
 
 enum Attempt {
+    /// HTTP 400 to a request with settings: the error, and what is left of
+    /// them for another try.
+    Refused(String, Sampling),
     Retryable(String),
     /// HTTP 429, with the wait the provider asked for when it said.
     RateLimited(String, Option<Duration>),
@@ -779,6 +947,7 @@ mod tests {
         assert!(!needs_cache_breakpoints("openrouter", "z-ai/glm-5.3:free"));
         assert!(!needs_cache_breakpoints("gemini", "gemini-3.5-flash-lite"));
         let request = ModelRequest {
+            sampling: Default::default(),
             messages: vec![
                 ChatMessage::system("SYS"),
                 ChatMessage::user("do it"),
@@ -962,6 +1131,29 @@ mod tests {
     }
 
     #[test]
+    fn a_long_tool_call_reports_its_target_and_size_as_it_is_written() {
+        let mut acc = Accumulator::default();
+        let mut say = |name: &str, arguments: &str| {
+            acc.apply(&json!({"choices":[{"delta":{"tool_calls":[
+                {"index":0,"id":"c1","function":{"name":name,"arguments":arguments}}]}}]}));
+            acc.take_tool_progress()
+        };
+        assert_eq!(say("write", ""), Some(("write".to_string(), None, 0)));
+        assert_eq!(say("", "{\"path\": \"a b"), None);
+        let named = say("", ".html\", \"content\": \"");
+        assert_eq!(
+            named.map(|(_, target, _)| target),
+            Some(Some("a b.html".to_string()))
+        );
+        assert_eq!(say("", "short"), None);
+        let grown = say("", &"x".repeat(TOOL_INPUT_PIECE));
+        assert_eq!(
+            grown.map(|(_, target, _)| target),
+            Some(Some("a b.html".to_string()))
+        );
+    }
+
+    #[test]
     fn text_and_reasoning_are_kept_apart() {
         let mut acc = Accumulator::default();
         assert_eq!(
@@ -981,6 +1173,7 @@ mod tests {
     fn a_user_message_with_images_is_sent_as_content_parts() {
         let client = OpenAiChatClient::new("raminfer", "http://127.0.0.1:8080/v1/", "m", None);
         let body = client.body(&ModelRequest {
+            sampling: Default::default(),
             messages: vec![ChatMessage {
                 images: vec!["data:image/png;base64,AAAA".to_string()],
                 ..ChatMessage::user("[view_image] a.png")
@@ -1000,6 +1193,7 @@ mod tests {
     fn assistant_tool_calls_and_tool_results_use_the_wire_shape() {
         let client = OpenAiChatClient::new("raminfer", "http://127.0.0.1:8080/v1/", "m", None);
         let body = client.body(&ModelRequest {
+            sampling: Default::default(),
             messages: vec![
                 ChatMessage::user("go"),
                 ChatMessage::assistant(

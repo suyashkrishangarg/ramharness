@@ -1346,6 +1346,7 @@ async fn run_prompt(
             let reply = client
                 .complete(
                     crate::model::ModelRequest {
+                        sampling: Default::default(),
                         messages: messages.clone(),
                         tools: offered,
                     },

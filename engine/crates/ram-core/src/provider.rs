@@ -134,6 +134,18 @@ pub enum TurnEvent {
     ItemStarted { item_id: String, item_type: String },
     /// A chunk of item output. Rides the group-commit buffer.
     ItemDelta { item_id: String, delta: String },
+    /// A chunk of the model's reasoning, shown while it thinks. It is not
+    /// part of the conversation the model reads back.
+    ReasoningDelta { item_id: String, delta: String },
+    /// The model is writing a tool call: which tool, the file or command it
+    /// names once that is known, and how much of it has arrived. For people to
+    /// watch; the call itself comes later as `ToolStarted`.
+    ToolInput {
+        item_id: String,
+        tool: String,
+        target: Option<String>,
+        bytes: u64,
+    },
     /// The item finished with its final text.
     ItemCompleted { item_id: String, text: String },
     /// A tool call is about to run. The actor records `tool.started` with an
@@ -169,6 +181,9 @@ pub enum TurnEvent {
         /// limit cut it short), `repetition` (a loop was stopped), or the
         /// provider's own word. `None` when the provider did not say.
         finish_reason: Option<String>,
+        /// The reasoning effort and temperature asked for: those the provider
+        /// took, and in `ignored` those it refused.
+        settings: Option<serde_json::Value>,
     },
     /// The workspace was snapshotted before the turn's first change, so it
     /// can be rewound to this point.

@@ -159,6 +159,16 @@ enum Command {
     #[command(name = "output-styles")]
     OutputStyles(ListArgs),
 
+    /// List the models each provider with a key (or a running local server)
+    /// offers, as `provider:model`.
+    Models {
+        /// Only this provider.
+        provider: Option<String>,
+        /// Print one JSON object instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+
     /// List the permission rules from settings a session in this workspace
     /// applies.
     Permissions(ListArgs),
@@ -406,6 +416,15 @@ pub(crate) struct ToolArgs {
     /// file's name); overrides the `outputStyle` setting.
     #[arg(long = "output-style", value_name = "NAME")]
     output_style: Option<String>,
+
+    /// How long a reasoning model thinks: off, low, medium, high or max.
+    /// Default: the provider's own.
+    #[arg(long, value_name = "LEVEL")]
+    effort: Option<String>,
+
+    /// Sampling temperature, 0 to 2. Default: the provider's own.
+    #[arg(long, value_name = "NUMBER")]
+    temperature: Option<f64>,
 }
 
 impl ToolArgs {
@@ -427,6 +446,11 @@ impl ToolArgs {
             }
         }
         Ok((!parts.is_empty()).then(|| parts.join("\n\n")))
+    }
+
+    fn sampling(&self) -> anyhow::Result<ram_agent::sampling::Sampling> {
+        ram_agent::sampling::Sampling::parse(self.effort.as_deref(), self.temperature)
+            .map_err(anyhow::Error::msg)
     }
 
     fn overrides(&self) -> anyhow::Result<ram_server::provider::SessionOverrides> {
@@ -839,6 +863,7 @@ fn main() -> std::process::ExitCode {
             Command::Agents(args) => list_agents(&args)?,
             Command::Plugins(args) => list_plugins(&args)?,
             Command::OutputStyles(args) => list_output_styles(&args)?,
+            Command::Models { provider, json } => list_models(provider.as_deref(), json).await?,
             Command::Permissions(args) => list_permissions(&args)?,
         }
         Ok(())
@@ -1174,7 +1199,8 @@ fn server_for(
         .with_added_dirs(args.add_dirs.clone())
         .with_vision(args.vision)
         .with_plan_mode(args.plan)
-        .with_overrides(args.tools.overrides()?);
+        .with_overrides(args.tools.overrides()?)
+        .with_sampling(args.tools.sampling()?);
     if let Some(managed) = load_managed_policy_from_env()? {
         config = config.with_managed_policy(managed);
     }
@@ -1635,6 +1661,32 @@ fn tempfile_dir() -> anyhow::Result<PathBuf> {
     Ok(dir)
 }
 
+/// `ramharness models`: what each configured provider offers.
+async fn list_models(provider: Option<&str>, json: bool) -> anyhow::Result<()> {
+    let catalog = ram_server::provider::catalog::catalog(provider)
+        .await
+        .map_err(ServerError::from)?;
+    if json {
+        println!("{catalog}");
+        return Ok(());
+    }
+    for entry in catalog["providers"].as_array().into_iter().flatten() {
+        let name = entry["name"].as_str().unwrap_or_default();
+        if entry["configured"] == false {
+            println!("{name}: no API key set");
+        } else if let Some(error) = entry["error"].as_str() {
+            println!("{name}: {error}");
+        } else {
+            let models = entry["models"].as_array().cloned().unwrap_or_default();
+            println!("{name}: {} models", models.len());
+            for model in models {
+                println!("  {name}:{}", model["id"].as_str().unwrap_or_default());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn list_output_styles(args: &ListArgs) -> anyhow::Result<()> {
     let workspace = list_workspace(args)?;
     let home = ram_server::provider::user_home();
@@ -2016,7 +2068,8 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         .with_browser(args.browser)
         .with_vision(args.vision)
         .with_plan_mode(args.plan)
-        .with_overrides(args.tools.overrides()?);
+        .with_overrides(args.tools.overrides()?)
+        .with_sampling(args.tools.sampling()?);
     if args.trust_workspace {
         config = config.with_trust(ram_policy::ProjectTrust::Trusted);
     }

@@ -132,6 +132,18 @@ pub struct ModelParams {
     pub confirm: bool,
 }
 
+/// `session/settings`: how the model answers, from its next call. Both
+/// values replace what was set; an absent one is the provider's default.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsParams {
+    pub session_id: String,
+    /// `off`, `low`, `medium`, `high` or `max`.
+    pub effort: Option<String>,
+    /// 0 to 2.
+    pub temperature: Option<f64>,
+}
+
 /// `mcp/login` and `mcp/logout`: an HTTP MCP server by name.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -122,6 +122,8 @@ pub struct ServerConfig {
     pub trust: ram_policy::ProjectTrust,
     /// Fallbacks, summarizer and escalation models.
     pub routing: crate::provider::Routing,
+    /// Reasoning effort and temperature a session starts with.
+    pub sampling: ram_agent::sampling::Sampling,
     /// A harness variant applied to every session's profile (ADR 0024).
     pub variant: Option<std::sync::Arc<ram_agent::variant::Variant>>,
     /// Snapshot the workspace before each turn's first change.
@@ -164,6 +166,7 @@ impl ServerConfig {
             approver: None,
             trust: ram_policy::ProjectTrust::Unknown,
             routing: crate::provider::Routing::default(),
+            sampling: Default::default(),
             variant: None,
             checkpoints: true,
             monitors: false,
@@ -235,6 +238,11 @@ impl ServerConfig {
         variant: Option<std::sync::Arc<ram_agent::variant::Variant>>,
     ) -> Self {
         self.variant = variant;
+        self
+    }
+
+    pub fn with_sampling(mut self, sampling: ram_agent::sampling::Sampling) -> Self {
+        self.sampling = sampling;
         self
     }
 
@@ -322,6 +330,10 @@ pub struct Server {
     broadcaster: Arc<BroadcastHub>,
     /// Each open session's mode, changed by `session/mode`.
     modes: std::sync::Mutex<std::collections::HashMap<String, Arc<ram_agent::mode::ModeSwitch>>>,
+    /// Each open session's effort and temperature (`session/settings`).
+    samplings: std::sync::Mutex<
+        std::collections::HashMap<String, Arc<ram_agent::sampling::SharedSampling>>,
+    >,
     /// Each open session's model switch (`session/model`).
     models: std::sync::Mutex<
         std::collections::HashMap<String, Arc<ram_agent::model_switch::ModelSwitch>>,
@@ -373,6 +385,7 @@ impl Server {
             approvals: Arc::new(ram_policy::ApprovalRegistry::new()),
             broadcaster: Arc::new(BroadcastHub::new()),
             modes: std::sync::Mutex::default(),
+            samplings: std::sync::Mutex::default(),
             models: std::sync::Mutex::default(),
             prompt_shells: std::sync::Mutex::default(),
             schedules: std::sync::Mutex::default(),
@@ -439,6 +452,7 @@ impl Server {
             "session/cancel" => self.session_cancel(params).await,
             "session/mode" => self.session_mode(params).await,
             "session/model" => self.session_model(params).await,
+            "session/settings" => self.session_settings(params),
             "session/add_dir" => self.session_add_dir(params),
             "session/rewind" => self.session_rewind(params).await,
             "session/end" => self.session_end(params).await,
@@ -943,6 +957,10 @@ impl Server {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&params.session_id);
+        self.samplings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&params.session_id);
         self.prompt_shells
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1002,6 +1020,35 @@ impl Server {
         let result = json!({"session_id": params.session_id, "from_model": from, "model": to});
         self.broadcaster
             .broadcast(&params.session_id, "session/model", result.clone());
+        Ok(result)
+    }
+
+    /// `session/settings`: the session's reasoning effort and temperature,
+    /// from its next model call. A setting the model refuses is dropped for
+    /// that model and named in `model.call`'s `settings.ignored`.
+    fn session_settings(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: crate::params::SettingsParams = decode(params)?;
+        let shared = self
+            .samplings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&params.session_id)
+            .cloned()
+            .ok_or_else(|| ServerError::SessionNotFound(params.session_id.clone()))?;
+        let sampling =
+            ram_agent::sampling::Sampling::parse(params.effort.as_deref(), params.temperature)
+                .map_err(ServerError::InvalidParams)?;
+        let changed = shared.get() != sampling;
+        shared.set(sampling);
+        let result = json!({
+            "session_id": params.session_id,
+            "effort": sampling.effort.map(ram_agent::sampling::Effort::as_str),
+            "temperature": sampling.temperature.map(ram_agent::sampling::Temperature::value),
+        });
+        if changed {
+            self.broadcaster
+                .broadcast(&params.session_id, "session/settings", result.clone());
+        }
         Ok(result)
     }
 
@@ -1388,6 +1435,9 @@ impl Server {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(session_id.to_string(), steering.clone());
         let models = Arc::new(ram_agent::model_switch::ModelSwitch::default());
+        let sampling = Arc::new(ram_agent::sampling::SharedSampling::new(
+            self.config.sampling,
+        ));
         let prompt_shell = Arc::new(ram_agent::prompt_shell::PromptShell::default());
         let schedules = Arc::new(ram_agent::schedule::Schedules::persisted(
             self.config.root.join(session_id).join(SCHEDULES_FILE),
@@ -1438,6 +1488,7 @@ impl Server {
             logged_mode,
             schedules: Some(schedules.clone()),
             model_switch: Some(models.clone()),
+            sampling: sampling.clone(),
             prompt_shell: Some(prompt_shell.clone()),
             approver: match &self.config.approver {
                 Some(handle) => Some(handle.0.clone()),
@@ -1495,6 +1546,10 @@ impl Server {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(session_id.to_string(), place);
         self.lock_modes().insert(session_id.to_string(), switch);
+        self.samplings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(session_id.to_string(), sampling);
         self.models
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

@@ -255,6 +255,7 @@ mod tests {
                 ModelRequest {
                     messages: Vec::new(),
                     tools: Vec::new(),
+                    sampling: Default::default(),
                 },
                 StreamTarget {
                     events,

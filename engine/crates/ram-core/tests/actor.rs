@@ -623,3 +623,30 @@ async fn a_resume_numbers_turns_from_the_log_not_the_messages() {
         .collect();
     assert_eq!(turn_indexes, vec![1, 2]);
 }
+
+/// The log moves a large payload to its blob store; a listener still gets the
+/// payload, not a reference it cannot follow.
+#[tokio::test]
+async fn a_large_payload_reaches_listeners_whole() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let long = "x".repeat(ram_events::DEFAULT_BLOB_THRESHOLD_BYTES * 2);
+    let provider = FakeProvider::new(vec![TurnScript {
+        deltas: vec!["ok".to_string()],
+        message: "ok".to_string(),
+        usage: TokenUsage::default(),
+        behavior: Behavior::Complete,
+    }]);
+    let config = SessionConfig::new(dir.path(), Arc::new(provider)).with_session_id("large");
+    let session = SessionActor::spawn(config).expect("spawn");
+    let mut events = session.subscribe();
+    let turn = session.prompt(long.as_str()).await.expect("prompt");
+    turn.wait().await.expect("turn");
+
+    let prompt = loop {
+        let event = events.next().await.expect("event");
+        if event.kind == kinds::TURN_STARTED {
+            break event.payload["prompt"].as_str().map(str::len);
+        }
+    };
+    assert_eq!(prompt, Some(long.len()));
+}

@@ -1,0 +1,219 @@
+//! The models each provider offers, for model pickers (`ramharness models`).
+
+use std::time::Duration;
+
+use serde_json::Value;
+use serde_json::json;
+
+use super::FAMILIES;
+use super::ProviderSpec;
+
+const TIMEOUT: Duration = Duration::from_secs(12);
+/// A local server is either there at once or not running.
+const LOCAL_CONNECT: Duration = Duration::from_millis(800);
+
+/// One model of a provider's list. Fields besides the id are known only
+/// when the provider says them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModelInfo {
+    pub id: String,
+    pub name: Option<String>,
+    pub context_window: Option<u64>,
+    /// Whether it takes a reasoning effort.
+    pub reasoning: Option<bool>,
+    /// Whether it takes images.
+    pub vision: Option<bool>,
+    pub free: Option<bool>,
+}
+
+impl ModelInfo {
+    fn json(&self) -> Value {
+        let mut value = json!({ "id": self.id });
+        if let Some(name) = &self.name {
+            value["name"] = json!(name);
+        }
+        if let Some(window) = self.context_window {
+            value["context_window"] = json!(window);
+        }
+        for (key, flag) in [
+            ("reasoning", self.reasoning),
+            ("vision", self.vision),
+            ("free", self.free),
+        ] {
+            if let Some(flag) = flag {
+                value[key] = json!(flag);
+            }
+        }
+        value
+    }
+}
+
+/// Reads an OpenAI-style `GET /models` answer, keeping the models that chat.
+fn parse(answer: &Value) -> Vec<ModelInfo> {
+    let mut models: Vec<ModelInfo> = answer["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            // Gemini lists `models/<id>` and takes the bare id.
+            let id = entry["id"].as_str()?;
+            let id = id.strip_prefix("models/").unwrap_or(id);
+            if !chats(id) {
+                return None;
+            }
+            let has = |pointer: &str, word: &str| {
+                entry
+                    .pointer(pointer)
+                    .and_then(Value::as_array)
+                    .map(|list| list.iter().any(|item| item.as_str() == Some(word)))
+            };
+            Some(ModelInfo {
+                id: id.to_string(),
+                name: ["name", "display_name"]
+                    .iter()
+                    .find_map(|key| entry[*key].as_str())
+                    .filter(|name| *name != id)
+                    .map(str::to_string),
+                context_window: ["context_length", "context_window", "max_model_len"]
+                    .iter()
+                    .find_map(|key| entry[*key].as_u64()),
+                reasoning: has("/supported_parameters", "reasoning"),
+                vision: has("/architecture/input_modalities", "image"),
+                free: entry
+                    .pointer("/pricing/prompt")
+                    .and_then(Value::as_str)
+                    .map(|price| price.parse::<f64>() == Ok(0.0)),
+            })
+        })
+        .collect();
+    models.sort_by(|a, b| a.id.cmp(&b.id));
+    models.dedup_by(|a, b| a.id == b.id);
+    models
+}
+
+/// Drops ids whose name says they embed, rank, draw, speak or moderate.
+fn chats(id: &str) -> bool {
+    const OTHER: &[&str] = &[
+        "embed",
+        "rerank",
+        "whisper",
+        "tts",
+        "dall-e",
+        "image-gen",
+        "gpt-image",
+        "imagen",
+        "veo",
+        "sora",
+        "moderation",
+        "guard",
+        "transcribe",
+        "realtime",
+        "retriever",
+        "reward",
+        "bge-",
+        "clip",
+        "stable-diffusion",
+        "parakeet",
+        "canary",
+        "lyria",
+        "-audio",
+    ];
+    let id = id.to_ascii_lowercase();
+    !OTHER.iter().any(|word| id.contains(word))
+}
+
+/// `provider`'s models, or why they cannot be listed.
+async fn list(spec: &ProviderSpec) -> Result<Vec<ModelInfo>, String> {
+    let base = spec.base_url().ok_or("this provider has no models")?;
+    let key = spec.key().map_err(|err| err.to_string())?;
+    let local = base.contains("127.0.0.1") || base.contains("localhost");
+    let client = reqwest::Client::builder()
+        .timeout(TIMEOUT)
+        .connect_timeout(if local { LOCAL_CONNECT } else { TIMEOUT })
+        .build()
+        .map_err(|err| err.to_string())?;
+    let mut request = client.get(format!("{}/models", base.trim_end_matches('/')));
+    if let Some(key) = key {
+        request = request.bearer_auth(key);
+    }
+    let response = request.send().await.map_err(|err| {
+        if local && err.is_connect() {
+            "not running".to_string()
+        } else {
+            format!("could not be reached: {}", err.without_url())
+        }
+    })?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("answered HTTP {}", status.as_u16()));
+    }
+    let answer: Value = response
+        .json()
+        .await
+        .map_err(|err| format!("sent an unreadable list: {}", err.without_url()))?;
+    Ok(parse(&answer))
+}
+
+/// Every provider (or the one named) with its models, all asked at once.
+/// A provider without its key is listed as not configured and not asked.
+pub async fn catalog(only: Option<&str>) -> Result<Value, super::ProviderError> {
+    if let Some(name) = only {
+        ProviderSpec::parse(name, None)?;
+    }
+    let asked = FAMILIES
+        .iter()
+        .filter(|family| only.is_none_or(|name| name == family.name))
+        .filter_map(|family| ProviderSpec::parse(family.name, None).ok())
+        .map(|spec| async move {
+            let configured = spec.is_configured();
+            let mut entry = json!({
+                "name": spec.name(),
+                "configured": configured,
+                "default_model": spec.model(),
+                "models": [],
+            });
+            if configured {
+                match list(&spec).await {
+                    Ok(models) => {
+                        entry["models"] = models.iter().map(ModelInfo::json).collect();
+                    }
+                    Err(error) => entry["error"] = json!(error),
+                }
+            }
+            entry
+        });
+    Ok(json!({ "providers": futures::future::join_all(asked).await }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+
+    #[test]
+    fn reads_what_a_provider_says_and_drops_models_that_do_not_chat() {
+        let models = parse(&json!({"data": [
+            {"id": "z/plain"},
+            {"id": "a/rich", "name": "Rich", "context_length": 200000,
+             "supported_parameters": ["reasoning", "tools"],
+             "architecture": {"input_modalities": ["text"]},
+             "pricing": {"prompt": "0"}},
+            {"id": "models/gemini-3.5-flash"},
+            {"id": "text-embedding-3-small"},
+            {"id": "z/plain"},
+        ]}));
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["a/rich", "gemini-3.5-flash", "z/plain"]);
+        assert_eq!(
+            models[0].json(),
+            json!({"id": "a/rich", "name": "Rich", "context_window": 200000,
+                   "reasoning": true, "vision": false, "free": true})
+        );
+        assert_eq!(models[2].json(), json!({"id": "z/plain"}));
+    }
+
+    #[test]
+    fn an_answer_that_is_not_a_list_is_empty() {
+        assert!(parse(&json!({"detail": "no"})).is_empty());
+    }
+}

@@ -43,6 +43,7 @@ pub mod plugins;
 pub mod profile;
 pub mod prompt_shell;
 pub mod route;
+pub mod sampling;
 pub mod schedule;
 pub mod skills;
 pub mod snapshot;

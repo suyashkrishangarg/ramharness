@@ -43,7 +43,7 @@ use super::style::width;
 use super::style::wrap;
 
 /// What the UI asks its controller to do.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     /// A prompt, with the images it names (`data:` URLs, in order).
     Prompt(String, Vec<String>),
@@ -54,6 +54,11 @@ pub enum Action {
     Clear,
     Model(String),
     Mode(String),
+    /// The model's effort and temperature; `None` is its default.
+    Settings {
+        effort: Option<String>,
+        temperature: Option<f64>,
+    },
     Plan(bool),
     /// Add a folder to the session (`/add-dir`).
     AddDir(String),
@@ -107,6 +112,9 @@ pub struct Info {
     pub model: String,
     pub mode: String,
     pub plan: bool,
+    /// The reasoning effort and temperature set, if any.
+    pub effort: Option<String>,
+    pub temperature: Option<f64>,
 }
 
 const COMMANDS: &[(&str, &str)] = &[
@@ -115,6 +123,14 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/quit", "leave"),
     ("/clear", "start a new session"),
     ("/model", "show or switch the model: /model provider:model"),
+    (
+        "/effort",
+        "how long the model thinks: /effort off, low, medium, high, max or auto",
+    ),
+    (
+        "/temperature",
+        "how varied the replies are: /temperature 0 to 2, or auto",
+    ),
     ("/mode", "show or set the permission mode"),
     ("/plan", "toggle plan mode"),
     ("/cost", "tokens used, by model"),
@@ -126,6 +142,40 @@ const COMMANDS: &[(&str, &str)] = &[
         "let the session use another folder: /add-dir <path>",
     ),
 ];
+
+/// What the model is doing between its visible steps, for the working line.
+fn activity(kind: &str, payload: &Value) -> Option<String> {
+    if kind == ram_events::kinds::REASONING_DELTA {
+        return Some("Thinking".to_string());
+    }
+    if kind != ram_events::kinds::TOOL_INPUT {
+        return None;
+    }
+    let tool = payload["tool"].as_str().unwrap_or("a tool");
+    let writes = [
+        "write",
+        "edit",
+        "multi_edit",
+        "apply_patch",
+        "notebook_edit",
+    ]
+    .contains(&tool);
+    let target = payload["target"].as_str();
+    Some(if writes {
+        let size = payload["bytes"].as_u64().unwrap_or(0) / 1024;
+        let size = if size > 0 {
+            format!(" ({size} KB)")
+        } else {
+            String::new()
+        };
+        format!(
+            "Writing {}{size}",
+            truncate(target.unwrap_or("a change"), 40)
+        )
+    } else {
+        format!("Preparing {}", tool.replace('_', " "))
+    })
+}
 
 /// A calm pixel spinner: one block walking around a 2x2 square.
 const SPINNER: &[&str] = &["▖", "▘", "▝", "▗"];
@@ -163,6 +213,9 @@ pub struct Ui<W: Write> {
     extra_commands: Vec<String>,
     /// Prompts typed while a turn ran, sent one by one when it ends.
     queued: VecDeque<String>,
+    /// What the model is doing until its next visible step ("Thinking",
+    /// "Writing page.html (4 KB)").
+    activity: Option<String>,
     /// What was typed before questions took the editor, put back after.
     stashed: Option<String>,
     /// The conversation as plain text, for `/export`.
@@ -221,6 +274,7 @@ impl<W: Write> Ui<W> {
             context: 0,
             extra_commands: Vec::new(),
             queued: VecDeque::new(),
+            activity: None,
             stashed: None,
             transcript: Vec::new(),
             custom_status: None,
@@ -554,13 +608,14 @@ impl<W: Write> Ui<W> {
                     ));
                 }
                 let seconds = since.elapsed().as_secs();
+                let doing = self.activity.as_deref().unwrap_or("Working");
                 lines.push(format!(
                     "{} {}",
                     paint(c, ACCENT, spin),
                     paint(
                         c,
                         DIM,
-                        &format!("Working {seconds}s · enter to steer · esc to stop")
+                        &format!("{doing} {seconds}s · enter to steer · esc to stop")
                     )
                 ));
                 for prompt in &self.queued {
@@ -1123,6 +1178,37 @@ impl<W: Write> Ui<W> {
                 return Vec::new();
             }
             "/model" => return vec![Action::Model(rest.to_string())],
+            "/effort" | "/temperature" if rest.is_empty() => {
+                let effort = self.info.effort.as_deref().unwrap_or("auto").to_string();
+                let temperature = self
+                    .info
+                    .temperature
+                    .map_or("auto".to_string(), |value| value.to_string());
+                self.note(&format!(
+                    "effort: {effort} (off, low, medium, high, max, auto) · temperature: {temperature} (0 to 2, auto)"
+                ));
+                return Vec::new();
+            }
+            "/effort" => {
+                return vec![Action::Settings {
+                    effort: (rest != "auto").then(|| rest.to_string()),
+                    temperature: self.info.temperature,
+                }];
+            }
+            "/temperature" => {
+                let temperature = match (rest, rest.parse::<f64>()) {
+                    ("auto", _) => None,
+                    (_, Ok(value)) => Some(value),
+                    _ => {
+                        self.note("usage: /temperature <0 to 2>, or auto");
+                        return Vec::new();
+                    }
+                };
+                return vec![Action::Settings {
+                    effort: self.info.effort.clone(),
+                    temperature,
+                }];
+            }
             "/mode" if rest.is_empty() => {
                 let mode = self.info.mode.clone();
                 self.note(&format!(
@@ -1321,7 +1407,9 @@ impl<W: Write> Ui<W> {
     /// One event from the session (`{kind, payload}`).
     pub fn event(&mut self, event: &Value) {
         let payload = &event["payload"];
-        match event["kind"].as_str().unwrap_or_default() {
+        let kind = event["kind"].as_str().unwrap_or_default();
+        self.activity = activity(kind, payload);
+        match kind {
             ram_events::kinds::ITEM_STARTED => {
                 if let (Some(id), Some(kind)) =
                     (payload["item_id"].as_str(), payload["item_type"].as_str())

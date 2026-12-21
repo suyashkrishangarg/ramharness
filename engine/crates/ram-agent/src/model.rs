@@ -115,6 +115,8 @@ pub struct ToolSchema {
 pub struct ModelRequest {
     pub messages: Vec<ChatMessage>,
     pub tools: Vec<ToolSchema>,
+    /// Reasoning effort and temperature; unset sends neither.
+    pub sampling: crate::sampling::Sampling,
 }
 
 /// What one model call produced.
@@ -130,6 +132,8 @@ pub struct ModelReply {
     pub finish_reason: Option<String>,
     /// `provider:model` that served the call, set by routing.
     pub model: Option<String>,
+    /// The request's settings the provider accepted (ADR 0056).
+    pub sampling: crate::sampling::Sampling,
 }
 
 /// Where a client streams visible text while a call runs.

@@ -347,6 +347,12 @@ pub(crate) async fn run_loop<W: Write>(
                             listen(&server, &session_id, &tx, display.clone());
                             ui.info.session = session_id.clone();
                             ui.note(&format!("new session {session_id}"));
+                            if ui.info.effort.is_some() || ui.info.temperature.is_some() {
+                                later.push(Action::Settings {
+                                    effort: ui.info.effort.clone(),
+                                    temperature: ui.info.temperature,
+                                });
+                            }
                         }
                         Err(err) => {
                             ui.error(&format!("could not start a new session: {err}"));
@@ -359,6 +365,30 @@ pub(crate) async fn run_loop<W: Write>(
                 }
                 Action::Mode(mode) => {
                     set_mode(&server, &session_id, json!({"permission_mode": mode}), ui).await;
+                }
+                Action::Settings {
+                    effort,
+                    temperature,
+                } => {
+                    let params = json!({"session_id": session_id, "effort": effort,
+                        "temperature": temperature});
+                    match server
+                        .handle("session/settings", Some(params), &NullNotifier)
+                        .await
+                    {
+                        Ok(result) => {
+                            ui.info.effort = result["effort"].as_str().map(str::to_string);
+                            ui.info.temperature = result["temperature"].as_f64();
+                            ui.note(&format!(
+                                "effort: {} · temperature: {} (from the next step)",
+                                ui.info.effort.as_deref().unwrap_or("auto"),
+                                ui.info
+                                    .temperature
+                                    .map_or("auto".to_string(), |value| value.to_string()),
+                            ));
+                        }
+                        Err(err) => ui.error(&err.to_string()),
+                    }
                 }
                 Action::Plan(on) => {
                     set_mode(&server, &session_id, json!({"plan": on}), ui).await;
@@ -764,6 +794,8 @@ pub(crate) async fn chat(mut args: crate::RunArgs) -> anyhow::Result<()> {
             .permission_mode
             .clone()
             .unwrap_or_else(|| "sandbox-only".to_string()),
+        effort: args.tools.effort.clone(),
+        temperature: args.tools.temperature,
         plan: args.plan,
     };
     let color = std::env::var_os("NO_COLOR").is_none();
