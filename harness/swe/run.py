@@ -1,0 +1,414 @@
+"""SWE-bench Verified without Docker: real bugs in sympy and django, fixed by an agent and graded
+by the project's own tests.
+
+    python run.py prepare --cache DIR --repos sympy django --sample 30
+    python run.py run     --cache DIR --exe ramharness=ramharness.exe --out results
+    python run.py report  results/ramharness results/opencode results/claude
+
+`prepare` picks the tasks (a seeded sample, chosen before any harness runs) and keeps those whose
+tests fail before the reference fix and pass after it on this computer. See README.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Lock
+
+from gateway import Gateway
+
+ROWS = ("https://datasets-server.huggingface.co/rows?dataset=princeton-nlp%2FSWE-bench_Verified"
+        "&config=default&split=test&offset={offset}&length=100")
+REPOS = {
+    "sympy": {"repo": "sympy/sympy", "needs": ["mpmath<1.4"]},
+    "django": {"repo": "django/django", "needs": ["asgiref", "pytz", "sqlparse", "tzdata"]},
+}
+PYTHON = "3.9"
+HARNESSES = ["ramharness", "opencode", "claude"]
+SEED = 20261222
+AGENT_TIMEOUT = 1800
+TEST_TIMEOUT = 900
+
+PROMPT = """The repository in the current folder has the problem described below. Change the code so the problem is solved.
+
+<issue>
+{issue}
+</issue>
+
+- Fix it in the project's own source files. The tests that decide are hidden; you do not have to add or change tests.
+- `python` runs this project's environment; everything it needs is installed. There is no network.
+- Nobody is here to answer questions. Work until the problem is solved and you have checked it.
+"""
+
+
+def say(text: str) -> None:
+    print(text, flush=True)
+
+
+def sh(command: list, cwd: Path | None = None, **more) -> subprocess.CompletedProcess:
+    return subprocess.run([str(c) for c in command], cwd=cwd, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, **more)
+
+
+def must(command: list, cwd: Path | None = None, **more) -> str:
+    done = sh(command, cwd, **more)
+    if done.returncode:
+        raise RuntimeError(f"{command[:4]} failed: {(done.stderr or done.stdout)[-800:]}")
+    return done.stdout
+
+
+# ---- tasks -------------------------------------------------------------------
+
+def fetch(cache: Path) -> list[dict]:
+    kept = cache / "swe-bench-verified.json"
+    if not kept.exists():
+        rows: list[dict] = []
+        for offset in range(0, 500, 100):
+            with urllib.request.urlopen(ROWS.format(offset=offset), timeout=120) as answer:
+                rows += [r["row"] for r in json.load(answer)["rows"]]
+        kept.write_text(json.dumps(rows), encoding="utf-8")
+    return json.loads(kept.read_text(encoding="utf-8"))
+
+
+def name_of(task: dict) -> str:
+    return next(name for name, r in REPOS.items() if r["repo"] == task["repo"])
+
+
+def venv(cache: Path, name: str) -> Path:
+    """The Python environment of a project; its scripts folder goes first on PATH."""
+    home = cache / f"venv-{name}"
+    bin_dir = home / ("Scripts" if os.name == "nt" else "bin")
+    if not bin_dir.exists():
+        must(["uv", "venv", "--python", PYTHON, home])
+        must(["uv", "pip", "install", "--python", home, *REPOS[name]["needs"]])
+    return bin_dir
+
+
+def environment(cache: Path, name: str, workspace: Path) -> dict:
+    env = dict(os.environ)
+    bin_dir = venv(cache, name)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
+    env["VIRTUAL_ENV"] = str(bin_dir.parent)
+    env["PYTHONPATH"] = str(workspace)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONUTF8"] = "1"
+    return env
+
+
+def checkout(cache: Path, task: dict, workspace: Path) -> None:
+    """The project as it was, with a history of one commit: the fix is not there to be found."""
+    source = cache / f"{name_of(task)}.git"
+    workspace.mkdir(parents=True)
+    packed = workspace.parent / "tree.tar"
+    must(["git", "-C", source, "archive", "-o", packed, task["base_commit"]])
+    shutil.unpack_archive(packed, workspace)
+    packed.unlink()
+    git = ["git", "-c", "user.name=bench", "-c", "user.email=bench@localhost", "-c", "core.autocrlf=false"]
+    must([*git, "init", "-q"], workspace)
+    must([*git, "add", "-A"], workspace)
+    must([*git, "commit", "-q", "-m", "The project"], workspace)
+
+
+def apply(workspace: Path, patch: str) -> None:
+    file = workspace.parent / "change.patch"
+    file.write_text(patch, encoding="utf-8", newline="\n")
+    must(["git", "apply", "--whitespace=nowarn", file], workspace)
+    file.unlink()
+
+
+def touched(patch: str) -> list[str]:
+    return re.findall(r"^diff --git a/(\S+) b/", patch, re.M)
+
+
+def passing(cache: Path, task: dict, workspace: Path) -> set[str]:
+    """Runs the test files of the task and returns the names that passed."""
+    files = [f for f in touched(task["test_patch"]) if f.endswith(".py")]
+    env = environment(cache, name_of(task), workspace)
+    if name_of(task) == "sympy":
+        command = ["python", "bin/test", "-C", "--verbose", *[f for f in files if "/test_" in f]]
+        found = r"^(test_\w+)(?:\[[^\]]*\])? +ok\b"
+    else:
+        labels = sorted({f[len("tests/"):-3].replace("/", ".") for f in files if f.startswith("tests/")})
+        command = ["python", "tests/runtests.py", "--verbosity", "2", "--settings=test_sqlite", "--parallel", "1", *labels]
+        found = r"^(\w+ \([\w.]+\)).*? \.\.\. ok$"
+    # CreateProcess looks on this process's PATH, not on `env`'s.
+    command[0] = str(venv(cache, name_of(task)) / command[0])
+    try:
+        done = sh(command, workspace, env=env, timeout=TEST_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return set()
+    text = done.stdout + "\n" + done.stderr
+    if name_of(task) == "django":
+        # A test with a docstring puts it on a second line, before the result.
+        text = re.sub(r"^(\w+ \([\w.]+\))\n[^\n]*( \.\.\. )", r"\1\2", text, flags=re.M)
+    return set(re.findall(found, text, re.M))
+
+
+def wanted(task: dict) -> set[str]:
+    return {name for key in ("FAIL_TO_PASS", "PASS_TO_PASS") for name in json.loads(task[key])}
+
+
+def check(cache: Path, task: dict) -> dict | None:
+    """The tests that decide this task here, or None when it cannot be judged on this computer."""
+    work = Path(tempfile.mkdtemp(prefix="swe-check-"))
+    try:
+        checkout(cache, task, work / "repo")
+        apply(work / "repo", task["test_patch"])
+        before = passing(cache, task, work / "repo")
+        apply(work / "repo", task["patch"])
+        after = passing(cache, task, work / "repo")
+    except Exception as err:  # noqa: BLE001 - any failure means the task is not usable
+        say(f"skip {task['instance_id']}: {str(err)[:200]}")
+        return None
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    fixed = [t for t in json.loads(task["FAIL_TO_PASS"]) if t in after and t not in before]
+    if len(fixed) != len(json.loads(task["FAIL_TO_PASS"])):
+        say(f"skip {task['instance_id']}: its failing tests cannot be told apart here")
+        return None
+    say(f"ok   {task['instance_id']}")
+    return {**task, "decides": sorted(wanted(task) & after)}
+
+
+def prepare(args) -> None:
+    args.cache.mkdir(parents=True, exist_ok=True)
+    for name in args.repos:
+        source = args.cache / f"{name}.git"
+        if not source.exists():
+            say(f"cloning {name}")
+            must(["git", "clone", "--bare", "-q", f"https://github.com/{REPOS[name]['repo']}", source])
+        venv(args.cache, name)
+    tasks = [t for t in fetch(args.cache) if t["repo"] in {REPOS[n]["repo"] for n in args.repos}]
+    picked = []
+    each = args.sample // len(args.repos)
+    for name in args.repos:
+        mine = sorted((t for t in tasks if name_of(t) == name), key=lambda t: t["instance_id"])
+        random.Random(SEED).shuffle(mine)
+        with ThreadPoolExecutor(args.jobs) as pool:
+            # Some cannot be judged here, so look at a few more than are needed, in order.
+            usable = [t for t in pool.map(lambda t: check(args.cache, t), mine[: each * 2]) if t]
+        picked += usable[:each]
+    (args.cache / "tasks.json").write_text(json.dumps(picked, indent=1), encoding="utf-8")
+    say(f"{len(picked)} tasks in {args.cache / 'tasks.json'}")
+
+
+# ---- harnesses ---------------------------------------------------------------
+
+def npm_exe(name: str, *inside: str) -> str:
+    """The program itself, not npm's `.cmd` shim: cmd.exe cuts a prompt at its first newline."""
+    found = shutil.which(name)
+    if not found:
+        raise SystemExit(f"{name} is not on PATH; pass --exe")
+    exe = Path(found).parent.joinpath("node_modules", *inside)
+    return str(exe) if Path(found).suffix.lower() in (".cmd", ".bat", "") and exe.exists() else found
+
+
+def command_for(args, harness: str, workspace: Path, url: str, prompt: str, env: dict) -> list[str]:
+    named = args.exe.get(harness)
+    home = workspace.parent / "home"
+    home.mkdir(exist_ok=True)
+    if harness == "ramharness":
+        env.update(RAMHARNESS_USER_HOME=str(home), RAMHARNESS_NIM_BASE_URL=f"{url}/v1", NVIDIA_API_KEY="bench")
+        return [named or "ramharness", "run", "--provider", "nim", "--model", args.model, "--workspace", str(workspace),
+                "--root", str(workspace.parent / "sessions"), "--session-id", "task", prompt]
+    env.update(HOME=str(home), USERPROFILE=str(home))
+    if harness == "opencode":
+        config = {
+            "$schema": "https://opencode.ai/config.json",
+            "provider": {"bench": {
+                "npm": "@ai-sdk/openai-compatible", "name": "bench",
+                "options": {"baseURL": f"{url}/v1", "apiKey": "bench"},
+                "models": {args.model: {"name": args.model, "limit": {"context": args.context, "output": 32000}}},
+            }},
+            "tools": {"webfetch": False, "websearch": False},
+            "permission": {"webfetch": "deny", "websearch": "deny"},
+        }
+        file = workspace.parent / "opencode.json"
+        file.write_text(json.dumps(config), encoding="utf-8")
+        cache = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
+        env.update(
+            OPENCODE_CONFIG=str(file), OPENCODE_DISABLE_CLAUDE_CODE="1",
+            XDG_CONFIG_HOME=str(home / ".config"), XDG_DATA_HOME=str(home / ".local/share"),
+            XDG_STATE_HOME=str(home / ".local/state"), XDG_CACHE_HOME=str(cache),
+        )
+        exe = named or npm_exe("opencode", "@opencode", "cli", "bin", "opencode.exe")
+        return [exe, "run", "--standalone", "--format", "json", "--model", f"bench/{args.model}", prompt]
+    for name in list(env):
+        if name.startswith(("ANTHROPIC_", "CLAUDE")):
+            del env[name]
+    env.update(
+        ANTHROPIC_BASE_URL=url, ANTHROPIC_API_KEY="bench", CLAUDE_CONFIG_DIR=str(home / ".claude"),
+        ANTHROPIC_DEFAULT_HAIKU_MODEL=args.model, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
+        CLAUDE_CODE_MAX_CONTEXT_TOKENS=str(args.context), DISABLE_AUTOUPDATER="1",
+    )
+    exe = named or npm_exe("claude", "@anthropic-ai", "claude-code", "bin", "claude.exe")
+    return [exe, "-p", "--dangerously-skip-permissions", "--output-format", "stream-json", "--verbose",
+            "--model", args.model, "--disallowedTools", "WebFetch,WebSearch", "--", prompt]
+
+
+def stop_tree(process: subprocess.Popen) -> None:
+    """Ends the agent and what it started; nothing else on the computer."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
+    else:
+        process.kill()
+
+
+def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dict:
+    out = args.out / harness
+    run_id = f"{harness}-{task['instance_id']}-{trial}"
+    work = Path(tempfile.mkdtemp(prefix="swe-"))
+    workspace = work / "repo"
+    checkout(args.cache, task, workspace)
+    env = environment(args.cache, name_of(task), workspace)
+    env.pop("NVIDIA_API_KEY", None)
+    prompt = PROMPT.format(issue=task["problem_statement"].strip())
+    command = command_for(args, harness, workspace, gateway.url(run_id), prompt, env)
+    started = time.monotonic()
+    timed_out = False
+    with (out / f"{run_id}.log").open("w", encoding="utf-8") as log:
+        process = subprocess.Popen(command, cwd=workspace, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        while process.poll() is None:
+            if time.monotonic() - started - gateway.waited(run_id) > AGENT_TIMEOUT:
+                timed_out = True
+                stop_tree(process)
+                process.wait()
+            time.sleep(0.2)
+    # Time in the queue for the provider is not the harness's.
+    seconds = time.monotonic() - started - gateway.waited(run_id)
+    tests = touched(task["test_patch"])
+    must(["git", "add", "-A"], workspace)
+    diff = must(["git", "diff", "--cached", "HEAD", "--", ".", *[f":(exclude){t}" for t in tests]], workspace)
+    (out / f"{run_id}.patch").write_text(diff, encoding="utf-8", newline="\n")
+    # Whatever the agent did to the tests that decide does not count.
+    for name in tests:
+        if sh(["git", "checkout", "-q", "HEAD", "--", name], workspace).returncode:
+            (workspace / name).unlink(missing_ok=True)
+    try:
+        apply(workspace, task["test_patch"])
+        missing = sorted(set(task["decides"]) - passing(args.cache, task, workspace))
+    except RuntimeError as err:
+        missing = [str(err)]
+    usage = gateway.usage.get(run_id, {})
+    result = {
+        "task": task["instance_id"], "trial": trial, "passed": not missing, "missing": missing[:10],
+        "changed": bool(diff.strip()), "exit": process.returncode, "timed_out": timed_out,
+        "seconds": round(seconds, 1), **usage,
+    }
+    shutil.rmtree(work, ignore_errors=True)
+    say(f"{'PASS' if result['passed'] else 'FAIL'} {run_id} {seconds:.0f}s {usage.get('input', 0) + usage.get('output', 0):,} tokens, {usage.get('calls', 0)} calls")
+    return result
+
+
+def run(args) -> None:
+    tasks = json.loads((args.cache / "tasks.json").read_text(encoding="utf-8"))
+    if args.only:
+        unknown = set(args.only) - {t["instance_id"] for t in tasks}
+        if unknown:
+            raise SystemExit(f"not in tasks.json: {', '.join(sorted(unknown))}")
+        tasks = [t for t in tasks if t["instance_id"] in args.only]
+    settings = json.loads(args.settings)
+    data = {}
+    for harness in args.harness:
+        kept = args.out / harness / "results.json"
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        before = json.loads(kept.read_text(encoding="utf-8"))["results"] if kept.exists() else []
+        data[harness] = {"harness": harness, "model": args.model, "settings": settings, "results": before}
+    gateway = Gateway(args.upstream, os.environ[args.key_env], args.model, settings, args.parallel, args.per_minute)
+    lock = Lock()
+
+    def one(job) -> None:
+        trial, task, harness = job
+        try:
+            result = attempt(args, gateway, harness, task, trial)
+        except Exception as err:  # noqa: BLE001 - one broken task must not end the run
+            say(f"ERROR {harness} {task['instance_id']}: {str(err)[:300]}")
+            return
+        with lock:
+            data[harness]["results"].append(result)
+            (args.out / harness / "results.json").write_text(json.dumps(data[harness], indent=1), encoding="utf-8")
+
+    # The harnesses take each task side by side, so a slow hour at the provider is everyone's.
+    jobs = [
+        (trial, task, harness)
+        for trial in range(1, args.trials + 1) for task in tasks for harness in args.harness
+        if (task["instance_id"], trial) not in {(r["task"], r["trial"]) for r in data[harness]["results"]}
+    ]
+    with ThreadPoolExecutor(args.jobs) as pool:
+        list(pool.map(one, jobs))
+    say(f"the provider refused {gateway.refusals} calls, which were tried again")
+
+
+# ---- report ------------------------------------------------------------------
+
+def report(dirs: list[str]) -> None:
+    runs = [json.loads((Path(d) / "results.json").read_text(encoding="utf-8")) for d in dirs]
+    # Only what every harness finished, so nobody is judged on an easier set.
+    common = set.intersection(*({(r["task"], r["trial"]) for r in run["results"]} for run in runs))
+    say(f"{len(common)} runs in common\n")
+    say("| Harness | Solved | Mean time | without the model | Mean tokens | of them cached | Mean calls |\n|---|---|---|---|---|---|---|")
+    for data in runs:
+        rows = [r for r in data["results"] if (r["task"], r["trial"]) in common]
+        n = max(len(rows), 1)
+        mean = lambda pick: sum(pick(r) for r in rows) / n  # noqa: E731
+        solved = sum(r["passed"] for r in rows)
+        say(f"| {data['harness']} | {solved}/{len(rows)} ({100 * solved / n:.0f}%) | {mean(lambda r: r['seconds']):.0f} s "
+            f"| {mean(lambda r: r['seconds'] - r.get('model', 0)):.0f} s "
+            f"| {mean(lambda r: r.get('input', 0) + r.get('output', 0)):,.0f} | {mean(lambda r: r.get('cached', 0)):,.0f} | {mean(lambda r: r.get('calls', 0)):.1f} |")
+    say("\n| Task | " + " | ".join(d["harness"] for d in runs) + " |\n|---|" + "---|" * len(runs))
+    for task, trial in sorted(common):
+        marks = ["yes" if next(r for r in d["results"] if (r["task"], r["trial"]) == (task, trial))["passed"] else "no" for d in runs]
+        say(f"| {task}{f' #{trial}' if trial > 1 else ''} | " + " | ".join(marks) + " |")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = parser.add_subparsers(dest="what", required=True)
+    p = sub.add_parser("prepare")
+    p.add_argument("--cache", type=Path, required=True)
+    p.add_argument("--repos", nargs="+", choices=list(REPOS), default=list(REPOS))
+    p.add_argument("--sample", type=int, default=30)
+    p.add_argument("--jobs", type=int, default=4)
+    r = sub.add_parser("run")
+    r.add_argument("--cache", type=Path, required=True)
+    r.add_argument("--harness", nargs="+", choices=HARNESSES, default=HARNESSES)
+    r.add_argument("--exe", nargs="*", default=[], metavar="HARNESS=PATH")
+    r.add_argument("--model", default="nvidia/nemotron-3.5-super-vl-120b-a12b")
+    r.add_argument("--upstream", default="https://integrate.api.nvidia.com/v1")
+    r.add_argument("--key-env", default="NVIDIA_API_KEY")
+    r.add_argument("--settings", default='{"temperature": 0.6, "top_p": 0.95, "max_tokens": 32000}')
+    r.add_argument("--context", type=int, default=128000)
+    r.add_argument("--trials", type=int, default=1)
+    r.add_argument("--jobs", type=int, default=6, help="agents at once")
+    r.add_argument("--parallel", type=int, default=3, help="model calls at once, of all agents together")
+    r.add_argument("--per-minute", type=int, default=38, help="model calls a minute, of all agents together")
+    r.add_argument("--only", nargs="*", default=[])
+    r.add_argument("--out", type=Path, required=True)
+    t = sub.add_parser("report")
+    t.add_argument("dirs", nargs="+")
+    args = parser.parse_args()
+    if args.what == "prepare":
+        prepare(args)
+    elif args.what == "run":
+        args.out = args.out.resolve()
+        args.cache = args.cache.resolve()
+        args.exe = dict(e.split("=", 1) for e in args.exe)
+        run(args)
+    else:
+        report(args.dirs)
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    main()

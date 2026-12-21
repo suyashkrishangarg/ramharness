@@ -1,0 +1,39 @@
+# SWE-bench Verified, without Docker
+
+Real bugs from [SWE-bench Verified](https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified)
+in sympy and django. An agent gets the project as it was and the issue text, and changes the code.
+The project's own tests, which the agent never sees, decide.
+
+```powershell
+python run.py prepare --cache D:\swe --sample 30
+$env:NVIDIA_API_KEY = "..."
+python run.py run --cache D:\swe --exe ramharness=..\..\engine\target\release\ramharness.exe --out results
+python run.py report results/ramharness results/opencode results/claude
+```
+
+It needs Python 3.12, `uv`, `git`, and the harnesses to compare on `PATH`. A run that was stopped
+goes on where it left off.
+
+## What keeps it fair
+
+- **One model, one set of settings.** Every harness talks to `gateway.py` on this computer. It
+  replaces the model and the sampling settings of every call with the benchmark's own.
+- **One count.** Tokens are the provider's own usage numbers, added up by the gateway for every call
+  the harness makes, side calls such as titles included.
+- **One queue.** All agents share one key. The gateway lets a few calls out at a time and tries again
+  on a rate limit. Time with nothing but a queue is taken off the harness's clock.
+- **Side by side.** The harnesses take each task at the same time, so a slow hour at the provider is
+  everyone's.
+- **Tasks picked beforehand.** `prepare` shuffles with a fixed seed. It keeps a task only if its
+  tests fail before the reference fix and pass after it on this computer.
+- **No looking up.** The repository has one commit, so the later fix is not in its history. Web tools
+  are off. The tests are added after the agent stops, over whatever it did to those files.
+- **Each harness as it ships.** ramharness keeps its sandbox on. The other two run without one, with
+  every tool allowed.
+
+## What it does not show
+
+- Two Python projects are not all of programming, and 30 tasks are few: a gap of two or three
+  tasks can be luck. Use `--trials` for more runs of each.
+- Models have seen sympy and django in training. That helps every harness the same.
+- It is not a SWE-bench score. The official one uses its own containers and all 500 tasks.
