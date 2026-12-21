@@ -86,7 +86,7 @@ on and pauses while the page is hidden.
 ## The mark
 
 The pixel moss sprout (`docs/brand/mark-pixel.svg`, `desktop/src/assets/mark-pixel.svg`,
-`ide/vscode/media/mark-pixel.svg`, website `public/brand/`). Always render it with
+`ide/vscode/media/mark-pixel.svg`, website `public/brand/`; screenshots in `public/shots/`). Always render it with
 `image-rendering: pixelated` at whole-pixel sizes. Do not recolour or outline it.
 
 ## Per surface
