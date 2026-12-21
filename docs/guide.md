@@ -42,11 +42,22 @@ gh release download --repo suyashkrishangarg/ramharness --pattern install.ps1 --
 powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install.ps1"   # -Version v0.3.1, -InstallDir, -NoPath
 ```
 
+**Linux and macOS (x64 and arm64), CLI only.** Releases from v0.3.2 carry a tarball per platform.
+`install.sh` picks yours, checks its SHA-256 and puts `ramharness` in `~/.local/bin`:
+
+```sh
+gh release download --repo suyashkrishangarg/ramharness --pattern install.sh && bash install.sh   # --version v0.3.2, --dir
+```
+
+On Linux the sandbox needs Bubblewrap (`sudo apt install bubblewrap slirp4netns`). The desktop
+app is Windows only for now.
+
 **Making a release (maintainers).** Set one version in `engine/Cargo.toml`,
 `desktop/src-tauri/tauri.conf.json`, `desktop/package.json` and `ide/vscode/package.json`, commit,
 then push a matching tag: `git tag v0.4.0 && git push origin v0.4.0`. The `release` workflow
-builds the installer, the CLI zip, the VS Code extension and checksums with
-`scripts/release-assets.ps1`, and publishes them as the latest release. To try it without
+builds the installer, the CLI zip and the VS Code extension with `scripts/release-assets.ps1`,
+the Linux and macOS tarballs with `scripts/package-release.sh`, and checksums over all of them,
+and publishes them as the latest release. To try it without
 publishing, run that script locally (files land in `dist/release/`) or start the workflow with
 `gh workflow run release -f tag=v0.4.0 -f dry_run=true`.
 
@@ -132,6 +143,9 @@ An interactive session with streaming replies, a status line and Claude Code's k
 - `/init`, `/review`, `/help`, `/exit`;
 - your own commands (§11).
 
+A scheduled prompt (§15) that fires while `chat` is open is shown as its own turn, marked
+`◷ [scheduled job-N]`; what you type meanwhile waits until it ends.
+
 A `statusLine` command in settings replaces the status line. On exit, `chat` prints the command
 that resumes the session.
 
@@ -148,12 +162,23 @@ ramharness run "summarize the repo" --json > events.ndjson      # NDJSON stream
 unavailable; full list in [cli.md](cli.md#exit-codes)). `exec` is the same as `run`, with Codex
 CLI's flag names, for scripts written for Codex.
 
+### The desktop app
+
+The installer's app (Windows) is a client of the same engine: it runs `ramharness serve --stdio`
+per project. It has projects and chats, tool steps with their diffs, approvals and questions,
+plan mode, rewind to before a turn, a panel with the project's files, changes and tasks,
+generative UI, and every engine setting (Settings → New chats: mode, network, computer use,
+browser, checkpoints). See [desktop/README.md](../desktop/README.md).
+
 ### VS Code
 
 The extension in [ide/vscode](../ide/vscode/README.md) adds a ramharness chat to the activity
-bar. Enter sends, and steers the agent while it works. Tool calls show as lines you can expand.
-Approvals open a dialog, and the agent's questions open VS Code's picker. Install the `.vsix`
-from the release with `code --install-extension <path to ramharness-0.2.0.vsix>`. The extension runs
+bar. Enter sends, and steers the agent while it works. Tool calls show as lines you can expand,
+and an edit or write opens in VS Code's diff view. The active file and selection go with your
+prompt (the chip under the input turns this off). Approvals open a dialog, and the agent's
+questions open VS Code's picker. **Undo changes** on a turn puts its files back as they were
+before it (`session/rewind`, §6); commands the turn ran are not undone. Install the `.vsix` from
+the release with `code --install-extension ramharness-<version>.vsix`. The extension runs
 `ramharness serve --stdio` for you.
 
 ### A server: `ramharness serve`
@@ -283,7 +308,9 @@ and language servers then load, as in Claude Code. Two things are never read fro
 - **Checkpoints and rewind.** Before a turn first changes a file, the workspace is snapshotted
   into a shadow git store. `ramharness rewind --session-id ID` shows what it would restore, and
   `--yes` restores it. It also lists the shell commands it cannot undo (ADR 0011).
-  `--no-checkpoints` turns snapshots off.
+  `--no-checkpoints` turns snapshots off. A session a server holds open is rewound over
+  JSON-RPC with `session/rewind` (between turns); the desktop app and the VS Code extension use
+  it for their undo, and the model is told on its next turn.
 
 ## 7. Context management
 
@@ -424,8 +451,17 @@ without changes.
 - **The web.** `web_fetch` reads a page as clean text, in parts for long pages. `web_search`
   searches without a key (DuckDuckGo), or uses Brave with `BRAVE_SEARCH_API_KEY` or your own
   SearXNG with `RAMHARNESS_SEARXNG_URL`. Both need `--allow-network`.
-- **A browser.** Add the Playwright connector for clicking, typing and screenshots in a real
-  browser.
+- **A browser.** `--browser` gives the agent the `browser` tool, which drives
+  [ego lite](https://github.com/citrolabs/ego-lite), a Chromium browser for agents, on this
+  computer, where you may be signed in (Windows and macOS; ADR 0054). Install ego lite first
+  (`npx skills add citrolabs/ego-lite`, then its install script, or from https://lite.ego.app),
+  so `ego-browser` is on PATH, or set `RAMHARNESS_EGO_BROWSER` to its full path. The model reads
+  `ego-browser`'s own guide, then sends it short scripts. It runs outside the sandbox, so each
+  call is asked about unless a mode or a `browser` rule allows it, and it needs
+  `--allow-network` or a permission mode. In VS Code, add `"--browser", "--allow-network"` to
+  `ramharness.extraArgs`.
+- **A fresh browser.** The Playwright connector gives clicking, typing and screenshots in a new,
+  empty browser.
 - **The desktop.** `--computer-use` gives vision models the `computer` tool: screenshots, clicks,
   typing, keys, scrolling and dragging on the real desktop. It runs outside the sandbox, so each
   call goes through the permission policy and is asked about unless a mode or rule allows it.
@@ -497,7 +533,8 @@ present the token ([server.md](server.md)).
 
 **The main methods:**
 - `session/start`, `session/resume`, `session/prompt` (streams `event` notifications),
-  `session/steer`, `session/cancel`, `session/mode`, `session/events` and `session/end`;
+  `session/steer`, `session/cancel`, `session/mode`, `session/events`, `session/rewind` and
+  `session/end`;
 - `team/list` and `team/message`;
 - approvals (`approval/resolve`, first answer wins when several clients are attached);
 - questions (`ask/question`) and MCP sign-in.

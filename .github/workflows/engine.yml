@@ -151,6 +151,8 @@ jobs:
         with:
           manifest-path: engine/Cargo.toml
 
+  # The platform-matrix cells without a default runner (docs/platform-matrix.md). Run by hand
+  # (Actions → engine → Run workflow); Windows 10 ARM64 has no hosted runner.
   extended-matrix:
     name: extended (${{ matrix.label }})
     if: github.event_name == 'workflow_dispatch'
@@ -188,5 +190,14 @@ jobs:
       - name: Build the engine binary
         run: cargo build -p ramharness-cli --locked
 
-      - name: Test ram-sandbox and ram-policy
-        run: cargo test -p ram-sandbox -p ram-policy --locked
+      - name: Live sandbox suite
+        run: cargo test -p ram-sandbox --locked --test mxc -- --nocapture
+
+      - name: Test ram-sandbox, ram-policy and ram-checkpoint
+        run: cargo test -p ram-sandbox -p ram-policy -p ram-checkpoint --locked
+
+      - name: Red team adversarial suite
+        run: cargo test -p ram-sandbox --test red_team --locked && cargo test -p ram-policy --test red_team --test shell_corpus --locked
+
+      - name: Record sandbox start latency
+        run: cargo test -p ram-sandbox --locked --test startup -- --ignored --nocapture

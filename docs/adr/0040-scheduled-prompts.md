@@ -79,3 +79,16 @@ ramharness had no way to say "check this again in ten minutes" or "every weekday
   - **Live** with Gemini 3.5 flash lite: `serve --stdio` scheduled a 20 s job and exited. A new
     `serve` with no client printed "resumed 1 session(s) with scheduled jobs: live", ran the job
     (it wrote `after.txt`), and removed the file.
+
+## Addendum, 21 December 2026: `chat` shows the jobs that fire
+
+- **The gap:** `ramharness chat` offered the cron tools and its timer ran the jobs, but the
+  terminal showed nothing. The turn ran unseen, and a prompt typed meanwhile got `TurnBusy`.
+- **The fix:** `chat` attaches to the session's notification hub as its own client (`chat-ui`),
+  and its direct turns are skipped there, so they are not drawn twice. A turn it did not start is
+  drawn as one: `◷ [scheduled job-N] …`, its tools and reply, and the usual footer. Prompts typed
+  while it runs are queued and sent when it ends. After `/clear` the new session is followed.
+- **Verified:** `a_scheduled_turn_is_shown_as_its_own_turn_and_releases_queued_prompts` and
+  `the_end_of_some_other_turn_does_not_end_the_scheduled_one`. **Live** with NIM in a terminal:
+  a one-minute job fired, wrote `later.txt`, and showed "◷ [scheduled job-1]", "● Write
+  later.txt" and "✓ Worked 2s".

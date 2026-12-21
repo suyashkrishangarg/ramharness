@@ -39,6 +39,9 @@ pub(crate) enum UiEvent {
     Resize(usize),
     /// One session event (`{kind, payload}`).
     Event(Value),
+    /// An event of a turn this UI did not start, such as a scheduled prompt
+    /// firing (ADR 0040): it is shown as its own turn.
+    Background(Value),
     TurnDone(Result<Value, String>),
     Ask(Ask),
     Note(String),
@@ -60,7 +63,49 @@ struct ChannelNotifier {
     display: Option<Arc<display::MessageDisplay>>,
 }
 
+/// The id the terminal UI attaches to its session's broadcasts under. Its own
+/// turns reach it directly, so the hub skips it for those and sends it only
+/// the turns it did not start.
+const CHAT_CLIENT: &str = "chat-ui";
+
+/// Starts forwarding the session's broadcast events (scheduled turns) to the
+/// UI. The forwarder ends when the session is detached.
+fn listen(
+    server: &Server,
+    session_id: &str,
+    tx: &Sender,
+    display: Option<Arc<display::MessageDisplay>>,
+) {
+    let mut events = server.broadcaster().attach(session_id, CHAT_CLIENT);
+    let tx = tx.clone();
+    tokio::spawn(async move {
+        while let Some(notification) = events.recv().await {
+            if notification["method"] != "event" {
+                continue;
+            }
+            let params = &notification["params"];
+            let event = params["event"].clone();
+            let shown = match &display {
+                Some(display) => {
+                    let session = params["session_id"].as_str().unwrap_or_default();
+                    display.event(session, event).await
+                }
+                None => vec![event],
+            };
+            for event in shown {
+                if tx.send(UiEvent::Background(event)).is_err() {
+                    return;
+                }
+            }
+        }
+    });
+}
+
 impl Notifier for ChannelNotifier {
+    fn client_id(&self) -> Option<&str> {
+        Some(CHAT_CLIENT)
+    }
+
     fn send(&self, _value: Value) -> NotifyFuture<'_> {
         Box::pin(async { Ok(()) })
     }
@@ -217,6 +262,7 @@ pub(crate) async fn run_loop<W: Write>(
     // to show (ADR 0046).
     let mut team_ticker = tokio::time::interval(Duration::from_secs(1));
     let mut viewing: Option<Viewing> = None;
+    listen(&server, &session_id, &tx, display.clone());
     if let Some(line) = &status_line {
         line.refresh(ui, &tx);
     }
@@ -295,8 +341,10 @@ pub(crate) async fn run_loop<W: Write>(
                         .await
                     {
                         Ok(info) => {
+                            server.broadcaster().detach(&session_id, CHAT_CLIENT);
                             session_id =
                                 info["session_id"].as_str().unwrap_or_default().to_string();
+                            listen(&server, &session_id, &tx, display.clone());
                             ui.info.session = session_id.clone();
                             ui.note(&format!("new session {session_id}"));
                         }
@@ -422,6 +470,7 @@ pub(crate) async fn run_loop<W: Write>(
                 ui.event(&event);
                 Vec::new()
             }
+            UiEvent::Background(event) => ui.background_event(&event),
             UiEvent::TurnDone(outcome) => {
                 if let Some(line) = &status_line {
                     line.refresh(ui, &tx);
@@ -698,6 +747,8 @@ pub(crate) async fn chat(mut args: crate::RunArgs) -> anyhow::Result<()> {
                 .iter()
                 .map(|built_in| format!("/{}", built_in.name)),
         )
+        // the agent loop runs `/compact [focus]` itself (ADR 0016)
+        .chain(std::iter::once("/compact".to_string()))
         .collect();
     let info = Info {
         session: session_id.clone(),

@@ -6,7 +6,8 @@ full settings. It is a client of the engine: it starts `ramharness serve --stdio
 JSON-RPC to it. All agent work (models, tools, sandbox, sessions) happens in the engine.
 
 Stack: [Tauri 2](https://tauri.app/) (Rust shell, WebView2 on Windows), React 18, TypeScript, Vite.
-Design follows [docs/brand](../docs/brand): monochrome ink and paper, colour only for meaning.
+Design follows the house style in [docs/brand/house-style.md](../docs/brand/house-style.md): a calm
+pixel afternoon of bone paper, ink and moss, with the tokens at the top of `src/styles.css`.
 
 ## The app and the CLI
 

@@ -22,6 +22,7 @@
 //! providers.
 
 pub mod approver;
+pub mod browser;
 pub mod doctor;
 pub mod error;
 pub mod hub;

@@ -87,3 +87,8 @@ button { border-radius: 3px; }
 #send:active { transform: translateY(2px); box-shadow: none; }
 .context { font-size: 0.82em; }
 @media (prefers-reduced-motion: reduce) { #status.working::before { animation: none; } }
+
+/* undo a turn's file changes */
+.msg.user .undo-btn { display: block; margin-top: 6px; font: 400 9px/1.6 'Silkscreen', var(--vscode-editor-font-family), monospace; letter-spacing: 0.06em; text-transform: uppercase; padding: 1px 6px; color: var(--vscode-descriptionForeground); background: transparent; border: 1px dashed var(--vscode-panel-border, rgba(128,128,128,.4)); border-radius: 3px; cursor: pointer; }
+.msg.user .undo-btn:hover { color: var(--vscode-foreground); border-style: solid; border-color: var(--rh-accent); }
+.msg.user .undone { display: block; margin-top: 6px; font-size: 11px; color: var(--vscode-descriptionForeground); }

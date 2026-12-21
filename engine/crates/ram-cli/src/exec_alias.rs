@@ -206,6 +206,7 @@ pub(crate) async fn run(cli: ExecCli) -> anyhow::Result<()> {
         variant: cli.variant.clone(),
         allow_network: cli.allow_network,
         computer_use: false,
+        browser: false,
         add_dirs: cli.add_dir.clone(),
         init: false,
         init_only: false,

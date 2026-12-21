@@ -47,7 +47,10 @@ pub(crate) struct ExtraFile {
 }
 
 /// Walks the files a checkpoint covers.
-pub(crate) fn snapshot_set(workspace: &Path, exclude: &Path) -> Result<Walked, CheckpointError> {
+pub(crate) fn snapshot_set(
+    workspace: &Path,
+    exclude: &[PathBuf],
+) -> Result<Walked, CheckpointError> {
     let mut builder = WalkBuilder::new(workspace);
     builder
         .hidden(false)
@@ -104,7 +107,7 @@ pub(crate) fn snapshot_set(workspace: &Path, exclude: &Path) -> Result<Walked, C
 /// a rewind plan unbounded.
 pub(crate) fn extra_files(
     workspace: &Path,
-    exclude: &Path,
+    exclude: &[PathBuf],
     known: &BTreeSet<String>,
     cap: usize,
 ) -> Result<(Vec<ExtraFile>, bool), CheckpointError> {
@@ -159,8 +162,8 @@ pub(crate) fn extra_files(
     Ok((extras, truncated))
 }
 
-fn install_filter(builder: &mut WalkBuilder, workspace: &Path, exclude: &Path) {
-    let exclude = exclude.to_path_buf();
+fn install_filter(builder: &mut WalkBuilder, workspace: &Path, exclude: &[PathBuf]) {
+    let exclude = exclude.to_vec();
     let workspace = workspace.to_path_buf();
     builder.filter_entry(move |entry: &DirEntry| {
         if entry.depth() == 0 {
@@ -178,7 +181,7 @@ fn install_filter(builder: &mut WalkBuilder, workspace: &Path, exclude: &Path) {
             return false;
         }
         let path = entry.path();
-        if path != workspace && path.starts_with(&exclude) {
+        if path != workspace && exclude.iter().any(|skip| path.starts_with(skip)) {
             return false;
         }
         true
@@ -266,7 +269,7 @@ mod tests {
         write(temp.path(), ".git/config", "secret");
         write(temp.path(), ".git/hooks/pre-commit", "hook");
 
-        let walked = snapshot_set(temp.path(), temp.path().join("store").as_path()).expect("walk");
+        let walked = snapshot_set(temp.path(), &[temp.path().join("store")]).expect("walk");
 
         let paths: Vec<&str> = walked.files.iter().map(|file| file.path.as_str()).collect();
         assert_eq!(paths, vec![".hidden", "a.txt"]);
@@ -285,7 +288,7 @@ mod tests {
             "nested is ordinary",
         );
 
-        let walked = snapshot_set(temp.path(), temp.path().join("store").as_path()).expect("walk");
+        let walked = snapshot_set(temp.path(), &[temp.path().join("store")]).expect("walk");
 
         let paths: Vec<&str> = walked.files.iter().map(|file| file.path.as_str()).collect();
         assert_eq!(paths, vec!["a.txt", "docs/.ramharness/kept.md"]);
@@ -299,7 +302,7 @@ mod tests {
         write(temp.path(), "target/debug/app", "binary");
         write(temp.path(), "debug.log", "log");
 
-        let walked = snapshot_set(temp.path(), temp.path().join("store").as_path()).expect("walk");
+        let walked = snapshot_set(temp.path(), &[temp.path().join("store")]).expect("walk");
 
         let paths: Vec<&str> = walked.files.iter().map(|file| file.path.as_str()).collect();
         assert_eq!(paths, vec![".gitignore", "src/main.rs"]);
@@ -311,7 +314,7 @@ mod tests {
         fs::create_dir_all(temp.path().join("empty/nested")).expect("dirs");
         write(temp.path(), "full/a.txt", "a");
 
-        let walked = snapshot_set(temp.path(), temp.path().join("store").as_path()).expect("walk");
+        let walked = snapshot_set(temp.path(), &[temp.path().join("store")]).expect("walk");
 
         assert_eq!(walked.empty_dirs, vec!["empty/nested"]);
     }
@@ -323,7 +326,7 @@ mod tests {
         let store = temp.path().join(".store");
         write(temp.path(), ".store/repo.git/HEAD", "ref: refs/heads/main");
 
-        let walked = snapshot_set(temp.path(), &store).expect("walk");
+        let walked = snapshot_set(temp.path(), &[store]).expect("walk");
 
         let paths: Vec<&str> = walked.files.iter().map(|file| file.path.as_str()).collect();
         assert_eq!(paths, vec!["a.txt"]);
@@ -338,8 +341,7 @@ mod tests {
         let known: BTreeSet<String> = ["src/main.rs".to_string()].into_iter().collect();
 
         let (extras, truncated) =
-            extra_files(temp.path(), temp.path().join("store").as_path(), &known, 10)
-                .expect("extras");
+            extra_files(temp.path(), &[temp.path().join("store")], &known, 10).expect("extras");
 
         assert!(!truncated);
         assert_eq!(extras.len(), 2);
@@ -357,8 +359,7 @@ mod tests {
         let known: BTreeSet<String> = [".gitignore".to_string()].into_iter().collect();
 
         let (extras, truncated) =
-            extra_files(temp.path(), temp.path().join("store").as_path(), &known, 2)
-                .expect("extras");
+            extra_files(temp.path(), &[temp.path().join("store")], &known, 2).expect("extras");
 
         assert!(truncated);
         assert_eq!(extras.len(), 2);

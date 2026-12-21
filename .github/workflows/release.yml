@@ -1,8 +1,10 @@
 name: release
 
 # Publishes a release with everything a user downloads: the desktop installer (app + engine,
-# puts `ramharness` on PATH), the CLI zip and install.ps1, the VS Code extension and checksums.
-# scripts/release-assets.ps1 builds them; run it locally to try a release without publishing.
+# puts `ramharness` on PATH), the CLI zip and install.ps1, the VS Code extension, the CLI for
+# Linux and macOS (x64 and arm64) with install.sh, and checksums over all of them.
+# scripts/release-assets.ps1 builds the Windows files and scripts/package-release.sh the others;
+# run them locally to try a release without publishing.
 #
 # Start it by pushing a version tag (git tag v0.4.0 && git push origin v0.4.0), or by hand
 # (Actions → release → Run workflow) with a tag; tick `dry_run` to build everything and attach
@@ -67,16 +69,92 @@ jobs:
           path: dist/release/
           retention-days: 14
 
+  unix:
+    name: cli (${{ matrix.label }})
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # The oldest supported Ubuntu, so the binary runs on older glibc too.
+          - label: linux x64
+            os: ubuntu-22.04
+          - label: linux arm64
+            os: ubuntu-22.04-arm
+          - label: macos arm64
+            os: macos-14
+          - label: macos x64
+            os: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust 1.99.1
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine -> target
+
+      - name: Check the tag matches the version
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' engine/Cargo.toml | head -n 1)"
+          [ "v$version" = "$TAG" ] || { echo "Tag $TAG does not match engine/Cargo.toml $version"; exit 1; }
+
+      - name: Build and package the CLI
+        run: bash scripts/package-release.sh
+
+      - name: Attach the files to the run
+        uses: actions/upload-artifact@v4
+        with:
+          name: ramharness-${{ env.TAG }}-${{ matrix.os }}
+          path: dist/ramharness-*.tar.gz*
+          retention-days: 14
+
+  publish:
+    name: publish
+    needs: [windows-x64, unix]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Collect the files of every build
+        uses: actions/download-artifact@v4
+        with:
+          path: dist/release
+          merge-multiple: true
+
+      - name: Checksums over every file
+        run: |
+          cp scripts/install.sh dist/release/
+          cd dist/release
+          rm -f SHA256SUMS.txt
+          sha256sum $(ls | grep -v '\.sha256$' | sort) > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Attach every file to the run
+        uses: actions/upload-artifact@v4
+        with:
+          name: ramharness-${{ env.TAG }}-all
+          path: dist/release/
+          retention-days: 14
+
       - name: Publish the release
         if: github.event.inputs.dry_run != 'true'
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $version = $env:TAG.TrimStart('v')
-          $notes = (Get-Content -Raw .github/release-notes.md).Replace('{TAG}', $env:TAG).Replace('{VERSION}', $version)
-          Set-Content -Path dist/notes.md -Value $notes -Encoding utf8
-          $flags = @('--title', "ramharness $env:TAG", '--notes-file', 'dist/notes.md', '--generate-notes', '--target', '${{ github.sha }}')
-          $flags += '--latest'
-          gh release create $env:TAG (Get-ChildItem dist/release -File).FullName @flags
-          if ($LASTEXITCODE -ne 0) { throw "gh release create failed ($LASTEXITCODE)" }
+          version="${TAG#v}"
+          sed -e "s/{TAG}/$TAG/g" -e "s/{VERSION}/$version/g" .github/release-notes.md > dist/notes.md
+          gh release create "$TAG" dist/release/* --title "ramharness $TAG" --notes-file dist/notes.md \
+            --generate-notes --target "${{ github.sha }}" --latest

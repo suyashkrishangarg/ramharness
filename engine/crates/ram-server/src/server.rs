@@ -136,6 +136,7 @@ pub struct ServerConfig {
     pub allow_network: bool,
     /// Offer the `computer` tool on this desktop (ADR 0048).
     pub computer_use: bool,
+    pub browser: bool,
     /// Folders added to the workspace (`--add-dir`).
     pub added_dirs: Vec<PathBuf>,
     /// Offer `view_image` whatever the model's name says.
@@ -169,6 +170,7 @@ impl ServerConfig {
             client_approvals: false,
             allow_network: false,
             computer_use: false,
+            browser: false,
             added_dirs: Vec::new(),
             vision: false,
             plan: false,
@@ -211,6 +213,12 @@ impl ServerConfig {
     /// Offers the `computer` tool: the desktop's screen, mouse and keyboard.
     pub fn with_computer_use(mut self, on: bool) -> Self {
         self.computer_use = on;
+        self
+    }
+
+    /// Offers the `browser` tool: the ego lite browser on this computer.
+    pub fn with_browser(mut self, on: bool) -> Self {
+        self.browser = on;
         self
     }
 
@@ -432,6 +440,7 @@ impl Server {
             "session/mode" => self.session_mode(params).await,
             "session/model" => self.session_model(params).await,
             "session/add_dir" => self.session_add_dir(params),
+            "session/rewind" => self.session_rewind(params).await,
             "session/end" => self.session_end(params).await,
             "session/events" => self.session_events(params).await,
             "session/steer" => self.session_steer(params),
@@ -875,6 +884,52 @@ impl Server {
             .ok_or_else(|| ServerError::SessionNotFound(params.session_id.clone()))?;
         handle.cancel().await?;
         Ok(json!({ "session_id": params.session_id, "cancelled": true }))
+    }
+
+    /// Restores the workspace to a checkpoint. An open session does it
+    /// through its actor, between turns, and records the notice there; a
+    /// closed one is rewound as the `rewind` command does.
+    async fn session_rewind(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: crate::params::RewindParams = decode(params)?;
+        let root = self.config.root.clone();
+        let workspace = self.config.workspace.clone();
+        let session_id = params.session_id.clone();
+        let (checkpoint, apply) = (params.checkpoint, params.apply);
+        let report = match self.registry.get(&params.session_id) {
+            Some(handle) => {
+                let slot = Arc::new(std::sync::Mutex::new(None));
+                let out = slot.clone();
+                let work: ram_core::IdleWork = Box::new(move || {
+                    let report =
+                        crate::rewind::restore(&root, &workspace, &session_id, checkpoint, apply)?;
+                    let notice = report.applied.then(|| crate::rewind::notice(&report));
+                    *out.lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(report);
+                    Ok(notice)
+                });
+                handle.when_idle(work).await?;
+                slot.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                    .ok_or_else(|| {
+                        ServerError::InvalidParams("the rewind did not run".to_string())
+                    })?
+            }
+            None => tokio::task::spawn_blocking(move || {
+                crate::rewind::rewind(&root, &workspace, &session_id, checkpoint, apply)
+            })
+            .await
+            .map_err(|err| ServerError::InvalidParams(err.to_string()))?
+            .map_err(ServerError::InvalidParams)?,
+        };
+        Ok(json!({
+            "session_id": params.session_id,
+            "checkpoint_id": report.checkpoint_id,
+            "plan": report.plan,
+            "warnings": report.warnings,
+            "noop": report.noop,
+            "applied": report.applied,
+        }))
     }
 
     async fn session_end(&self, params: Option<Value>) -> Result<Value, ServerError> {
@@ -1361,6 +1416,7 @@ impl Server {
             variant: self.config.variant.clone(),
             allow_network: self.config.allow_network,
             computer_use: self.config.computer_use,
+            browser: self.config.browser,
             steering: Some(steering),
             managed_policy: self.config.managed_policy.clone(),
             added_dirs: self.config.added_dirs.clone(),

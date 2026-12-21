@@ -292,6 +292,11 @@ struct RunArgs {
     #[arg(long)]
     computer_use: bool,
 
+    /// Offer the `browser` tool: the ego lite browser on this computer,
+    /// outside the sandbox (off by default; needs `ego-browser` installed).
+    #[arg(long)]
+    browser: bool,
+
     /// Offer the `view_image` tool even when the model's name does not say
     /// it takes images.
     #[arg(long)]
@@ -599,6 +604,11 @@ struct ServeArgs {
     /// desktop, outside the sandbox (off by default; Windows).
     #[arg(long)]
     computer_use: bool,
+
+    /// Offer the `browser` tool: the ego lite browser on this computer,
+    /// outside the sandbox (off by default; needs `ego-browser` installed).
+    #[arg(long)]
+    browser: bool,
 
     /// Offer the `view_image` tool even when the model's name does not say
     /// it takes images.
@@ -1150,6 +1160,7 @@ fn server_for(
         .with_monitors(true)
         .with_network(args.allow_network)
         .with_computer_use(args.computer_use)
+        .with_browser(args.browser)
         .with_added_dirs(args.add_dirs.clone())
         .with_vision(args.vision)
         .with_plan_mode(args.plan)
@@ -1992,6 +2003,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         .with_monitors(true)
         .with_network(args.allow_network)
         .with_computer_use(args.computer_use)
+        .with_browser(args.browser)
         .with_vision(args.vision)
         .with_plan_mode(args.plan)
         .with_overrides(args.tools.overrides()?);

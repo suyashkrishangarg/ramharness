@@ -183,6 +183,9 @@ pub struct RewindOutcome {
 pub struct CheckpointStore {
     workspace: PathBuf,
     root: PathBuf,
+    /// Folders inside the workspace that a checkpoint neither records nor
+    /// restores: the store itself, and whatever `excluding` adds.
+    excluded: Vec<PathBuf>,
     repo: ShadowRepo,
     mutation: Mutex<()>,
 }
@@ -224,11 +227,25 @@ impl CheckpointStore {
             .map_err(|error| CheckpointError::io(root.as_ref(), error))?;
         let repo = ShadowRepo::open(&workspace, &root)?;
         Ok(Self {
+            excluded: vec![root.clone()],
             workspace,
             root,
             repo,
             mutation: Mutex::new(()),
         })
+    }
+
+    /// Leaves `path` out of every checkpoint and rewind, for a folder the
+    /// engine keeps open while the session runs, such as a session root set
+    /// inside the workspace: restoring its live database would fail.
+    #[must_use]
+    pub fn excluding(mut self, path: impl AsRef<Path>) -> Self {
+        let path = path.as_ref();
+        let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if !self.excluded.contains(&path) {
+            self.excluded.push(path);
+        }
+        self
     }
 
     pub fn workspace(&self) -> &Path {
@@ -248,7 +265,7 @@ impl CheckpointStore {
     pub fn create(&self, label: &str) -> Result<Checkpoint, CheckpointError> {
         let label = sanitize_label(label)?;
         let _guard = self.lock()?;
-        let walked = walk::snapshot_set(&self.workspace, &self.root)?;
+        let walked = walk::snapshot_set(&self.workspace, &self.excluded)?;
         let hashes = self.hash_files(&walked.files)?;
         let mut entries = Vec::with_capacity(walked.files.len());
         for (file, blob) in walked.files.iter().zip(hashes) {
@@ -367,7 +384,7 @@ impl CheckpointStore {
 
         let known: BTreeSet<String> = current.files.keys().cloned().collect();
         let (extras, truncated) =
-            walk::extra_files(&self.workspace, &self.root, &known, WARNING_CAP)?;
+            walk::extra_files(&self.workspace, &self.excluded, &known, WARNING_CAP)?;
         let mut warnings = Vec::new();
         for extra in extras {
             let changed = extra
@@ -570,7 +587,7 @@ impl CheckpointStore {
     }
 
     fn current_state(&self) -> Result<CurrentState, CheckpointError> {
-        let walked = walk::snapshot_set(&self.workspace, &self.root)?;
+        let walked = walk::snapshot_set(&self.workspace, &self.excluded)?;
         let hashes = self.hash_files(&walked.files)?;
         let mut state = CurrentState {
             files: BTreeMap::new(),

@@ -33,6 +33,7 @@ It is written in Rust and runs on Windows, Linux and macOS.
   - background commands with live output;
   - scheduled prompts;
   - web fetch and search;
+  - a browser on your own computer (ego lite);
   - images;
   - desktop computer use;
   - language servers;
@@ -43,7 +44,7 @@ It is written in Rust and runs on Windows, Linux and macOS.
 - **Built to be measured.** The Harness Lab benchmarks ramharness against Codex and Claude Code.
   `evolve` tunes the harness for each model and keeps only changes that score better.
 - **In VS Code and Desktop.** A sidebar chat extension ([ide/vscode](ide/vscode/README.md)) with
-  active-file/selection context and inline diffs, plus a desktop app
+  active-file/selection context, a diff view and undo for each turn, plus a desktop app
   ([desktop](desktop/README.md), Tauri 2, with approvals, plan mode, undo, generative UI and full
   settings; its Windows installer also puts the `ramharness` CLI on PATH;
   [ADR 0053](docs/adr/0053-tauri-desktop-and-installer.md)).
@@ -57,6 +58,9 @@ It is written in Rust and runs on Windows, Linux and macOS.
 [latest release](https://github.com/suyashkrishangarg/ramharness/releases/latest). One installer
 gives you the desktop app and the `ramharness` command (added to your PATH), with no
 administrator rights. It is not code-signed yet, so SmartScreen may ask: **More info → Run anyway**.
+
+**Linux and macOS (x64 and arm64):** the CLI, with `install.sh` from the release (from v0.3.2;
+see the [guide](docs/guide.md#1-install)).
 
 **CLI only** (servers, CI): the script checks the download's SHA-256, puts `ramharness.exe` in
 `%LOCALAPPDATA%\ramharness` and adds it to your PATH:
@@ -154,7 +158,7 @@ with sources and dates, is in [docs/comparison.md](docs/comparison.md).
 - [Comparison](docs/comparison.md) with Claude Code, Codex CLI, Gemini CLI and OpenCode.
 - [Server and SDKs](docs/server.md): transports, authentication, multi-client sessions and
   approvals.
-- [Decision records](docs/adr/): 51 ADRs explaining each design and how it was tested.
+- [Decision records](docs/adr/): 54 ADRs explaining each design and how it was tested.
 - [Parity audit](docs/parity-audit.md): feature-by-feature status against Claude Code.
 - [Sandbox platform matrix](docs/platform-matrix.md) and [crash recovery](docs/recovery.md).
 - [Harness Lab](harness/README.md): benchmarks and the `evolve` loop.
@@ -179,7 +183,7 @@ capability is a definition with providers and consumers, so any part can be swap
 
 ## Status
 
-- **Working and tested:** everything listed above. The test suite has 833 tests.
+- **Working and tested:** everything listed above. The test suite has over 1,000 tests.
 - **Verified live:** before a feature is marked done, it is also run against real cloud models
   (Gemini, NVIDIA NIM).
 - **Not built yet:** see [where others are stronger](docs/comparison.md#where-others-are-stronger-today).

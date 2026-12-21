@@ -65,7 +65,7 @@ class ChatView implements vscode.WebviewViewProvider {
     this.view = view;
     view.webview.options = { enableScripts: true };
     view.webview.html = this.html(view.webview);
-    view.webview.onDidReceiveMessage(async (message: { type: string; text?: string; callId?: string; attachContext?: boolean }) => {
+    view.webview.onDidReceiveMessage(async (message: { type: string; text?: string; callId?: string; checkpoint?: string; attachContext?: boolean }) => {
       try {
         if (message.type === 'send' && message.text) {
           const ctx = message.attachContext ? activeContextBlock() : undefined;
@@ -73,6 +73,7 @@ class ChatView implements vscode.WebviewViewProvider {
           await (await this.ensure()).send(prompt);
         }
         if (message.type === 'diff' && message.callId) await this.openDiff(message.callId);
+        if (message.type === 'undo' && message.checkpoint) await this.undo(message.checkpoint);
         if (message.type === 'cancel') await this.session?.cancel();
         if (message.type === 'new') await this.restart();
         if (message.type === 'ready') {
@@ -83,6 +84,20 @@ class ChatView implements vscode.WebviewViewProvider {
         this.showError(error);
       }
     });
+  }
+
+  /** Asks, then restores the files a turn changed to how they were before it. */
+  async undo(checkpoint: string): Promise<void> {
+    if (!this.session) return;
+    const choice = await vscode.window.showWarningMessage(
+      'Undo this turn? The files it changed go back to how they were before it.',
+      { modal: true, detail: 'Shell commands the turn ran cannot be undone.' },
+      'Undo changes',
+    );
+    if (choice !== 'Undo changes') return;
+    const out = await this.session.undo(checkpoint);
+    if (out) this.output.appendLine(out);
+    void vscode.window.showInformationMessage('ramharness: the turn\'s file changes were undone.');
   }
 
   pushContext(): void {

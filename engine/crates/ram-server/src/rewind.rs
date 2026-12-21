@@ -21,10 +21,16 @@ use crate::provider::workspace_key;
 
 /// Opens the checkpoint store of `workspace` under `base` (normally
 /// `<session root>/checkpoints`), the same one the agent loop writes to.
+/// The session root is left out of checkpoints: when it sits inside the
+/// workspace, its live log and index must not be recorded or restored.
 pub fn open_checkpoints(base: &Path, workspace: &Path) -> Result<CheckpointStore, String> {
     let canonical = canonical(workspace);
-    CheckpointStore::open(&canonical, base.join(workspace_key(&canonical)))
-        .map_err(|err| err.to_string())
+    let store = CheckpointStore::open(&canonical, base.join(workspace_key(&canonical)))
+        .map_err(|err| err.to_string())?;
+    Ok(match base.parent() {
+        Some(session_root) => store.excluding(session_root),
+        None => store,
+    })
 }
 
 /// The workspace path the way checkpoint keys are computed: canonical,
@@ -52,8 +58,9 @@ pub struct RewindReport {
 }
 
 /// Plans a rewind of `workspace` to a checkpoint of `session_id` (the latest
-/// when `checkpoint` is `None`) and applies it when `apply` is true.
-pub fn rewind(
+/// when `checkpoint` is `None`) and restores the files when `apply` is true.
+/// Writes nothing to the session log.
+pub fn restore(
     sessions_root: &Path,
     workspace: &Path,
     session_id: &str,
@@ -114,19 +121,39 @@ pub fn rewind(
         .apply(&plan.acknowledge())
         .map_err(|err| err.to_string())?;
     report.applied = true;
+    Ok(report)
+}
 
+/// The `system.notice` an applied rewind leaves in the session, so the model
+/// learns about it on its next turn.
+pub fn notice(report: &RewindReport) -> serde_json::Value {
+    let id = report.checkpoint_id;
+    json!({
+        "message": format!(
+            "The user rewound the workspace to checkpoint {id}, taken before an earlier turn changed files ({}). Files you changed after it are back to their earlier state; read them again before relying on them.",
+            report.plan
+        ),
+        "checkpoint_id": id,
+    })
+}
+
+/// [`restore`], then the notice written straight to the log of a session
+/// that is not open in a server (the `rewind` command). An open session is
+/// rewound with `session/rewind`, through its own actor.
+pub fn rewind(
+    sessions_root: &Path,
+    workspace: &Path,
+    session_id: &str,
+    checkpoint: Option<u64>,
+    apply: bool,
+) -> Result<RewindReport, String> {
+    let report = restore(sessions_root, workspace, session_id, checkpoint, apply)?;
+    if !report.applied {
+        return Ok(report);
+    }
     let (mut log, _) = SessionLog::open(sessions_root, session_id, ram_events::DEFAULT_AGENT_ID)
         .map_err(|err| format!("files restored, but the session note failed: {err}"))?;
-    log.append_committed(
-        kinds::SYSTEM_NOTICE,
-        json!({
-            "message": format!(
-                "The user rewound the workspace to checkpoint {id}, taken before an earlier turn changed files ({}). Files you changed after it are back to their earlier state; read them again before relying on them.",
-                report.plan
-            ),
-            "checkpoint_id": id,
-        }),
-    )
-    .map_err(|err| format!("files restored, but the session note failed: {err}"))?;
+    log.append_committed(kinds::SYSTEM_NOTICE, notice(&report))
+        .map_err(|err| format!("files restored, but the session note failed: {err}"))?;
     Ok(report)
 }

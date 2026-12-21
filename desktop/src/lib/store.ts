@@ -794,6 +794,21 @@ export class Store {
 
   async rewind(chat: Chat, checkpoint: string): Promise<void> {
     if (!chat.sessionId || !this.exe) return;
+    const engine = chat.live ? this.engines.get(chat.project) : undefined;
+    if (engine) {
+      // An open session is rewound by its own engine (`session/rewind`): a second process could
+      // not open the session's log while the engine holds it.
+      try {
+        const params: Record<string, unknown> = { session_id: chat.sessionId, apply: true };
+        if (checkpoint) params.checkpoint = Number(checkpoint);
+        await engine.request('session/rewind', params);
+        this.toast('Files restored to before that turn.', 'ok');
+        void this.loadFiles(chat.project);
+      } catch (e) {
+        this.toast((e as Error).message || 'Rewind failed', 'error');
+      }
+      return;
+    }
     const args = ['rewind', '--session-id', chat.sessionId, '--yes', '--workspace', chat.project];
     if (checkpoint) args.push('--checkpoint', checkpoint);
     const out = await native.cli(this.exe, args, chat.project, {});

@@ -3,7 +3,7 @@
 // offline echo provider. Set RAMHARNESS_LIVE=1 and GEMINI_API_KEY for the live approval test.
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -61,6 +61,16 @@ test('a call the policy denied shows, though it never started', () => {
   assert.equal(t.apply(event(2, 'tool.denied', { call_id: 'c9', tool: 'write', output: 'denied: read-only' })), true);
   const item = t.items.at(-1);
   assert.ok(item && item.kind === 'tool' && item.status === 'denied' && item.tool === 'write', JSON.stringify(item));
+});
+
+test('a turn with a checkpoint can be undone, once', () => {
+  const t = new Transcript();
+  t.apply(event(1, 'turn.started', { prompt: 'change it' }));
+  t.apply(event(2, 'checkpoint.created', { turn_id: 't1', checkpoint_id: 7, files: 3 }));
+  const turn = t.items[0];
+  assert.ok(turn.kind === 'user' && turn.checkpoint === '7', JSON.stringify(turn));
+  t.markUndone('7');
+  assert.ok(turn.kind === 'user' && turn.undone === true);
 });
 
 test('tool summaries name the command, path or pattern', () => {
@@ -173,5 +183,37 @@ test('live: a write the mode does not allow is asked about, and a denial is show
       JSON.stringify(session.items),
     );
     await session.dispose();
+  }),
+);
+
+const LIVE_PROVIDER = process.env.RAMHARNESS_LIVE_PROVIDER ?? 'gemini';
+
+test('live: Undo changes restores the files a turn edited', { skip: !(process.env.RAMHARNESS_LIVE === '1' && existsSync(EXE)) && 'set RAMHARNESS_LIVE=1 (and RAMHARNESS_LIVE_PROVIDER, default gemini, with its key)' }, () =>
+  withWorkspace(async (dir) => {
+    writeFileSync(join(dir, 'greeting.txt'), 'hello\n');
+    const session = new AgentSession({
+      command: EXE,
+      workspace: dir,
+      provider: LIVE_PROVIDER,
+      permissionMode: 'workspace-write',
+      extraArgs: ['--root', join(dir, '.sessions')],
+    });
+    session.on('question', (question: Question) => {
+      void session.answer(question.id, Object.fromEntries(question.questions.map((q) => [q.question, q.options[0]?.label ?? 'yes'])));
+    });
+    session.on('approval', (approval: Approval) => void session.resolveApproval(approval.id, true));
+    try {
+      await session.start();
+      await session.send('Replace the word hello with goodbye in greeting.txt. Use the edit tool. Do nothing else.');
+      assert.match(readFileSync(join(dir, 'greeting.txt'), 'utf8'), /goodbye/, JSON.stringify(session.items));
+      const turn = session.items.find((it) => it.kind === 'user');
+      assert.ok(turn && turn.kind === 'user' && turn.checkpoint, 'the turn has a checkpoint: ' + JSON.stringify(session.items));
+      await session.undo(turn.checkpoint);
+      assert.equal(readFileSync(join(dir, 'greeting.txt'), 'utf8'), 'hello\n');
+      const after = session.items.find((it) => it.kind === 'user');
+      assert.ok(after && after.kind === 'user' && after.undone);
+    } finally {
+      await session.dispose();
+    }
   }),
 );

@@ -17,6 +17,11 @@ Open a folder, then click the ramharness icon in the activity bar.
   next step. Shift+Enter adds a line.
 - **Esc** or **Interrupt** stops the turn. **New session** starts over.
 - Each tool call shows as a line you can open to see its output: ✓ done, ✗ failed, ⊘ denied.
+  An edit or a write opens in VS Code's diff view.
+- The active file and your selection go with each prompt; the chip under the input turns this
+  off (`ramharness.attachActiveContext`).
+- **Undo changes**, on a turn that changed files, puts them back as they were before the turn
+  (after you confirm). Commands the turn ran are not undone.
 - A call the permission mode does not allow opens a dialog: **Allow** or **Deny**.
 - When the agent asks you a question, VS Code's picker shows the options, or you can type your
   own answer.
@@ -30,13 +35,14 @@ Open a folder, then click the ramharness icon in the activity bar.
 | `ramharness.provider` | (routing file) | `raminfer`, `ollama`, `nim`, `gemini`, `openai`, `openrouter` or `compatible` |
 | `ramharness.model` | (provider default) | Model id |
 | `ramharness.permissionMode` | `workspace-write` | What runs without asking |
-| `ramharness.extraArgs` | `[]` | More `ramharness serve` flags, such as `["--allow-network"]` |
+| `ramharness.extraArgs` | `[]` | More `ramharness serve` flags, such as `["--allow-network"]` or `["--browser", "--allow-network"]` |
+| `ramharness.attachActiveContext` | `true` | Send the active file and selection with each prompt |
 
 ## How it works
 
 The extension starts `ramharness serve --stdio` in the workspace and talks JSON-RPC to it. It
 uses `session/start`, `session/attach`, `session/prompt`, `session/steer`, `session/cancel`,
-`session/events` and `approval/resolve`. The panel is built from the engine's durable events.
+`session/events`, `session/rewind` and `approval/resolve`. The panel is built from the engine's durable events.
 
 ## Develop
 

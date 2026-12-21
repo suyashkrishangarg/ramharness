@@ -23,6 +23,8 @@ export interface AppSettings {
   planByDefault: boolean;
   allowNetwork: boolean;
   computerUse: boolean;
+  /** Offer the ego lite `browser` tool (`--browser`). */
+  browser: boolean;
   vision: boolean;
   checkpoints: boolean;
   profile: 'standard' | 'minimal' | 'chat';
@@ -66,6 +68,7 @@ export const DEFAULTS: AppSettings = {
   planByDefault: false,
   allowNetwork: false,
   computerUse: false,
+  browser: false,
   vision: false,
   checkpoints: true,
   profile: 'standard',
@@ -100,7 +103,7 @@ export function saveSettings(s: AppSettings): void {
 /** Settings that change the engine's command line; a change restarts idle engines. */
 export function engineSignature(s: AppSettings): string {
   return JSON.stringify([
-    s.enginePath, s.permissionMode, s.allowNetwork, s.computerUse, s.vision, s.checkpoints, s.profile,
+    s.enginePath, s.permissionMode, s.allowNetwork, s.computerUse, s.browser, s.vision, s.checkpoints, s.profile,
     s.contextWindow, s.maxSteps, s.outputStyle, s.appendSystemPrompt, s.allowedTools, s.disallowedTools,
     s.agentTeams, s.autoMemory, s.env, s.defaultModel, s.generativeUi,
   ]);
@@ -122,6 +125,7 @@ export function serveArgs(s: AppSettings): string[] {
   if (s.permissionMode !== 'default') args.push('--permission-mode', s.permissionMode);
   if (s.allowNetwork) args.push('--allow-network');
   if (s.computerUse) args.push('--computer-use');
+  if (s.browser) args.push('--browser');
   if (s.vision) args.push('--vision');
   if (!s.checkpoints) args.push('--no-checkpoints');
   if (s.profile !== 'standard') args.push('--profile', s.profile);

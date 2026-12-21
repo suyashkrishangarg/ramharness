@@ -152,3 +152,26 @@ place; a rewind never deletes work it did not checkpoint.
   an ordinary folder.
 - **Verified:** `the_engine_folders_are_skipped_so_the_walk_succeeds`. A live run in a
   workspace with `.ramharness/skills` showed the warning before the fix.
+
+## Addendum, 21 December 2026: rewinding an open session, and "Undo changes"
+
+- **The bug:** the desktop app and the VS Code extension rewound with the `ramharness rewind`
+  CLI while their `serve` process held the session open. On Windows the second process could not
+  open the session index (`index.db-shm: Access is denied`), so undo failed.
+- **`session/rewind {session_id, checkpoint?, apply?}`:** the server rewinds an open session
+  through the session's own actor. A new `SessionCmd::WhenIdle` runs the restore between turns
+  (a running turn gets `TurnBusy`), appends the `system.notice` and puts it in the model's
+  history, so the next turn knows the files changed. A closed session is rewound as the CLI does.
+  It returns `{checkpoint_id, plan, warnings, noop, applied}`; without `apply` it only plans.
+- **The session root is left out of checkpoints.** With `--root` inside the workspace (the
+  extension's tests use `.sessions`), a checkpoint recorded the live log and index and the
+  restore tried to overwrite them. `CheckpointStore::excluding` now skips it, beside the store
+  itself.
+- **Clients:** VS Code shows "Undo changes" on a turn that has a checkpoint, asks for
+  confirmation, and calls `session/rewind`. The desktop app's rewind uses it for a live chat and
+  keeps the CLI for a closed one.
+- **Verified:** `ram-server/tests/session_rewind.rs`, with the session root inside the
+  workspace: a turn reads and overwrites a file, the plan alone changes nothing, the rewind
+  restores it, the notice is logged, and the next turn's input carries it. **Live** with NIM
+  (`RAMHARNESS_LIVE=1 RAMHARNESS_LIVE_PROVIDER=nim`): the extension's test "Undo changes
+  restores the files a turn edited" passed.

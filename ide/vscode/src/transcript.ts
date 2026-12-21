@@ -7,7 +7,7 @@ export type ToolChange =
   | { kind: 'patch'; patch: string };
 
 export type Item =
-  | { kind: 'user'; text: string }
+  | { kind: 'user'; text: string; checkpoint?: string; undone?: boolean }
   | { kind: 'assistant'; id: string; text: string }
   | {
       kind: 'tool';
@@ -92,6 +92,13 @@ export class Transcript {
     return this.lastSeq;
   }
 
+  /** Marks a turn whose file changes were undone, so its Undo button goes away. */
+  markUndone(checkpoint: string): void {
+    for (const it of this.items) {
+      if (it.kind === 'user' && it.checkpoint === checkpoint) it.undone = true;
+    }
+  }
+
   /** A steering message sent but not read yet; the agent's note replaces it when read. */
   pendingSteer(text: string): void {
     this.items.push({ kind: 'note', source: 'steer', text, pending: true });
@@ -108,6 +115,13 @@ export class Transcript {
       case 'turn.started':
         this.items.push({ kind: 'user', text: str(p.prompt) });
         return true;
+      case 'checkpoint.created': {
+        // The workspace was snapshotted before this turn's first change: the turn can be undone.
+        const id = p.checkpoint_id;
+        const turn = [...this.items].reverse().find((it): it is Extract<Item, { kind: 'user' }> => it.kind === 'user');
+        if (turn && (typeof id === 'number' || typeof id === 'string')) turn.checkpoint = String(id);
+        return true;
+      }
       case 'item.started':
         if (p.item_type === undefined || p.item_type === 'message' || p.item_type === 'agent_message') {
           this.assistant(str(p.item_id));

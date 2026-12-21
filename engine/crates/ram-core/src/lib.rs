@@ -24,6 +24,7 @@ pub mod provider;
 pub mod turn_id;
 
 pub use actor::Budget;
+pub use actor::IdleWork;
 pub use actor::SessionActor;
 pub use actor::SessionConfig;
 pub use actor::SessionHandle;

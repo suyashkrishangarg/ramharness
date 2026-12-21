@@ -69,7 +69,7 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 - **Done:**
   - `run --json` (headless and streaming), `--resume`, `--continue`, `rewind` (checkpoints) and
     `--worktree`;
-  - `serve` (JSON-RPC: `session/*`, approvals, `ask/question`, MCP login, `session/teleport`);
+  - `serve` (JSON-RPC: `session/*`, approvals, `ask/question`, MCP login, `session/rewind`);
   - `--allowed-tools`, `--disallowed-tools`, `--append-system-prompt` and `--max-steps`.
 - **Done (v1, ADR 0044):**
   - the interactive terminal UI, `ramharness chat`, with a status line and Claude Code's keys;

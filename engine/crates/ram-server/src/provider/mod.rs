@@ -604,6 +604,12 @@ impl ProviderSpec {
                 Err(reason) => eprintln!("ramharness: --computer-use: {reason}"),
             }
         }
+        // ego lite's browser runs on the host, with the user's profile: only
+        // the main agent, and only when asked for (ADR 0054).
+        if options.browser && !options.is_subagent && options.team.is_none() {
+            let open = options.allow_network || options.permission_mode.is_some();
+            agent = agent.with_external_tools(Arc::new(crate::browser::Browser::new(open)));
+        }
         if let Some(place) = options
             .place
             .as_ref()
@@ -940,6 +946,8 @@ pub struct AgentOptions {
     pub teams: Option<Arc<crate::team::TeamDirectory>>,
     /// Offer the `computer` tool to the main agent (ADR 0048).
     pub computer_use: bool,
+    /// Offer the `browser` tool (ego lite) to the main agent (ADR 0054).
+    pub browser: bool,
     /// The user's messages to the running turn (`session/steer`, ADR 0049).
     /// Never for a subagent.
     pub steering: Option<Arc<ram_agent::steer::Steering>>,

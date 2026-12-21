@@ -239,7 +239,18 @@ enum SessionCmd {
     Shutdown {
         reply: oneshot::Sender<()>,
     },
+    /// Runs `work` while no turn is running, and records the notice it
+    /// returns (a `system.notice` payload with a `message`) in the log and
+    /// the history the model sees. Refused with `TurnBusy` during a turn.
+    WhenIdle {
+        work: IdleWork,
+        reply: oneshot::Sender<Result<Option<Value>, CoreError>>,
+    },
 }
+
+/// Work done between turns, such as restoring files to a checkpoint; it
+/// returns the notice to record, or `None`.
+pub type IdleWork = Box<dyn FnOnce() -> Result<Option<Value>, String> + Send>;
 
 struct RunningTurn {
     turn_id: String,
@@ -367,6 +378,17 @@ impl SessionHandle {
         let (reply, reply_rx) = oneshot::channel();
         self.sender()?
             .send(SessionCmd::Cancel { reply })
+            .await
+            .map_err(|_| CoreError::SessionClosed(self.session_id.clone()))?;
+        reply_rx.await.map_err(|_| CoreError::ActorStopped)?
+    }
+
+    /// Runs `work` between turns and records the notice it returns (see
+    /// [`IdleWork`]); `TurnBusy` while a turn runs.
+    pub async fn when_idle(&self, work: IdleWork) -> Result<Option<Value>, CoreError> {
+        let (reply, reply_rx) = oneshot::channel();
+        self.sender()?
+            .send(SessionCmd::WhenIdle { work, reply })
             .await
             .map_err(|_| CoreError::SessionClosed(self.session_id.clone()))?;
         reply_rx.await.map_err(|_| CoreError::ActorStopped)?
@@ -815,6 +837,10 @@ async fn run_event_loop(
                             let _ = reply.send(Err(CoreError::TurnBusy));
                             running = Some(turn);
                         }
+                        Some(SessionCmd::WhenIdle { reply, .. }) => {
+                            let _ = reply.send(Err(CoreError::TurnBusy));
+                            running = Some(turn);
+                        }
                         Some(SessionCmd::Cancel { reply }) => {
                             turn.child.cancel();
                             turn.cancel_requested = true;
@@ -952,6 +978,28 @@ async fn run_event_loop(
                         }
                         Some(SessionCmd::Cancel { reply }) => {
                             let _ = reply.send(Ok(()));
+                        }
+                        Some(SessionCmd::WhenIdle { work, reply }) => {
+                            let outcome = match work() {
+                                Ok(Some(notice)) => {
+                                    let message = notice["message"]
+                                        .as_str()
+                                        .unwrap_or_default()
+                                        .to_string();
+                                    match record(log, bus, kinds::SYSTEM_NOTICE, notice.clone(), true) {
+                                        Ok(_) => {
+                                            if !message.is_empty() {
+                                                history.push(TurnMessage::system(message));
+                                            }
+                                            Ok(Some(notice))
+                                        }
+                                        Err(err) => Err(err),
+                                    }
+                                }
+                                Ok(None) => Ok(None),
+                                Err(err) => Err(CoreError::Io(std::io::Error::other(err))),
+                            };
+                            let _ = reply.send(outcome);
                         }
                         Some(SessionCmd::Shutdown { reply }) => {
                             let _ = reply.send(());

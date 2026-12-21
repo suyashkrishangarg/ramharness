@@ -948,3 +948,56 @@ fn styled_text_wraps_at_spaces_and_skips_escapes() {
     assert_eq!(parts[1], "word here");
     assert_eq!(wrap("abcdefghijkl", 8), vec!["abcdefgh", "ijkl"]);
 }
+
+#[test]
+fn a_scheduled_turn_is_shown_as_its_own_turn_and_releases_queued_prompts() {
+    let mut ui = ui();
+    let event = |kind: &str, payload: Value| json!({"kind": kind, "payload": payload});
+    ui.background_event(&event(
+        "turn.started",
+        json!({"turn_id": "t9", "prompt": "[scheduled job-1] check the build"}),
+    ));
+    assert!(ui.running(), "the scheduled turn shows as running");
+    ui.background_event(&event(
+        "item.started",
+        json!({"item_id": "m", "item_type": "message", "turn_id": "t9"}),
+    ));
+    ui.background_event(&event(
+        "item.delta",
+        json!({"item_id": "m", "delta": "The build is green.\n", "turn_id": "t9"}),
+    ));
+    // A prompt typed meanwhile steers the scheduled turn, as during any turn.
+    let steer = press(&mut ui, typed("thanks"));
+    assert!(steer.is_empty());
+    let actions = ui.background_event(&event(
+        "turn.completed",
+        json!({"turn_id": "t9", "usage": {"total_tokens": 1200}}),
+    ));
+    assert!(!ui.running(), "the turn ended");
+    assert!(actions.is_empty(), "{actions:?}");
+    let shown = screen(ui);
+    assert!(
+        shown.contains("◷ [scheduled job-1] check the build"),
+        "{shown}"
+    );
+    assert!(shown.contains("The build is green."), "{shown}");
+    assert!(shown.contains("✓ Worked"), "{shown}");
+}
+
+#[test]
+fn the_end_of_some_other_turn_does_not_end_the_scheduled_one() {
+    let mut ui = ui();
+    let event = |kind: &str, payload: Value| json!({"kind": kind, "payload": payload});
+    ui.background_event(&event(
+        "turn.started",
+        json!({"turn_id": "t1", "prompt": "[scheduled job-2] ping"}),
+    ));
+    ui.background_event(&event("turn.completed", json!({"turn_id": "other"})));
+    assert!(ui.running());
+    ui.background_event(&event(
+        "turn.failed",
+        json!({"turn_id": "t1", "error": "provider down"}),
+    ));
+    assert!(!ui.running());
+    assert!(screen(ui).contains("provider down"));
+}

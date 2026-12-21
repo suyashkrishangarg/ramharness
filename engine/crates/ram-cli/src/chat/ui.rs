@@ -185,6 +185,8 @@ pub struct Ui<W: Write> {
     /// Tools still running. They are drawn in the live area and printed as
     /// one block when they end, so each result stays under its own call.
     pending: Vec<Pending>,
+    /// The turn being shown that this UI did not start (a scheduled prompt).
+    background: Option<String>,
 }
 
 struct Pending {
@@ -226,6 +228,7 @@ impl<W: Write> Ui<W> {
             focus: None,
             palette_index: 0,
             pending: Vec::new(),
+            background: None,
         }
     }
 
@@ -1380,6 +1383,67 @@ impl<W: Write> Ui<W> {
                 self.flush_pending();
             }
             _ => {}
+        }
+    }
+
+    /// Shows a turn this UI did not start, such as a scheduled prompt firing
+    /// (ADR 0040): its prompt is echoed with a clock, its steps are drawn as
+    /// any turn's, and it ends with the usual summary line. Returns the
+    /// actions its end releases (prompts typed while it ran).
+    pub fn background_event(&mut self, event: &Value) -> Vec<Action> {
+        let payload = &event["payload"];
+        let turn = payload["turn_id"].as_str().unwrap_or_default().to_string();
+        match event["kind"].as_str().unwrap_or_default() {
+            ram_events::kinds::TURN_STARTED => {
+                if self.running() {
+                    // The engine runs one turn at a time, so this is only a
+                    // display race; the turn's steps still show.
+                    return Vec::new();
+                }
+                let prompt = payload["prompt"].as_str().unwrap_or_default();
+                let first = prompt.lines().next().unwrap_or_default();
+                let echo = paint(
+                    self.color,
+                    BOLD,
+                    &format!("◷ {}", truncate(first, self.cols.saturating_sub(4))),
+                );
+                self.transcript.push(format!("> {prompt}"));
+                self.commit(&[String::new(), echo]);
+                self.phase = Phase::Running {
+                    since: Instant::now(),
+                };
+                self.message_started = false;
+                self.partial.clear();
+                self.markdown.reset();
+                self.background = Some(turn);
+                self.redraw();
+                Vec::new()
+            }
+            kind @ (ram_events::kinds::TURN_COMPLETED
+            | ram_events::kinds::TURN_FAILED
+            | ram_events::kinds::TURN_CANCELLED
+            | ram_events::kinds::TURN_INTERRUPTED) => {
+                if self.background.as_deref() != Some(turn.as_str()) {
+                    self.event(event);
+                    return Vec::new();
+                }
+                self.background = None;
+                let mut result = json!({ "usage": payload["usage"].clone() });
+                if kind == ram_events::kinds::TURN_FAILED {
+                    let reason = payload["error"]
+                        .as_str()
+                        .or_else(|| payload["reason"].as_str())
+                        .unwrap_or("the scheduled turn failed");
+                    result["error"] = json!(reason);
+                } else if kind != ram_events::kinds::TURN_COMPLETED {
+                    result["status"] = json!("cancelled");
+                }
+                self.turn_done(Ok(result))
+            }
+            _ => {
+                self.event(event);
+                Vec::new()
+            }
         }
     }
 

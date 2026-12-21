@@ -97,6 +97,21 @@ pub struct ModeParams {
     pub permission_mode: Option<String>,
 }
 
+/// `session/rewind`: restore the workspace to a checkpoint a turn took
+/// before it first changed files (ADR 0011).
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RewindParams {
+    pub session_id: String,
+    /// The checkpoint id from a `checkpoint.created` event; the latest when
+    /// absent.
+    #[serde(default)]
+    pub checkpoint: Option<u64>,
+    /// Restore the files; without it only the plan is returned.
+    #[serde(default)]
+    pub apply: bool,
+}
+
 /// `session/model`: switch a session's model from its next turn.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]

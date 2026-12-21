@@ -61,6 +61,7 @@ the session.
 | `--plan` | plan mode: read, then reply with a plan; nothing is changed (ADR 0029) |
 | `--allow-network` | let shell commands use the network and turn on `web_fetch` and `web_search` (ADR 0026) |
 | `--computer-use` | offer the `computer` tool to a model that sees images: screenshots, mouse and keyboard on this desktop, outside the sandbox. It is Windows only, and each call goes through the permission policy (ADR 0048) |
+| `--browser` | offer the `browser` tool: the [ego lite](https://github.com/citrolabs/ego-lite) browser on this computer, through `ego-browser` (on PATH, or `RAMHARNESS_EGO_BROWSER`), outside the sandbox. Each call goes through the permission policy as class `Browser`; it needs `--allow-network` or a permission mode (ADR 0054) |
 | `--plugin-dir DIR` | load the Claude Code plugin in DIR for this run (any command; repeatable; ADR 0032) |
 | `--vision` | offer `view_image` to any model (ADR 0028) |
 | `--add-dir DIR` | also read and write DIR besides the workspace; its git internals, `.env` and startup files stay protected; repeatable (ADR 0045) |
@@ -505,6 +506,7 @@ its effect (in particular, wait for `session/start` before prompting).
 | `session/steer` | `session_id`, `message` | `{ "session_id", "queued": true }`. The running turn reads it at its next step, as a `steer` note (ADR 0049). Refused when no turn is running: send it with `session/prompt` |
 | `session/mode` | `session_id`, optional `plan` (bool), optional `permission_mode` (`read-only`, `workspace-write`, `danger-full-access`, `sandbox-only`) | the session's `plan`, `permission_mode` and whether it `changed`; neither field only reads the mode. The change applies from the next turn, which tells the model in a logged note. A client cannot raise the permissions above the server's `--permission-mode` |
 | `session/end` | `session_id` | `{ "ended": true }` |
+| `session/rewind` | `session_id`, optional `checkpoint` (an id from `checkpoint.created`; default the latest), optional `apply` (bool) | `checkpoint_id`, `plan`, `warnings`, `noop`, `applied`. Without `apply` it only plans. An open session is rewound between turns (a running turn gets `TurnBusy`), and the next turn's model is told (ADR 0011) |
 | `session/events` | `session_id`, optional `since` | durable events with `seq >= since` and `last_seq` |
 | `team/list` | `session_id` (a lead) | `team` (its name, or null) and `members`: `name`, `session_id`, `agent_type`, `working` |
 | `team/message` | `session_id`, `to`, `message` | `sent`; the teammate reads `[message from user] ...` |

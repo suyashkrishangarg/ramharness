@@ -74,6 +74,25 @@ export class AgentSession extends EventEmitter {
     return this.transcript.items;
   }
 
+  /**
+   * Undoes one turn's file changes: the engine restores the checkpoint taken before the turn first
+   * changed a file (`session/rewind`, ADR 0011) and tells the model on its next turn. It runs in the
+   * open session, so no second process touches its log. Resolves with a short summary.
+   */
+  async undo(checkpoint: string): Promise<string> {
+    if (this.running) throw new Error('Wait for the turn to finish, or interrupt it, before undoing.');
+    const result = await this.rpc.request<{ applied?: boolean; noop?: boolean; warnings?: string[] }>('session/rewind', {
+      session_id: this.sessionId,
+      checkpoint: Number(checkpoint),
+      apply: true,
+    });
+    this.transcript.markUndone(checkpoint);
+    this.emit('changed');
+    const warnings = (result.warnings ?? []).join(' ');
+    const done = result.noop ? 'The files were already as they were before that turn.' : 'Files restored to before that turn.';
+    return warnings ? `${done} ${warnings}` : done;
+  }
+
   /** Starts the engine and a session; `resume` reopens an earlier session by id. */
   async start(resume?: string): Promise<void> {
     this.rpc.start();

@@ -38,7 +38,18 @@
     }
     for (const item of items) {
       if (item.kind === 'user') {
-        log.append(el('div', 'msg user', item.text));
+        const msg = el('div', 'msg user', item.text);
+        if (item.checkpoint && !item.undone && !running) {
+          // Reject a turn's edits: restore the checkpoint taken before its first change.
+          const undo = el('button', 'undo-btn', 'Undo changes');
+          undo.type = 'button';
+          undo.title = 'Restore the files this turn changed';
+          undo.addEventListener('click', () => vscode.postMessage({ type: 'undo', checkpoint: item.checkpoint }));
+          msg.append(undo);
+        } else if (item.undone) {
+          msg.append(el('span', 'undone', 'changes undone'));
+        }
+        log.append(msg);
       } else if (item.kind === 'assistant') {
         if (item.text.trim()) log.append(el('div', 'msg assistant', item.text));
       } else if (item.kind === 'tool') {
@@ -110,8 +121,8 @@
   window.addEventListener('message', (event) => {
     const message = event.data;
     if (message.type === 'state') {
-      render(message.items);
       setRunning(message.running);
+      render(message.items);
     } else if (message.type === 'status') {
       status.textContent = message.text;
     } else if (message.type === 'context') {
