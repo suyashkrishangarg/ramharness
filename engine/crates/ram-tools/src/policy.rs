@@ -609,13 +609,16 @@ mod tests {
     #[test]
     fn the_workspace_is_the_only_writable_root() {
         let temp = tempfile::tempdir().expect("tempdir");
-        std::fs::write(temp.path().join(".env"), "A=1").expect("write");
+        // The policy holds canonical paths, and the file tools check
+        // resolved ones; on macOS the temp folder is behind `/var` -> `/private/var`.
+        let root = dunce::canonicalize(temp.path()).expect("canonical");
+        std::fs::write(root.join(".env"), "A=1").expect("write");
         let shells = ShellInventory::discover();
-        let policy = workspace_policy(temp.path(), &shells);
+        let policy = workspace_policy(&root, &shells);
         assert_eq!(policy.writable_roots.len(), 1);
-        assert!(policy.allows_write(&temp.path().join("src").join("main.rs")));
-        assert!(!policy.allows_write(&temp.path().join(".git").join("config")));
-        assert!(!policy.allows_read(&temp.path().join(".env")));
+        assert!(policy.allows_write(&root.join("src").join("main.rs")));
+        assert!(!policy.allows_write(&root.join(".git").join("config")));
+        assert!(!policy.allows_read(&root.join(".env")));
         assert!(!policy.allow_unconfined);
     }
 

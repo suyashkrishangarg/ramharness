@@ -149,6 +149,15 @@ fn an_out_of_root_write_is_denied_with_a_remedy() {
         "the sandbox let a write escape: {}",
         escape.display()
     );
+    if result.output.contains("captureDenials fallback") {
+        // Build 26100 has no native denial capture; MXC refuses to capture
+        // (fail closed) and the write above still did not escape.
+        eprintln!(
+            "skipping the denial count on this Windows build: {}",
+            result.output
+        );
+        return;
+    }
     assert!(
         result.metadata.denial_count > 0,
         "MXC recorded no denial: {}",

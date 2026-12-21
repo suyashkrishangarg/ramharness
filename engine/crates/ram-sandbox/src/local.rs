@@ -323,9 +323,7 @@ mod tests {
             // cmd.exe passes hidden per-drive entries such as `=C:`; they are not
             // valid policy keys, so a test launched from cmd must skip them.
             SandboxPolicy::new(workspace()).with_environment(
-                std::env::vars()
-                    .filter(|(key, _)| !key.starts_with('='))
-                    .collect::<Vec<_>>(),
+                std::env::vars().filter(|(key, _)| !key.starts_with('=')),
             );
         policy.allow_unconfined = true;
         policy

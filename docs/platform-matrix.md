@@ -164,3 +164,19 @@ Before claiming full 8-combination GA coverage:
   the recovery failure hid three ram-tools tests that assumed Windows (a backslash path, `cmd.exe`,
   and an edit through a symlink that skipped the resolve step the tool does). They are fixed, and
   CI's big test steps now pass `--no-fail-fast`.
+- **MXC on Windows build 26100 (GitHub's Windows Server 2025 runners).** With `--no-fail-fast`
+  the runner showed MXC failures that earlier failures had hidden. This machine (build 26300)
+  passes all of them. On 26100:
+  - Denial capture needs MXC's guarded fallback: a Microsoft-signed `plm.exe` in a folder ordinary
+    users cannot change. A test build cannot provide that, so MXC refuses a run that asks for
+    capture. Host-loopback ingress (an allowed network reaching the host's own loopback) is
+    "not supported by this version of Windows". MXC fails closed in both cases, which is right;
+    the tests now skip with the reason printed. Capture is opt-in, so ordinary commands are not
+    affected.
+  - **Not fixed, still failing:** git inside MXC stops with `could not open '/dev/null' for
+    reading and writing: Permission denied` (three `git_sandbox` tests), and a streamed `cmd`
+    run prints "Access is denied." where it starts PowerShell. These would affect Windows 11
+    24H2 users on MXC too. They need a 26100 machine to investigate; none is available here.
+- **macOS test assumptions.** A policy test compared `/var/...` with the canonical
+  `/private/var/...` root; it now uses the canonical path, as the engine does. A scheduler
+  ordering test used 10 ms steps, within a busy runner's jitter; now 40 ms.

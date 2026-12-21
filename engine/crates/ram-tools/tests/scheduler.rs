@@ -216,7 +216,8 @@ fn eight_parallel_reads_run_concurrently_and_keep_call_order() {
 
 #[test]
 fn results_return_in_call_order_when_later_calls_finish_first() {
-    let mut recorder = recorder(10);
+    // 40 ms between calls: 10 ms was within a busy macOS runner's jitter.
+    let mut recorder = recorder(40);
     Arc::get_mut(&mut recorder)
         .expect("unique recorder")
         .stagger = true;

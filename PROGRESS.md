@@ -2505,7 +2505,10 @@ Not released yet; ready for v0.3.3 once the updater secrets are set (docs/releas
   ARM64 is unverified (no runner). Ubuntu 24.04's AppArmor limit now gets a hint in the
   command's output rather than a silent failure. In the AppContainer fallback (no MXC), Windows
   PowerShell 5.1 starts at `C:\` and cannot enter the workspace, so its relative paths miss;
-  needs a decision on granting read on the workspace's parent folders.
+  needs a decision on granting read on the workspace's parent folders. On Windows build 26100 (the
+  runners), git inside MXC cannot open `/dev/null` and a streamed `cmd` run hits "Access is
+  denied"; unfixed, needs a 26100 machine. Denial capture and host loopback are unsupported
+  there (MXC fails closed; tests skip).
 
 ## 21. Open owner decisions
 
