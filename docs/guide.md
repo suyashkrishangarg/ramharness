@@ -56,6 +56,20 @@ gh release download --repo suyashkrishangarg/ramharness --pattern install.sh && 
 On Linux the sandbox needs Bubblewrap (`sudo apt install bubblewrap slirp4netns`). The desktop
 app is Windows only for now.
 
+**Updating.** From v0.3.3 each part keeps itself current (ADR 0055):
+
+- The desktop app checks a few seconds after it starts, downloads a newer release in the
+  background, and shows "Version X is ready" with **Restart to update** in the sidebar. It never
+  restarts while a turn is running. Settings → About has **Check for updates**.
+- The CLI: `ramharness update` downloads the newest release for your platform, checks its SHA-256
+  and replaces itself; `ramharness update --check` only says whether one is out. `ramharness chat`
+  mentions a newer release once a day (`RAMHARNESS_NO_UPDATE_CHECK=1` turns that off). The copy
+  installed with the desktop app is updated by the app.
+- The VS Code extension checks once a day and offers to install the new `.vsix`
+  (`ramharness.checkForUpdates`; or run "ramharness: Check for Updates").
+
+Users of v0.3.2 and earlier download the new release by hand once.
+
 **Making a release (maintainers).** Set one version in `engine/Cargo.toml`,
 `desktop/src-tauri/tauri.conf.json`, `desktop/package.json` and `ide/vscode/package.json`, commit,
 then push a matching tag: `git tag v0.4.0 && git push origin v0.4.0`. The `release` workflow
@@ -63,7 +77,8 @@ builds the installer, the CLI zip and the VS Code extension with `scripts/releas
 the Linux and macOS tarballs with `scripts/package-release.sh`, and checksums over all of them,
 and publishes them as the latest release. To try it without
 publishing, run that script locally (files land in `dist/release/`) or start the workflow with
-`gh workflow run release -f tag=v0.4.0 -f dry_run=true`.
+`gh workflow run release -f tag=v0.4.0 -f dry_run=true`. The release needs the updater's signing
+key as two repository secrets; see [release.md](release.md).
 
 **From source.** ramharness is built from source with Rust 1.99.1, which `engine/rust-toolchain.toml` selects
 for you. On Windows you also need the MSVC build tools.

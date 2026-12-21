@@ -15,6 +15,21 @@ export interface Todo {
   status: string;
 }
 
+/** What to say when a reply did not end on its own (`finish_reason` on `model.call`). */
+export function cutShort(finishReason: unknown): string | null {
+  switch (finishReason) {
+    case 'length':
+    case 'max_tokens':
+      return 'The reply was cut short: the model reached its output limit. Ask it to continue.';
+    case 'repetition':
+      return 'The reply was stopped: the model was repeating itself.';
+    case 'content_filter':
+      return "The provider's content filter stopped the reply.";
+    default:
+      return null;
+  }
+}
+
 export type Item =
   | { kind: 'user'; id: string; text: string; turnId?: string }
   | { kind: 'assistant'; id: string; text: string; streaming: boolean; turnId?: string }
@@ -270,6 +285,8 @@ export class Transcript {
         const usage = (p.usage ?? {}) as Usage;
         if (typeof usage.input_tokens === 'number') this.contextTokens = usage.input_tokens;
         if (typeof usage.total_tokens === 'number') this.totalTokens += usage.total_tokens;
+        const notice = cutShort(p.finish_reason);
+        if (notice) this.items.push({ kind: 'status', id: this.id(), text: notice, tone: 'info' });
         return true;
       }
       case 'checkpoint.created':

@@ -1,7 +1,7 @@
 name: release
 
 # Publishes a release with everything a user downloads: the desktop installer (app + engine,
-# puts `ramharness` on PATH), the CLI zip and install.ps1, the VS Code extension, the CLI for
+# puts `ramharness` on PATH) with its updater signature and latest.json, the CLI zip and install.ps1, the VS Code extension, the CLI for
 # Linux and macOS (x64 and arm64) with install.sh, and checksums over all of them.
 # scripts/release-assets.ps1 builds the Windows files and scripts/package-release.sh the others;
 # run them locally to try a release without publishing.
@@ -58,9 +58,14 @@ jobs:
         with:
           node-version: 22
 
+      # The desktop app's updater checks each installer against the public key in
+      # desktop/src-tauri/tauri.conf.json; these secrets hold the private half (docs/release.md).
       - name: Build the release files
         shell: pwsh
-        run: ./scripts/release-assets.ps1 -Tag $env:TAG
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: ./scripts/release-assets.ps1 -Tag $env:TAG -RequireUpdater
 
       - name: Attach the files to the run
         uses: actions/upload-artifact@v4

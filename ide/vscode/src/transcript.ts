@@ -83,6 +83,21 @@ export function summarize(tool: string, args: unknown): string {
   return tool;
 }
 
+/** What to say when a reply did not end on its own (`finish_reason` on `model.call`). */
+export function cutShort(finishReason: unknown): string | undefined {
+  switch (finishReason) {
+    case 'length':
+    case 'max_tokens':
+      return 'The reply was cut short: the model reached its output limit. Ask it to continue.';
+    case 'repetition':
+      return 'The reply was stopped: the model was repeating itself.';
+    case 'content_filter':
+      return "The provider's content filter stopped the reply.";
+    default:
+      return undefined;
+  }
+}
+
 export class Transcript {
   readonly items: Item[] = [];
   private lastSeq = 0;
@@ -112,6 +127,12 @@ export class Transcript {
     this.lastSeq = event.seq;
     const p = event.payload ?? {};
     switch (event.kind) {
+      case 'model.call': {
+        const notice = cutShort(p.finish_reason);
+        if (!notice) return false;
+        this.items.push({ kind: 'status', text: notice, error: false });
+        return true;
+      }
       case 'turn.started':
         this.items.push({ kind: 'user', text: str(p.prompt) });
         return true;

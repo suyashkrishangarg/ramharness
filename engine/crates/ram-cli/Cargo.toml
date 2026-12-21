@@ -25,7 +25,11 @@ ram-policy = { workspace = true }
 ram-protocol = { workspace = true }
 ram-rag = { workspace = true }
 ram-server = { workspace = true }
+reqwest = { workspace = true }
+semver = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 unicode-width = { workspace = true }
 webbrowser = { workspace = true }

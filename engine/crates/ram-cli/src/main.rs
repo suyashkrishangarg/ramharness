@@ -33,6 +33,7 @@ use std::sync::atomic::Ordering;
 mod chat;
 mod exec_alias;
 mod recent;
+mod update;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -66,6 +67,14 @@ enum Command {
 
     /// Restore the workspace to a checkpoint taken before a turn changed files.
     Rewind(RewindArgs),
+
+    /// Replace this binary with the newest release, after checking its
+    /// checksum. The desktop app updates its own copy instead.
+    Update {
+        /// Only say whether a newer release is out.
+        #[arg(long)]
+        check: bool,
+    },
 
     /// Print engine, protocol and server versions.
     Version {
@@ -793,6 +802,7 @@ fn main() -> std::process::ExitCode {
             Command::Chat(args) => chat::chat(args).await?,
             Command::Serve(args) => serve(args).await?,
             Command::Version { json } => version(json)?,
+            Command::Update { check } => update::run(check).await?,
             Command::Doctor(args) => doctor(args)?,
             Command::Exec(exec_cli) => exec_alias::run(*exec_cli).await?,
             Command::Sessions { limit, json, root } => sessions(limit, json, root).await?,

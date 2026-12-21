@@ -271,7 +271,7 @@ regex-syntax = "0.8.8"
 reqwest = { version = "0.12", features = ["cookies"] }
 rmcp = { git = "https://github.com/modelcontextprotocol/rust-sdk", rev = "98a54789b80110ad210495c4ad845c89e1980471", version = "=3.5.1", default-features = false }
 runfiles = { git = "https://github.com/dzbarsky/rules_rust", rev = "b56cbaa8465e74127f1ea216f813cd377295ad81" }
-rusqlite = { version = "=0.39.0", features = ["bundled"] }
+rusqlite = { version = "=0.41.1", features = ["bundled"] }
 rustix = { version = "1.1.4", features = ["net"] }
 rustls = { version = "0.23.46", default-features = false, features = [
     "aws_lc_rs",
@@ -305,7 +305,7 @@ symphonia = { version = "0.6.0", default-features = false, features = [
     "wav",
 ] }
 # Keep SQLx versions in sync; when bumping, audit the SQLite constructor deny list in clippy.toml.
-sqlx = { version = "=0.9.0", default-features = false, features = [
+sqlx = { version = "=0.9.1", default-features = false, features = [
     "chrono",
     "json",
     "migrate",
@@ -316,9 +316,9 @@ sqlx = { version = "=0.9.0", default-features = false, features = [
     "uuid",
 ] }
 # Derives and migration embedding do not need query macros or a host SQLite driver.
-sqlx-macros = { version = "=0.9.0", default-features = false, features = ["derive", "migrate"] }
+sqlx-macros = { version = "=0.9.1", default-features = false, features = ["derive", "migrate"] }
 # Preserve the target driver's query-description support without building it on the host.
-sqlx-sqlite = { version = "=0.9.0", default-features = false, features = ["offline"] }
+sqlx-sqlite = { version = "=0.9.1", default-features = false, features = ["offline"] }
 starlark = { version = "0.14.2", default-features = false }
 strum = "0.27.2"
 strum_macros = "0.28.0"

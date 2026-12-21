@@ -17,4 +17,22 @@ ignore = [
     "RUSTSEC-2026-0372", # zvariant_derive 4.2.0 via zbus 4.4.0 in Linux TUI and keyring/secret-service; remove when those paths migrate off the retired standalone crates
     # Reviewed 2026-10-20.
     "RUSTSEC-2026-0374", # basic-toml 0.1.10 via i18n-config/i18n-embed-fl under age 0.12.1 in codex-secrets; no patched release; remove when age's localization dependencies migrate off basic-toml
+    # Reviewed 2026-12-21 (see ../deny.toml for the reasons).
+    "RUSTSEC-2026-0487", # hickory-proto via rama-dns; network proxy never started, no DNSSEC; remove when rama moves to hickory 0.26.2
+    "RUSTSEC-2026-0489", # hickory-proto via rama-dns; network proxy never started, no DNSSEC; remove when rama moves to hickory 0.26.2
+    "RUSTSEC-2026-0490", # hickory-proto via rama-dns; network proxy never started, no DNSSEC; remove when rama moves to hickory 0.26.2
+    "RUSTSEC-2026-0491", # hickory-proto via rama-dns; network proxy never started, no DNSSEC; remove when rama moves to hickory 0.26.2
+    "RUSTSEC-2026-0504", # hickory-proto via rama-dns; network proxy never started, no DNSSEC; remove when rama moves to hickory 0.26.2
+    "RUSTSEC-2026-0505", # hickory-proto via rama-dns; network proxy never started, no DNSSEC; remove when rama moves to hickory 0.26.2
+    "RUSTSEC-2026-0511", # hickory-proto via rama-dns; network proxy never started, no DNSSEC; remove when rama moves to hickory 0.26.2
+    "RUSTSEC-2026-0512", # hickory-proto via rama-dns; network proxy never started, no DNSSEC; remove when rama moves to hickory 0.26.2
+    "RUSTSEC-2026-0514", # hickory-proto via rama-dns; network proxy never started, no DNSSEC; remove when rama moves to hickory 0.26.2
+    "RUSTSEC-2026-0530", # hickory-proto via rama-dns; network proxy never started, no DNSSEC; remove when rama moves to hickory 0.26.2
+    "RUSTSEC-2026-0531", # hickory-proto via rama-dns; network proxy never started, no DNSSEC; remove when rama moves to hickory 0.26.2
+    "RUSTSEC-2026-0532", # hickory-proto via rama-dns; network proxy never started, no DNSSEC; remove when rama moves to hickory 0.26.2
+    "RUSTSEC-2026-0549", # hickory-proto via rama-dns; network proxy never started, no DNSSEC; remove when rama moves to hickory 0.26.2
+    "RUSTSEC-2026-0550", # hickory-proto via rama-dns; network proxy never started, no DNSSEC; remove when rama moves to hickory 0.26.2
+    "RUSTSEC-2026-0551", # hickory-proto via rama-dns; network proxy never started, no DNSSEC; remove when rama moves to hickory 0.26.2
+    "RUSTSEC-2026-0543", # chrono unmaintained; remove when the crates move to jiff or time
+    "RUSTSEC-2026-0620", # curve25519-dalek AVX-512 backend only, not built on stable
 ]

@@ -173,7 +173,7 @@ export function ChatView() {
         )}
       </div>
       <div style={{ padding: '0 24px' }}>{cards}</div>
-      <Composer key={`${chat.key}-${focusKey}`} chat={chat} focusKey={focusKey} />
+      <Composer key={chat.key} chat={chat} focusKey={focusKey} />
     </div>
   );
 }

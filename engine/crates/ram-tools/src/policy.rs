@@ -310,10 +310,35 @@ pub fn toolchain_dirs(workspace: &Path, path: Option<&std::ffi::OsStr>) -> Vec<P
         });
         let directory = dunce::canonicalize(&directory).unwrap_or(directory);
         if has_tool && !found.contains(&directory) {
+            for library in homebrew_dirs(&directory) {
+                if !found.contains(&library) {
+                    found.push(library);
+                }
+            }
             found.push(directory);
         }
     }
     found
+}
+
+/// A Homebrew prefix's library folders, when `bin` is that prefix's `bin`
+/// (`/opt/homebrew`, `/usr/local` or `/home/linuxbrew/.linuxbrew`). Its
+/// programs load their libraries through `<prefix>/opt/<formula>`, links into
+/// `<prefix>/Cellar`: without them Homebrew's git stops at its first dylib
+/// (`libpcre2-8.0.dylib`) inside the sandbox.
+pub fn homebrew_dirs(bin: &Path) -> Vec<PathBuf> {
+    let Some(prefix) = bin.parent() else {
+        return Vec::new();
+    };
+    if bin.file_name().is_none_or(|name| name != "bin") || !prefix.join("Cellar").is_dir() {
+        return Vec::new();
+    }
+    ["Cellar", "opt", "lib"]
+        .iter()
+        .map(|name| prefix.join(name))
+        .filter(|dir| dir.is_dir())
+        .map(|dir| dunce::canonicalize(&dir).unwrap_or(dir))
+        .collect()
 }
 
 /// Puts `dirs` first on the sandbox's PATH and exposes them read-only: a
@@ -453,6 +478,30 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    #[allow(clippy::expect_used)] // a test: a failed setup should panic
+    fn a_homebrew_bin_brings_its_library_folders() {
+        let prefix = tempfile::tempdir().expect("dir");
+        for name in ["bin", "Cellar", "opt", "lib"] {
+            std::fs::create_dir(prefix.path().join(name)).expect("dir");
+        }
+        let canonical = |name: &str| dunce::canonicalize(prefix.path().join(name)).expect("path");
+        assert_eq!(
+            homebrew_dirs(&canonical("bin")),
+            vec![canonical("Cellar"), canonical("opt"), canonical("lib")]
+        );
+        assert!(
+            homebrew_dirs(&canonical("lib")).is_empty(),
+            "only a prefix's bin"
+        );
+        let plain = tempfile::tempdir().expect("dir");
+        std::fs::create_dir(plain.path().join("bin")).expect("dir");
+        assert!(
+            homebrew_dirs(&plain.path().join("bin")).is_empty(),
+            "no Cellar, no Homebrew"
+        );
+    }
 
     fn git(dir: &Path, args: &[&str]) {
         let status = std::process::Command::new("git")

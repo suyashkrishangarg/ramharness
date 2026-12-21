@@ -1324,6 +1324,7 @@ fn record_turn_event(
             cached_input_tokens,
             text,
             tool_calls,
+            finish_reason,
         } => {
             let calls: Vec<Value> = tool_calls
                 .iter()
@@ -1346,6 +1347,9 @@ fn record_turn_event(
             });
             if let Some(model) = model {
                 payload["model"] = json!(model);
+            }
+            if let Some(reason) = finish_reason {
+                payload["finish_reason"] = json!(reason);
             }
             // Durable: the step is part of the model-visible conversation.
             record(log, bus, kinds::MODEL_CALL, payload.clone(), true)?;

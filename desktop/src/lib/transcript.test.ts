@@ -6,6 +6,19 @@ let seq = 0;
 const ev = (kind: string, payload: Record<string, unknown>, s = seq++): EngineEvent => ({ seq: s, kind, payload });
 
 describe('Transcript', () => {
+  it('says when a reply was cut short by the output limit', () => {
+    seq = 0;
+    const t = new Transcript();
+    t.apply(ev('turn.started', { turn_id: 't1', prompt: 'write' }));
+    t.apply(ev('item.started', { turn_id: 't1', item_id: 'm' }));
+    t.apply(ev('item.delta', { turn_id: 't1', item_id: 'm', delta: '```openui-lang\nroot = Stack([' }));
+    t.apply(ev('model.call', { turn_id: 't1', text: '```openui-lang\nroot = Stack([', finish_reason: 'length' }));
+    t.apply(ev('model.call', { turn_id: 't1', text: 'ok', finish_reason: 'stop' }));
+    const notes = t.items.filter((i) => i.kind === 'status').map((i) => (i as { text: string }).text);
+    expect(notes).toEqual(['The reply was cut short: the model reached its output limit. Ask it to continue.']);
+    expect(t.items.findIndex((i) => i.kind === 'status')).toBeGreaterThan(t.items.findIndex((i) => i.kind === 'assistant'));
+  });
+
   it('keeps replies of different turns apart although item ids repeat', () => {
     seq = 0;
     const t = new Transcript();

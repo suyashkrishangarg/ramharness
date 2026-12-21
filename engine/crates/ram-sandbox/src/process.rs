@@ -297,9 +297,31 @@ pub fn process_alive(process: &ProcessIdentity) -> bool {
     {
         let result = unsafe { libc::kill(process.pid as i32, 0) };
         if result == 0 {
-            return true;
+            // A killed process whose parent has not collected it yet is a
+            // zombie: it runs nothing and holds nothing but its pid.
+            return !is_zombie(process.pid);
         }
         io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+}
+
+/// Whether `pid` has exited and only waits for its parent to collect it.
+#[cfg(unix)]
+fn is_zombie(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .ok()
+            .and_then(|stat| {
+                let state = stat.rsplit_once(')')?.1.split_whitespace().next()?;
+                Some(state == "Z" || state == "X")
+            })
+            .unwrap_or(false)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        false
     }
 }
 
@@ -344,6 +366,13 @@ pub fn reap(process: &ProcessIdentity) -> ReapOutcome {
             .map_or(process.pid as i32, |group| -(group as i32));
         let result = unsafe { libc::kill(target, libc::SIGKILL) };
         if result == 0 {
+            // SIGKILL is delivered asynchronously: wait (briefly) until the
+            // process is really gone, so a caller that checks right after a
+            // reap does not find it still there.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while process_alive(process) && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
             ReapOutcome::Killed
         } else {
             let error = io::Error::last_os_error();

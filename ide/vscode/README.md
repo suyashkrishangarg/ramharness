@@ -37,6 +37,15 @@ Open a folder, then click the ramharness icon in the activity bar.
 | `ramharness.permissionMode` | `workspace-write` | What runs without asking |
 | `ramharness.extraArgs` | `[]` | More `ramharness serve` flags, such as `["--allow-network"]` or `["--browser", "--allow-network"]` |
 | `ramharness.attachActiveContext` | `true` | Send the active file and selection with each prompt |
+| `ramharness.checkForUpdates` | `true` | Once a day, look for a newer release on GitHub and offer to install its extension |
+
+## Updates
+
+The extension is not on a marketplace yet, so VS Code does not update it. Once a day it asks
+GitHub for the newest release. If that is newer, it offers **Install**: it downloads the release's
+`.vsix`, checks it against the release's `SHA256SUMS.txt`, installs it and offers to reload the
+window. Run **ramharness: Check for Updates** to check now. The engine updates separately:
+`ramharness update`, or the desktop app (ADR 0055).
 
 ## How it works
 

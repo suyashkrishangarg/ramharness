@@ -1,8 +1,9 @@
 // Renders one generative-UI block with OpenUI (https://www.openui.com, MIT).
 // Loaded lazily: the library and its styles arrive only when a reply has UI.
 
-import { Component, type ReactNode } from 'react';
-import { Renderer } from '@openuidev/react-lang';
+import { Component, useCallback, useState, type ReactNode } from 'react';
+import { BuiltinActionType, Renderer, type ParseResult } from '@openuidev/react-lang';
+import { parseErrors } from '../lib/genui-errors';
 import { ThemeProvider } from '@openuidev/react-ui';
 import { openuiLibrary } from '@openuidev/react-ui/genui-lib';
 import '@openuidev/react-ui/index.css';
@@ -37,17 +38,35 @@ class Boundary extends Component<{ children: ReactNode; code: string }, { error:
 }
 
 export default function GenUI({ code, streaming, dark, onSend }: GenUIProps) {
+  const [errors, setErrors] = useState<string[]>([]);
+  const onParseResult = useCallback((result: ParseResult | null) => {
+    const next = parseErrors(result);
+    setErrors((prev) => (prev.length === next.length && prev.every((e, i) => e === next[i]) ? prev : next));
+  }, []);
   return (
     <Boundary code={code}>
+      {!streaming && errors.length > 0 && (
+        <div className="genui-error" role="alert">
+          Part of this interface could not be drawn:
+          <ul>
+            {errors.map((e) => (
+              <li key={e}>
+                <code>{e}</code>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="genui">
         <ThemeProvider mode={dark ? 'dark' : 'light'}>
           <Renderer
             response={code}
             library={openuiLibrary}
             isStreaming={streaming}
+            onParseResult={onParseResult}
             onAction={(event) => {
               const p = event.params ?? {};
-              if (event.type === 'OpenUrl' && typeof p.url === 'string') {
+              if (event.type === BuiltinActionType.OpenUrl && typeof p.url === 'string') {
                 if (/^https?:/.test(p.url)) void openUrl(p.url);
                 return;
               }

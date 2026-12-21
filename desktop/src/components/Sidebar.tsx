@@ -230,6 +230,19 @@ export function Sidebar() {
         )}
       </div>
 
+      {s.updater.state.phase === 'ready' && (
+        <div className="update-note" role="status">
+          <span>Version {s.updater.state.version} is ready.</span>
+          <button
+            className="btn sm"
+            disabled={s.anyBusy()}
+            title={s.anyBusy() ? 'Waits until the running turn finishes' : 'Installs the update and restarts the app'}
+            onClick={() => void s.restartToUpdate()}
+          >
+            {s.anyBusy() ? 'After this turn' : 'Restart to update'}
+          </button>
+        </div>
+      )}
       <div className="side-foot">
         <div className="engine-chip" title={s.engineError ?? s.exe ?? ''}>
           <span className={`dot ${engine === 'ready' ? 'ok' : engine === 'starting' ? 'busy' : engine === 'error' ? 'err' : ''}`} />

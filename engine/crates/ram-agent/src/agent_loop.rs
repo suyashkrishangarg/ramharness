@@ -1299,6 +1299,7 @@ impl AgentLoop {
                     ),
                     usage: reply.usage,
                     cached_input_tokens: reply.cached_input_tokens,
+                    finish_reason: reply.finish_reason.clone(),
                     text: reply.text.clone(),
                     tool_calls: reply
                         .tool_calls

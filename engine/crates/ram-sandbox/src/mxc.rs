@@ -743,6 +743,8 @@ impl MxcRun {
         let (denials, denial_warnings) = denials_for(&metadata, &stderr, self.capture_denials);
         let mut warnings = warnings;
         warnings.extend(denial_warnings);
+        let mut stderr = stderr;
+        explain_namespace_failure(&mut stderr, &mut warnings);
 
         Ok(CommandOutcome {
             outcome,
@@ -904,6 +906,41 @@ fn backend_error(message: impl Into<String>) -> SandboxError {
     }
 }
 
+/// What Bubblewrap prints when the kernel will not let it set up its user
+/// namespace or loopback.
+const NAMESPACE_FAILURES: [&str; 4] = [
+    "loopback: Failed RTM_NEWADDR",
+    "loopback: Failed RTM_NEWLINK",
+    "setting up uid map: Permission denied",
+    "No permissions to create a new namespace",
+];
+
+/// The line added under such a failure: on Ubuntu 24.04 and later the
+/// cause is usually AppArmor's limit on unprivileged user namespaces.
+pub const NAMESPACE_HINT: &str = "ramharness: the Linux sandbox (Bubblewrap) could not create its \
+user namespace. On Ubuntu 24.04 and later, AppArmor limits unprivileged user namespaces \
+(kernel.apparmor_restrict_unprivileged_userns=1). Add an AppArmor profile that allows bwrap \
+to use them, or clear that setting: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0";
+
+/// Adds [`NAMESPACE_HINT`] to a command's stderr (which the model and the
+/// user see) and to its warnings when Bubblewrap failed that way.
+fn explain_namespace_failure(stderr: &mut Vec<u8>, warnings: &mut Vec<String>) {
+    let text = String::from_utf8_lossy(stderr);
+    if !NAMESPACE_FAILURES
+        .iter()
+        .any(|marker| text.contains(marker))
+        || text.contains(NAMESPACE_HINT)
+    {
+        return;
+    }
+    if !stderr.ends_with(b"\n") && !stderr.is_empty() {
+        stderr.push(b'\n');
+    }
+    stderr.extend_from_slice(NAMESPACE_HINT.as_bytes());
+    stderr.push(b'\n');
+    warnings.push(NAMESPACE_HINT.to_string());
+}
+
 fn outcome_from_result(
     result: ExecutionResult,
     capture_denials: bool,
@@ -917,10 +954,12 @@ fn outcome_from_result(
         denials_for(&result.output_metadata, &result.stderr, capture_denials);
     let mut warnings = result.warnings;
     warnings.extend(denial_warnings);
+    let mut stderr = result.stderr;
+    explain_namespace_failure(&mut stderr, &mut warnings);
     CommandOutcome {
         outcome,
         stdout: result.stdout,
-        stderr: result.stderr,
+        stderr,
         duration,
         denials,
         warnings,
@@ -1411,6 +1450,25 @@ fn normalize_access(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bubblewrap_namespace_failure_explains_apparmor() {
+        let mut stderr = b"bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted\n".to_vec();
+        let mut warnings = Vec::new();
+        explain_namespace_failure(&mut stderr, &mut warnings);
+        let text = String::from_utf8_lossy(&stderr);
+        assert!(
+            text.contains("apparmor_restrict_unprivileged_userns"),
+            "{text}"
+        );
+        assert_eq!(warnings.len(), 1);
+        explain_namespace_failure(&mut stderr, &mut warnings);
+        assert_eq!(warnings.len(), 1, "added once");
+
+        let mut plain = b"ls: cannot access x".to_vec();
+        explain_namespace_failure(&mut plain, &mut warnings);
+        assert_eq!(plain, b"ls: cannot access x".to_vec());
+    }
     use mxc_sdk::v1::BubblewrapNetworkSupport;
     use pretty_assertions::assert_eq;
     use std::path::PathBuf;

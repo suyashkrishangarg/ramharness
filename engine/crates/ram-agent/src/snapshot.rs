@@ -39,14 +39,29 @@ pub fn enabled() -> bool {
 /// git config can name programs that git runs (ADR 0043).
 pub fn take(workspace: &Path, run_git: bool) -> String {
     let mut out = format!(
-        "Workspace snapshot, taken when this session started (it is not updated):\n- Date: {}\n",
-        chrono::Local::now().format("%Y-%m-%d")
+        "Workspace snapshot, taken when this session started (it is not updated):\n{}",
+        date_line(&chrono::Local::now())
     );
     out.push_str(&entries(workspace));
     if run_git && let Some(git) = git(workspace) {
         out.push_str(&git);
     }
     out
+}
+
+/// Today's date, spelled out with the weekday, the local time and the
+/// offset from UTC. A bare `2026-12-21` was not enough: models still
+/// answered from their training data with a different day and weekday.
+fn date_line<Tz: chrono::TimeZone>(now: &chrono::DateTime<Tz>) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
+    format!(
+        "- Today is {} (local time {}, UTC{}). Use this date, not one from training data.\n",
+        now.format("%A, %B %-d, %Y"),
+        now.format("%H:%M"),
+        now.format("%:z")
+    )
 }
 
 fn entries(workspace: &Path) -> String {
@@ -161,12 +176,23 @@ mod tests {
         std::fs::create_dir(dir.path().join("Src")).expect("dir");
         std::fs::create_dir(dir.path().join("node_modules")).expect("dir");
         let text = take(dir.path(), false);
-        assert!(text.contains("- Date: "), "{text}");
+        assert!(text.contains("- Today is "), "{text}");
         assert!(
             text.contains("- Top-level entries (2): b.txt, Src/\n"),
             "{text}"
         );
         assert!(!text.contains("Git"), "{text}");
+    }
+
+    #[test]
+    #[allow(clippy::expect_used)] // a test: a fixed time should parse
+    fn the_date_line_names_the_weekday_time_and_offset() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-21T22:30:00+05:30").expect("time");
+        assert_eq!(
+            date_line(&now),
+            "- Today is Monday, December 21, 2026 (local time 22:30, UTC+05:30). \
+             Use this date, not one from training data.\n"
+        );
     }
 
     #[test]

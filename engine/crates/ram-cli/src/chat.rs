@@ -788,6 +788,13 @@ pub(crate) async fn chat(mut args: crate::RunArgs) -> anyhow::Result<()> {
             }
         }
     });
+    // A newer release, at most one network check a day (ADR 0055).
+    let updates = tx.clone();
+    tokio::spawn(async move {
+        if let Some(text) = crate::update::passive_notice().await {
+            let _ = updates.send(UiEvent::Note(text));
+        }
+    });
     let trusted = server.config().trust == ram_policy::ProjectTrust::Trusted;
     let status_line =
         status_line::command(&workspace, home.as_deref(), trusted).map(|command| StatusLine {

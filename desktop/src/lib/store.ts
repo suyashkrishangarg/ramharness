@@ -18,6 +18,7 @@ import {
 } from './settings';
 import { type EngineEvent, Transcript } from './transcript';
 import { GENUI_PROMPT } from './genui';
+import { Updater } from './updater';
 
 export interface Project {
   path: string;
@@ -175,6 +176,8 @@ export class Store {
   searchQuery = '';
   toasts: Toast[] = [];
   ready = false;
+  /** Desktop updates: a quiet check after start, a manual one in About. */
+  updater = new Updater(() => this.emit());
   private listeners = new Set<() => void>();
   private signature = engineSignature(this.settings);
   private titling = new Set<string>();
@@ -229,6 +232,8 @@ export class Store {
     if (!this.activeProject && this.projects.length) this.activeProject = this.projects[0].path;
     this.ready = true;
     this.emit();
+    // Only inside the app: a browser preview has no updater.
+    if ('__TAURI_INTERNALS__' in window) setTimeout(() => void this.updater.check(false), 8000);
     await this.refreshSessions();
     if (this.activeProject) {
       void this.ensureEngine(this.activeProject).catch(() => undefined);
@@ -293,6 +298,20 @@ export class Store {
       void this.restartIdleEngines();
     }
     this.emit();
+  }
+
+  /** Whether any chat has a turn running. */
+  anyBusy(): boolean {
+    return [...this.chats.values()].some((c) => c.busy);
+  }
+
+  /** Installs a downloaded update and restarts, unless a turn is running. */
+  async restartToUpdate(): Promise<void> {
+    if (this.anyBusy()) {
+      this.toast('A turn is running. Restart when it finishes.');
+      return;
+    }
+    await this.updater.restart(false);
   }
 
   /** Restarts engines with no running turn so new settings apply. */

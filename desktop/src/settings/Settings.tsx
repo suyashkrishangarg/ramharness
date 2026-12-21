@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { openPath, openUrl } from '@tauri-apps/plugin-opener';
+import { getVersion } from '@tauri-apps/api/app';
 import { joinPath, native } from '../lib/bridge';
 import { DEFAULTS, type PermissionMode } from '../lib/settings';
 import { type SettingsPage, store, useStore } from '../lib/store';
+import type { UpdateState } from '../lib/updater';
 import { Row, Switch, confirmAction, useDismiss } from '../components/common';
 import { MODES, modelName, providerName } from '../components/Composer';
 import * as Icon from '../components/icons';
@@ -743,8 +745,29 @@ function Shortcuts() {
   );
 }
 
+function updateText(state: UpdateState): string {
+  switch (state.phase) {
+    case 'idle': return 'Checks quietly when the app starts.';
+    case 'checking': return 'Checking…';
+    case 'current': return 'You have the latest version.';
+    case 'downloading': {
+      const part = state.total ? ` (${Math.round((state.got / state.total) * 100)}%)` : '';
+      return `Downloading version ${state.version}${part}…`;
+    }
+    case 'ready': return `Version ${state.version} is downloaded. Restart to install it.`;
+    case 'installing': return `Installing version ${state.version}…`;
+    case 'error': return `Could not check for updates: ${state.message}`;
+  }
+}
+
 function About() {
   const s = useStore();
+  const [version, setVersion] = useState('');
+  useEffect(() => {
+    getVersion().then(setVersion).catch(() => setVersion(''));
+  }, []);
+  const u = s.updater.state;
+  const busyCheck = u.phase === 'checking' || u.phase === 'downloading' || u.phase === 'installing';
   return (
     <Page title="About">
       <div style={{ display: 'flex', alignItems: 'center', gap: 18, margin: '10px 0 26px' }}>
@@ -753,10 +776,19 @@ function About() {
         </div>
         <div>
           <div style={{ font: '600 22px var(--display)', letterSpacing: '-0.02em' }}>ramharness</div>
-          <div className="muted">Desktop 0.3.2 · a model-agnostic coding agent</div>
+          <div className="muted">Desktop {version || '(version unknown)'} · a model-agnostic coding agent</div>
         </div>
       </div>
       <Section>
+        <Row title="Updates" desc={updateText(u)}>
+          {u.phase === 'ready' ? (
+            <button className="btn sm primary" disabled={s.anyBusy()} title={s.anyBusy() ? 'Waits until the running turn finishes' : undefined} onClick={() => void s.restartToUpdate()}>
+              {s.anyBusy() ? 'After this turn' : 'Restart to update'}
+            </button>
+          ) : (
+            <button className="btn sm" disabled={busyCheck} onClick={() => void s.updater.check(true)}>Check for updates</button>
+          )}
+        </Row>
         <Row title="Engine" desc={s.exe ?? 'not found'} />
         <Row title="Chats are stored in" desc={s.sessionRoot || '~/.ramharness/ram-events'}>
           {s.sessionRoot && <button className="btn sm" onClick={() => void openPath(s.sessionRoot)}>Open</button>}

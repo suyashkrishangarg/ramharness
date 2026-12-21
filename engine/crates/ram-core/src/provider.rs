@@ -165,6 +165,10 @@ pub enum TurnEvent {
         cached_input_tokens: u64,
         text: String,
         tool_calls: Vec<TurnToolCall>,
+        /// Why the model stopped: `stop`, `tool_calls`, `length` (the output
+        /// limit cut it short), `repetition` (a loop was stopped), or the
+        /// provider's own word. `None` when the provider did not say.
+        finish_reason: Option<String>,
     },
     /// The workspace was snapshotted before the turn's first change, so it
     /// can be rewound to this point.

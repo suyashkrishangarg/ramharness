@@ -9,11 +9,16 @@
 ; with: Node.js when npm is missing, trail, and the ego lite browser. Each step
 ; is skipped when its tool is there; a failed step is logged to
 ; %LOCALAPPDATA%\ramharness\setup-deps.log and does not fail the install.
+; An update from inside the app ($UpdateMode is 1, the installer ran with
+; /UPDATE) skips it: the tools were set up by the first install, and an update
+; should take seconds, not minutes.
 
 !macro NSIS_HOOK_POSTINSTALL
   nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$d='$INSTDIR'; $$k=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment'); $$p=[string]$$k.GetValue('Path','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $$kind=if ($$k.GetValueNames() -contains 'Path') { $$k.GetValueKind('Path') } else { 'ExpandString' }; $$parts=@($$p -split ';' | Where-Object { $$_ }); if ($$parts -notcontains $$d) { $$k.SetValue('Path', (($$parts + $$d) -join ';'), $$kind); [Environment]::SetEnvironmentVariable('RAMHARNESS_PATH_CHANGED', $$null, 'User') }"`
-  DetailPrint "Installing Node.js, trail and ego lite (this can take a few minutes)..."
-  nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\setup-deps.ps1"`
+  ${If} $UpdateMode <> 1
+    DetailPrint "Installing Node.js, trail and ego lite (this can take a few minutes)..."
+    nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\setup-deps.ps1"`
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL

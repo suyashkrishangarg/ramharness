@@ -69,3 +69,12 @@ Gemini's OpenAI-compatible endpoint, which ramharness uses, does not report cach
   1.5 to 1.7 s.
 
 A native Gemini client would correct the meter but not the speed, so none was built.
+
+## Addendum, 21 December 2026: the date, spelled out
+
+The snapshot's `- Date: 2026-12-21` was in the prompt (checked in the request sent by `serve` with
+the desktop's arguments), yet Nemotron 3.5 Super answered "Wednesday, July 22, 2026". The line is
+now `- Today is Monday, December 21, 2026 (local time 22:42, UTC+05:30). Use this date, not one
+from training data.` It names the weekday, the local time and the offset from UTC, so the model
+has nothing to work out, and it says plainly which date to trust. It is still taken once, when the
+session starts.

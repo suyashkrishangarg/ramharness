@@ -131,6 +131,15 @@ summarized to 120 characters; `--json` prints one object with `segments`,
 `interrupted_tools` and the full `events` array. Reading the log does not
 resume or repair it.
 
+### `ramharness update [--check]`
+
+Replaces this binary with the newest release (ADR 0055). It reads the newest tag from
+`releases/latest`, downloads your platform's archive and its `.sha256`, refuses on a mismatch,
+unpacks it, checks that the new binary reports the new version, then renames it into place. On
+Windows the running `.exe` is renamed to `ramharness.exe.old` first; the next run deletes that
+file. `--check` only prints whether a newer release is out. It refuses to replace the copy that
+came with the desktop app (the app updates that one) or a build in a cargo `target` folder.
+
 ### `ramharness version [--json]`
 
 Prints the CLI, protocol, schema and server versions. `--json` returns one
@@ -560,6 +569,8 @@ drift-checked.
 | `RAMHARNESS_USER_HOME` | folder user-level skills, MCP servers and hooks are read from, instead of the home folder; the Harness Lab points it at each run's own folder |
 | `RAMHARNESS_AGENT_TEAMS` | `1` turns on agent teams for top-level sessions: `spawn_teammate`, `team_wait`, the shared task list, and `send_message` to teammates (ADR 0046). Claude Code's `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` works too |
 | `RAMHARNESS_AUTO_MEMORY` | `0` turns off auto memory, the per-project notes kept in `~/.ramharness/projects/<key>/memory` (ADR 0036) |
+| `RAMHARNESS_NO_UPDATE_CHECK` | `1` stops `chat` from checking, once a day, whether a newer release is out (ADR 0055) |
+| `RAMHARNESS_UPDATE_URL` | the repository URL `update` and that check read releases from, for a fork or a test server |
 | `GEMINI_API_KEY` | key for `--provider gemini` (Google's OpenAI-compatible endpoint; default model `gemini-3.5-flash-lite`) |
 | `RAMHARNESS_GEMINI_BASE_URL` | overrides the Gemini base URL |
 

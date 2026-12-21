@@ -11,6 +11,7 @@ name = "ram-appcontainer-helper"
 path = "src/bin/ram-appcontainer-helper.rs"
 
 [dependencies]
+dunce = { workspace = true }
 mxc-sdk = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

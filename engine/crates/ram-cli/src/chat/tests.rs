@@ -1001,3 +1001,30 @@ fn the_end_of_some_other_turn_does_not_end_the_scheduled_one() {
     assert!(!ui.running());
     assert!(screen(ui).contains("provider down"));
 }
+
+#[test]
+fn a_reply_cut_short_says_so_when_the_turn_ends() {
+    let shown = |finish_reason: &str| {
+        let mut ui = ui();
+        ui.background_event(
+            &json!({"kind": "turn.started", "payload": {"turn_id": "t1", "prompt": "write"}}),
+        );
+        ui.event(&json!({"kind": "model.call", "payload": {
+            "turn_id": "t1", "text": "Once upon", "finish_reason": finish_reason,
+            "usage": {"total_tokens": 10}
+        }}));
+        ui.turn_done(Ok(json!({"usage": {"total_tokens": 10}})));
+        screen(ui)
+    };
+    let cut = shown("length");
+    assert!(
+        cut.contains("cut short") && cut.contains("output limit"),
+        "{cut}"
+    );
+    assert!(shown("repetition").contains("repeating itself"));
+    let ordinary = shown("stop");
+    assert!(
+        !ordinary.contains("cut short") && !ordinary.contains("⚠"),
+        "{ordinary}"
+    );
+}

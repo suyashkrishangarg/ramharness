@@ -347,7 +347,9 @@ mod tests {
             .prestart(&cat_spec(Duration::from_secs(20)), &unconfined_policy())
             .expect("local can prestart")
             .expect("prestart");
-        std::thread::sleep(Duration::from_millis(200));
+        // Margins wide enough for a loaded machine: counted from the start,
+        // the duration would be at least the 1.5 s spent before the send.
+        std::thread::sleep(Duration::from_millis(1500));
         process.send(b"sent later\n").expect("send");
         let outcome = process
             .wait(Duration::from_secs(20), &CancelToken::new())
@@ -355,7 +357,7 @@ mod tests {
         assert!(outcome.success(), "{outcome:?}");
         assert!(outcome.stdout_lossy().contains("sent later"), "{outcome:?}");
         assert!(
-            outcome.duration < Duration::from_millis(200),
+            outcome.duration < Duration::from_millis(1500),
             "the duration counts from the send: {:?}",
             outcome.duration
         );
@@ -369,10 +371,10 @@ mod tests {
             .expect("local can prestart")
             .expect("prestart");
         // A wait longer than the call's timeout must not count against it.
-        std::thread::sleep(Duration::from_millis(400));
+        std::thread::sleep(Duration::from_millis(1500));
         process.send(b"quick\n").expect("send");
         let outcome = process
-            .wait(Duration::from_millis(300), &CancelToken::new())
+            .wait(Duration::from_millis(1000), &CancelToken::new())
             .expect("wait");
         assert_eq!(outcome.outcome, ExitOutcome::Exited(0), "{outcome:?}");
     }

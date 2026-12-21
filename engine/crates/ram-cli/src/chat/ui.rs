@@ -187,6 +187,9 @@ pub struct Ui<W: Write> {
     pending: Vec<Pending>,
     /// The turn being shown that this UI did not start (a scheduled prompt).
     background: Option<String>,
+    /// Why the last reply was cut short (`finish_reason` `length` or
+    /// `repetition`), shown when the turn ends.
+    cut_short: Option<String>,
 }
 
 struct Pending {
@@ -229,6 +232,7 @@ impl<W: Write> Ui<W> {
             palette_index: 0,
             pending: Vec::new(),
             background: None,
+            cut_short: None,
         }
     }
 
@@ -1368,6 +1372,7 @@ impl<W: Write> Ui<W> {
                     self.context = input;
                 }
                 self.info.model = model;
+                self.cut_short = payload["finish_reason"].as_str().and_then(cut_short);
             }
             ram_events::kinds::CONTEXT_REDUCED => {
                 self.note("context reduced to fit the window");
@@ -1617,6 +1622,9 @@ impl<W: Write> Ui<W> {
     pub fn turn_done(&mut self, outcome: Result<Value, String>) -> Vec<Action> {
         self.end_message();
         self.flush_pending();
+        if let Some(notice) = self.cut_short.take() {
+            self.note(&format!("⚠ {notice}"));
+        }
         let elapsed = match self.phase {
             Phase::Running { since } => Some(since.elapsed()),
             Phase::Idle => None,
@@ -1682,6 +1690,21 @@ fn common_prefix(names: &[String]) -> String {
 }
 
 /// `12.3k` style token counts.
+/// What to tell the user when a reply did not end on its own: the model
+/// reached its output limit, or the client stopped a loop. `None` for an
+/// ordinary stop.
+pub(crate) fn cut_short(finish_reason: &str) -> Option<String> {
+    match finish_reason {
+        "length" | "max_tokens" => Some(
+            "The reply was cut short: the model reached its output limit. Ask it to continue."
+                .to_string(),
+        ),
+        "repetition" => Some("The reply was stopped: the model was repeating itself.".to_string()),
+        "content_filter" => Some("The provider's content filter stopped the reply.".to_string()),
+        _ => None,
+    }
+}
+
 fn tokens(n: u64) -> String {
     if n >= 1_000_000 {
         format!("{:.1}M", n as f64 / 1_000_000.0)

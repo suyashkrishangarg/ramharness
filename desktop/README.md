@@ -32,6 +32,12 @@ the installer fetches it if it is missing.
 
 API keys you enter in Settings → API keys are stored in Windows Credential Manager.
 
+From v0.3.3 the app updates itself (ADR 0055). It checks a few seconds after it starts and
+downloads a newer release in the background. The sidebar then shows **Restart to update**, which
+waits while a turn is running. Settings → About has **Check for updates**. The update is the
+release's installer, signed for the Tauri updater; it runs without questions and skips the
+first-install setup of Node.js, trail and ego lite.
+
 ## Build
 
 Needs Node 20+, Rust (stable, MSVC) and the Tauri prerequisites.
@@ -48,6 +54,9 @@ npm run tauri dev        # run from source (uses the debug or release engine)
 npm run installer        # build the installer
 ```
 
+`npm run installer` signs the installer for the updater when `TAURI_SIGNING_PRIVATE_KEY` and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are set ([docs/release.md](../docs/release.md)); without them,
+build with `npm run installer -- --config '{"bundle":{"createUpdaterArtifacts":false}}'`.
 `npm run installer` copies the release engine into `src-tauri/binaries/` (via
 [scripts/prepare-engine.mjs](scripts/prepare-engine.mjs)) and writes the installer to
 `src-tauri/target/release/bundle/nsis/`. The PATH step is in

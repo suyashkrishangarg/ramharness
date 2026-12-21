@@ -3,7 +3,7 @@
 // offline echo provider. Set RAMHARNESS_LIVE=1 and GEMINI_API_KEY for the live approval test.
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -73,6 +73,15 @@ test('a turn with a checkpoint can be undone, once', () => {
   assert.ok(turn.kind === 'user' && turn.undone === true);
 });
 
+test('a reply cut short by the output limit says so', () => {
+  const t = new Transcript();
+  t.apply(event(1, 'turn.started', { prompt: 'write' }));
+  t.apply(event(2, 'model.call', { text: 'Once', finish_reason: 'length' }));
+  t.apply(event(3, 'model.call', { text: 'ok', finish_reason: 'stop' }));
+  const shown = t.items.filter((it) => it.kind === 'status').map((it) => (it.kind === 'status' ? it.text : ''));
+  assert.deepEqual(shown, ['The reply was cut short: the model reached its output limit. Ask it to continue.']);
+});
+
 test('tool summaries name the command, path or pattern', () => {
   assert.equal(summarize('read', { path: 'src/a.rs' }), 'src/a.rs');
   assert.equal(summarize('grep', '{"pattern":"fn main"}'), 'fn main');
@@ -108,13 +117,20 @@ test('the serve command line carries the settings', () => {
   );
 });
 
-function withWorkspace<T>(run: (dir: string) => Promise<T>): Promise<T> {
-  const dir = mkdtempSync(join(tmpdir(), 'rh-vscode-'));
-  return run(dir).finally(async () => {
+/**
+ * A workspace folder and, beside it (not inside it), the session root the
+ * engine logs to: the agent's file tools, the snapshot and checkpoints see
+ * only the workspace, as they do for a real user.
+ */
+function withWorkspace<T>(run: (dir: string, sessions: string) => Promise<T>): Promise<T> {
+  const outer = mkdtempSync(join(tmpdir(), 'rh-vscode-'));
+  const dir = join(outer, 'work');
+  mkdirSync(dir);
+  return run(dir, join(outer, 'sessions')).finally(async () => {
     // Windows can hold the folder for a moment after the sandbox's processes exit.
     for (let attempt = 0; attempt < 40; attempt++) {
       try {
-        rmSync(dir, { recursive: true, force: true });
+        rmSync(outer, { recursive: true, force: true });
         return;
       } catch {
         await new Promise((done) => setTimeout(done, 250));
@@ -124,12 +140,12 @@ function withWorkspace<T>(run: (dir: string) => Promise<T>): Promise<T> {
 }
 
 test('a session runs prompts through the real engine', { skip: !existsSync(EXE) && `no binary at ${EXE}` }, () =>
-  withWorkspace(async (dir) => {
+  withWorkspace(async (dir, sessions) => {
     const session = new AgentSession({
       command: EXE,
       workspace: dir,
       provider: 'echo',
-      extraArgs: ['--root', join(dir, '.sessions')],
+      extraArgs: ['--root', sessions],
     });
     let changes = 0;
     session.on('changed', () => changes++);
@@ -152,13 +168,13 @@ test('a session runs prompts through the real engine', { skip: !existsSync(EXE) 
 const LIVE = process.env.RAMHARNESS_LIVE === '1' && !!process.env.GEMINI_API_KEY && existsSync(EXE);
 
 test('live: a write the mode does not allow is asked about, and a denial is shown', { skip: !LIVE && 'set RAMHARNESS_LIVE=1 and GEMINI_API_KEY' }, () =>
-  withWorkspace(async (dir) => {
+  withWorkspace(async (dir, sessions) => {
     const session = new AgentSession({
       command: EXE,
       workspace: dir,
       provider: 'gemini',
       permissionMode: 'read-only',
-      extraArgs: ['--root', join(dir, '.sessions')],
+      extraArgs: ['--root', sessions],
     });
     const asked: Approval[] = [];
     session.on('approval', (approval: Approval) => {
@@ -189,14 +205,14 @@ test('live: a write the mode does not allow is asked about, and a denial is show
 const LIVE_PROVIDER = process.env.RAMHARNESS_LIVE_PROVIDER ?? 'gemini';
 
 test('live: Undo changes restores the files a turn edited', { skip: !(process.env.RAMHARNESS_LIVE === '1' && existsSync(EXE)) && 'set RAMHARNESS_LIVE=1 (and RAMHARNESS_LIVE_PROVIDER, default gemini, with its key)' }, () =>
-  withWorkspace(async (dir) => {
+  withWorkspace(async (dir, sessions) => {
     writeFileSync(join(dir, 'greeting.txt'), 'hello\n');
     const session = new AgentSession({
       command: EXE,
       workspace: dir,
       provider: LIVE_PROVIDER,
       permissionMode: 'workspace-write',
-      extraArgs: ['--root', join(dir, '.sessions')],
+      extraArgs: ['--root', sessions],
     });
     session.on('question', (question: Question) => {
       void session.answer(question.id, Object.fromEntries(question.questions.map((q) => [q.question, q.options[0]?.label ?? 'yes'])));

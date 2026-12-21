@@ -217,6 +217,12 @@ a { color: inherit; }
 .side-empty { color: var(--faint); font-size: 13px; padding: 10px; line-height: 1.5; }
 
 .side-foot { padding: 10px; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 6px; }
+/* A downloaded update: quiet, with the active marker, never a modal. */
+.update-note {
+  margin: 0 10px 8px; padding: 8px 10px; border-radius: var(--r);
+  background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px;
+}
 .engine-chip { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); flex: 1; padding: 0 8px; min-width: 0; }
 .engine-chip span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
@@ -532,6 +538,7 @@ a { color: inherit; }
 .genui-loading { color: var(--faint); font-size: 13px; padding: 12px 0; }
 .genui-error { font-size: 13px; color: var(--muted); padding: 10px 14px; border: 1px dashed var(--line-strong); border-radius: var(--r); margin: 8px 0; }
 .genui-error code { font: 12px var(--mono); color: var(--faint); display: block; margin-top: 4px; }
+.genui-error ul { margin: 4px 0 0; padding-left: 16px; }
 .err-detail { margin: 10px 0 0; font: 11.5px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; color: var(--muted); max-height: 260px; overflow: auto; user-select: text; }
 .status-line.error .btn { background: transparent; border-color: currentColor; color: inherit; }
 .addon-tabs { margin: 0 0 18px; }

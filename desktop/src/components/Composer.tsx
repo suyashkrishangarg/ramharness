@@ -223,15 +223,22 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
   const s = store.settings;
 
   useEffect(() => {
-    setText(chat.draft);
     setImages([]);
   }, [chat.key]);
+  // A new chat, or a parent that filled `chat.draft` (a starter, "edit")
+  // and bumped `focusKey`: load the draft and focus the box, without
+  // remounting, so attached images and menus are kept.
+  useEffect(() => {
+    setText(chat.draft);
+    const el = ta.current;
+    if (el) {
+      el.focus();
+      el.setSelectionRange(chat.draft.length, chat.draft.length);
+    }
+  }, [chat.key, focusKey]);
   useEffect(() => {
     chat.draft = text;
   }, [text, chat]);
-  useEffect(() => {
-    ta.current?.focus();
-  }, [chat.key, focusKey]);
   // Typing anywhere that is not a field goes to the message box.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

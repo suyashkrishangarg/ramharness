@@ -399,12 +399,21 @@ impl AppContainerAcl {
     }
 }
 
+/// Serializes changes to the window station's and desktop's access lists.
+/// Each change reads the list, edits it and writes it back: two at once (two
+/// sandboxed commands starting or ending together) could write back an entry
+/// the other had just removed, or drop one it had just added.
+static STATION_ACL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 unsafe fn set_handle_access(
     handle: HANDLE,
     sid: PSID,
     permissions: u32,
     mode: ACCESS_MODE,
 ) -> io::Result<()> {
+    let _serial = STATION_ACL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut old_dacl: *mut ACL = std::ptr::null_mut();
     let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
 
@@ -660,11 +669,14 @@ impl AppContainerBackend {
             }
         }
 
-        // 3. Grant working directory
-        let cwd = spec.cwd();
+        // 3. Grant working directory. Its long form: an 8.3 short name such
+        // as `C:\Users\JOHNSM~1\...` (a `TEMP` folder can be one) would
+        // have to be expanded inside the container, which cannot list the
+        // folders above it.
+        let cwd = dunce::canonicalize(spec.cwd()).unwrap_or_else(|_| spec.cwd().to_path_buf());
         if cwd.exists() {
-            let write = policy.allows_write(cwd);
-            AppContainerAcl::grant_path_access(cwd, self.profile.sid(), write)?;
+            let write = policy.allows_write(&cwd);
+            AppContainerAcl::grant_path_access(&cwd, self.profile.sid(), write)?;
         }
 
         // 4. Grant WindowStation and Desktop access for Console/PowerShell User32 initialization
@@ -815,7 +827,7 @@ impl AppContainerBackend {
 
         let command_line = windows_command_line(spec.argv());
         let mut wide_cmd = to_wide(&command_line);
-        let wide_cwd = to_wide(spec.cwd().as_os_str());
+        let wide_cwd = to_wide(cwd.as_os_str());
         let env_block = create_environment_block(&policy.environment);
 
         let creation_flags = EXTENDED_STARTUPINFO_PRESENT
@@ -1035,27 +1047,46 @@ fn denials_from_output(stdout: &[u8], stderr: &[u8], outcome: ExitOutcome) -> Ve
         String::from_utf8_lossy(stderr)
     );
 
-    for line in combined.lines() {
+    // PowerShell wraps an error at the console width, so "is denied" can sit
+    // on a line without the command, and the quoted path can be split over
+    // two lines. A denial is read with the line before it (to rejoin a split
+    // path) and classified by its whole error record (the few lines after it:
+    // position, command, CategoryInfo).
+    let lines: Vec<&str> = combined.lines().collect();
+    for (index, line) in lines.iter().enumerate() {
+        // `+ CategoryInfo ...` and the other `+` lines annotate the record
+        // above them; they are not a second denial.
+        if line.trim_start().starts_with("+ ") {
+            continue;
+        }
         let lower = line.to_ascii_lowercase();
         if lower.contains("access is denied")
             || lower.contains("is denied")
             || lower.contains("unauthorizedaccessexception")
             || lower.contains("permission denied")
         {
-            let access = if lower.contains("write")
-                || lower.contains("create")
-                || lower.contains("set-content")
-                || lower.contains("out-file")
+            let unwrapped = if index > 0 && line.matches('\'').count() % 2 == 1 {
+                format!("{}{}", lines[index - 1], line)
+            } else {
+                (*line).to_string()
+            };
+            let record = lines[index.saturating_sub(1)..(index + 5).min(lines.len())]
+                .join("\n")
+                .to_ascii_lowercase();
+            let access = if record.contains("write")
+                || record.contains("create")
+                || record.contains("set-content")
+                || record.contains("out-file")
             {
                 "write"
-            } else if lower.contains("read") || lower.contains("get-content") {
+            } else if record.contains("read") || record.contains("get-content") {
                 "read"
             } else {
                 "other"
             };
 
-            let path = extract_path_from_denial(line);
-            denials.push(Denial::new(path, access, line.trim().to_string()));
+            let path = extract_path_from_denial(&unwrapped);
+            denials.push(Denial::new(path, access, unwrapped.trim().to_string()));
         } else if lower.contains("wsaeacces")
             || lower.contains("actively refused")
             || lower.contains("forbidden by its access permissions")
@@ -1095,4 +1126,38 @@ fn extract_path_from_denial(line: &str) -> Option<String> {
         return Some(line[start + 1..start + 1 + end].to_string());
     }
     None
+}
+
+#[cfg(test)]
+mod denial_tests {
+    use super::*;
+
+    #[test]
+    fn a_wrapped_powershell_denial_keeps_its_path_and_kind() {
+        // Real output: PowerShell wrapped the message inside the quoted path.
+        let stderr = "Set-Content : Access to the path 'C:\\Users\\me\\long directory \n\
+name here\\.tmp2b6NeV\\forbidden.txt' is denied.\n\
+At line:1 char:1\n\
++ Set-Content -Path 'C:\\Users\\me\\long directory name here\\.tmp ...\n\
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~\n\
+    + CategoryInfo          : PermissionDenied: (C:\\Users\\me...V\\forbidden.txt:String) [Set-Content], Unauthorized \n\
+   AccessException\n";
+        let denials = denials_from_output(b"", stderr.as_bytes(), ExitOutcome::Exited(1));
+        assert_eq!(denials.len(), 1, "{denials:?}");
+        assert_eq!(denials[0].access, "write");
+        assert_eq!(
+            denials[0].path.as_deref(),
+            Some("C:\\Users\\me\\long directory name here\\.tmp2b6NeV\\forbidden.txt")
+        );
+    }
+
+    #[test]
+    fn a_read_denial_on_one_line_is_a_read() {
+        let stderr = "Get-Content : Access to the path 'C:\\secret.txt' is denied.\n\
+    + CategoryInfo          : PermissionDenied: (C:\\secret.txt:String) [Get-Content], UnauthorizedAccessException\n";
+        let denials = denials_from_output(b"", stderr.as_bytes(), ExitOutcome::Exited(1));
+        assert_eq!(denials.len(), 1, "{denials:?}");
+        assert_eq!(denials[0].access, "read");
+        assert_eq!(denials[0].path.as_deref(), Some("C:\\secret.txt"));
+    }
 }

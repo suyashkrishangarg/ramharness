@@ -42,9 +42,17 @@ impl Running {
 }
 
 impl Drop for Running {
+    /// The turn ended without taking its messages: it was cancelled or
+    /// failed between a steer arriving and the next model call. They belong
+    /// to that turn, so they are dropped with it; left queued, they would be
+    /// read into the next turn as a stale `[the user, while you worked]`
+    /// note, after the user had already moved on.
     fn drop(&mut self) {
-        let _queue = self.steering.lock();
+        let mut queue = self.steering.lock();
         self.close();
+        if self.steering.running.load(Ordering::SeqCst) == 0 {
+            queue.clear();
+        }
     }
 }
 
@@ -136,5 +144,21 @@ mod tests {
         // Closing twice did not leave the count below zero.
         let _again = steering.begin();
         assert!(steering.push("next turn"));
+    }
+
+    #[test]
+    fn a_cancelled_turn_leaves_no_steer_for_the_next_one() {
+        let steering = Arc::new(Steering::default());
+        let running = steering.begin();
+        assert!(steering.push("wait, use tabs"));
+        // Cancelled before the loop read it: the turn is dropped.
+        drop(running);
+        let next = steering.begin();
+        assert_eq!(
+            steering.take(),
+            None,
+            "the old steer leaked into the next turn"
+        );
+        assert_eq!(next.finish(), None);
     }
 }

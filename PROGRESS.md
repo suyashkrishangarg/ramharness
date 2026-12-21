@@ -19,7 +19,7 @@
 | Sandbox | MXC production on Windows 11 x64 and Linux x64 (verified live); macOS ARM via CI; Windows 10 AppContainer backend (`AppContainerBackend`, `ram-appcontainer-helper`, token SID isolation, WindowStation/Desktop participant rights, Job Object limits and tree kill, zero-cap network denial, doctor integration, 8/8 tests pass). Git Bash cannot start inside ProcessContainer (ADR 0007) |
 | Toolchain | Visual Studio BuildTools 17.14, MSVC 14.44, Windows SDK 10.0.26100, Rust 1.99.1 |
 | OS | Windows 11 25H2 build 26200.9711 x64 |
-| GitHub | https://github.com/suyashkrishangarg/ramharness (private) |
+| GitHub | https://github.com/suyashkrishangarg/ramharness (public). Unauthenticated downloads, which the updaters use (ADR 0055), and SignPath Foundation free OSS code signing both work with the repository as it is; no visibility change is needed |
 | Git branch | main, clean, pushed |
 | Fork gate | keep and refactor, owner-approved; ADR 0003; Phase 0 exit gate passed |
 | Trail | initialized; graph built on 20 December 2026 (`72,301` nodes, `127,776` edges, `5,048` cards); learnings recorded |
@@ -40,7 +40,7 @@ Evidence:
 - Rust 1.99.1 installed; Cargo works through scripts/cargo.ps1.
 - scripts/check-ready.ps1 returns 0 failures.
 - .env.local stores the NIM key, is gitignored and has a user-only ACL.
-- GitHub private repo created and pushed.
+- GitHub repo created (private then; public since) and pushed.
 - Codex evaluation clone at vendor/codex, commit f970f4b.
 - Trail installed and initialized; docs and agent hooks committed.
 
@@ -2460,9 +2460,51 @@ Measurements on NIM cloud models (ADR 0027):
 - Bolt alone passed 14/24.
 - The per-turn small-first router was dropped. Shared lessons for Bolt were not promoted.
 
+## 20.4 After v0.3.2: fixes, updates and CI (21 December 2026)
+
+Not released yet; ready for v0.3.3 once the updater secrets are set (docs/release.md).
+
+- **Generative UI (desktop).** `@OpenUrl` buttons matched the wrong action name and did nothing;
+  they now match `BuiltinActionType.OpenUrl` and open the link (checked in Chrome: the click calls
+  `plugin:opener|open_url`). Parse errors other than warnings are shown under a finished reply
+  ("Part of this interface could not be drawn: ..."). The OpenUI prompt says labels are quoted
+  strings and that openui-lang goes in the reply, never in a file, and drops 42 components the app
+  never needed: 38 KB → 17 KB. Found in sessions `1ac4a574` and `ff2ead1c`.
+- **Steering.** A cancelled turn's queued steer no longer leaks into the next turn
+  (`Running::drop` clears the queue; regression test, mutation-checked).
+- **Cut-short replies.** `model.call` events carry `finish_reason`. The TUI, desktop and VS Code
+  say when a reply hit the output limit, was stopped for repeating itself, or was filtered.
+- **Today's date.** The snapshot line was a bare `Date: 2026-12-21`, and Nemotron still answered
+  "Wednesday, July 22, 2026". It now reads "Today is Monday, December 21, 2026 (local time 22:42,
+  UTC+05:30). Use this date, not one from training data." Checked in the system prompt actually
+  sent, through `run` and through `serve` with the desktop's arguments, against a capture server.
+- **Composer.** Keyed by chat only, not remounted on every starter or edit. A starter click now
+  fills the welcome screen's box (it did not before), focuses it, and keeps attached images.
+  Checked in Chrome.
+- **VS Code tests** keep the session root outside the workspace. The live undo test passes on NIM.
+- **Updates (ADR 0055).** Desktop: Tauri updater with a signed `latest.json`, a quiet check at
+  start, Check for updates in About, Restart to update that waits for running turns. A local
+  signed build's `.sig` was verified independently against the configured public key, and a
+  tampered file was rejected. CLI: `ramharness update [--check]`, with SHA-256 and version checks
+  and rename-swap, tested against GitHub and a local fake release (bad checksum and wrong version
+  both refused, binary unchanged), plus a daily check in `chat` (`RAMHARNESS_NO_UPDATE_CHECK=1`).
+  VS Code: daily check, `.vsix` checked against `SHA256SUMS.txt`. Releases now need
+  `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (docs/release.md).
+- **CI.** cargo-deny passes locally (0.22.3): openssl, serde_json, url, cookie, libz-sys and rustix
+  updated; rusqlite 0.41 and sqlx 0.9.1 bring SQLite 3.54 (CVE-2026-119375). Reviewed exceptions:
+  hickory-proto (the network proxy that uses it never starts; DNSSEC is not built), chrono
+  (unmaintained) and curve25519-dalek (AVX-512 backend only). The ram-* crates were added as
+  reqwest and async-trait wrappers. Windows AppContainer tests failed on runners because their
+  `TEMP` is an 8.3 short path; reproduced and fixed in the backend. The Homebrew library folders
+  are now exposed with its `bin` (macOS git). Linux recovery waits for `SIGKILL`. The egress and
+  window-station flakes are fixed. Details: docs/platform-matrix.md, "Findings, 21 December 2026".
+- **Still open:** Linux ARM64 allowed network (slirp4netns timeout) is unexplained, and Windows 10
+  ARM64 is unverified (no runner). Ubuntu 24.04's AppArmor limit now gets a hint in the
+  command's output rather than a silent failure.
+
 ## 21. Open owner decisions
 
-1. Make GitHub repo public now or after engine alpha?
+1. ~~Make GitHub repo public now or after engine alpha?~~ Public.
 2. Weekly review cadence and hours.
 3. Confirm Windows 10 network-off default.
 4. Confirm SQLite-vec first.
@@ -2471,6 +2513,9 @@ Measurements on NIM cloud models (ADR 0027):
    working shell under MXC, and `bash` reports the MSYS2/`BaseNamedObjects`
    limitation instead of running (ADR 0007).
 7. Formally sign off the Phase 1 and Phase 2 gates -> RESOLVED: Formally approved and signed off by Project Owner on 31 October 2026 based on `docs/phase1-gate.md` (20/20 benchmark) and `docs/phase2-gate.md` (50/50 benchmark). Phase 3 continuation approved.
+8. Code signing: apply to the SignPath Foundation (free for open-source projects) so the installer
+   and binaries are Authenticode-signed and SmartScreen stops warning. The repository meets its
+   basic conditions as it is; SignPath reviews each application (docs/release.md).
 
 ## 22. How to update this file
 

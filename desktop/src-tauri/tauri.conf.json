@@ -53,6 +53,18 @@
     },
     "resources": {
       "../../scripts/setup-deps.ps1": "setup-deps.ps1"
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMyQUMyRjJDM0I1NzVEREQKUldUZFhWYzdMQytzTWovY0ZQVWVnMy94NUg0NTFjUDhINWtkOHkrWEd5MDAra3V0L0dMU0FMbmEK",
+      "endpoints": [
+        "https://github.com/suyashkrishangarg/ramharness/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

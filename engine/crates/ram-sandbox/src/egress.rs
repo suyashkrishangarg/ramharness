@@ -494,6 +494,9 @@ fn serve_absolute(
         upstream.write_all(&request.leftover)?;
     }
     std::io::copy(&mut upstream, &mut stream)?;
+    // A plain close here could reset the connection on Windows and the client
+    // would lose the end of the answer it was reading.
+    linger(&mut stream);
     Ok(())
 }
 

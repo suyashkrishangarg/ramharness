@@ -16,6 +16,15 @@ fn test_backend(name: &str) -> AppContainerBackend {
     AppContainerBackend::new(unique_name).expect("create appcontainer backend")
 }
 
+/// The long form of a temp folder. `TEMP` can be an 8.3 short path
+/// (`C:\\Users\\RUNNER~1\\...` on GitHub's runners), and inside an AppContainer
+/// PowerShell cannot expand a short name: it needs to list the parent folders.
+/// The engine hands the sandbox canonical paths (`workspace_policy`), so the
+/// tests do too.
+fn long_path(path: &std::path::Path) -> std::path::PathBuf {
+    dunce::canonicalize(path).expect("canonical temp path")
+}
+
 #[test]
 fn appcontainer_backend_reports_available_on_windows() {
     let backend = test_backend("avail");
@@ -27,7 +36,7 @@ fn appcontainer_backend_reports_available_on_windows() {
 #[test]
 fn appcontainer_writes_succeed_inside_granted_workspace() {
     let workspace = tempdir().expect("tempdir workspace");
-    let ws_path = workspace.path().to_path_buf();
+    let ws_path = long_path(workspace.path());
     let target = ws_path.join("inside.txt");
 
     let backend = test_backend("write_ok");
@@ -68,10 +77,10 @@ fn appcontainer_writes_succeed_inside_granted_workspace() {
 #[test]
 fn appcontainer_writes_fail_outside_granted_workspace() {
     let workspace = tempdir().expect("tempdir workspace");
-    let ws_path = workspace.path().to_path_buf();
+    let ws_path = long_path(workspace.path());
 
     let outside = tempdir().expect("tempdir outside");
-    let target_file = outside.path().join("forbidden.txt");
+    let target_file = long_path(outside.path()).join("forbidden.txt");
 
     let backend = test_backend("write_denied");
     let policy = SandboxPolicy::windows_process_container(&ws_path);
@@ -122,7 +131,7 @@ fn appcontainer_writes_fail_outside_granted_workspace() {
         "denials must capture the out-of-root write attempt"
     );
     let denial = &outcome.denials[0];
-    assert_eq!(denial.access, "write");
+    assert_eq!(denial.access, "write", "{stderr_text}");
 }
 
 #[test]
@@ -143,7 +152,7 @@ fn appcontainer_helper_binary_check_reports_available() {
 #[test]
 fn appcontainer_helper_binary_runs_command_in_workspace() {
     let workspace = tempdir().expect("tempdir workspace");
-    let ws_path = workspace.path().to_path_buf();
+    let ws_path = long_path(workspace.path());
     let target = ws_path.join("helper_out.txt");
 
     let helper_path = env!("CARGO_BIN_EXE_ram-appcontainer-helper");
@@ -176,7 +185,7 @@ fn appcontainer_helper_binary_runs_command_in_workspace() {
 #[test]
 fn appcontainer_network_is_denied_by_default() {
     let workspace = tempdir().expect("tempdir workspace");
-    let ws_path = workspace.path().to_path_buf();
+    let ws_path = long_path(workspace.path());
 
     let backend = test_backend("net_deny");
     let policy = SandboxPolicy::windows_process_container(&ws_path);
@@ -208,7 +217,7 @@ fn appcontainer_network_is_denied_by_default() {
 #[test]
 fn appcontainer_job_object_kills_descendant_on_cancel() {
     let workspace = tempdir().expect("tempdir workspace");
-    let ws_path = workspace.path().to_path_buf();
+    let ws_path = long_path(workspace.path());
 
     let backend = test_backend("cancel");
     let policy = SandboxPolicy::windows_process_container(&ws_path);
@@ -251,7 +260,7 @@ fn appcontainer_job_object_kills_descendant_on_cancel() {
 #[test]
 fn appcontainer_limits_job_resources() {
     let workspace = tempdir().expect("tempdir workspace");
-    let ws_path = workspace.path().to_path_buf();
+    let ws_path = long_path(workspace.path());
 
     let limits = AppContainerLimits {
         active_process_limit: Some(10),
@@ -284,7 +293,7 @@ fn appcontainer_limits_job_resources() {
 #[test]
 fn appcontainer_output_reaches_the_tap_while_the_command_runs() {
     let workspace = tempdir().expect("tempdir workspace");
-    let ws_path = workspace.path().to_path_buf();
+    let ws_path = long_path(workspace.path());
     let backend = test_backend("tap");
     let policy = SandboxPolicy::windows_process_container(&ws_path);
     let spec = CommandSpec::new(

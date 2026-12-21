@@ -23,7 +23,8 @@
     },
     "commands": [
       { "command": "ramharness.newSession", "title": "New Session", "category": "ramharness", "icon": "$(add)" },
-      { "command": "ramharness.cancel", "title": "Interrupt the Turn", "category": "ramharness", "icon": "$(debug-stop)" }
+      { "command": "ramharness.cancel", "title": "Interrupt the Turn", "category": "ramharness", "icon": "$(debug-stop)" },
+      { "command": "ramharness.checkForUpdates", "title": "Check for Updates", "category": "ramharness" }
     ],
     "menus": {
       "view/title": [
@@ -65,6 +66,11 @@
           "type": "boolean",
           "default": true,
           "description": "Attach the active file or selected lines by default when sending a message."
+        },
+        "ramharness.checkForUpdates": {
+          "type": "boolean",
+          "default": true,
+          "description": "Once a day, check GitHub for a newer ramharness release and offer to install its extension."
         }
       }
     }

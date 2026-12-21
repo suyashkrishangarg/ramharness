@@ -13,7 +13,7 @@ This document records the exact support tier for every platform combination. A c
 | # | OS | Arch | Sandbox Backend | Status | Evidence |
 | --- | --- | --- | --- | --- | --- |
 | 1 | Windows 11 (build ≥ 22000) | x64 | MXC `processcontainer` | **Verified** | Local dev host (build 26200) & CI `engine` (`windows-latest`) |
-| 2 | Windows 11 | ARM64 | MXC `processcontainer` | **Partly verified** | CI `extended (windows arm64)` on `windows-11-arm`, run 50831855730: live sandbox suite 11/11. The AppContainer tests fail there as they do on the x64 runner (the runner refuses access to its temp folder); they pass on a local Windows host |
+| 2 | Windows 11 | ARM64 | MXC `processcontainer` | **Partly verified** | CI `extended (windows arm64)` on `windows-11-arm`, run 50831855730: live sandbox suite 11/11. The AppContainer tests failed there as they did on the x64 runner: the runner's `TEMP` is an 8.3 short path (`C:\Users\RUNNER~1`), which PowerShell inside an AppContainer cannot expand. Reproduced locally and fixed on 21 December 2026 (see Findings); not yet re-run on this runner |
 | 3 | Windows 10 (22H2, build < 22000) | x64 | `AppContainerBackend` (`ram-appcontainer-helper`) | **Verified** | Local & CI (`tests/appcontainer.rs`, 8/8 pass) |
 | 4 | Windows 10 (22H2) | ARM64 | `AppContainerBackend` | **Unverified** | No ARM64 Windows 10 hardware, and GitHub has no Windows 10 ARM64 runner |
 | 5 | Linux (5.13+) | x64 | MXC `bubblewrap` | **Verified** | WSL Ubuntu & CI `sandbox-linux` (`ubuntu-latest`) |
@@ -79,8 +79,22 @@ cargo test -p ram-sandbox --offline --test startup -- --ignored --nocapture
 ## 6. Release honesty & remaining work
 
 Before claiming full 8-combination GA coverage:
-- Add CI runners or hardware verification for Windows 11 ARM64, Windows 10 ARM64, Linux ARM64 (`ubuntu-24.04-arm`), and macOS Intel (`macos-13`/`macos-15-intel`).
-- Investigate the parallel test flake noted in `PROGRESS.md` (`egress::tests::absolute_form_requests_are_forwarded_as_origin_form`).
+- **Windows 10 ARM64 (cell 4):** still unverified. GitHub has no Windows 10 ARM64 runner and there
+  is no hardware. The AppContainer backend has no architecture-specific code, but nothing has run
+  it there.
+- **Linux ARM64 network allow (cell 6):** the one failing check is an *allowed* request through
+  slirp4netns on `ubuntu-24.04-arm`, which times out. A denied request fails closed as it should.
+  The cause is not found yet: candidates are slirp4netns on the arm64 image and the AppArmor
+  user-namespace limit (below), which the job lifts with a sysctl. Until it passes, allowed
+  network inside the Linux ARM64 sandbox is not claimed.
+- **Ubuntu 24.04 and later (cells 5 and 6):** AppArmor's
+  `kernel.apparmor_restrict_unprivileged_userns=1` (the default there) stops Bubblewrap from setting
+  up its loopback, and every sandboxed command fails. The sandbox's error names this cause and the
+  two fixes: an AppArmor profile for `bwrap`, or clearing that sysctl. ramharness does not change
+  the user's AppArmor settings itself.
+- **Fixed 21 December 2026:** the egress parallel flake
+  (`absolute_form_requests_are_forwarded_as_origin_form`) and the window-station test flake (see
+  Findings).
 - Verify `a_denied_write_returns_a_structured_violation` on the Windows 11 dev host.
 
 ## Findings from the extended matrix (21 December 2026)
@@ -92,4 +106,39 @@ Before claiming full 8-combination GA coverage:
 - **Only the system's folders are readable.** On Intel Macs a Homebrew program in `/usr/local`
   (and on Linux a PowerShell in `/opt/microsoft`) is on PATH but cannot load inside the sandbox.
   This is by design (`/usr/local` is user-managed); use the system copy, or add the folder with
-  `--add-dir`.
+  `--add-dir`. *Changed 21 December 2026:* when a Homebrew `bin` is exposed as a toolchain folder,
+  its `Cellar`, `opt` and `lib` are exposed read-only too, because Homebrew's own programs load
+  their libraries from there. `macos-15`'s Homebrew git stopped at `libpcre2-8.0.dylib`, which
+  failed three `git_sandbox` tests.
+
+## Findings, 21 December 2026 (CI fixes)
+
+- **Windows runners and 8.3 paths.** GitHub's Windows runners set `TEMP` to
+  `C:\Users\RUNNER~1\...`. Inside an AppContainer, PowerShell cannot expand that short name: it
+  would have to list folders the container may not read. Every test that wrote under such a path
+  failed with "Access to the path ... is denied". Reproduced locally with `TMP` set to a short
+  name. The backend now starts the process in the long form of its folder. The tests use long
+  workspace paths, as the engine does (`workspace_policy` canonicalizes). A user whose `%TEMP%` is
+  a short path (a long or spaced user name) would have hit the same failure with a workspace there.
+- **Denials from wrapped PowerShell errors.** PowerShell wraps an error at the console width, so
+  "is denied" can sit on a line without the command, and the quoted path can be split. The denial
+  was then classified `other` with no path. A denial is now read with the line before it and
+  classified by its whole error record. The record's `+ CategoryInfo` line no longer counts as a
+  second denial.
+- **Egress flake.** Under load, a forwarded plain-HTTP answer sometimes ended in a reset instead of
+  a clean close on Windows, and the client lost it (os error 10054, with the whole answer already
+  received). The forward path now ends with the same graceful close (`linger`) that the proxy's own
+  answers use. Before: about 2 in 100 runs failed under four parallel copies of the suite. After:
+  0 in 200.
+- **Window station flake.** Granting and revoking a profile's entry on the window station and
+  desktop is a read-modify-write of one shared list. Two at once (parallel sandboxed commands, or
+  parallel tests) could write back an entry the other had just removed. These changes are now
+  serialized in the process. Two engines changing the list at the same moment can still race.
+- **Recovery on Linux.** `SIGKILL` is delivered asynchronously, so right after a reap the killed
+  process could still exist (dying, or a zombie until init collected it). The recovery test then
+  saw an "orphan" (2 of 50 trials on `ubuntu-latest`). A zombie now counts as gone on Linux, and
+  `reap` waits up to 2 s for the kill to land. Verified only by the next Linux CI run; there is no
+  Linux build host here.
+- **Timing tests under load.** Two pre-started process tests measured "counted from the send, not
+  the start" with 200–400 ms margins, which a loaded machine can use up. The margins are now 1.5 s,
+  with the same meaning. 0 failures in 60 runs under four parallel copies of the suite.
