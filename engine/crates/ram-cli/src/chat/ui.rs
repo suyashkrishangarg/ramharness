@@ -29,6 +29,7 @@ use super::style::GREEN;
 use super::style::Markdown;
 use super::style::RED;
 use super::style::SELECTED;
+use super::style::WELCOME;
 use super::style::YELLOW;
 use super::style::box_bottom;
 use super::style::box_top;
@@ -126,7 +127,8 @@ const COMMANDS: &[(&str, &str)] = &[
     ),
 ];
 
-const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+/// A calm pixel spinner: one block walking around a 2x2 square.
+const SPINNER: &[&str] = &["▖", "▘", "▝", "▗"];
 
 enum Phase {
     Idle,
@@ -737,7 +739,7 @@ impl<W: Write> Ui<W> {
     pub fn start(&mut self) {
         let c = self.color;
         let inner = self.cols.saturating_sub(6);
-        let bar = paint(c, BORDER_RUN, "▌");
+        let bar = |row: usize| paint(c, WELCOME[row], "▌");
         let model = if self.info.model.is_empty() {
             "default model".to_string()
         } else {
@@ -746,16 +748,19 @@ impl<W: Write> Ui<W> {
         let lines = vec![
             String::new(),
             format!(
-                " {bar} {} {}",
+                " {} {} {}",
+                bar(0),
                 paint(c, ACCENT, "ramharness"),
                 paint(c, DIM, env!("CARGO_PKG_VERSION"))
             ),
             format!(
-                " {bar} {}",
+                " {} {}",
+                bar(1),
                 truncate(&format!("{model} · {}", mode_label(&self.info.mode)), inner)
             ),
             format!(
-                " {bar} {}",
+                " {} {}",
+                bar(2),
                 paint(c, DIM, &short_path(&self.info.workspace, inner))
             ),
             String::new(),

@@ -1,3 +1,12 @@
+/* ramharness in VS Code, in the ramya ai house style: the editor's own theme carries the
+   page, and moss green is the one accent. Pixel type only for the empty state and small
+   labels. Calm: nothing moves except the working light. */
+@font-face { font-family: 'Silkscreen'; src: url('fonts/silkscreen-latin-400-normal.woff2') format('woff2'); font-display: swap; }
+@font-face { font-family: 'Pixelify Sans'; font-weight: 700; src: url('fonts/pixelify-sans-latin-700-normal.woff2') format('woff2'); font-display: swap; }
+body { --rh-accent: #4fae3c; --rh-accent-deep: #2f7a33; --rh-ink: #0e120d; }
+body.vscode-dark, body.vscode-high-contrast { --rh-accent: #8fdc6a; --rh-accent-deep: #3f8f35; }
+body { --rh-soft: color-mix(in srgb, var(--rh-accent) 13%, transparent); }
+
 body {
   padding: 0 8px 8px;
   display: flex;
@@ -52,3 +61,29 @@ button {
 button:hover { background: var(--vscode-button-hoverBackground); }
 button.secondary { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
 button.secondary:hover { background: var(--vscode-button-secondaryHoverBackground); }
+
+/* ---------- the house style ---------- */
+.empty { display: grid; justify-items: center; text-align: center; gap: 6px; padding: 36px 12px 12px; }
+.empty-mark { width: 40px; height: 44px; image-rendering: pixelated; margin-bottom: 6px; }
+.empty-title { font: 700 1.35em/1.2 'Pixelify Sans', var(--vscode-font-family); margin: 0; color: var(--vscode-foreground); }
+.empty-hint { margin: 0; max-width: 260px; color: var(--vscode-descriptionForeground); line-height: 1.5; }
+.msg.user { background: var(--rh-soft); border: 0; box-shadow: inset 3px 0 0 var(--rh-accent); border-radius: 3px; padding: 8px 10px; }
+.msg.assistant { line-height: 1.55; }
+.tool summary { padding: 2px 0; }
+.tool .mark { width: 1em; text-align: center; }
+.tool.running .mark { color: var(--rh-accent); }
+.tool.done .mark { color: var(--rh-accent); }
+.tool[open] summary .name { color: var(--rh-accent); }
+.output { border-left: 2px dashed var(--vscode-panel-border, rgba(128,128,128,.35)); border-radius: 0; }
+.diff-btn { font-family: 'Silkscreen', monospace; font-size: 0.72em; letter-spacing: 0.04em; border-radius: 2px; }
+#status { font-family: 'Silkscreen', monospace; font-size: 0.78em; letter-spacing: 0.04em; display: flex; align-items: center; gap: 6px; }
+#status.working::before { content: ''; width: 7px; height: 7px; background: var(--rh-accent); animation: rh-blink 1s steps(2, jump-none) infinite; }
+@keyframes rh-blink { 50% { opacity: 0.25; } }
+textarea { border-radius: 3px; }
+textarea:focus { outline: 1px solid var(--rh-accent); border-color: var(--rh-accent); }
+button { border-radius: 3px; }
+#send { background: var(--rh-accent); color: var(--rh-ink); font-weight: 600; box-shadow: 0 2px 0 var(--rh-accent-deep); }
+#send:hover { background: var(--rh-accent); filter: brightness(1.07); }
+#send:active { transform: translateY(2px); box-shadow: none; }
+.context { font-size: 0.82em; }
+@media (prefers-reduced-motion: reduce) { #status.working::before { animation: none; } }

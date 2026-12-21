@@ -28,19 +28,25 @@ as §2 requires before UI work.
 ```
 
 While a turn runs, the editor is replaced by the partial line being streamed and a spinner:
-`✻ Working… 4s · esc to interrupt`.
+`▖ Working 4s · enter to steer · esc to stop`.
 
 ## Colour
 
-Only the 16 ANSI colours, so the terminal's theme decides the actual shades. Nothing depends on
-colour alone; every state also has a symbol or a word.
+The terminal follows the house style (docs/brand/house-style.md): a calm afternoon in pixels, with
+moss green as the one accent. Colours are 24-bit (`chat/style.rs`). Nothing depends on colour
+alone; every state also has a symbol or a word.
 
-- **Tool name:** bold.
+- **Welcome bar:** three `▌` rows shading light moss, moss, then sea; the brand word in bold moss.
+- **Tool name:** bold, after a moss `●`.
 - **Tool result:** dim.
-- **Failed or denied result:** red, with the word "denied" or "failed".
-- **Code:** cyan, both fenced blocks and inline spans.
+- **Failed or denied result:** red `#f0937e`, with the word "denied" or "failed".
+- **Diffs:** removed lines in warm red on a dark red chip, added lines in light moss on a dark moss chip.
+- **Code:** sea blue `#7fd3ff` on a faint night chip, in fenced blocks and inline spans.
+- **Rules around the editor:** night moss `#3f543a`, brighter moss `#5fbf4a` while a turn runs.
+- **Selection:** ink on moss.
 - **Headings:** bold.
 - **Questions:** yellow `?`.
+- **Spinner:** one pixel walking round a 2x2 square, `▖ ▘ ▝ ▗`.
 - `NO_COLOR` turns styling off.
 
 ## Keys

@@ -27,6 +27,15 @@
   function render(items) {
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     log.replaceChildren();
+    if (!items.length) {
+      // A quiet empty state: the mark, one line, and how to start.
+      const empty = el('div', 'empty');
+      const img = el('img', 'empty-mark');
+      img.src = document.body.dataset.mark || '';
+      img.alt = '';
+      empty.append(img, el('p', 'empty-title', 'What are we building?'), el('p', 'empty-hint', 'Ask about this workspace, or tell it what to change. It asks before it runs anything.'));
+      log.append(empty);
+    }
     for (const item of items) {
       if (item.kind === 'user') {
         log.append(el('div', 'msg user', item.text));
@@ -73,6 +82,7 @@
     stop.hidden = !value;
     send.textContent = value ? 'Steer' : 'Send';
     status.textContent = value ? 'Working…' : '';
+    status.classList.toggle('working', value);
   }
 
   function submit() {

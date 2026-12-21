@@ -63,6 +63,9 @@ Current program:
 - NIM is for testing and development only.
 - Solo human + AI lead agent.
 - A TUI is allowed after R2 (owner, 16 December 2026); desktop, web and IDE wait for engine GA.
+- Every UI (terminal, desktop, VS Code, website) follows one house style: read
+  docs/brand/house-style.md before changing any UI, and keep its copy in the website repo
+  (`DESIGN.md`) in step.
 
 Do not start a checkpoint until the owner says go. Do not mark a checkpoint done without tests and evidence. Update PROGRESS.md at every checkpoint. Never commit .env.local or the NIM key.
 <!-- ramharness:end -->

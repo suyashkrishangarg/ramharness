@@ -234,13 +234,14 @@ class ChatView implements vscode.WebviewViewProvider {
   private html(webview: vscode.Webview): string {
     const script = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', 'chat.js'));
     const style = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', 'chat.css'));
+    const mark = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', 'mark-pixel.svg'));
     const nonce = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
     return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; font-src ${webview.cspSource}; img-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link href="${style}" rel="stylesheet"></head>
-<body>
+<body data-mark="${mark}">
 <div id="log" role="log" aria-live="polite"></div>
 <div id="status"></div>
 <form id="form">

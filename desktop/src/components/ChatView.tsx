@@ -5,6 +5,7 @@ import { ApprovalCard, QuestionCard } from './Prompts';
 import { pickProject } from './Sidebar';
 import { Thread } from './Thread';
 import * as Icon from './icons';
+import { Scene } from './Scene';
 
 const STARTERS = [
   { t: 'Explain this project', d: 'How it is laid out and where to start reading', p: 'Give me a tour of this project: what it does, how it is laid out, and where the main entry points are.' },
@@ -79,7 +80,7 @@ export function ChatView() {
         {topbar}
         <div className="hero">
           <div className="welcome">
-            <Icon.Mark size={64} />
+            <Scene className="scene-welcome" />
             <h1 style={{ font: '600 30px/1.2 var(--display)', letterSpacing: '-0.03em', margin: 0 }}>Pick a folder to work in</h1>
             <p>ramharness reads, edits and runs code inside a project folder. Choose one to start a chat there.</p>
             <button className="btn primary" style={{ height: 40, padding: '0 20px' }} onClick={() => void pickProject()}>
@@ -115,9 +116,7 @@ export function ChatView() {
         {topbar}
         <div className="hero">
           <div className="hero-inner">
-            <div className="hero-mark">
-              <Icon.Mark size={44} />
-            </div>
+            <Scene />
             <h1>{greeting()}. What are we building?</h1>
             <p className="sub">in {project.name}</p>
             {cards}

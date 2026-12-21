@@ -5,20 +5,23 @@ use unicode_width::UnicodeWidthChar;
 
 pub const BOLD: &str = "1";
 pub const DIM: &str = "2";
-pub const RED: &str = "38;2;224;108;117";
-pub const GREEN: &str = "38;2;114;186;128";
-pub const YELLOW: &str = "38;2;229;192;123";
-pub const CYAN: &str = "38;2;122;180;204";
-/// The brand is monochrome: ink is the accent, colour only carries meaning
-/// (red removed or failed, green added, yellow needs you).
-pub const ACCENT: &str = "1;38;2;243;243;241";
-pub const BORDER: &str = "38;2;78;78;76";
-pub const BORDER_RUN: &str = "38;2;150;150;146";
-pub const SELECTED: &str = "1;38;2;12;12;12;48;2;236;236;232";
-pub const DEL_LINE: &str = "38;2;240;160;160;48;2;62;30;32";
-pub const ADD_LINE: &str = "38;2;160;222;170;48;2;26;56;36";
-/// Code in the model's text: brighter ink on a faint chip, not a hue.
-pub const CODE: &str = "38;2;226;226;220;48;2;44;44;42";
+pub const RED: &str = "38;2;240;147;126";
+pub const GREEN: &str = "38;2;143;220;106";
+pub const YELLOW: &str = "38;2;242;211;107";
+pub const CYAN: &str = "38;2;127;211;255";
+/// The ramya ai house style: moss green is the one accent, sea blue is code,
+/// night moss draws the frames. Red, green and yellow still carry meaning
+/// (removed or failed, added, needs you).
+pub const ACCENT: &str = "1;38;2;143;220;106";
+pub const BORDER: &str = "38;2;63;84;58";
+pub const BORDER_RUN: &str = "38;2;95;191;74";
+pub const SELECTED: &str = "1;38;2;14;18;13;48;2;143;220;106";
+pub const DEL_LINE: &str = "38;2;240;170;150;48;2;58;30;28";
+pub const ADD_LINE: &str = "38;2;178;232;150;48;2;28;52;26";
+/// Code in the model's text: sea blue on a faint night chip.
+pub const CODE: &str = "38;2;127;211;255;48;2;24;32;30";
+/// The three shades of the welcome bar, top to bottom: light moss, moss, sea.
+pub const WELCOME: [&str; 3] = ["38;2;143;220;106", "38;2;79;174;60", "38;2;47;143;208"];
 
 /// Renders a compact context-usage bar such as `▓▓░░░░ 32%`.
 pub fn meter(used: u64, total: u64, cells: usize) -> String {
