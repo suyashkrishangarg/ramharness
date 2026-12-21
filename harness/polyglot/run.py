@@ -36,6 +36,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Lock
 
 PROMPT_TAIL = (
     "Use the above instructions to modify the supplied files: {files}\n"
@@ -94,7 +95,8 @@ def run_agent(args, workspace: Path, root: Path, prompt: str, log: Path) -> tupl
     elif args.harness == "opencode":
         # --standalone: its own process, so it reads this run's config and not a running
         # OpenCode service's.
-        command = [opencode_exe(args.exe), "run", "--standalone", "--model", args.model, prompt]
+        command = [opencode_exe(args.exe), "run", "--standalone", "--format", "json",
+                   "--model", args.model, prompt]
         # The same endpoint and model ramharness uses, without touching the user's own
         # OpenCode config; the key comes from GEMINI_API_KEY.
         env["OPENCODE_CONFIG"] = str(Path(__file__).with_name("opencode-gemini.json"))
@@ -151,9 +153,26 @@ def grade(exercise: Path, workspace: Path, tests: list[str]) -> tuple[bool, str]
         return False, f"tests timed out after {TEST_TIMEOUT}s"
 
 
-def ramharness_tokens(args, root: Path) -> int | None:
-    if args.harness != "ramharness":
-        return None
+def opencode_tokens(log: Path) -> int | None:
+    """Input (cached included), output and reasoning tokens over every step, the same sum
+    ramharness reports as `total_tokens`."""
+    total = 0
+    for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.startswith('{"type":"step_finish"'):
+            continue
+        try:
+            tokens = json.loads(line)["part"]["tokens"]
+        except (ValueError, KeyError):
+            continue
+        cache = tokens.get("cache") or {}
+        total += sum(tokens.get(k) or 0 for k in ("input", "output", "reasoning"))
+        total += (cache.get("read") or 0) + (cache.get("write") or 0)
+    return total or None
+
+
+def agent_tokens(args, root: Path, log: Path) -> int | None:
+    if args.harness == "opencode":
+        return opencode_tokens(log)
     try:
         out = subprocess.run(
             [args.exe, "log", "task", "--json", "--root", str(root)],
@@ -208,7 +227,7 @@ def run_task(args, exercise: Path, out_dir: Path, trial: int = 1) -> dict:
     result = {
         "task": exercise.name, "trial": trial, "passed": passed, "agent_exit": code,
         "rate_limit_retries": retries, "seconds": round(seconds, 1),
-        "tokens": ramharness_tokens(args, root),
+        "tokens": agent_tokens(args, root, log),
     }
     shutil.rmtree(work, ignore_errors=True)
     suffix = f" [trial {trial}/{args.trials}]" if args.trials > 1 else ""
@@ -268,6 +287,8 @@ def main() -> None:
     parser.add_argument("--only", nargs="*", default=[])
     parser.add_argument("--show-tests", action="store_true",
                         help="give the agent the test file too (not Aider's rules)")
+    parser.add_argument("--resume", action="store_true",
+                        help="go on with a run that was cut off: skip the tasks --out already has")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--report", nargs="*")
     args = parser.parse_args()
@@ -281,13 +302,32 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     tasks = [e for e in exercises(args.benchmark) if not args.only or e.name in args.only]
     work_items = [(e, t) for t in range(1, args.trials + 1) for e in tasks]
-    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        results = list(pool.map(lambda item: run_task(args, item[0], args.out, item[1]), work_items))
     summary = {
         "harness": args.harness, "model": args.model or args.provider,
-        "show_tests": args.show_tests, "trials": args.trials, "results": results,
+        "show_tests": args.show_tests, "trials": args.trials,
     }
-    (args.out / "results.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    saved = args.out / "results.json"
+    results: list[dict] = []
+    if args.resume and saved.exists():
+        before = json.loads(saved.read_text(encoding="utf-8"))
+        results = before.pop("results")
+        # Results of another model or other rules must not be mixed in.
+        if {**before, "trials": args.trials} != summary:
+            parser.error(f"{saved} holds a different run: {before}")
+        done = {(r["task"], r["trial"]) for r in results}
+        work_items = [(e, t) for e, t in work_items if (e.name, t) not in done]
+    lock = Lock()
+
+    def run_and_save(item: tuple[Path, int]) -> None:
+        result = run_task(args, item[0], args.out, item[1])
+        # Saved after every task, so a run that is cut off can go on with --resume.
+        with lock:
+            results.append(result)
+            results.sort(key=lambda r: (r["trial"], r["task"]))
+            saved.write_text(json.dumps({**summary, "results": results}, indent=2), encoding="utf-8")
+
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        list(pool.map(run_and_save, work_items))
     passed = sum(r["passed"] for r in results)
     print(f"\n{args.harness}: {passed}/{len(results)} passed ({args.trials} trial(s))")
 
