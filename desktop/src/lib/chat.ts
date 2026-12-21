@@ -1,0 +1,104 @@
+// A chat, and what the app keeps about it.
+
+import type { LineNote } from './attach';
+import type { Branch } from './branches';
+import type { ModelSettings } from './models';
+import type { AppSettings, PermissionMode } from './settings';
+import { Transcript } from './transcript';
+
+export interface Project {
+  path: string;
+  name: string;
+  /** The user's trust decision: true lets the agent run commands here;
+   * false is "not now"; absent means not asked yet. */
+  trusted?: boolean;
+}
+
+export interface SessionRow {
+  session_id: string;
+  status: string;
+  event_count: number;
+  started_at_ms: number;
+  updated_at_ms: number;
+  session_dir: string;
+}
+
+export interface SessionMeta {
+  title?: string;
+  project?: string;
+  pinned?: boolean;
+  deleted?: boolean;
+  /** The chat's model settings, kept for when it is opened again. */
+  modelSettings?: ModelSettings;
+  renamed?: boolean;
+  /** Started by a scheduled task. */
+  scheduled?: boolean;
+  /** Set on an edited version of another chat; see `branches.ts`. */
+  branch?: Branch;
+  /** On the first version: the one the list shows. */
+  shown?: string;
+  /** A question asked on the side of this chat. */
+  side?: string;
+  /** Out of the list, but kept. */
+  archived?: boolean;
+  /** Finished or stopped for an answer while another chat was open. */
+  unread?: boolean;
+}
+
+export interface Approval {
+  id: number;
+  tool: string;
+  summary: string;
+}
+
+export interface QuestionOption {
+  label: string;
+  description?: string;
+}
+export interface Question {
+  id: number;
+  questions: { question: string; header?: string; options: QuestionOption[]; multiSelect?: boolean }[];
+}
+
+export interface Attachment {
+  name: string;
+  dataUrl: string;
+}
+
+export class Chat {
+  sessionId: string | null = null;
+  transcript = new Transcript();
+  live = false;
+  busy = false;
+  loading = false;
+  approvals: Approval[] = [];
+  /** Tools the user allowed for the rest of this chat. */
+  allowed = new Set<string>();
+  questions: Question[] = [];
+  queue: { text: string; images: Attachment[] }[] = [];
+  optimistic: { text: string; images: Attachment[] } | null = null;
+  model: string;
+  modelSettings: ModelSettings;
+  plan: boolean;
+  mode: PermissionMode;
+  draft = '';
+  /** Comments on changes, sent with the next message. */
+  notes: LineNote[] = [];
+  /** The open side chat, by its session. */
+  side: string | null = null;
+  /** In a side chat: where its own messages start; the ones before are the chat's. */
+  from = 0;
+  /** Set for a chat a scheduled task started: the task's name. */
+  scheduled?: string;
+  onStarted?: (sessionId: string) => void;
+  constructor(
+    readonly key: string,
+    public project: string,
+    s: AppSettings,
+  ) {
+    this.model = s.defaultModel;
+    this.modelSettings = s.modelSettings;
+    this.plan = s.planByDefault;
+    this.mode = s.permissionMode;
+  }
+}

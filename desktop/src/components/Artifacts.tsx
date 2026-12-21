@@ -3,7 +3,7 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { openPath, openUrl } from '@tauri-apps/plugin-opener';
-import { type Artifact, type ArtifactBlock, EXTENSIONS, KIND_NAMES, type ArtifactKind, slug } from '../lib/artifacts';
+import { type Artifact, type ArtifactBlock, EXTENSIONS, KIND_NAMES, type ArtifactKind, dress, slug } from '../lib/artifacts';
 import { joinPath, native } from '../lib/bridge';
 import { highlight } from '../lib/markdown';
 import { type Chat, store, useStore } from '../lib/store';
@@ -59,13 +59,15 @@ function Frame({ id, html, folder, onError }: { id: string; html: string; folder
   const [url, setUrl] = useState('');
   const frame = useRef<HTMLIFrameElement>(null);
   const network = s.settings.allowNetwork;
+  const root = document.documentElement;
+  const page = dress(html, root.dataset.theme === 'dark', (name) => getComputedStyle(root).getPropertyValue(name).trim());
   useEffect(() => {
     let live = true;
-    native.artifactPut(slug(id), html, folder, network).then((u) => live && setUrl(u), (e) => live && onError(String(e)));
+    native.artifactPut(slug(id), page, folder, network).then((u) => live && setUrl(u), (e) => live && onError(String(e)));
     return () => {
       live = false;
     };
-  }, [id, html, folder, network]);
+  }, [id, page, folder, network]);
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow || e.data?.ramharness !== 'artifact') return;
@@ -202,7 +204,7 @@ export function ArtifactPanel({ chat }: { chat: Chat }) {
             <button role="tab" aria-selected={tab === 'code'} className={tab === 'code' ? 'on' : ''} onClick={() => setTab('code')}>Code</button>
           </div>
         )}
-        {a.open && <span className="pill"><span className="dot busy" /> Writing</span>}
+        {a.open && <span className="d">Writing…</span>}
         {(a.kind === 'html' || a.path) && !a.open && (
           <button className="icon-btn sm" title="Reload" onClick={() => setRun(run + 1)}><Icon.Retry size={14} /></button>
         )}

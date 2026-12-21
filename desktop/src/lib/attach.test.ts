@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { splitFiles, withFiles } from './attach';
+import { splitFiles, withFiles, withNotes } from './attach';
 
 describe('attached files', () => {
   it('come back as names, with the message as it was written', () => {
@@ -9,5 +9,14 @@ describe('attached files', () => {
   });
   it('leaves an ordinary message alone', () => {
     expect(splitFiles('hello <b>')).toEqual({ text: 'hello <b>', files: [] });
+  });
+});
+
+describe('comments on lines', () => {
+  it('name the file and the line, after the message or alone', () => {
+    const note = { path: 'src/a.ts', line: '  const x = 1;', text: 'Name this better' };
+    expect(withNotes('', [note])).toBe('src/a.ts, at "const x = 1;":\nName this better');
+    expect(withNotes('Fix these', [note, note]).startsWith('Fix these\n\nsrc/a.ts')).toBe(true);
+    expect(withNotes('Hi', [])).toBe('Hi');
   });
 });

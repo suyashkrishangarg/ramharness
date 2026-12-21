@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { ask } from '@tauri-apps/plugin-dialog';
+import type { LineNote } from '../lib/attach';
 import { renderMarkdown } from '../lib/markdown';
 import { diffLines, type ToolChange } from '../lib/transcript';
 import * as Icon from './icons';
@@ -93,8 +94,44 @@ export function CopyButton({ text, title = 'Copy' }: { text: string; title?: str
   );
 }
 
-export function DiffView({ change }: { change: ToolChange }) {
+/** `notes` lets the user comment on a line; the comments are kept by the caller. */
+export interface DiffNotes {
+  list: LineNote[];
+  add: (line: string, text: string) => void;
+  remove: (note: LineNote) => void;
+}
+
+function NoteBox({ onSave, onClose }: { onSave: (text: string) => void; onClose: () => void }) {
+  const [text, setText] = useState('');
+  const save = () => {
+    if (text.trim()) onSave(text.trim());
+    onClose();
+  };
+  return (
+    <form className="line-note" onSubmit={(e) => { e.preventDefault(); save(); }}>
+      <textarea
+        autoFocus
+        rows={2}
+        value={text}
+        aria-label="Comment on this line"
+        placeholder="What should change here?"
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') { e.stopPropagation(); onClose(); }
+          if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); }
+        }}
+      />
+      <div>
+        <button type="button" className="btn sm ghost" onClick={onClose}>Cancel</button>
+        <button className="btn sm primary" disabled={!text.trim()}>Comment</button>
+      </div>
+    </form>
+  );
+}
+
+export function DiffView({ change, notes }: { change: ToolChange; notes?: DiffNotes }) {
   const lines = diffLines(change);
+  const [at, setAt] = useState<number | null>(null);
   const shown = lines.slice(0, 600);
   return (
     <div className="diff">
@@ -104,10 +141,22 @@ export function DiffView({ change }: { change: ToolChange }) {
         ) : l.type === 'file' ? (
           <div key={i} className="ln file">{l.text}</div>
         ) : (
-          <div key={i} className={`ln ${l.type}`}>
-            <span className="g">{l.type === 'add' ? '+' : l.type === 'del' ? '−' : ' '}</span>
-            <span>{l.text || ' '}</span>
-          </div>
+          <Fragment key={i}>
+            <div className={`ln ${l.type}`}>
+              <span className="g">{l.type === 'add' ? '+' : l.type === 'del' ? '−' : ' '}</span>
+              <span>{l.text || ' '}</span>
+              {notes && l.text.trim() && (
+                <button className="add-note" title="Comment on this line" onClick={() => setAt(i)}><Icon.Comment size={13} /></button>
+              )}
+            </div>
+            {at === i && notes && <NoteBox onSave={(text) => notes.add(l.text, text)} onClose={() => setAt(null)} />}
+            {notes?.list.filter((n) => n.line === l.text).map((n, k) => (
+              <div key={k} className="line-note kept">
+                <span>{n.text}</span>
+                <button className="icon-btn sm" title="Remove this comment" onClick={() => notes.remove(n)}><Icon.X size={12} /></button>
+              </div>
+            ))}
+          </Fragment>
         ),
       )}
       {lines.length > shown.length && <div className="ln hunk">… {lines.length - shown.length} more lines</div>}

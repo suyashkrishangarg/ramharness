@@ -17,11 +17,28 @@ export function withFiles(message: string, files: TextFile[]): string {
   }, message).trimStart();
 }
 
+/** What the user said about one line of a change. */
+export interface LineNote {
+  path: string;
+  line: string;
+  text: string;
+}
+
+/** Comments travel as plain text, so they read the same to the model and in the chat. */
+export function withNotes(message: string, notes: LineNote[]): string {
+  return [message, ...notes.map((n) => `${n.path}, at "${n.line.trim().slice(0, 160)}":\n${n.text}`)].filter(Boolean).join('\n\n');
+}
+
 /** The message as a person wrote it, and the names of the files that came with it. */
 export function splitFiles(prompt: string): { text: string; files: string[] } {
   const files: string[] = [];
   const text = prompt.replace(TAG, (_, name: string) => (files.push(name), ''));
   return { text: text.trim(), files };
+}
+
+/** `prompt` with other words, and the files it came with. */
+export function withWords(prompt: string, words: string): string {
+  return [words.trim(), ...(prompt.match(TAG) ?? []).map((f) => f.trim())].filter(Boolean).join('\n\n');
 }
 
 /** Whether bytes read as text are really text: a zero character means they are not. */

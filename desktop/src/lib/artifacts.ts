@@ -120,3 +120,22 @@ export function collect(items: Item[], blocks: (text: string) => ArtifactBlock[]
   }
   return [...found.values()];
 }
+
+const TOKENS = ['bg', 'raised', 'line-strong', 'text', 'muted', 'accent', 'on-accent', 'sea-text'] as const;
+
+/**
+ * Gives a page with no styling of its own the app's look, so it is not raw browser controls on
+ * white. A page that brings any styles is left exactly as it was written.
+ */
+export function dress(html: string, dark: boolean, token: (name: string) => string): string {
+  if (/<style|\sstyle\s*=|<link\b[^>]*stylesheet|<svg|<canvas|tailwind|\.style\b|cssText/i.test(html)) return html;
+  const v = Object.fromEntries(TOKENS.map((name) => [name, token(`--${name}`)])) as Record<(typeof TOKENS)[number], string>;
+  const css = `:root{color-scheme:${dark ? 'dark' : 'light'};accent-color:${v.accent}}
+body{margin:0;padding:24px;background:${v.bg};color:${v.text};font:15px/1.6 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+h1,h2,h3{line-height:1.25;font-weight:600}a{color:${v['sea-text']}}small{color:${v.muted}}
+input:not([type=range],[type=checkbox],[type=radio],[type=color]),select,textarea,button{font:inherit;color:inherit;background:${v.raised};border:1px solid ${v['line-strong']};border-radius:6px;padding:6px 10px}
+button{cursor:pointer}button[type=submit]{background:${v.accent};color:${v['on-accent']};border-color:transparent}
+table{border-collapse:collapse}th,td{text-align:left;padding:7px 12px;border-bottom:1px solid ${v['line-strong']}}`;
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0] ?? '';
+  return `${doctype}<style>${css}</style>${html.slice(doctype.length)}`;
+}

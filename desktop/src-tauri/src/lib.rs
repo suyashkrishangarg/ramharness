@@ -4,6 +4,7 @@
 //! client, not a dependency).
 
 mod artifacts;
+mod tools;
 
 use std::collections::HashMap;
 use std::io::BufRead;
@@ -441,6 +442,7 @@ pub fn run() {
             env_present,
             launch_folder,
             artifacts::artifact_put,
+            tools::tool,
         ])
         .register_uri_scheme_protocol("artifact", |context, request| {
             let pages = context.app_handle().state::<artifacts::Pages>();

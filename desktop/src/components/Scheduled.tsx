@@ -26,7 +26,7 @@ function Editor({ start, onDone }: { start: Schedule; onDone: () => void }) {
   const ready = v.name.trim() && v.prompt.trim() && v.project;
   return (
     <form
-      className="card schedule-form"
+      className="schedule-form"
       onSubmit={(e) => {
         e.preventDefault();
         if (!ready) return;
@@ -70,8 +70,9 @@ function Editor({ start, onDone }: { start: Schedule; onDone: () => void }) {
       </div>
       <div className="form-line">
         <label>
-          <span>Project</span>
+          <span>Folder</span>
           <select className="select" value={v.project} onChange={(e) => set({ project: e.target.value })}>
+            <option value={s.looseFolder}>No folder</option>
             {s.projects.map((p) => <option key={p.path} value={p.path}>{p.name}</option>)}
           </select>
         </label>
@@ -103,7 +104,7 @@ export function Scheduled() {
   const s = useStore();
   const [editing, setEditing] = useState<Schedule | null>(null);
   const blank = (from: Partial<Schedule> = {}): Schedule => ({
-    id: crypto.randomUUID(), name: '', prompt: '', project: s.activeProject ?? s.projects[0]?.path ?? '', model: '',
+    id: crypto.randomUUID(), name: '', prompt: '', project: s.folder, model: '',
     mode: 'read-only', cadence: 'weekdays', time: '09:00', day: 1, enabled: true, runs: [], ...from,
   });
   return (
@@ -111,22 +112,21 @@ export function Scheduled() {
       <div className="page-inner page">
         <div className="page-title">
           <h3>Scheduled</h3>
-          {!editing && s.projects.length > 0 && (
+          {!editing && (
             <button className="btn primary" onClick={() => setEditing(blank())}><Icon.Plus size={15} /> New task</button>
           )}
         </div>
         <p className="lead">Work the agent starts on its own, each time in a new chat. Tasks run while ramharness is open; one you missed runs when you open it again.</p>
         {editing && <Editor key={editing.id} start={editing} onDone={() => setEditing(null)} />}
-        {!s.projects.length && <div className="blank"><Icon.Clock size={26} /><b>Open a project first</b><span>A task works inside a project folder.</span></div>}
-        <div className="schedule-list">
+        <div className="card">
           {s.schedules.filter((t) => t.id !== editing?.id).map((t) => {
             const last = t.runs[0];
             return (
-              <div key={t.id} className="card schedule">
+              <div key={t.id} className="schedule">
                 <div className="lbl">
                   <b>{t.name}</b>
                   <span className="d">
-                    {describe(t)} · {s.projects.find((p) => p.path === t.project)?.name ?? 'project removed'}
+                    {describe(t)} · {s.projects.find((p) => p.path === t.project)?.name ?? (t.project === s.looseFolder ? 'no folder' : 'folder removed')}
                     {t.enabled && t.nextAt ? ` · next ${when(t.nextAt)}` : ''}
                   </span>
                   {last && (
@@ -147,12 +147,11 @@ export function Scheduled() {
             );
           })}
         </div>
-        {!editing && !s.schedules.length && s.projects.length > 0 && (
+        {!editing && !s.schedules.length && (
           <div className="starters">
             {IDEAS.map((idea) => (
-              <button key={idea.name} className="starter" onClick={() => setEditing(blank(idea))}>
-                <b>{idea.name}</b>
-                {describe({ ...blank(), ...idea })}
+              <button key={idea.name} onClick={() => setEditing(blank(idea))}>
+                <Icon.Plus size={16} /> <span>{idea.name}, {describe({ ...blank(), ...idea }).toLowerCase()}</span>
               </button>
             ))}
           </div>

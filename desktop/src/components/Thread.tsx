@@ -5,11 +5,11 @@ import { diffStats } from '../lib/transcript';
 import { relativeTo } from '../lib/bridge';
 import type { Chat } from '../lib/store';
 import { store } from '../lib/store';
-import { splitFiles } from '../lib/attach';
 import { modelName } from '../lib/models';
 import { ArtifactCard, InlineDiagram } from './Artifacts';
 import { CopyButton, DiffView, Markdown, confirmAction, formatDuration, formatTokens } from './common';
 import * as Icon from './icons';
+import { Bubble, UserMessage } from './UserMessage';
 
 const GenUI = lazy(() => import('./GenUI'));
 
@@ -149,30 +149,6 @@ function ToolRow({ t, root, defaultOpen }: { t: ToolItem; root: string; defaultO
   );
 }
 
-/** What you said: files as chips, and a very long message folded. */
-function Bubble({ text: prompt, pending }: { text: string; pending?: boolean }) {
-  const [open, setOpen] = useState(false);
-  const { text, files } = splitFiles(prompt);
-  const long = text.length > 1200 || text.split('\n').length > 16;
-  return (
-    <>
-      {files.length > 0 && (
-        <div className="imgs">
-          {files.map((name) => (
-            <span key={name} className="file-chip"><Icon.File size={14} /><span>{name}</span></span>
-          ))}
-        </div>
-      )}
-      {text && (
-        <div className={`bubble ${pending ? 'pending' : ''}`}>
-          <div className={long && !open ? 'folded' : ''}>{text}</div>
-          {long && <button className="more" onClick={() => setOpen(!open)}>{open ? 'Show less' : 'Show all'}</button>}
-        </div>
-      )}
-    </>
-  );
-}
-
 /** What the model thought, folded away once it answers. */
 function Thinking({ item, live }: { item: Extract<Item, { kind: 'thinking' }>; live: boolean }) {
   const [open, setOpen] = useState(false);
@@ -252,8 +228,8 @@ function ErrorLine({ text }: { text: string }) {
   const more = title !== text;
   return (
     <div className="status-line error">
-      <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-        <span style={{ flex: 1 }}>{title}</span>
+      <div className="line">
+        <span className="grow">{title}</span>
         {fix && (
           <button className="btn sm" onClick={() => store.openSettings(fix)}>
             {fix === 'keys' ? 'API keys' : fix === 'models' ? 'Models' : 'Engine'}
@@ -270,28 +246,21 @@ function ErrorLine({ text }: { text: string }) {
   );
 }
 
-function TurnEnd({ item, chat, prompt, answer }: { item: Extract<Item, { kind: 'turnEnd' }>; chat: Chat; prompt?: string; answer?: string }) {
-  const stats = store.settings.showTurnStats;
+function TurnEnd({ item, chat, turn, answer, last }: { item: Extract<Item, { kind: 'turnEnd' }>; chat: Chat; turn: number; answer?: string; last: boolean }) {
   const u = item.usage;
+  const facts = store.settings.showTurnStats
+    ? [
+        item.durationMs !== undefined && `${item.status === 'cancelled' ? 'Stopped after' : 'Worked for'} ${formatDuration(item.durationMs)}`,
+        u?.total_tokens && `${formatTokens(u.total_tokens)} tokens`,
+        item.model && modelName(item.model),
+      ].filter(Boolean)
+    : [];
   return (
-    <div className="turn-end">
-      {stats && item.durationMs !== undefined && <span>{item.status === 'cancelled' ? 'Stopped after' : 'Worked for'} {formatDuration(item.durationMs)}</span>}
-      {stats && u?.total_tokens ? (
-        <>
-          <span className="sep">·</span>
-          <span title={`${u.input_tokens ?? 0} in · ${u.output_tokens ?? 0} out · ${u.cached_input_tokens ?? 0} cached`}>{formatTokens(u.total_tokens)} tokens</span>
-        </>
-      ) : null}
-      {stats && item.model && (
-        <>
-          <span className="sep">·</span>
-          <span title={item.model}>{modelName(item.model)}</span>
-        </>
-      )}
+    <div className={`turn-end ${last ? 'last' : ''}`}>
       <span className="acts">
         {answer && <CopyButton text={answer} title="Copy answer" />}
-        {prompt && !chat.busy && (
-          <button className="icon-btn sm" title="Send again" onClick={() => void store.send(chat, prompt)}>
+        {turn >= 0 && !chat.busy && !chat.from && (
+          <button className="icon-btn sm" title="Try again: this reply is kept as another version" onClick={() => void store.resend(chat, turn, chat.transcript.prompts()[turn].text)}>
             <Icon.Retry size={14} />
           </button>
         )}
@@ -307,6 +276,7 @@ function TurnEnd({ item, chat, prompt, answer }: { item: Extract<Item, { kind: '
           </button>
         )}
       </span>
+      <span className="facts" title={u ? `${u.input_tokens ?? 0} tokens in, ${u.cached_input_tokens ?? 0} of them cached, ${u.output_tokens ?? 0} out` : undefined}>{facts.join(' · ')}</span>
     </div>
   );
 }
@@ -316,10 +286,10 @@ function lastTurnEnd(items: Item[]): Item | undefined {
   return undefined;
 }
 
-export function Thread({ chat, onEdit }: { chat: Chat; onEdit: (text: string) => void }) {
+export function Thread({ chat }: { chat: Chat }) {
   const t = chat.transcript;
-  const list = blocks(t.items);
-  let lastPrompt = '';
+  const list = blocks(chat.from ? t.items.slice(chat.from) : t.items);
+  let turn = -1;
   let lastAnswer = '';
   const lastIndex = list.length - 1;
   const made = store.artifacts(chat);
@@ -339,40 +309,9 @@ export function Thread({ chat, onEdit }: { chat: Chat; onEdit: (text: string) =>
         const it = b.item;
         switch (it.kind) {
           case 'user':
-            lastPrompt = it.text;
+            if (it.seq !== undefined) turn = t.prompts().indexOf(it);
             lastAnswer = '';
-            return (
-              <div key={it.id} className="msg-wrap">
-                <div className="msg-user">
-                  <div>
-                    {it.images && (
-                      <div className="imgs">
-                        {it.images.map((src, n) => (
-                          <img key={n} src={src} alt="Attached" />
-                        ))}
-                      </div>
-                    )}
-                    <Bubble text={it.text} pending={it.pending} />
-                    {it.steer && (
-                      <div className="bubble-note">
-                        {it.pending ? 'Sending: read at the next step' : it.unread ? 'Not read: the turn stopped first' : 'Sent while it worked'}
-                      </div>
-                    )}
-                  </div>
-                </div>
-                <div className="msg-actions user-actions">
-                  <CopyButton text={it.text} />
-                  <button className="icon-btn sm" title="Edit and send again" onClick={() => onEdit(it.text)}>
-                    <Icon.Pencil size={14} />
-                  </button>
-                  {it.unread && !chat.busy && (
-                    <button className="icon-btn sm" title="Send it now" onClick={() => void store.send(chat, it.text)}>
-                      <Icon.ArrowUp size={14} />
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
+            return <UserMessage key={it.id} chat={chat} item={it} />;
           case 'assistant':
             if (!it.text && !it.streaming) return null;
             lastAnswer = it.text;
@@ -385,23 +324,18 @@ export function Thread({ chat, onEdit }: { chat: Chat; onEdit: (text: string) =>
             return <Thinking key={it.id} item={it} live={it.streaming && chat.busy} />;
           case 'note':
             return (
-              <div key={it.id} className="note">
-                <span className="bar" />
-                <span>
-                  {it.source}: {it.text}
-                </span>
-              </div>
+              <div key={it.id} className="note">{it.source}: {it.text}</div>
             );
           case 'status':
             return it.tone === 'error' ? <ErrorLine key={it.id} text={it.text} /> : (
-              <div key={it.id} className="status-line info">
+              <div key={it.id} className="status-line">
                 {it.text}
               </div>
             );
           case 'turnEnd':
             return (
               <div key={it.id}>
-                <TurnEnd item={it} chat={chat} prompt={lastPrompt} answer={lastAnswer} />
+                <TurnEnd item={it} chat={chat} turn={turn} answer={lastAnswer} last={i === lastIndex} />
                 {chat.plan && !chat.busy && it.status === 'completed' && it === lastTurnEnd(t.items) && (
                   <div className="plan-go">
                     <button
@@ -412,7 +346,7 @@ export function Thread({ chat, onEdit }: { chat: Chat; onEdit: (text: string) =>
                     >
                       Carry out this plan
                     </button>
-                    <span className="hint">Leaves plan mode and lets the agent make the changes. Or reply to change the plan.</span>
+                    <span className="d">Leaves plan mode and lets the agent make the changes. Or reply to change the plan.</span>
                   </div>
                 )}
               </div>
@@ -438,7 +372,7 @@ export function Thread({ chat, onEdit }: { chat: Chat; onEdit: (text: string) =>
       {chat.busy && !t.items.some((x) => (x.kind === 'assistant' || x.kind === 'thinking') && x.streaming) && !t.items.some((x) => x.kind === 'tool' && x.status === 'running') && (
         <div className="thinking">
           <span className="mark-anim">
-            <Icon.Mark size={18} />
+            <Icon.Mark size={22} />
           </span>
           <span>{chat.approvals.length ? 'Waiting for your approval' : chat.questions.length ? 'Waiting for your answer' : t.activity || 'Thinking'}</span>
         </div>

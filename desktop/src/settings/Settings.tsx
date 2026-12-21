@@ -8,8 +8,9 @@ import { type SettingsPage, store, useStore } from '../lib/store';
 import type { UpdateState } from '../lib/updater';
 import { Row, Switch, confirmAction, useDismiss } from '../components/common';
 import { MODES } from '../components/Composer';
-import { ModelPicker, ModelTuning } from '../components/ModelPicker';
-import { modelName, providerName } from '../lib/models';
+import { ModelPicker } from '../components/ModelPicker';
+import { ModelTuning } from '../components/ModelTuning';
+import { modelName, patched, providerName } from '../lib/models';
 import * as Icon from '../components/icons';
 
 /** Add-ons share one page, with a tab each. */
@@ -159,7 +160,7 @@ function General() {
             <button className={v.sendKey === 'ctrl-enter' ? 'on' : ''} onClick={() => s.update({ sendKey: 'ctrl-enter' })}>Ctrl+Enter</button>
           </div>
         </Row>
-        <Row title="Generative UI" desc="Let the agent answer with interactive charts, tables, choices and forms where they help (OpenUI). Adds about 9k tokens to each request.">
+        <Row title="Generative UI" desc="Let the agent answer with charts, tables, choices and forms where they help.">
           <Switch on={v.generativeUi} onChange={(x) => s.update({ generativeUi: x })} />
         </Row>
         <Row title="Show tool details" desc="Expand every tool call instead of summarizing it.">
@@ -228,7 +229,7 @@ function DefaultModel() {
   return (
     <div style={{ position: 'relative' }}>
       <button className="btn" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {modelName(route)} <span className="faint">{providerName(route)}</span>
+        {modelName(route)} <span className="d">{providerName(route)}</span>
         <Icon.ChevronDown size={13} />
       </button>
       {open && <ModelPicker up={false} current={route} onPick={(r) => s.update({ defaultModel: r })} onClose={() => setOpen(false)} />}
@@ -249,9 +250,8 @@ function Models() {
         <Row stack title="How it answers" desc="What new chats start with. Each chat can change it from the model button in the message box.">
           <ModelTuning
             route={s.defaultRoute}
-            effort={v.effort}
-            temperature={v.temperature}
-            onChange={(patch) => s.update(patch)}
+            settings={v.modelSettings}
+            onChange={(patch) => s.update({ modelSettings: patched(v.modelSettings, patch) })}
           />
         </Row>
         <Row title="Agent profile" desc="Standard has file tools; minimal has one shell tool; chat has no tools.">
@@ -317,7 +317,7 @@ function KeyRow({ k, stored, inEnv, onChange }: { k: (typeof KEYS)[number]; stor
       await native.secretSet(k.name, value);
       setVal('');
       onChange();
-      void store.refreshKeys().then(() => store.loadCatalog(true));
+      void store.refreshKeys().then(() => store.loadCatalog());
       store.toast(value ? `${k.provider} key saved` : `${k.provider} key removed`, 'ok');
       void store.restartIdleEngines();
     } catch (e) {
@@ -706,6 +706,8 @@ const SHORTCUTS: [string, string][] = [
   ['Ctrl+,', 'Settings'],
   ['Ctrl+B', 'Show or hide the sidebar'],
   ['Ctrl+O', 'Open a project folder'],
+  ['Ctrl+J', 'Show or hide the panel'],
+  ['Ctrl+;', 'Ask on the side'],
   ['Ctrl+Shift+E', 'Changes panel'],
   ['Ctrl+Shift+F', 'Files panel'],
   ['Enter', 'Send (or steer a running turn)'],
@@ -760,7 +762,7 @@ function About() {
           <Icon.Mark size={46} />
         </div>
         <div>
-          <div style={{ font: '600 22px var(--display)', letterSpacing: '-0.02em' }}>ramharness</div>
+          <div style={{ font: '600 24px var(--pixel)' }}>ramharness</div>
           <div className="muted">Desktop {version || '(version unknown)'} · a model-agnostic coding agent</div>
         </div>
       </div>

@@ -1,272 +1,265 @@
+// The list of chats, the way to the other pages, and the app's own menu.
+
 import { useEffect, useMemo, useState } from 'react';
-import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { type SessionRow, store, useStore } from '../lib/store';
-import { confirmAction, relativeDay, useDismiss } from './common';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { type SessionRow, useStore } from '../lib/store';
+import { Nav } from './Chrome';
+import { Menu, type MenuEntry } from './Menu';
+import { chatEntries } from './chat-actions';
+import { relativeDay } from './common';
 import * as Icon from './icons';
 
-export async function pickProject(): Promise<void> {
-  const dir = await openDialog({ directory: true, title: 'Open a project folder' });
-  if (typeof dir === 'string') store.addProject(dir);
-}
+const RELEASES = 'https://github.com/suyashkrishangarg/ramharness/releases';
+const PAGE = 40;
 
-function ProjectMenu({ onClose }: { onClose: () => void }) {
+/** A title that turns into a field to rename the chat in. */
+export function ChatTitle({ id, title, editing, onDone }: { id: string; title: string; editing: boolean; onDone: () => void }) {
   const s = useStore();
-  const ref = useDismiss<HTMLDivElement>(true, onClose);
+  if (!editing) return <>{title}</>;
   return (
-    <div className="pop down" ref={ref} style={{ left: 10, right: 10 }}>
-      <div className="pop-label">Projects</div>
-      {s.projects.map((p) => (
-        <div key={p.path} style={{ display: 'flex', alignItems: 'center' }}>
-          <button
-            className="opt"
-            onClick={() => {
-              s.selectProject(p.path);
-              onClose();
-            }}
-          >
-            <Icon.Folder size={15} />
-            <span className="main">
-              <span>{p.name}</span>
-              <span className="d">{p.path}</span>
-            </span>
-            {s.activeProject === p.path && <Icon.Check size={15} className="tick" />}
-          </button>
-          <button className="icon-btn sm" title="Remove from list" onClick={() => s.removeProject(p.path)}>
-            <Icon.X size={13} />
-          </button>
-        </div>
-      ))}
-      {s.projects.length > 0 && <div className="menu-sep" />}
-      <button
-        className="opt"
-        onClick={() => {
-          onClose();
-          void pickProject();
-        }}
-      >
-        <Icon.Plus size={15} /> Open folder…
-      </button>
-    </div>
+    <input
+      autoFocus
+      aria-label="Chat name"
+      defaultValue={title}
+      onFocus={(e) => e.target.select()}
+      onClick={(e) => e.stopPropagation()}
+      onBlur={(e) => {
+        const name = e.target.value.trim();
+        if (name && name !== title) s.setMeta(id, { title: name, renamed: true });
+        onDone();
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') e.currentTarget.blur();
+        if (e.key === 'Escape') {
+          e.currentTarget.value = title;
+          e.currentTarget.blur();
+        }
+      }}
+    />
   );
 }
 
-function RowMenu({ id, onRename, onClose }: { id: string; onRename: () => void; onClose: () => void }) {
-  const s = useStore();
-  const ref = useDismiss<HTMLDivElement>(true, onClose);
-  const pinned = !!s.meta[id]?.pinned;
-  return (
-    <div className="pop down" ref={ref} style={{ right: 0, minWidth: 180 }}>
-      <button className="opt" onClick={() => { s.setMeta(id, { pinned: !pinned }); onClose(); }}>
-        <Icon.Pin size={15} /> {pinned ? 'Unpin' : 'Pin'}
-      </button>
-      <button className="opt" onClick={() => { onRename(); onClose(); }}>
-        <Icon.Pencil size={15} /> Rename
-      </button>
-      <div className="menu-sep" />
-      <button
-        className="opt danger"
-        onClick={() => {
-          onClose();
-          void confirmAction('Delete this chat? Its history is removed from disk.', 'Delete', true).then((ok) => { if (ok) void s.deleteSession(id); });
-        }}
-      >
-        <Icon.Trash size={15} /> Delete
-      </button>
-    </div>
-  );
-}
-
-function ChatRow({ row, active, busy }: { row: SessionRow; active: boolean; busy: boolean }) {
+function ChatRow({ id }: { id: string }) {
   const s = useStore();
   const [menu, setMenu] = useState(false);
   const [editing, setEditing] = useState(false);
-  const title = s.titleFor(row.session_id) ?? '…';
+  const title = s.titleFor(id) ?? '…';
+  const chat = s.openChat(id);
+  const active = s.view === 'chat' && s.active()?.sessionId === id;
+  const waiting = !!chat && chat.approvals.length + chat.questions.length > 0;
+  const open = () => void s.openSession(id);
+  const project = s.projects.find((p) => p.path === s.meta[id]?.project)?.name;
   return (
-    <div style={{ position: 'relative' }}>
-      <div
-        role="button"
-        tabIndex={0}
-        className={`chat-row ${active ? 'on' : ''}`}
-        onClick={() => void s.openSession(row.session_id)}
-        onKeyDown={(e) => e.key === 'Enter' && void s.openSession(row.session_id)}
-        title={title}
-      >
-        {busy && <span className="dot busy" />}
-        {s.meta[row.session_id]?.pinned && !busy && <Icon.Pin size={12} className="faint" />}
-        <span className="t">
-          {editing ? (
-            <input
-              autoFocus
-              defaultValue={title}
-              onClick={(e) => e.stopPropagation()}
-              onBlur={(e) => {
-                const v = e.target.value.trim();
-                if (v) s.setMeta(row.session_id, { title: v, renamed: true });
-                setEditing(false);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                if (e.key === 'Escape') setEditing(false);
-              }}
-            />
-          ) : (
-            title
-          )}
-        </span>
-        <button
-          className="icon-btn sm row-menu"
-          title="More"
-          onClick={(e) => {
-            e.stopPropagation();
-            setMenu(!menu);
-          }}
-        >
-          <Icon.Dots size={15} />
-        </button>
-      </div>
-      {menu && <RowMenu id={row.session_id} onRename={() => setEditing(true)} onClose={() => setMenu(false)} />}
+    <div
+      role="button"
+      tabIndex={0}
+      className={`chat-row ${active ? 'on' : ''} ${menu ? 'menu-open' : ''}`}
+      aria-current={active || undefined}
+      title={project ? `${title}\n${project}` : title}
+      onClick={open}
+      onDoubleClick={() => setEditing(true)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') open();
+        if (e.key === 'F2') setEditing(true);
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setMenu(true);
+      }}
+    >
+      <span className="t"><ChatTitle id={id} title={title} editing={editing} onDone={() => setEditing(false)} /></span>
+      {waiting ? (
+        <span className="mark wait" title="Needs you">?</span>
+      ) : chat?.busy ? (
+        <span className="spin mark" role="img" aria-label="Working" />
+      ) : (
+        s.meta[id]?.unread && !active && <span className="mark unread" role="img" aria-label="Not read yet" />
+      )}
+      <Menu title="More" className="icon-btn sm row-menu" width={210} items={() => chatEntries(id, () => setEditing(true))} open={menu} onOpen={setMenu}>
+        <Icon.Dots size={16} />
+      </Menu>
     </div>
+  );
+}
+
+function Group({ label, rows, folded = false, children }: { label: string; rows: SessionRow[]; folded?: boolean; children?: React.ReactNode }) {
+  const s = useStore();
+  const [open, setOpen] = useState(!folded);
+  const [max, setMax] = useState(PAGE);
+  const shown = open ? rows.slice(0, max) : [];
+  useEffect(() => {
+    void s.fillTitles(shown.map((r) => r.session_id));
+  }, [rows, open, max]);
+  if (!rows.length && !children) return null;
+  return (
+    <section className="side-group">
+      <div className="side-label">
+        <button onClick={() => setOpen(!open)} aria-expanded={open}>
+          {label}
+          <Icon.ChevronDown size={13} style={{ transform: open ? undefined : 'rotate(-90deg)' }} />
+        </button>
+        {children}
+      </div>
+      {shown.map((r) => <ChatRow key={r.session_id} id={r.session_id} />)}
+      {open && rows.length > max && (
+        <button className="side-more" onClick={() => setMax(max + PAGE)}>Show more</button>
+      )}
+    </section>
+  );
+}
+
+/** Which chats to list, and how. */
+function ListMenu() {
+  const s = useStore();
+  const { scope, group, archived } = s.list;
+  return (
+    <Menu
+      title="Filter and group"
+      className="icon-btn sm"
+      align="end"
+      items={() => [
+        { heading: 'Show' },
+        { label: 'All folders', on: scope === 'all' && !archived, run: () => s.setList({ scope: 'all', archived: false }) },
+        { label: s.activeProject ? 'This folder' : 'Without a folder', on: scope === 'project' && !archived, run: () => s.setList({ scope: 'project', archived: false }) },
+        { label: 'Archived', on: archived, run: () => s.setList({ archived: true }) },
+        'line',
+        { heading: 'Group by' },
+        { label: 'Date', on: group === 'date', run: () => s.setList({ group: 'date' }) },
+        { label: 'Folder', on: group === 'project', run: () => s.setList({ group: 'project' }) },
+      ]}
+    >
+      <Icon.Filter size={15} />
+    </Menu>
+  );
+}
+
+function Chats() {
+  const s = useStore();
+  const { scope, group, archived } = s.list;
+  const { pinned, groups, loose } = useMemo(() => {
+    const pinned: SessionRow[] = [];
+    const loose: SessionRow[] = [];
+    const groups = new Map<string, SessionRow[]>();
+    for (const r of [...s.sessions].sort((a, b) => b.updated_at_ms - a.updated_at_ms)) {
+      const meta = s.meta[r.session_id];
+      if (!!meta?.archived !== archived) continue;
+      if (!meta?.project) {
+        loose.push(r);
+        continue;
+      }
+      if (scope === 'project' && meta.project !== s.folder) continue;
+      if (meta.pinned) {
+        pinned.push(r);
+        continue;
+      }
+      const key = group === 'date' ? relativeDay(r.updated_at_ms) : (s.projects.find((p) => p.path === meta.project)?.name ?? (meta.project === s.looseFolder ? 'No folder' : 'Other folders'));
+      groups.set(key, [...(groups.get(key) ?? []), r]);
+    }
+    return { pinned, groups: [...groups.entries()], loose };
+  }, [s.sessions, s.meta, s.activeProject, s.projects, scope, group, archived]);
+
+  const none = !pinned.length && !groups.length;
+  return (
+    <div className="side-scroll">
+      <Group label="Pinned" rows={pinned} />
+      {groups.map(([label, rows], i) => (
+        <Group key={label} label={archived && group === 'date' ? `Archived, ${label.toLowerCase()}` : label} rows={rows}>
+          {i === 0 && <ListMenu />}
+        </Group>
+      ))}
+      {none && (
+        <>
+          <div className="side-label"><span>{archived ? 'Archived' : 'Chats'}</span><ListMenu /></div>
+          <div className="side-empty">{archived ? 'Chats you archive are kept here.' : 'Chats you start will show up here.'}</div>
+        </>
+      )}
+      {!archived && <Group label="From the terminal" rows={loose} folded />}
+    </div>
+  );
+}
+
+function UpdateNote() {
+  const s = useStore();
+  if (s.updater.state.phase !== 'ready') return null;
+  const busy = s.anyBusy();
+  return (
+    <button
+      className="update-note"
+      disabled={busy}
+      title={busy ? 'Waits until the running turn finishes' : 'Installs the update and restarts the app'}
+      onClick={() => void s.restartToUpdate()}
+    >
+      <span>
+        <b>{busy ? 'Update after this turn' : 'Restart to update'}</b>
+        <span className="d">Version {s.updater.state.version} is ready</span>
+      </span>
+      <Icon.Chevron size={15} />
+    </button>
+  );
+}
+
+const ENGINE = { ready: 'Engine running', starting: 'Engine starting…', error: 'Engine problem', none: 'Engine not started' } as const;
+
+function AppMenu() {
+  const s = useStore();
+  const engine = s.exe ? s.engineStatus(s.folder) : 'error';
+  const theme = (id: typeof s.settings.theme, label: string, icon: typeof Icon.Sun): MenuEntry => ({
+    label, icon, on: s.settings.theme === id, run: () => s.update({ theme: id }),
+  });
+  return (
+    <Menu
+      className="app-menu"
+      side="up"
+      width={252}
+      title={s.engineError ?? undefined}
+      items={() => [
+        { label: 'Settings', icon: Icon.Gear, kbd: 'Ctrl ,', run: () => s.openSettings('general') },
+        { label: 'Keyboard shortcuts', icon: Icon.Keyboard, run: () => s.openSettings('shortcuts') },
+        'line',
+        { heading: 'Theme' },
+        theme('light', 'Light', Icon.Sun),
+        theme('dark', 'Dark', Icon.Moon),
+        theme('system', 'Same as the system', Icon.Window),
+        'line',
+        { label: "What's new", icon: Icon.Spark, run: () => void openUrl(RELEASES) },
+        { label: 'About and updates', icon: Icon.Info, run: () => s.openSettings('about') },
+        { label: ENGINE[engine], icon: Icon.Cpu, run: () => s.openSettings('engine') },
+      ]}
+    >
+      <Icon.Mark size={20} />
+      <span className="name">ramharness</span>
+      {engine === 'starting' && <span className="d">Starting…</span>}
+      {engine === 'error' && <span className="d bad">Engine problem</span>}
+      <Icon.ChevronDown size={14} className="end" />
+    </Menu>
   );
 }
 
 export function Sidebar() {
   const s = useStore();
-  const [projMenu, setProjMenu] = useState(false);
-  const [showOther, setShowOther] = useState(false);
-  const project = s.projects.find((p) => p.path === s.activeProject);
-  const active = s.active();
-  const busyIds = new Set([...s.chats.values()].filter((c) => c.busy && c.sessionId).map((c) => c.sessionId!));
-
-  const { pinned, groups, other } = useMemo(() => {
-    const mine: SessionRow[] = [];
-    const rest: SessionRow[] = [];
-    for (const r of s.sessions) {
-      const p = s.meta[r.session_id]?.project;
-      if (p === s.activeProject) mine.push(r);
-      else if (!p) rest.push(r);
-    }
-    const pinned = mine.filter((r) => s.meta[r.session_id]?.pinned);
-    const groups = new Map<string, SessionRow[]>();
-    for (const r of mine) {
-      if (s.meta[r.session_id]?.pinned) continue;
-      const k = relativeDay(r.updated_at_ms);
-      groups.set(k, [...(groups.get(k) ?? []), r]);
-    }
-    return { pinned, groups: [...groups.entries()], other: rest };
-  }, [s.sessions, s.meta, s.activeProject]);
-
-  // Titles for the rows on screen.
-  useEffect(() => {
-    const ids = [...pinned, ...groups.flatMap(([, rows]) => rows), ...(showOther ? other : [])].map((r) => r.session_id);
-    void s.fillTitles(ids);
-  }, [pinned, groups, other, showOther]);
-
-  const engine = s.engineStatus(s.activeProject);
-
+  const item = (label: string, icon: typeof Icon.Plus, run: () => void, on = false, kbd?: string) => {
+    const I = icon;
+    return (
+      <button className={`side-item ${on ? 'on' : ''}`} aria-current={on || undefined} onClick={run}>
+        <I size={17} /> {label} {kbd && <span className="kbd">{kbd}</span>}
+      </button>
+    );
+  };
+  const fresh = s.view === 'chat' && !s.active()?.sessionId && !s.active()?.busy;
   return (
-    <aside className={`sidebar ${s.sidebar ? '' : 'closed'}`} aria-label="Chats">
-      <div className="side-top">
-        <div className="brand">
-          <Icon.Mark size={22} />
-          ramharness
-        </div>
-      </div>
-
-      <div style={{ position: 'relative' }}>
-        <button className="project-switch" onClick={() => setProjMenu(!projMenu)}>
-          <Icon.Folder size={17} />
-          <span className="meta">
-            <div className="pname">{project?.name ?? 'No project open'}</div>
-            <div className="ppath">{project?.path ?? 'Choose a folder to work in'}</div>
-          </span>
-          <Icon.ChevronDown size={14} className="faint" />
-        </button>
-        {projMenu && <ProjectMenu onClose={() => setProjMenu(false)} />}
-      </div>
-
-      <div className="side-actions">
-        <button className="side-item new" onClick={() => s.newChat()}>
-          <Icon.Plus size={17} /> New chat <span className="kbd">Ctrl N</span>
-        </button>
-        <button className="side-item" onClick={() => s.setPalette(true)}>
-          <Icon.Search size={17} /> Search <span className="kbd">Ctrl K</span>
-        </button>
-        <button className={`side-item ${s.view === 'library' ? 'on' : ''}`} onClick={() => s.setView('library')}>
-          <Icon.Library size={17} /> Library
-        </button>
-        <button className={`side-item ${s.view === 'scheduled' ? 'on' : ''}`} onClick={() => s.setView('scheduled')}>
-          <Icon.Clock size={17} /> Scheduled
-        </button>
-        <button className="side-item" onClick={() => s.openSettings('plugins')}>
-          <Icon.Plug size={17} /> Plugins and skills
-        </button>
-      </div>
-
-      <div className="side-scroll">
-        {pinned.length > 0 && (
-          <div className="side-group">
-            <div className="side-label">Pinned</div>
-            {pinned.map((r) => (
-              <ChatRow key={r.session_id} row={r} active={s.view === 'chat' && active?.sessionId === r.session_id} busy={busyIds.has(r.session_id)} />
-            ))}
-          </div>
-        )}
-        {groups.map(([label, rows]) => (
-          <div className="side-group" key={label}>
-            <div className="side-label">{label}</div>
-            {rows.map((r) => (
-              <ChatRow key={r.session_id} row={r} active={s.view === 'chat' && active?.sessionId === r.session_id} busy={busyIds.has(r.session_id)} />
-            ))}
-          </div>
-        ))}
-        {!pinned.length && !groups.length && (
-          <div className="side-empty">{project ? 'Chats in this project will show up here.' : 'Open a project folder to begin.'}</div>
-        )}
-        {other.length > 0 && (
-          <div className="side-group">
-            <button className="side-label" style={{ width: '100%' }} onClick={() => setShowOther(!showOther)}>
-              <span>Earlier chats, no project ({other.length})</span>
-              <Icon.ChevronDown size={13} style={{ transform: showOther ? 'rotate(180deg)' : undefined }} />
-            </button>
-            {showOther &&
-              other.map((r) => (
-                <ChatRow key={r.session_id} row={r} active={s.view === 'chat' && active?.sessionId === r.session_id} busy={busyIds.has(r.session_id)} />
-              ))}
-          </div>
-        )}
-      </div>
-
-      {s.updater.state.phase === 'ready' && (
-        <div className="update-note" role="status">
-          <span>Version {s.updater.state.version} is ready.</span>
-          <button
-            className="btn sm"
-            disabled={s.anyBusy()}
-            title={s.anyBusy() ? 'Waits until the running turn finishes' : 'Installs the update and restarts the app'}
-            onClick={() => void s.restartToUpdate()}
-          >
-            {s.anyBusy() ? 'After this turn' : 'Restart to update'}
-          </button>
-        </div>
-      )}
-      <div className="side-foot">
-        <div className="engine-chip" title={s.engineError ?? s.exe ?? ''}>
-          <span className={`dot ${engine === 'ready' ? 'ok' : engine === 'starting' ? 'busy' : engine === 'error' ? 'err' : ''}`} />
-          <span>
-            {engine === 'ready' ? 'Engine ready' : engine === 'starting' ? 'Starting engine…' : engine === 'error' ? 'Engine problem' : s.exe ? 'Engine idle' : 'Engine not found'}
-          </span>
-        </div>
-        <button
-          className="icon-btn"
-          title="Theme"
-          onClick={() => s.toggleTheme()}
-        >
-          {s.dark ? <Icon.Sun size={17} /> : <Icon.Moon size={17} />}
-        </button>
-        <button className="icon-btn" title="Settings (Ctrl+,)" onClick={() => s.openSettings('general')}>
-          <Icon.Gear size={17} />
-        </button>
-      </div>
+    <aside className={`sidebar ${s.sidebar ? '' : 'closed'}`} aria-label="Chats" {...(s.sidebar ? {} : { inert: '' })}>
+      <div className="side-top" data-tauri-drag-region><Nav /></div>
+      <nav className="side-actions">
+        {item('New chat', Icon.Plus, () => s.newChat(), fresh, 'Ctrl N')}
+        {item('Search', Icon.Search, () => s.setPalette(true), false, 'Ctrl K')}
+        {item('Library', Icon.Library, () => s.setView('library'), s.view === 'library')}
+        {item('Scheduled', Icon.Clock, () => s.setView('scheduled'), s.view === 'scheduled')}
+        {item('Plugins', Icon.Plug, () => s.openSettings('plugins'))}
+      </nav>
+      <Chats />
+      <UpdateNote />
+      <AppMenu />
     </aside>
   );
 }

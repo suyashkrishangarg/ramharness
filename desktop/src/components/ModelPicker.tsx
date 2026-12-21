@@ -1,13 +1,17 @@
 // Picks a model, and how it answers. One popup for the message box and Settings: search every
-// model your providers offer, star the ones you use, set the effort and the temperature.
+// model your providers offer, star the ones you use, and change any setting the model takes.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { EFFORTS, type Effort, type ModelInfo, matches, modelName, providerName, providerOf } from '../lib/models';
-import { type Chat, store, useStore } from '../lib/store';
+import { type ModelInfo, byInterest, matches, modelName, providerName } from '../lib/models';
+import { type Chat, useStore } from '../lib/store';
+import { ModelTuning } from './ModelTuning';
 import { formatTokens, useDismiss } from './common';
 import * as Icon from './icons';
 
-const PREVIEW = 5;
+/** Long lists (OpenRouter's) open in parts. */
+const PREVIEW = 40;
+/** The list is asked for again when the picker opens and it is older than this. */
+const STALE = 5 * 60_000;
 
 interface Row {
   key: string;
@@ -35,7 +39,9 @@ function useGroups(query: string, current: string, expanded: Set<string>): Group
     if (mine.length) groups.push({ key: 'mine', label: 'Yours', rows: mine.map((r) => row(r, 'mine')), more: 0 });
     for (const p of s.catalog) {
       if (!p.configured) continue;
-      const all = p.models.filter((m) => !q || matches(`${p.name}:${m.id}`, m, q));
+      const all = p.models
+        .filter((m) => !q || matches(`${p.name}:${m.id}`, m, q))
+        .sort((a, b) => Number(s.isNewModel(`${p.name}:${b.id}`)) - Number(s.isNewModel(`${p.name}:${a.id}`)) || byInterest(a, b));
       if (!all.length) {
         // A local server that is not running is not worth a line unless asked for.
         if (p.error && p.error !== 'not running' && !q) groups.push({ key: p.name, label: providerName(p.name), note: p.error, rows: [], more: 0 });
@@ -76,7 +82,7 @@ export function ModelPicker({
   current: string;
   onPick: (route: string) => void;
   onClose: () => void;
-  /** With a chat, its effort and temperature show below the list. */
+  /** With a chat, its settings can be changed here too. */
   chat?: Chat;
   up?: boolean;
 }) {
@@ -84,13 +90,14 @@ export function ModelPicker({
   const [query, setQuery] = useState('');
   const [sel, setSel] = useState(0);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [tuning, setTuning] = useState(false);
   const ref = useDismiss<HTMLDivElement>(true, onClose);
   const list = useRef<HTMLDivElement>(null);
   const groups = useGroups(query, current, expanded);
   const rows = groups.flatMap((g) => g.rows);
   const locked = s.catalog.filter((p) => !p.configured);
 
-  useEffect(() => void s.loadCatalog(), []);
+  useEffect(() => void s.loadCatalog(STALE), []);
   useEffect(() => {
     list.current?.querySelector('.model-row.sel')?.scrollIntoView({ block: 'nearest' });
   }, [sel]);
@@ -102,6 +109,22 @@ export function ModelPicker({
     } else onPick(route);
     onClose();
   };
+
+  const changed = chat ? Object.keys(chat.modelSettings).length : 0;
+  if (chat && tuning)
+    return (
+      <div className={`pop picker ${up ? 'up' : 'down'}`} ref={ref} role="dialog" aria-label="Model settings">
+        <div className="picker-search">
+          <button autoFocus className="icon-btn sm" title="Back to the models" onClick={() => setTuning(false)}>
+            <Icon.Chevron size={14} style={{ transform: 'rotate(180deg)' }} />
+          </button>
+          <span className="tune-head">{modelName(current)}</span>
+        </div>
+        <div className="picker-list tune-list">
+          <ModelTuning route={current} settings={chat.modelSettings} ignored={chat.transcript.ignored} onChange={(patch) => void s.setModelSettings(chat, patch)} />
+        </div>
+      </div>
+    );
 
   return (
     <div className={`pop picker ${up ? 'up' : 'down'}`} ref={ref} role="dialog" aria-label="Choose a model">
@@ -122,7 +145,7 @@ export function ModelPicker({
             if (e.key === 'Enter' && rows[sel]) { e.preventDefault(); pick(rows[sel].route); }
           }}
         />
-        <button className="icon-btn sm" title="Refresh the list" disabled={s.catalogLoading} onClick={() => void s.loadCatalog(true)}>
+        <button className="icon-btn sm" title={s.catalogAt ? `Refresh. Read ${new Date(s.catalogAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Refresh the list'} disabled={s.catalogLoading} onClick={() => void s.loadCatalog()}>
           {s.catalogLoading ? <span className="spin" /> : <Icon.Retry size={14} />}
         </button>
       </div>
@@ -138,7 +161,7 @@ export function ModelPicker({
               return (
                 <div key={r.key} className={`model-row ${i === sel ? 'sel' : ''} ${r.route === current ? 'on' : ''}`} onMouseEnter={() => setSel(i)}>
                   <button className="pick" title={r.route} onClick={() => pick(r.route)}>
-                    <span>{modelName(r.route)}</span>
+                    <span>{modelName(r.route)}{s.isNewModel(r.route) && <span className="new">New</span>}</span>
                     <span className="d">
                       {g.key === 'mine' || g.key === 'typed' ? providerName(r.route) : r.info?.id}
                       {detail && ` · ${detail}`}
@@ -179,74 +202,15 @@ export function ModelPicker({
         )}
       </div>
       {chat && (
-        <ModelTuning
-          route={current}
-          effort={chat.effort}
-          temperature={chat.temperature}
-          ignored={chat.transcript.ignored}
-          onChange={(patch) => void s.setModelSettings(chat, patch)}
-        />
-      )}
-    </div>
-  );
-}
-
-/** Effort and temperature, with what each step means. */
-export function ModelTuning({
-  route,
-  effort,
-  temperature,
-  ignored = [],
-  onChange,
-}: {
-  route: string;
-  effort: Effort;
-  temperature: number | null;
-  ignored?: string[];
-  onChange: (patch: { effort?: Effort; temperature?: number | null }) => void;
-}) {
-  const none = store.modelInfo(route)?.reasoning === false || providerOf(route) === 'echo';
-  const [temp, setTemp] = useState(temperature);
-  useEffect(() => setTemp(temperature), [temperature]);
-  const feel = temp === null ? "The model's own default" : temp <= 0.3 ? 'Steady: best for code and facts' : temp <= 1 ? 'Balanced' : 'Loose: more surprising, less exact';
-  return (
-    <div className="tuning">
-      <div className="tune-row">
-        <span className="tune-label">Effort</span>
-        <span className="d">
-          {none ? 'This model does not think first' : ignored.includes('effort') ? 'This model does not take an effort' : EFFORTS.find((e) => e.id === effort)!.desc}
-        </span>
-      </div>
-      <div className="seg effort" role="radiogroup" aria-label="Effort">
-        {EFFORTS.map((e) => (
-          <button key={e.id} role="radio" aria-checked={effort === e.id} disabled={none} title={e.desc} className={effort === e.id ? 'on' : ''} onClick={() => onChange({ effort: e.id })}>
-            {e.label}
+        <div className="picker-foot">
+          <ModelTuning brief route={current} settings={chat.modelSettings} ignored={chat.transcript.ignored} onChange={(patch) => void s.setModelSettings(chat, patch)} />
+          <button className="picker-more" onClick={() => setTuning(true)}>
+            <span>All settings for this model</span>
+            {changed > 0 && <span className="d">{changed} changed</span>}
+            <Icon.Chevron size={13} />
           </button>
-        ))}
-      </div>
-      <div className="tune-row">
-        <span className="tune-label">Temperature</span>
-        <span className="d">{ignored.includes('temperature') ? 'This model does not take a temperature' : feel}</span>
-      </div>
-      <div className="temp">
-        <input
-          type="range"
-          min={0}
-          max={2}
-          step={0.1}
-          value={temp ?? 1}
-          className={temp === null ? 'auto' : ''}
-          aria-label="Temperature"
-          aria-valuetext={temp === null ? 'Auto' : String(temp)}
-          onChange={(e) => setTemp(Number(e.target.value))}
-          onPointerUp={() => temp !== null && onChange({ temperature: temp })}
-          onKeyUp={() => temp !== null && onChange({ temperature: temp })}
-        />
-        <button className={`temp-value ${temp === null ? '' : 'set'}`} title={temp === null ? 'Set by the model' : 'Back to auto'} onClick={() => onChange({ temperature: null })}>
-          {temp === null ? 'Auto' : temp.toFixed(1)}
-          {temp !== null && <Icon.X size={11} />}
-        </button>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

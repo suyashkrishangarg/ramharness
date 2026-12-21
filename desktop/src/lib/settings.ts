@@ -2,7 +2,7 @@
 // the CLI also reads (permissions, routing, MCP) live in the engine's own
 // files and are edited there, so the terminal and the app agree.
 
-import type { Effort } from './models';
+import type { ModelSettings } from './models';
 
 export type Theme = 'system' | 'light' | 'dark';
 export type PermissionMode = 'default' | 'read-only' | 'workspace-write' | 'danger-full-access';
@@ -21,9 +21,8 @@ export interface AppSettings {
   /** Route `provider:model` new chats use; empty = the engine's routing default. */
   defaultModel: string;
   favoriteModels: string[];
-  /** Reasoning effort and temperature new chats start with; '' and null: the model's own. */
-  effort: Effort;
-  temperature: number | null;
+  /** What new chats start with (effort, temperature and the rest); empty: the model's own. */
+  modelSettings: ModelSettings;
   permissionMode: PermissionMode;
   planByDefault: boolean;
   allowNetwork: boolean;
@@ -69,8 +68,7 @@ export const DEFAULTS: AppSettings = {
   enginePath: '',
   defaultModel: '',
   favoriteModels: DEFAULT_MODELS,
-  effort: '',
-  temperature: null,
+  modelSettings: {},
   permissionMode: 'workspace-write',
   planByDefault: false,
   allowNetwork: false,
@@ -147,7 +145,8 @@ export function serveArgs(s: AppSettings): string[] {
 }
 
 export function engineEnv(s: AppSettings): Record<string, string> {
-  const env: Record<string, string> = { ...s.env };
+  // A request stays on screen until it is answered; the engine's own limit is two minutes.
+  const env: Record<string, string> = { RAMHARNESS_APPROVAL_TIMEOUT_SECS: '86400', ...s.env };
   if (s.agentTeams) env.RAMHARNESS_AGENT_TEAMS = '1';
   if (!s.autoMemory) env.RAMHARNESS_AUTO_MEMORY = '0';
   return env;

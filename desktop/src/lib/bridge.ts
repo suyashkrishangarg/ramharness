@@ -21,6 +21,8 @@ export const native = {
   engineStop: (id: number) => invoke<void>('engine_stop', { id }),
   cli: (exe: string, args: string[], cwd: string | undefined, env: Record<string, string>) =>
     invoke<CliOutput>('cli', { exe, args, cwd, env }),
+  /** Runs the user's `git` or `gh` in a folder. */
+  tool: (name: 'git' | 'gh', args: string[], cwd: string) => invoke<CliOutput>('tool', { name, args, cwd }),
   homeDir: () => invoke<string | null>('home_dir'),
   resolveEngine: (preferred?: string) => invoke<string | null>('resolve_engine', { preferred }),
   readText: (path: string) => invoke<string | null>('read_text', { path }),

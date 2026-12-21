@@ -3,14 +3,6 @@ import { type Approval, type Chat, type Question, store } from '../lib/store';
 import * as Icon from './icons';
 
 export function ApprovalCard({ chat, a }: { chat: Chat; a: Approval }) {
-  const [left, setLeft] = useState<number | null>(null);
-  useEffect(() => {
-    if (!a.timeoutSecs) return;
-    const tick = () => setLeft(Math.max(0, Math.round(a.timeoutSecs! - (Date.now() - a.at) / 1000)));
-    tick();
-    const t = setInterval(tick, 1000);
-    return () => clearInterval(t);
-  }, [a]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = document.activeElement as HTMLElement | null;
@@ -31,25 +23,21 @@ export function ApprovalCard({ chat, a }: { chat: Chat; a: Approval }) {
   return (
     <div className="ask-card" role="alertdialog" aria-label={title}>
       <div className="h">
-        <Icon.Shield size={18} />
         {title}
       </div>
-      {why && <div className="muted" style={{ fontSize: 13.5 }}>{why}</div>}
+      {why && <p>{why}</p>}
       <div className="sum">{what}</div>
       <div className="acts">
-        <button className="btn primary" onClick={() => void store.resolveApproval(chat, a.id, true)}>
-          <Icon.Check size={15} /> Allow
+        <button className="btn primary" title="Alt+Y" onClick={() => void store.resolveApproval(chat, a.id, true)}>
+          Allow once <span className="kbd">Alt Y</span>
         </button>
         <button className="btn" onClick={() => void store.resolveApproval(chat, a.id, true, true)}>
-          {shell ? 'Allow commands for this chat' : 'Allow for this chat'}
-        </button>
-        <button className="btn" onClick={() => void store.resolveApproval(chat, a.id, false)}>
-          Deny
+          {shell ? 'Allow commands in this chat' : 'Allow in this chat'}
         </button>
         <span className="grow" />
-        <span className="hint">
-          Alt+Y / Alt+N{left !== null ? ` · denied in ${left}s` : ''}
-        </span>
+        <button className="btn ghost" title="Alt+N" onClick={() => void store.resolveApproval(chat, a.id, false)}>
+          Deny <span className="kbd">Alt N</span>
+        </button>
       </div>
     </div>
   );
@@ -84,11 +72,10 @@ export function QuestionCard({ chat, q }: { chat: Chat; q: Question }) {
   return (
     <div className="ask-card" role="dialog" aria-label="Question from the agent">
       <div className="h">
-        <Icon.Question size={18} />
         {cur.header || 'A question'}
-        {q.questions.length > 1 && <span className="faint" style={{ fontWeight: 400, fontSize: 13 }}>{step + 1} of {q.questions.length}</span>}
+        {q.questions.length > 1 && <span className="d">{step + 1} of {q.questions.length}</span>}
       </div>
-      <div style={{ fontSize: 15 }}>{cur.question}</div>
+      <p className="q">{cur.question}</p>
       <div className="q-opts">
         {cur.options.map((o, i) => {
           const on = picked.includes(o.label);

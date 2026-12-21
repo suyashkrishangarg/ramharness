@@ -2,11 +2,12 @@ import { useEffect } from 'react';
 import { ChatView } from './components/ChatView';
 import { Palette, Toasts } from './components/Palette';
 import { RightPanel } from './components/RightPanel';
-import { Sidebar, pickProject } from './components/Sidebar';
+import { Topbar, WindowButtons } from './components/Chrome';
+import { pickProject } from './components/chat-actions';
+import { Sidebar } from './components/Sidebar';
 import { useStore } from './lib/store';
 import { Library } from './components/Artifacts';
 import { Scheduled } from './components/Scheduled';
-import { Titlebar } from './components/Titlebar';
 import { Settings } from './settings/Settings';
 
 export function App() {
@@ -19,6 +20,7 @@ export function App() {
   useEffect(() => {
     void s.init();
     const onKey = (e: KeyboardEvent) => {
+      if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); s.go(e.key === 'ArrowLeft' ? -1 : 1); return; }
       const mod = e.ctrlKey || e.metaKey;
       if (!mod) return;
       const k = e.key.toLowerCase();
@@ -27,6 +29,8 @@ export function App() {
       else if (k === ',') { e.preventDefault(); s.openSettings(s.settingsPage ? null : 'general'); }
       else if (k === 'b') { e.preventDefault(); s.toggleSidebar(); }
       else if (k === 'o') { e.preventDefault(); void pickProject(); }
+      else if (k === ';') { e.preventDefault(); s.setRight('side'); }
+      else if (k === 'j') { e.preventDefault(); s.togglePanel(); }
       else if (k === 'e' && e.shiftKey) { e.preventDefault(); s.setRight('changes'); }
       else if (k === 'f' && e.shiftKey) { e.preventDefault(); s.setRight('files'); }
     };
@@ -42,22 +46,25 @@ export function App() {
 
   return (
     <div className="window">
-      <Titlebar />
       {s.ready && (
-        <div className="app">
+        <>
           <Sidebar />
-          <main className="main">
-            {s.view === 'library' && <Library />}
-            {s.view === 'scheduled' && <Scheduled />}
-            {s.view === 'chat' && (
-              <div className="split">
+          <main className={`main ${s.view === 'chat' && s.rightPanel ? 'with-panel' : ''}`}>
+            {s.view === 'chat' ? (
+              <>
                 <ChatView />
                 <RightPanel />
+              </>
+            ) : (
+              <div className="chat">
+                <Topbar />
+                {s.view === 'library' ? <Library /> : <Scheduled />}
               </div>
             )}
           </main>
-        </div>
+        </>
       )}
+      <WindowButtons />
       <Settings />
       <Palette />
       <Toasts />

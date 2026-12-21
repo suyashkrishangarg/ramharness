@@ -1,0 +1,95 @@
+/* The house style's values (docs/brand/house-style.md). Components take colour, type, corners
+   and shadow from here and never write their own. */
+
+:root {
+  --font: 'Space Grotesk', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --pixel: 'Pixelify Sans', var(--font);
+  --mono: 'Cascadia Code', 'JetBrains Mono', 'SF Mono', Consolas, monospace;
+  /* The reading size; the user sets it. Chrome is sized from the steps under it. */
+  --fs: 15px;
+  --t-m: 13.5px;
+  --t-s: 12.5px;
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r: 8px;
+  --r-lg: 10px;
+  --r-xl: 12px;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --chat-w: 740px;
+  --side-w: 268px;
+  --bar-h: 46px;
+  /* Room the window buttons take over the bar at the right edge. */
+  --win-w: 138px;
+}
+.mac { --win-w: 0px; }
+
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #faf9f4;
+  --side: #f3f2ea;
+  --raised: #fffefb;
+  --sunk: #efeee5;
+  --hover: rgba(14, 18, 13, 0.05);
+  --press: rgba(14, 18, 13, 0.08);
+  --line: rgba(14, 18, 13, 0.1);
+  --line-strong: rgba(14, 18, 13, 0.18);
+  --text: #0e120d;
+  --muted: #566151;
+  --faint: #8a9384;
+  --ink: #0e120d;
+  --on-ink: #fbfaf4;
+  --accent: #5fbf4a;
+  --accent-deep: #2f7a33;
+  --accent-text: #2f7a33;
+  --accent-soft: #e3f0dc;
+  --on-accent: #0e120d;
+  --sea: #2f8fd0;
+  --sea-text: #1f5f8f;
+  --sea-soft: #dcebf5;
+  --shadow: 0 1px 2px rgba(14, 18, 13, 0.05), 0 4px 14px -6px rgba(14, 18, 13, 0.1);
+  --shadow-pop: 0 2px 6px rgba(14, 18, 13, 0.06), 0 14px 36px -10px rgba(14, 18, 13, 0.22);
+  --add: #2f7a33;
+  --add-bg: rgba(79, 174, 60, 0.13);
+  --del: #b93f2a;
+  --del-bg: rgba(217, 87, 58, 0.1);
+  --warn: #805900;
+  --warn-bg: rgba(242, 211, 107, 0.35);
+  --code-bg: #f5f4ec;
+  --veil: rgba(14, 18, 13, 0.28);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #10140f;
+  --side: #0c100b;
+  --raised: #191f17;
+  --sunk: #1c2319;
+  --hover: rgba(232, 240, 224, 0.055);
+  --press: rgba(232, 240, 224, 0.095);
+  --line: rgba(232, 240, 224, 0.09);
+  --line-strong: rgba(232, 240, 224, 0.17);
+  --text: #f1f0e6;
+  --muted: #a8b3a3;
+  --faint: #6f786b;
+  --ink: #f1f0e6;
+  --on-ink: #0e120d;
+  --accent: #8fdc6a;
+  --accent-deep: #3f8f35;
+  --accent-text: #8fdc6a;
+  --accent-soft: rgba(143, 220, 106, 0.11);
+  --on-accent: #0e120d;
+  --sea: #7fd3ff;
+  --sea-text: #7fd3ff;
+  --sea-soft: rgba(127, 211, 255, 0.1);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-pop: 0 2px 6px rgba(0, 0, 0, 0.3), 0 18px 44px -10px rgba(0, 0, 0, 0.7);
+  --add: #8fdc6a;
+  --add-bg: rgba(143, 220, 106, 0.11);
+  --del: #f0937e;
+  --del-bg: rgba(240, 147, 126, 0.1);
+  --warn: #f2d36b;
+  --warn-bg: rgba(242, 211, 107, 0.12);
+  --code-bg: #151a13;
+  --veil: rgba(0, 0, 0, 0.6);
+}

@@ -10,7 +10,7 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 
 | Claude Code | ramharness | State |
 |---|---|---|
-| Bash, PowerShell | `bash`, `pwsh`, sandboxed (MXC/AppContainer) | Done |
+| Bash, PowerShell | `bash`, `pwsh`, sandboxed (MXC) | Done |
 | Read, Write, Edit, Glob, Grep | `read`, `write`, `edit`, `apply_patch`, `glob`, `grep`, `list_dir` | Done |
 | NotebookEdit | `notebook_edit` | Done |
 | WebFetch, WebSearch | `web_fetch`, `web_search` | Done |
@@ -80,6 +80,34 @@ Legend: **Done** = built, tested and verified live. **Partial** = built but miss
 - **Done:** `--add-dir`, and `/add-dir` during a session (ADR 0045 and addendum).
 - **Done:** image paste: Alt+V or Ctrl+V, and pasted or dropped image paths (ADR 0044
   addendum).
+
+## The desktop app
+
+**Date:** 22 December 2026. Compared with the Claude desktop app, chat and code sides. The engine
+has most of what these need; the app does not show it yet.
+
+| Feature | State |
+|---|---|
+| Sidebar: folders, filter, group, pin, archive, unread, search, back and forward | Done |
+| Chat without a folder | Done |
+| Model picker: every provider's list, kept fresh; every setting the provider takes | Done |
+| Artifacts with versions, library, scheduled tasks, generated UI | Done |
+| Permission modes, plan mode, approvals, questions, steering while it works | Done |
+| Comments on changed lines | Done |
+| Edit a message you sent, and go on from there; switch between the versions | Done |
+| Ask on the side without touching the chat | Done |
+| Changes since the last commit, not only this chat's edits; commit, push, open a pull request | Done |
+| Pull request state and checks beside the chat | Done |
+| Terminal pane | Missing |
+| Preview pane for a local server | Missing |
+| A chat in its own worktree | Missing |
+| Open the folder or a file in an editor | Missing |
+| Turn connectors, web access and the reply style on or off from the + menu | Missing |
+| Instructions for a project, edited in the app | Missing |
+| Tray icon, and a quick question from anywhere with a shortcut | Missing |
+| Find in the chat | Missing |
+| Usage: tokens by day, model and project | Missing |
+| Read an answer aloud, dictate a message | Missing |
 
 ## Where ramharness goes further
 

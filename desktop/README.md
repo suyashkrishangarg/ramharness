@@ -1,13 +1,14 @@
 # ramharness desktop
 
 The desktop app for ramharness: projects and chats, tool steps with diffs, approvals, questions,
-plan mode, undo, a files/changes/tasks panel, generative UI ([OpenUI](https://www.openui.com/)) and
+plan mode, undo, editing a sent message, side chats, artifacts, scheduled tasks, Git changes with
+commit and pull requests, a panel for files and tasks, generative UI ([OpenUI](https://www.openui.com/)) and
 full settings. It is a client of the engine: it starts `ramharness serve --stdio` and talks
 JSON-RPC to it. All agent work (models, tools, sandbox, sessions) happens in the engine.
 
 Stack: [Tauri 2](https://tauri.app/) (Rust shell, WebView2 on Windows), React 18, TypeScript, Vite.
 Design follows the house style in [docs/brand/house-style.md](../docs/brand/house-style.md): a calm
-pixel afternoon of bone paper, ink and moss, with the tokens at the top of `src/styles.css`.
+pixel afternoon of bone paper, ink and moss, with the tokens in `src/styles/tokens.css`.
 
 ## The app and the CLI
 
@@ -68,7 +69,7 @@ the app, a checkout's `engine/target/{release,debug}`, `%LOCALAPPDATA%\ramharnes
 ## Tests
 
 ```powershell
-npm test                 # vitest: transcript reducer
+npm test                 # vitest
 npx tsc --noEmit         # types
 cd src-tauri; cargo clippy --all-targets -- -D warnings
 ```

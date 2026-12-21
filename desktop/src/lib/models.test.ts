@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matches, modelName, settingsLabel } from './models';
+import { type ProviderInfo, byInterest, matches, merged, modelName, patched, settingsFor, settingsLabel } from './models';
 
 describe('modelName', () => {
   it.each([
@@ -21,6 +21,34 @@ it('finds a model by any of its words, in any order', () => {
 });
 
 it('says only what was changed', () => {
-  expect(settingsLabel('', null)).toBe('');
-  expect(settingsLabel('low', 0.3)).toBe('Low · 0.3°');
+  expect(settingsLabel({})).toBe('');
+  expect(settingsLabel({ effort: 'low', temperature: 0.3, top_p: 0.9, seed: 1 })).toBe('Low · 0.3° · +2');
+});
+
+it('unsets a setting with null', () => {
+  expect(patched({ effort: 'low', top_p: 0.9 }, { effort: null, seed: 0 })).toEqual({ top_p: 0.9, seed: 0 });
+});
+
+it('offers only the settings a model lists', () => {
+  const spec = (name: string) => ({ name, label: name, help: '', kind: 'number' as const });
+  const provider: ProviderInfo = { name: 'x', configured: true, settings: [spec('top_p'), spec('top_k')], models: [{ id: 'a', settings: ['top_k'] }, { id: 'b' }] };
+  expect(settingsFor('x:a', provider).map((s) => s.name)).toEqual(['top_k']);
+  expect(settingsFor('x:b', provider)).toHaveLength(2);
+  expect(settingsFor('y:b', undefined).map((s) => s.name)).toEqual(['effort', 'temperature']);
+});
+
+it('dates new models and keeps a list its provider could not answer for', () => {
+  const p = (ids: string[], error?: string): ProviderInfo => ({ name: 'x', configured: true, error, models: ids.map((id) => ({ id })) });
+  const first = merged({ providers: [], since: {} }, [p(['a'])], 5);
+  expect(first.since).toEqual({ 'x:a': 0 });
+  const second = merged(first, [p(['a', 'b'])], 9);
+  expect(second.since).toEqual({ 'x:a': 0, 'x:b': 9 });
+  expect(merged(second, [p([], 'answered HTTP 500')], 12)).toMatchObject({ since: second.since, providers: [{ models: [{ id: 'a' }, { id: 'b' }] }] });
+});
+
+it('puts the newest first, or the biggest and latest when there are no dates', () => {
+  const order = (list: { id: string; created?: number }[]) => [...list].sort(byInterest).map((m) => m.id);
+  expect(order([{ id: 'a', created: 1 }, { id: 'b', created: 9 }])).toEqual(['b', 'a']);
+  expect(order([{ id: 'x/small-4b' }, { id: 'x/super-120b-a12b' }, { id: 'z/glm-5' }])).toEqual(['z/glm-5', 'x/super-120b-a12b', 'x/small-4b']);
+  expect(order([{ id: 'gemini-2.5-pro' }, { id: 'gemini-3.5-pro' }])).toEqual(['gemini-3.5-pro', 'gemini-2.5-pro']);
 });

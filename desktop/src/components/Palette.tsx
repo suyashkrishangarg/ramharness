@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
-import { store, useStore } from '../lib/store';
+import { useStore } from '../lib/store';
 import { useDismiss } from './common';
-import { pickProject } from './Sidebar';
+import { pickProject } from './chat-actions';
 import * as Icon from './icons';
 
 interface Entry {
@@ -50,7 +50,7 @@ export function Palette() {
         key: r.session_id,
         label: s.meta[r.session_id]!.title!,
         hint: s.projects.find((p) => p.path === s.meta[r.session_id]?.project)?.name,
-        icon: Icon.Search,
+        icon: Icon.Comment,
         run: close(() => void s.openSession(r.session_id)),
       }));
     const all = [...actions, ...projects, ...chats];
@@ -84,7 +84,7 @@ export function Palette() {
             <button key={e.key} className={`opt ${i === sel ? 'sel' : ''}`} onMouseEnter={() => setSel(i)} onClick={() => pick(i)}>
               <e.icon size={15} />
               <span className="main"><span>{e.label}</span></span>
-              {e.hint && <span className="d" style={{ maxWidth: 220 }}>{e.hint}</span>}
+              {e.hint && <span className="d">{e.hint}</span>}
             </button>
           ))}
         </div>
@@ -103,5 +103,3 @@ export function Toasts() {
     </div>
   );
 }
-
-export { store };

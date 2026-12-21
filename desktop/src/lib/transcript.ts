@@ -36,6 +36,8 @@ export type Item =
       id: string;
       text: string;
       turnId?: string;
+      /** The number of the event that started its turn: where a fork cuts. */
+      seq?: number;
       /** Sent while a turn ran; the agent reads it at its next step. */
       steer?: boolean;
       /** A steer the agent has not read yet. */
@@ -183,6 +185,11 @@ export class Transcript {
     return [...map.entries()].map(([path, changes]) => ({ path, changes }));
   }
 
+  /** The messages that started a turn, in order. */
+  prompts(): Extract<Item, { kind: 'user' }>[] {
+    return this.items.filter((it): it is Extract<Item, { kind: 'user' }> => it.kind === 'user' && it.seq !== undefined);
+  }
+
   pendingSteer(text: string): void {
     this.items.push({ kind: 'user', id: this.id(), text, steer: true, pending: true });
   }
@@ -214,6 +221,7 @@ export class Transcript {
           id: this.id(),
           text: str(p.prompt),
           turnId,
+          seq: event.seq,
           ...(this.nextImages.length ? { images: this.nextImages } : {}),
         });
         this.nextImages = [];

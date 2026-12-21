@@ -1,12 +1,16 @@
 import { useMemo, useState } from 'react';
 import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener';
+import type { LineNote } from '../lib/attach';
 import { joinPath, native } from '../lib/bridge';
 import { highlight, languageOf } from '../lib/markdown';
 import { useStore } from '../lib/store';
 import { diffStats } from '../lib/transcript';
 import { ArtifactPanel } from './Artifacts';
-import { CopyButton, DiffView, formatTokens } from './common';
+import { CopyButton, type DiffNotes, DiffView, formatTokens } from './common';
 import { MODES } from './Composer';
+import { GitChanges } from './GitChanges';
+import { Menu } from './Menu';
+import { SideChat } from './SideChat';
 import * as Icon from './icons';
 
 interface Node {
@@ -76,11 +80,11 @@ function Files() {
     const lang = languageOf(preview.path);
     return (
       <>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, margin: '0 0 8px' }}>
+        <div className="file-bar">
           <button className="icon-btn sm" title="Back" onClick={() => setPreview(null)}>
             <Icon.Chevron size={14} style={{ transform: 'rotate(180deg)' }} />
           </button>
-          <span style={{ font: '12.5px var(--mono)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{preview.path}</span>
+          <span className="path">{preview.path}</span>
           <button className="btn sm" onClick={() => mention(preview.path)}>
             <Icon.At size={13} /> Mention
           </button>
@@ -105,7 +109,7 @@ function Files() {
       {matches
         ? matches.map((f) => (
             <button key={f.path} className="tree-row" onClick={() => void show(f.path)}>
-              <Icon.File size={14} /> <span style={{ fontFamily: 'var(--mono)', fontSize: 12 }}>{f.path}</span>
+              <Icon.File size={14} /> <span className="path">{f.path}</span>
             </button>
           ))
         : (
@@ -129,12 +133,27 @@ function Files() {
 function Changes() {
   const s = useStore();
   const chat = s.active();
+  const [git, setGit] = useState(false);
   if (!chat) return null;
   const changes = chat.transcript.changes();
-  if (!changes.length) return <div className="empty-note">Files the agent edits in this chat show up here, with their diffs.</div>;
+  const setNotes = (list: LineNote[]) => {
+    chat.notes = list;
+    s.emit();
+  };
+  const notes = (path: string): DiffNotes => ({
+    list: chat.notes.filter((n) => n.path === path),
+    add: (line, text) => setNotes([...chat.notes, { path, line, text }]),
+    remove: (note) => setNotes(chat.notes.filter((n) => n !== note)),
+  });
   return (
     <>
-      {changes.map((c) => {
+      <div className="seg changes-of" role="group" aria-label="Which changes">
+        <button className={git ? '' : 'on'} aria-pressed={!git} onClick={() => setGit(false)}>This chat</button>
+        <button className={git ? 'on' : ''} aria-pressed={git} onClick={() => setGit(true)}>Not committed</button>
+      </div>
+      {git && <GitChanges chat={chat} notes={notes} />}
+      {!git && !changes.length && <div className="empty-note">Files the agent edits in this chat show up here, with their diffs.</div>}
+      {!git && changes.map((c) => {
         const st = c.changes.reduce((a, ch) => {
           const d = diffStats(ch);
           return { add: a.add + d.add, del: a.del + d.del };
@@ -152,7 +171,7 @@ function Changes() {
               )}
             </div>
             {c.changes.map((ch, i) => (
-              <DiffView key={i} change={ch} />
+              <DiffView key={i} change={ch} notes={notes(c.path)} />
             ))}
           </div>
         );
@@ -168,10 +187,10 @@ function Tasks() {
   const done = todos.filter((t) => t.status === 'completed').length;
   return (
     <>
-      <div className="faint" style={{ fontSize: 12.5, marginBottom: 6 }}>{done} of {todos.length} done</div>
+      <div className="d">{done} of {todos.length} done</div>
       {todos.map((t, i) => (
         <div key={i} className={`todo ${t.status}`}>
-          <span className="box">{t.status === 'completed' && <Icon.Check size={12} />}{t.status === 'in_progress' && <span className="dot busy" style={{ width: 6, height: 6 }} />}</span>
+          <span className="box">{t.status === 'completed' && <Icon.Check size={12} />}</span>
           <span className="txt">{t.content}</span>
         </div>
       ))}
@@ -221,7 +240,14 @@ function Info() {
   );
 }
 
-const TITLES = { artifacts: 'Artifacts', files: 'Files', changes: 'Changes', tasks: 'Tasks', info: 'Details' } as const;
+const VIEWS = {
+  side: { label: 'Side chat', icon: Icon.Comment, kbd: 'Ctrl ;' },
+  changes: { label: 'Changes', icon: Icon.Diff, kbd: 'Ctrl Shift E' },
+  files: { label: 'Files', icon: Icon.Folder, kbd: 'Ctrl Shift F' },
+  artifacts: { label: 'Artifacts', icon: Icon.Shapes, kbd: undefined },
+  tasks: { label: 'Tasks', icon: Icon.Tasks, kbd: undefined },
+  info: { label: 'Details', icon: Icon.Info, kbd: undefined },
+} as const;
 
 /** Drags the panel's left edge; the arrow keys move it too. */
 function Grip() {
@@ -260,30 +286,43 @@ export function RightPanel() {
   const s = useStore();
   const chat = s.active();
   if (!s.rightPanel) return null;
-  const tabs = (Object.keys(TITLES) as (keyof typeof TITLES)[]).filter((k) => k !== 'artifacts' || s.rightPanel === k || (chat && s.artifacts(chat).length > 0));
+  const view = VIEWS[s.rightPanel];
+  const counts: Partial<Record<keyof typeof VIEWS, number>> = chat
+    ? { changes: chat.transcript.changes().length, artifacts: s.artifacts(chat).length, tasks: chat.transcript.todos.length }
+    : {};
   return (
-    <aside className="right" aria-label={TITLES[s.rightPanel]} style={{ width: s.rightWidth }}>
+    <aside className="right" aria-label={view.label} style={{ width: s.rightWidth }}>
       <Grip />
-      <div className="right-head">
-        <div className="seg panel-tabs" role="tablist">
-          {tabs.map((k) => (
-            <button key={k} role="tab" aria-selected={s.rightPanel === k} className={s.rightPanel === k ? 'on' : ''} onClick={() => s.showPanel(k)}>
-              {TITLES[k]}
-            </button>
-          ))}
-        </div>
-        <span style={{ flex: 1 }} />
+      <header className="topbar" data-tauri-drag-region>
+        <Menu
+          className="title"
+          title="Show something else here"
+          items={() =>
+            (Object.keys(VIEWS) as (keyof typeof VIEWS)[]).map((k) => ({
+              label: counts[k] ? `${VIEWS[k].label} (${counts[k]})` : VIEWS[k].label,
+              icon: VIEWS[k].icon,
+              kbd: VIEWS[k].kbd,
+              on: s.rightPanel === k,
+              run: () => s.showPanel(k),
+            }))
+          }
+        >
+          <span>{view.label}</span>
+          <Icon.ChevronDown size={14} />
+        </Menu>
+        <span className="spacer" data-tauri-drag-region />
         {s.rightPanel === 'files' && s.activeProject && (
-          <button className="icon-btn sm" title="Refresh" onClick={() => void s.loadFiles(s.activeProject!)}>
-            <Icon.Retry size={14} />
+          <button className="icon-btn" title="Read the folder again" onClick={() => void s.loadFiles(s.activeProject!)}>
+            <Icon.Retry size={15} />
           </button>
         )}
-        <button className="icon-btn sm" title="Close" onClick={() => s.setRight(null)}>
-          <Icon.X size={15} />
+        <button className="icon-btn on" title="Close this panel (Ctrl+J)" onClick={() => s.togglePanel()}>
+          <Icon.PanelRight size={17} />
         </button>
-      </div>
+      </header>
       {s.rightPanel === 'artifacts' && chat && <ArtifactPanel chat={chat} />}
-      {s.rightPanel !== 'artifacts' && <div className="right-body">
+      {s.rightPanel === 'side' && chat && <SideChat key={chat.key} chat={chat} />}
+      {s.rightPanel !== 'artifacts' && s.rightPanel !== 'side' && <div className="right-body">
         {s.rightPanel === 'files' && <Files />}
         {s.rightPanel === 'changes' && <Changes />}
         {s.rightPanel === 'tasks' && <Tasks />}

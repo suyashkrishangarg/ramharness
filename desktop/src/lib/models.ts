@@ -1,16 +1,56 @@
 // Models as people pick them: friendly names, provider names and the list each provider offers
 // (`ramharness models --json`).
 
-export type Effort = '' | 'off' | 'low' | 'medium' | 'high' | 'max';
+/** How the model answers, by the engine's setting names; an absent one is the model's own default. */
+export type ModelSettings = Record<string, unknown>;
 
-export const EFFORTS: { id: Effort; label: string; desc: string }[] = [
-  { id: '', label: 'Auto', desc: "The model's own default" },
-  { id: 'off', label: 'Off', desc: 'Answers at once, without thinking first' },
-  { id: 'low', label: 'Low', desc: 'A short think; quick and cheap' },
-  { id: 'medium', label: 'Medium', desc: 'A balance of speed and care' },
-  { id: 'high', label: 'High', desc: 'Thinks longer; better on hard problems' },
-  { id: 'max', label: 'Max', desc: 'The most the provider offers; slowest' },
+/** One setting a provider takes, as the engine describes it. */
+export interface SettingSpec {
+  name: string;
+  label: string;
+  help: string;
+  kind: 'number' | 'whole' | 'choice' | 'switch' | 'texts';
+  min?: number;
+  max?: number;
+  step?: number;
+  choices?: string[];
+}
+
+export const EFFORTS: Record<string, { label: string; desc: string }> = {
+  '': { label: 'Auto', desc: "The model's own default" },
+  off: { label: 'Off', desc: 'Answers at once, without thinking first' },
+  low: { label: 'Low', desc: 'A short think; quick and cheap' },
+  medium: { label: 'Medium', desc: 'A balance of speed and care' },
+  high: { label: 'High', desc: 'Thinks longer; better on hard problems' },
+  max: { label: 'Max', desc: 'The most the provider offers; slowest' },
+};
+
+/** Until the list is read, or with an older engine: what every provider takes. */
+const BASIC: SettingSpec[] = [
+  { name: 'effort', label: 'Effort', help: 'How long it thinks before it answers', kind: 'choice', choices: ['off', 'low', 'medium', 'high', 'max'] },
+  { name: 'temperature', label: 'Temperature', help: 'Low is steady and exact, high is more varied', kind: 'number', min: 0, max: 2, step: 0.1 },
 ];
+
+/** The settings `route` takes: its provider's, less those its own list leaves out. */
+export function settingsFor(route: string, provider: ProviderInfo | undefined): SettingSpec[] {
+  const own = provider?.models.find((m) => m.id === modelIdOf(route))?.settings;
+  const all = provider?.settings ?? BASIC;
+  return own ? all.filter((s) => own.includes(s.name)) : all;
+}
+
+/** `value` as typed: JSON where it is JSON, else text. */
+export function typed(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
+}
+
+/** `settings` with `patch` over it; null and '' unset a value. */
+export function patched(settings: ModelSettings, patch: ModelSettings): ModelSettings {
+  return Object.fromEntries(Object.entries({ ...settings, ...patch }).filter(([, v]) => v !== null && v !== '' && v !== undefined));
+}
 
 export interface ModelInfo {
   id: string;
@@ -19,6 +59,10 @@ export interface ModelInfo {
   reasoning?: boolean;
   vision?: boolean;
   free?: boolean;
+  /** When it came out, in Unix seconds, when the provider says. */
+  created?: number;
+  /** Names of the settings it takes, when the provider says. */
+  settings?: string[];
 }
 
 export interface ProviderInfo {
@@ -27,6 +71,7 @@ export interface ProviderInfo {
   default_model?: string;
   error?: string;
   models: ModelInfo[];
+  settings?: SettingSpec[];
 }
 
 const PROVIDER_NAMES: Record<string, string> = {
@@ -82,9 +127,42 @@ export function matches(route: string, info: ModelInfo | undefined, query: strin
   return query.toLowerCase().split(/\s+/).every((w) => hay.includes(w));
 }
 
-export function settingsLabel(effort: Effort, temperature: number | null): string {
+/** Newest first; without dates, the biggest and the latest by name. Names that leave the size out
+ * are mostly the large ones. */
+export function byInterest(a: ModelInfo, b: ModelInfo): number {
+  if (a.created || b.created) return (b.created ?? 0) - (a.created ?? 0) || a.id.localeCompare(b.id);
+  const size = (m: ModelInfo) => Number(/(?:^|[-_:])e?(\d+(?:\.\d+)?)b(?![a-z0-9])/i.exec(m.id)?.[1] ?? Infinity);
+  const [x, y] = [size(a), size(b)];
+  return x === y ? b.id.localeCompare(a.id, undefined, { numeric: true }) : y - x;
+}
+
+/** What was changed, in a few words for the model button. */
+export function settingsLabel(settings: ModelSettings): string {
+  const { effort, temperature, ...rest } = settings;
   const parts: string[] = [];
-  if (effort) parts.push(effort === 'off' ? 'No thinking' : EFFORTS.find((e) => e.id === effort)!.label);
-  if (temperature !== null) parts.push(`${temperature}°`);
+  if (effort) parts.push(effort === 'off' ? 'No thinking' : (EFFORTS[String(effort)]?.label ?? String(effort)));
+  if (temperature !== undefined) parts.push(`${temperature}°`);
+  const more = Object.keys(rest).length;
+  if (more) parts.push(`+${more}`);
   return parts.join(' · ');
+}
+
+/** Merges a fresh list over the last one. A provider that could not be asked keeps its models, and
+ * `since` gets the time each model first showed up (0 for a provider's first list). */
+export function merged(
+  before: { providers: ProviderInfo[]; since: Record<string, number> },
+  fresh: ProviderInfo[],
+  now: number,
+): { providers: ProviderInfo[]; since: Record<string, number> } {
+  const since: Record<string, number> = {};
+  const providers = fresh.map((p) => {
+    const old = before.providers.find((o) => o.name === p.name)?.models ?? [];
+    const models = p.models.length || !p.configured || !p.error ? p.models : old;
+    for (const m of models) {
+      const route = `${p.name}:${m.id}`;
+      since[route] = before.since[route] ?? (old.length ? now : 0);
+    }
+    return { ...p, models };
+  });
+  return { providers, since };
 }

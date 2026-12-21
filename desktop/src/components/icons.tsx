@@ -1,6 +1,6 @@
-import markPixel from '../assets/mark-pixel.svg';
-// One-color line icons (24px grid, 1.6 stroke), drawn for this app.
+// One-color line icons (24px grid, 1.7 stroke), drawn for this app.
 
+import markPixel from '../assets/mark-pixel.svg';
 import type { SVGProps } from 'react';
 
 type P = SVGProps<SVGSVGElement> & { size?: number };
@@ -38,6 +38,11 @@ export const Mark = ({ size = 20, className }: P) => (
 );
 
 export const Star = ({ filled, ...p }: P & { filled?: boolean }) => <I {...p}><path d="m12 4 2.4 5 5.6.7-4.1 3.8 1.1 5.5-5-2.8-5 2.8 1.1-5.5L4 9.7 9.6 9z" fill={filled ? 'currentColor' : 'none'} /></I>;
+export const Archive = (p: P) => <I {...p}><path d="M3.5 5h17v4h-17zM5 9v8.5A1.5 1.5 0 0 0 6.5 19h11a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4" /></I>;
+export const Dot = (p: P) => <I {...p}><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none" /></I>;
+export const Filter = (p: P) => <I {...p}><path d="M4 7h16M7 12h10M10 17h4" /></I>;
+export const Comment = (p: P) => <I {...p}><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5z" /></I>;
+export const Branch = (p: P) => <I {...p}><circle cx="7" cy="5.5" r="2" /><circle cx="7" cy="18.5" r="2" /><circle cx="17" cy="8.5" r="2" /><path d="M7 7.5v9M17 10.5c0 3.5-10 2-10 6" /></I>;
 export const Window = (p: P) => <I {...p}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M6.5 6.5h.01M9.5 6.5h.01" /></I>;
 export const Shapes = (p: P) => <I {...p}><circle cx="8" cy="8" r="4.5" /><path d="M13 13h7.5v7.5H13zM8 16l4 5H4z" /></I>;
 export const Flow = (p: P) => <I {...p}><path d="M4 4h6v5H4zM14 15h6v5h-6zM7 9v8.5h7" /></I>;
@@ -85,7 +90,7 @@ export const Info = (p: P) => <I {...p}><circle cx="12" cy="12" r="8.5" /><path 
 export const Paperclip = (p: P) => <I {...p}><path d="m20 11.5-7.8 7.8a5 5 0 0 1-7.1-7.1l8.2-8.2a3.3 3.3 0 0 1 4.7 4.7l-8.2 8.2a1.7 1.7 0 0 1-2.4-2.4L15 7" /></I>;
 export const At = (p: P) => <I {...p}><circle cx="12" cy="12" r="3.5" /><path d="M15.5 12v1.5a2.5 2.5 0 0 0 5 0V12a8.5 8.5 0 1 0-3.4 6.8" /></I>;
 export const Plan = (p: P) => <I {...p}><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" /></I>;
-export const Diff = (p: P) => <I {...p}><path d="M7 4v8M3 8h8M13 18h8M17 3.5v0" /><rect x="3" y="15" width="8" height="6" rx="2" opacity="0" /></I>;
+export const Diff = (p: P) => <I {...p}><rect x="4" y="3.5" width="16" height="17" rx="2.5" /><path d="M12 7v5M9.5 9.5h5M9.5 16h5" /></I>;
 export const Tasks = (p: P) => <I {...p}><path d="m4 6.5 1.5 1.5L8.5 5M4 12.5 5.5 14l3-3M4 18.5 5.5 20l3-3M12 6.5h8M12 12.5h8M12 18.5h8" /></I>;
 export const Sun = (p: P) => <I {...p}><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" /></I>;
 export const Moon = (p: P) => <I {...p}><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" /></I>;

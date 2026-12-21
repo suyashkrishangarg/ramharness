@@ -1,6 +1,6 @@
 import { relativeTo } from './bridge';
 import { describe, expect, it } from 'vitest';
-import { collect } from './artifacts';
+import { collect, dress } from './artifacts';
 import { artifactBlocks, splitParts } from './genui';
 import type { Item } from './transcript';
 
@@ -53,4 +53,14 @@ describe('relativeTo', () => {
     ['/home/x', '/home/x/a.ts', 'a.ts'],
     ['/home/x', 'cargo test', 'cargo test'],
   ])('%s and %s', (root, path, want) => expect(relativeTo(root, path)).toBe(want));
+});
+
+describe('dress', () => {
+  const themed = (html: string) => dress(html, true, (name) => `[${name}]`);
+  it('styles a bare page after its doctype', () => {
+    expect(themed('<!DOCTYPE html><h1>Hi</h1>')).toMatch(/^<!DOCTYPE html><style>:root\{color-scheme:dark.*background:\[--bg\].*<\/style><h1>Hi<\/h1>$/s);
+  });
+  it.each(['<style>p{}</style>', '<p style="color:red">x</p>', '<link rel="stylesheet" href="a.css">', '<canvas></canvas>'])('leaves %s alone', (html) => {
+    expect(themed(html)).toBe(html);
+  });
 });

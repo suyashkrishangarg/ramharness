@@ -4,6 +4,7 @@
 import { useSyncExternalStore } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
+import { type Attachment, Chat, type Project, type Question, type SessionMeta, type SessionRow } from './chat';
 import { baseName, joinPath, native, type FileEntry } from './bridge';
 import { Engine, RpcError } from './engine';
 import {
@@ -16,104 +17,33 @@ import {
   serveArgs,
   splitRoute,
 } from './settings';
-import { type EngineEvent, Transcript } from './transcript';
+import type { EngineEvent } from './transcript';
 import { artifactBlocks } from './genui';
 import { GENUI_PLUGIN, GENUI_STUB } from './genui-skill';
 import { ARTIFACTS_PROMPT, type Artifact, type ArtifactKind, collect } from './artifacts';
 import { type Schedule, nextRun } from './schedules';
 import { splitFiles } from './attach';
+import { branchAt, family, isListed, root } from './branches';
 import { Updater } from './updater';
-import { type Effort, type ProviderInfo, modelIdOf, modelName, providerOf } from './models';
+import { type ModelSettings, type ProviderInfo, merged, modelIdOf, modelName, patched, providerOf, settingsFor } from './models';
 
-export interface Project {
-  path: string;
-  name: string;
-  /** The user's trust decision: true lets the agent run commands here;
-   * false is "not now"; absent means not asked yet. */
-  trusted?: boolean;
-}
-
-export interface SessionRow {
-  session_id: string;
-  status: string;
-  event_count: number;
-  started_at_ms: number;
-  updated_at_ms: number;
-  session_dir: string;
-}
-
-export interface SessionMeta {
-  title?: string;
-  project?: string;
-  pinned?: boolean;
-  deleted?: boolean;
-  /** The chat's model settings, kept for when it is opened again. */
-  effort?: Effort;
-  temperature?: number | null;
-  renamed?: boolean;
-  /** Started by a scheduled task. */
-  scheduled?: boolean;
-}
-
-export interface Approval {
-  id: number;
-  tool: string;
-  summary: string;
-  timeoutSecs?: number;
-  at: number;
-}
-
-export interface QuestionOption {
-  label: string;
-  description?: string;
-}
-export interface Question {
-  id: number;
-  questions: { question: string; header?: string; options: QuestionOption[]; multiSelect?: boolean }[];
-}
-
-export interface Attachment {
-  name: string;
-  dataUrl: string;
-}
-
-export class Chat {
-  sessionId: string | null = null;
-  transcript = new Transcript();
-  live = false;
-  busy = false;
-  loading = false;
-  approvals: Approval[] = [];
-  /** Tools the user allowed for the rest of this chat. */
-  allowed = new Set<string>();
-  questions: Question[] = [];
-  queue: { text: string; images: Attachment[] }[] = [];
-  optimistic: { text: string; images: Attachment[] } | null = null;
-  model: string;
-  effort: Effort;
-  /** null: the model's own default. */
-  temperature: number | null;
-  plan: boolean;
-  mode: PermissionMode;
-  draft = '';
-  /** Set for a chat a scheduled task started: the task's name. */
-  scheduled?: string;
-  onStarted?: (sessionId: string) => void;
-  constructor(
-    readonly key: string,
-    public project: string,
-    s: AppSettings,
-  ) {
-    this.model = s.defaultModel;
-    this.effort = s.effort;
-    this.temperature = s.temperature;
-    this.plan = s.planByDefault;
-    this.mode = s.permissionMode;
-  }
-}
+export * from './chat';
 
 /** What the middle of the window shows. */
 export type View = 'chat' | 'library' | 'scheduled';
+
+/** A stop in the back and forward history: a page, or a chat by its key. */
+interface Place {
+  view: View;
+  chat: string | null;
+}
+
+/** How the sidebar lists chats. */
+export interface ListOptions {
+  scope: 'all' | 'project';
+  group: 'date' | 'project';
+  archived: boolean;
+}
 
 /** One artifact in the library: enough to list it and open its chat. */
 export interface LibraryEntry {
@@ -124,7 +54,7 @@ export interface LibraryEntry {
   at: number;
 }
 
-export type RightPanel = null | 'artifacts' | 'changes' | 'files' | 'tasks' | 'info';
+export type RightPanel = null | 'side' | 'artifacts' | 'changes' | 'files' | 'tasks' | 'info';
 export type SettingsPage =
   | 'general'
   | 'models'
@@ -163,7 +93,13 @@ export { providerOf };
 const PROJECTS_KEY = 'ramharness.projects.v1';
 const META_KEY = 'ramharness.meta.v1';
 const UI_KEY = 'ramharness.ui.v1';
-const CATALOG_KEY = 'ramharness.models.v1';
+interface SavedUi {
+  project?: string;
+  sidebar?: boolean;
+  right?: number;
+  list?: Partial<ListOptions>;
+}
+const CATALOG_KEY = 'ramharness.models.v2';
 const LIBRARY_KEY = 'ramharness.artifacts.v1';
 const SCHEDULES_KEY = 'ramharness.schedules.v1';
 const LIBRARY_MAX = 500;
@@ -178,26 +114,31 @@ function readJson<T>(key: string, fallback: T): T {
 }
 
 let chatCounter = 0;
+const ui = readJson<SavedUi>(UI_KEY, {});
 
 export class Store {
   version = 0;
   settings: AppSettings = loadSettings();
   projects: Project[] = readJson<Project[]>(PROJECTS_KEY, []);
-  activeProject: string | null = readJson<{ project?: string }>(UI_KEY, {}).project ?? null;
+  activeProject: string | null = ui.project ?? null;
   meta: Record<string, SessionMeta> = readJson(META_KEY, {});
-  sessions: SessionRow[] = [];
+  private rows: SessionRow[] = [];
+  private listedRows = { rows: this.rows, meta: this.meta, list: this.rows };
   chats = new Map<string, Chat>();
   activeChat: string | null = null;
   home = '';
+  /** Where chats without a project folder work: the files they make are easy to find there. */
+  looseFolder = '';
   exe: string | null = null;
   sessionRoot = '';
   engines = new Map<string, Engine>();
   engineStarting = new Map<string, Promise<Engine>>();
   engineError: string | null = null;
   files = new Map<string, FileEntry[]>();
-  sidebar = readJson<{ sidebar?: boolean }>(UI_KEY, {}).sidebar ?? true;
+  sidebar = ui.sidebar ?? true;
   /** Width of the panel beside the chat, in pixels. */
-  rightWidth = readJson<{ right?: number }>(UI_KEY, {}).right ?? 460;
+  rightWidth = ui.right ?? 460;
+  list: ListOptions = { scope: 'all', group: 'date', archived: false, ...ui.list };
   view: View = 'chat';
   /** The resolved theme, set before anything renders with it. */
   dark = applyTheme(this.settings.theme);
@@ -221,6 +162,15 @@ export class Store {
   private signature = engineSignature(this.settings);
   private titling = new Set<string>();
 
+  /** The chats to list: one version of each, without side chats. */
+  get sessions(): SessionRow[] {
+    const { rows, meta } = this;
+    if (this.listedRows.rows !== rows || this.listedRows.meta !== meta) {
+      this.listedRows = { rows, meta, list: rows.filter((r) => isListed(meta, r.session_id)) };
+    }
+    return this.listedRows.list;
+  }
+
   // ---- subscription ---------------------------------------------------------
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
@@ -236,7 +186,7 @@ export class Store {
     });
   }
   private persistUi(): void {
-    localStorage.setItem(UI_KEY, JSON.stringify({ project: this.activeProject, sidebar: this.sidebar, right: this.rightWidth }));
+    localStorage.setItem(UI_KEY, JSON.stringify({ project: this.activeProject ?? undefined, sidebar: this.sidebar, right: this.rightWidth, list: this.list } satisfies SavedUi));
   }
   private persistMeta(): void {
     localStorage.setItem(META_KEY, JSON.stringify(this.meta));
@@ -255,10 +205,14 @@ export class Store {
   // ---- start up -------------------------------------------------------------
   async init(): Promise<void> {
     this.home = (await native.homeDir()) ?? '';
+    this.looseFolder = this.home ? joinPath(this.home, 'ramharness') : '';
     this.sessionRoot = this.home ? joinPath(this.home, '.ramharness', 'ram-events') : '';
     await this.locateEngine();
     await this.refreshKeys();
     await this.chooseFirstDefault();
+    // Providers add models all the time: ask at the start, and again when the user comes back.
+    void this.loadCatalog(5 * 60_000);
+    window.addEventListener('focus', () => void this.loadCatalog(30 * 60_000));
     const launched = await native.launchFolder().catch(() => null);
     if (launched) {
       if (!this.projects.some((p) => p.path === launched)) {
@@ -268,12 +222,13 @@ export class Store {
       this.activeProject = launched;
     }
     if (this.activeProject && !this.projects.some((p) => p.path === this.activeProject)) this.activeProject = null;
-    if (!this.activeProject && this.projects.length) this.activeProject = this.projects[0].path;
     this.ready = true;
     this.emit();
     // Only inside the app: a browser preview has no updater.
     if ('__TAURI_INTERNALS__' in window) setTimeout(() => void this.updater.check(false), 8000);
     await this.refreshSessions();
+    // Side chats last as long as the app is open.
+    for (const id of Object.keys(this.meta)) if (this.meta[id].side && !this.meta[id].deleted) void this.deleteOne(id);
     if (this.activeProject) {
       void this.ensureEngine(this.activeProject).catch(() => undefined);
       void this.loadFiles(this.activeProject);
@@ -296,7 +251,58 @@ export class Store {
   // ---- views ----------------------------------------------------------------
   setView(view: View): void {
     this.view = view;
+    this.visit();
     this.emit();
+  }
+
+  setList(patch: Partial<ListOptions>): void {
+    this.list = { ...this.list, ...patch };
+    this.persistUi();
+    this.emit();
+  }
+
+  // ---- back and forward -----------------------------------------------------
+  private places: Place[] = [];
+  private at = -1;
+
+  /** Remembers where the user is now, dropping whatever was ahead. */
+  private visit(): void {
+    const here = { view: this.view, chat: this.view === 'chat' ? this.activeChat : null };
+    const last = this.places[this.at];
+    if (last?.view === here.view && last.chat === here.chat) return;
+    this.places = [...this.places.slice(0, this.at + 1), here].slice(-50);
+    this.at = this.places.length - 1;
+  }
+
+  private placeExists = (p: Place) => p.view !== 'chat' || (!!p.chat && this.chats.has(p.chat));
+
+  canGo(step: 1 | -1): boolean {
+    const ahead = step > 0 ? this.places.slice(this.at + 1) : this.places.slice(0, Math.max(0, this.at));
+    return ahead.some(this.placeExists);
+  }
+
+  go(step: 1 | -1): void {
+    let i = this.at + step;
+    while (this.places[i] && !this.placeExists(this.places[i])) i += step;
+    const place = this.places[i];
+    if (!place) return;
+    this.at = i;
+    this.view = place.view;
+    if (place.chat) this.show(this.chats.get(place.chat)!);
+    this.emit();
+  }
+
+  /** Brings a chat to the front, with its project. */
+  private show(chat: Chat): void {
+    this.view = 'chat';
+    this.activeChat = chat.key;
+    if (chat.sessionId && this.meta[chat.sessionId]?.unread) this.setMeta(chat.sessionId, { unread: false });
+    const project = this.projects.some((p) => p.path === chat.project) ? chat.project : null;
+    if (project !== this.activeProject) {
+      this.activeProject = project;
+      this.persistUi();
+      if (project) void this.loadFiles(project);
+    }
   }
 
   // ---- artifacts ------------------------------------------------------------
@@ -315,6 +321,8 @@ export class Store {
   }
 
   showArtifact(chat: Chat, id: string): void {
+    const active = this.active();
+    if (active && chat.sessionId && active.side === chat.sessionId) this.keepSide(active);
     this.activeChat = chat.key;
     this.artifactId = id;
     this.showPanel('artifacts');
@@ -346,7 +354,7 @@ export class Store {
 
   async openArtifact(e: LibraryEntry): Promise<void> {
     await this.openSession(e.sessionId);
-    const chat = this.chatBySession(e.sessionId);
+    const chat = this.openChat(e.sessionId);
     if (chat) this.showArtifact(chat, e.id);
   }
 
@@ -378,7 +386,7 @@ export class Store {
 
   /** Runs a task in a new chat, without leaving the one on screen. */
   async runSchedule(task: Schedule): Promise<void> {
-    if (!this.projects.some((p) => p.path === task.project)) {
+    if (task.project !== this.looseFolder && !this.projects.some((p) => p.path === task.project)) {
       this.toast(`"${task.name}" did not run: its project is no longer in the list.`, 'error');
       return;
     }
@@ -417,27 +425,43 @@ export class Store {
     this.emit();
   }
 
-  /** What each provider offers, from `ramharness models`; kept a day. */
-  catalog: ProviderInfo[] = readJson<{ providers?: ProviderInfo[] }>(CATALOG_KEY, {}).providers ?? [];
+  /** What each provider offers, from `ramharness models`, and when each model first showed up. */
+  private listed = { providers: [] as ProviderInfo[], since: {} as Record<string, number>, at: 0, ...readJson<object>(CATALOG_KEY, {}) };
   catalogLoading = false;
-  private catalogAt = readJson<{ at?: number }>(CATALOG_KEY, {}).at ?? 0;
+  get catalog(): ProviderInfo[] {
+    return this.listed.providers;
+  }
+  get catalogAt(): number {
+    return this.listed.at;
+  }
 
-  async loadCatalog(force = false): Promise<void> {
-    if (this.catalogLoading || (!force && this.catalog.length && Date.now() - this.catalogAt < 86_400_000)) return;
+  /** Asks the providers again when the list is older than `maxAge`. The old list stays up meanwhile. */
+  async loadCatalog(maxAge = 0): Promise<void> {
+    if (this.catalogLoading || Date.now() - this.listed.at < maxAge) return;
     this.catalogLoading = true;
     this.emit();
     try {
       const out = await this.cli(['models', '--json']);
       if (out.code !== 0) throw new Error(out.stderr.trim() || 'the engine could not list models');
-      this.catalog = (JSON.parse(out.stdout) as { providers: ProviderInfo[] }).providers;
-      this.catalogAt = Date.now();
-      localStorage.setItem(CATALOG_KEY, JSON.stringify({ providers: this.catalog, at: this.catalogAt }));
+      const fresh = (JSON.parse(out.stdout) as { providers: ProviderInfo[] }).providers;
+      this.listed = { ...merged(this.listed, fresh, Date.now()), at: Date.now() };
+      localStorage.setItem(CATALOG_KEY, JSON.stringify(this.listed));
     } catch (e) {
-      if (force) this.toast(`Could not list models: ${(e as Error).message}`, 'error');
+      if (!maxAge) this.toast(`Could not list models: ${(e as Error).message}`, 'error');
     } finally {
       this.catalogLoading = false;
       this.emit();
     }
+  }
+
+  /** Whether the provider added this model in the last two weeks. */
+  isNewModel(route: string): boolean {
+    const seen = Math.max(this.listed.since[route] ?? 0, (this.modelInfo(route)?.created ?? 0) * 1000);
+    return Date.now() - seen < 14 * 86_400_000;
+  }
+
+  settingsFor(route: string) {
+    return settingsFor(route, this.catalog.find((p) => p.name === providerOf(route)));
   }
 
   modelInfo(route: string) {
@@ -532,7 +556,8 @@ export class Store {
   }
 
   isTrusted(path: string | null): boolean {
-    return !!path && this.projects.some((p) => p.path === path && p.trusted === true);
+    // The app made the loose folder itself, so there is nothing in it to distrust.
+    return path === this.looseFolder || this.projects.some((p) => p.path === path && p.trusted === true);
   }
 
   /** Records the trust decision and restarts the folder's engine with it. */
@@ -563,7 +588,7 @@ export class Store {
       this.engines.delete(path);
       void engine.stop();
     }
-    if (this.activeProject === path) this.selectProject(this.projects[0]?.path ?? null);
+    if (this.activeProject === path) this.selectProject(null);
     this.emit();
   }
 
@@ -574,9 +599,16 @@ export class Store {
       void this.ensureEngine(path).catch(() => undefined);
       void this.loadFiles(path);
     }
+    // A chat that has not started moves along, with what was typed in it.
     const chat = this.active();
-    if (!chat || chat.project !== path || chat.sessionId) this.newChat();
+    if (chat && !chat.sessionId && !chat.busy) chat.project = this.folder;
+    else this.newChat();
     this.emit();
+  }
+
+  /** The folder new chats work in. */
+  get folder(): string {
+    return this.activeProject ?? this.looseFolder;
   }
 
   async loadFiles(path: string): Promise<void> {
@@ -616,6 +648,7 @@ export class Store {
         await native.writeText(file, prompt.join('\n\n'));
         args.push('--append-system-prompt-file', file);
       }
+      if (project === this.looseFolder) await native.writeText(joinPath(project, '.ramharness-chats'), 'Chats in the ramharness app that have no project folder keep their files here.\n');
       const engine = await Engine.start({
         exe: this.exe,
         workspace: project,
@@ -657,7 +690,8 @@ export class Store {
     return this.engineError ? 'error' : 'none';
   }
 
-  private chatBySession(sessionId: unknown): Chat | undefined {
+  /** The chat of a session that is loaded in the app. */
+  openChat(sessionId: unknown): Chat | undefined {
     if (typeof sessionId !== 'string') return undefined;
     for (const c of this.chats.values()) if (c.sessionId === sessionId) return c;
     return undefined;
@@ -666,7 +700,7 @@ export class Store {
   private onNotification(method: string, params: Record<string, unknown>): void {
     switch (method) {
       case 'event': {
-        const chat = this.chatBySession(params.session_id);
+        const chat = this.openChat(params.session_id);
         if (!chat) return;
         const event = params.event as EngineEvent;
         if (event.kind === 'turn.started') chat.optimistic = null;
@@ -674,7 +708,7 @@ export class Store {
         return;
       }
       case 'approval/request': {
-        const chat = this.chatBySession(params.session_id);
+        const chat = this.openChat(params.session_id);
         if (!chat) return;
         const tool = String(params.tool ?? 'tool');
         if (chat.allowed.has(tool)) {
@@ -685,15 +719,13 @@ export class Store {
           id: Number(params.approval_id),
           tool: String(params.tool ?? 'tool'),
           summary: String(params.summary ?? ''),
-          timeoutSecs: Number(params.timeout_secs) || undefined,
-          at: Date.now(),
         });
         this.attention(chat, `Needs approval: ${params.tool}`);
         this.emit();
         return;
       }
       case 'ask/question': {
-        const chat = this.chatBySession(params.session_id);
+        const chat = this.openChat(params.session_id);
         if (!chat) return;
         chat.questions.push({ id: Number(params.question_id), questions: (params.questions as Question['questions']) ?? [] });
         this.attention(chat, 'The agent has a question');
@@ -710,7 +742,7 @@ export class Store {
         return;
       }
       case 'session/model': {
-        const chat = this.chatBySession(params.session_id);
+        const chat = this.openChat(params.session_id);
         if (chat && typeof params.model === 'string') chat.model = params.model;
         this.emit();
         return;
@@ -721,6 +753,12 @@ export class Store {
       default:
         return;
     }
+  }
+
+  private markUnread(chat: Chat): void {
+    const active = this.active();
+    const seen = this.view === 'chat' && (active === chat || active?.side === chat.sessionId);
+    if (chat.sessionId && !seen) this.setMeta(chat.sessionId, { unread: true });
   }
 
   private async attention(chat: Chat, text: string): Promise<void> {
@@ -741,7 +779,7 @@ export class Store {
       const out = await native.cli(this.exe, ['sessions', '--json', '--limit', '300'], undefined, {});
       const rows = JSON.parse(out.stdout || '[]') as SessionRow[];
       // A subagent's session ("<parent>-task-N") belongs to its parent chat.
-      this.sessions = rows.filter(
+      this.rows = rows.filter(
         (r) => r.event_count > 2 && !/-task-\d+$/.test(r.session_id) && !this.meta[r.session_id]?.deleted,
       );
       if (rows[0]?.session_dir) this.sessionRoot = rows[0].session_dir.replace(/[\\/][^\\/]+$/, '');
@@ -796,42 +834,35 @@ export class Store {
   newChat(): void {
     this.view = 'chat';
     const current = this.active();
-    if (current && !current.sessionId && !current.busy && current.project === (this.activeProject ?? '')) {
+    if (current && !current.sessionId && !current.busy && current.project === this.folder) {
+      this.visit();
       this.emit();
       return;
     }
     const key = `new-${++chatCounter}`;
-    this.chats.set(key, new Chat(key, this.activeProject ?? '', this.settings));
+    this.chats.set(key, new Chat(key, this.folder, this.settings));
     this.activeChat = key;
     this.rightPanel = this.rightPanel === 'changes' || this.rightPanel === 'tasks' || this.rightPanel === 'artifacts' ? null : this.rightPanel;
+    this.visit();
     this.emit();
   }
 
   async openSession(sessionId: string): Promise<void> {
-    this.view = 'chat';
-    const existing = this.chatBySession(sessionId);
+    const existing = this.openChat(sessionId);
     if (existing) {
-      this.activeChat = existing.key;
-      if (existing.project && existing.project !== this.activeProject) {
-        this.activeProject = existing.project;
-        this.persistUi();
-      }
+      this.show(existing);
+      this.visit();
       this.emit();
       return;
     }
-    const project = this.meta[sessionId]?.project ?? this.activeProject ?? '';
-    if (project && project !== this.activeProject) {
-      this.activeProject = project;
-      this.persistUi();
-      void this.loadFiles(project);
-    }
+    const project = this.meta[sessionId]?.project ?? this.folder;
     const chat = new Chat(sessionId, project, this.settings);
     chat.sessionId = sessionId;
-    chat.effort = this.meta[sessionId]?.effort ?? this.settings.effort;
-    chat.temperature = this.meta[sessionId]?.temperature ?? this.settings.temperature;
+    chat.modelSettings = this.meta[sessionId]?.modelSettings ?? this.settings.modelSettings;
     chat.loading = true;
     this.chats.set(sessionId, chat);
-    this.activeChat = sessionId;
+    this.show(chat);
+    this.visit();
     this.emit();
     try {
       const out = await native.cli(this.exe ?? 'ramharness', ['log', sessionId, '--json', '--full'], undefined, {});
@@ -862,9 +893,9 @@ export class Store {
       this.setMeta(res.session_id, { project: chat.project });
       chat.onStarted?.(res.session_id);
       const now = Date.now();
-      this.sessions = [
+      this.rows = [
         { session_id: res.session_id, status: 'open', event_count: 1, started_at_ms: now, updated_at_ms: now, session_dir: '' },
-        ...this.sessions,
+        ...this.rows,
       ];
     } else {
       try {
@@ -884,7 +915,7 @@ export class Store {
         this.toast(`Model: ${e.message}`, 'error'),
       );
     }
-    if (chat.effort || chat.temperature !== null) await this.sendModelSettings(chat, engine);
+    if (Object.keys(chat.modelSettings).length) await this.sendModelSettings(chat, engine);
     if (chat.plan || chat.mode !== this.settings.permissionMode) {
       const params: Record<string, unknown> = { session_id: chat.sessionId, plan: chat.plan };
       if (chat.mode !== 'default') params.permission_mode = chat.mode;
@@ -934,12 +965,107 @@ export class Store {
       chat.busy = false;
       chat.optimistic = null;
       this.keepArtifacts(chat);
+      this.markUnread(chat);
       this.emit();
       void this.refreshSessions();
       if (!document.hasFocus() && this.settings.notifyOnDone) void this.attention(chat, 'Finished');
     }
     const next = chat.queue.shift();
     if (next) await this.send(chat, next.text, next.images);
+  }
+
+  // ---- versions and side chats ----------------------------------------------
+  /** A new chat that starts as `chat` was before event `beforeSeq`, or as it is now. */
+  private async fork(chat: Chat, beforeSeq?: number): Promise<Chat> {
+    const engine = await this.ensureEngine(chat.project);
+    const { session_id } = await engine.request<{ session_id: string }>('session/fork', {
+      session_id: chat.sessionId,
+      ...(beforeSeq === undefined ? {} : { before_seq: beforeSeq }),
+    });
+    const copy = new Chat(session_id, chat.project, this.settings);
+    Object.assign(copy, { sessionId: session_id, model: chat.model, modelSettings: chat.modelSettings, plan: chat.plan, mode: chat.mode, allowed: new Set(chat.allowed) });
+    await this.catchUp(copy, engine);
+    copy.transcript.running = false;
+    this.chats.set(copy.key, copy);
+    return copy;
+  }
+
+  /** Sends message number `turn` again, with other words or the same, as a new version of the
+   * chat. The old one is kept. `checkpoint` puts the files back to how they were before it. */
+  async resend(chat: Chat, turn: number, text: string, checkpoint?: string): Promise<void> {
+    const item = chat.transcript.prompts()[turn];
+    if (!chat.sessionId || chat.busy || item?.seq === undefined) return;
+    try {
+      if (checkpoint) await this.rewind(chat, checkpoint);
+      const next = await this.fork(chat, item.seq);
+      const { title, renamed, pinned, project, modelSettings } = this.meta[chat.sessionId] ?? {};
+      this.setMeta(next.sessionId!, {
+        title, renamed, project, modelSettings, pinned,
+        branch: branchAt(this.meta, chat.sessionId, turn, Date.now()),
+      });
+      this.setMeta(root(this.meta, next.sessionId!), { shown: next.sessionId! });
+      this.show(next);
+      this.visit();
+      await this.send(next, text, (item.images ?? []).map((dataUrl) => ({ name: 'image', dataUrl })));
+    } catch (e) {
+      this.toast(`Could not send it again: ${(e as Error).message}`, 'error');
+    }
+  }
+
+  /** Shows another version of the chat, and lists that one from now on. */
+  async showVersion(chat: Chat, sessionId: string): Promise<void> {
+    const { title, renamed, pinned } = this.meta[chat.sessionId!] ?? {};
+    this.setMeta(sessionId, { title, renamed, pinned });
+    this.setMeta(root(this.meta, sessionId), { shown: sessionId });
+    await this.openSession(sessionId);
+  }
+
+  /** The side chat open beside `chat`. */
+  sideOf(chat: Chat): Chat | undefined {
+    return chat.side ? this.openChat(chat.side) : undefined;
+  }
+
+  /** Asks something on the side: a copy of the chat that only looks and answers, so the chat
+   * itself never hears of it. Works while a turn runs. */
+  async askAside(chat: Chat, text = ''): Promise<void> {
+    if (!chat.sessionId) return this.toast('Start the chat first, then ask on the side.');
+    this.showPanel('side');
+    let side = this.sideOf(chat);
+    try {
+      if (!side) {
+        side = await this.fork(chat);
+        side.mode = 'read-only';
+        side.plan = false;
+        side.from = side.transcript.items.length;
+        this.setMeta(side.sessionId!, { side: chat.sessionId, project: chat.project, title: cleanTitle(text) });
+        chat.side = side.sessionId;
+        this.emit();
+      }
+      if (text) await this.send(side, text);
+    } catch (e) {
+      this.toast(`Could not open a side chat: ${(e as Error).message}`, 'error');
+    }
+  }
+
+  /** Throws the side chat away. */
+  async closeSide(chat: Chat): Promise<void> {
+    const id = chat.side;
+    chat.side = null;
+    if (id) await this.deleteOne(id);
+    this.emit();
+  }
+
+  /** Turns a side chat into a chat of its own. */
+  keepSide(chat: Chat): void {
+    const side = this.sideOf(chat);
+    chat.side = null;
+    if (!side) return;
+    side.from = 0;
+    this.setMeta(side.sessionId!, { side: undefined, title: cleanTitle(side.transcript.prompts().at(-1)?.text ?? '') });
+    this.rightPanel = null;
+    this.show(side);
+    this.visit();
+    this.emit();
   }
 
   private async catchUp(chat: Chat, engine: Engine): Promise<void> {
@@ -957,6 +1083,9 @@ export class Store {
 
   async cancel(chat: Chat): Promise<void> {
     chat.queue = [];
+    chat.approvals = [];
+    chat.questions = [];
+    this.emit();
     if (!chat.sessionId || !chat.busy) return;
     const engine = this.engines.get(chat.project);
     await engine?.request('session/cancel', { session_id: chat.sessionId }).catch(() => undefined);
@@ -1003,23 +1132,19 @@ export class Store {
   }
 
   private async sendModelSettings(chat: Chat, engine: Engine | undefined): Promise<void> {
-    const params: Record<string, unknown> = { session_id: chat.sessionId };
-    if (chat.effort) params.effort = chat.effort;
-    if (chat.temperature !== null) params.temperature = chat.temperature;
-    await engine?.request('session/settings', params).catch((e) =>
-      this.toast(`Effort and temperature need a newer engine: ${(e as Error).message}`, 'error'),
+    await engine?.request('session/settings', { ...chat.modelSettings, session_id: chat.sessionId }).catch((e) =>
+      this.toast(`The model settings were not taken: ${(e as Error).message}`, 'error'),
     );
   }
 
-  /** Changes how hard the model thinks and how varied it is, from its next step. */
-  async setModelSettings(chat: Chat, patch: { effort?: Effort; temperature?: number | null }): Promise<void> {
-    if (patch.effort !== undefined) chat.effort = patch.effort;
-    if (patch.temperature !== undefined) chat.temperature = patch.temperature;
+  /** Changes how the model answers, from its next step. */
+  async setModelSettings(chat: Chat, patch: ModelSettings): Promise<void> {
+    chat.modelSettings = patched(chat.modelSettings, patch);
     chat.transcript.ignored = [];
     // New chats start where this one was left, as they do with the model.
-    this.settings = { ...this.settings, effort: chat.effort, temperature: chat.temperature };
+    this.settings = { ...this.settings, modelSettings: chat.modelSettings };
     saveSettings(this.settings);
-    if (chat.sessionId) this.setMeta(chat.sessionId, { effort: chat.effort, temperature: chat.temperature });
+    if (chat.sessionId) this.setMeta(chat.sessionId, { modelSettings: chat.modelSettings });
     this.emit();
     if (chat.live && chat.sessionId) await this.sendModelSettings(chat, this.engines.get(chat.project));
   }
@@ -1076,15 +1201,25 @@ export class Store {
     else this.toast(out.stderr.trim() || 'Rewind failed', 'error');
   }
 
+  archive(sessionId: string, archived: boolean): void {
+    this.setMeta(sessionId, { archived, pinned: false });
+    if (archived && this.active()?.sessionId === sessionId) this.newChat();
+  }
+
+  /** Deletes a chat with its other versions and side chats. */
   async deleteSession(sessionId: string): Promise<void> {
-    const chat = this.chatBySession(sessionId);
+    await Promise.all(family(this.meta, sessionId).map((id) => this.deleteOne(id)));
+  }
+
+  private async deleteOne(sessionId: string): Promise<void> {
+    const chat = this.openChat(sessionId);
     if (chat?.live) {
       await this.engines.get(chat.project)?.request('session/end', { session_id: sessionId }).catch(() => undefined);
     }
     if (chat) this.chats.delete(chat.key);
     this.setMeta(sessionId, { deleted: true });
     this.saveLibrary(this.library.filter((e) => e.sessionId !== sessionId));
-    this.sessions = this.sessions.filter((s) => s.session_id !== sessionId);
+    this.rows = this.rows.filter((s) => s.session_id !== sessionId);
     if (this.sessionRoot) await native.deleteSession(this.sessionRoot, sessionId).catch(() => undefined);
     if (chat && this.activeChat === chat.key) this.newChat();
     this.emit();
