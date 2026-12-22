@@ -446,6 +446,7 @@ impl Server {
             "session/start" => self.session_start(params).await,
             "session/resume" => self.session_resume(params).await,
             "session/fork" => self.session_fork(params).await,
+            "session/title" => self.session_title(params).await,
             "session/attach" => self.session_attach(params).await,
             "session/prompt" => self.session_prompt(params, notifier).await,
             "session/cancel" => self.session_cancel(params).await,
@@ -768,11 +769,48 @@ impl Server {
         })
         .await
         .map_err(|err| ServerError::InvalidParams(err.to_string()))??;
+        self.index_copy(&params.session_id, &target, events).await?;
         Ok(json!({
             "session_id": target,
             "forked_from": params.session_id,
             "events": events,
         }))
+    }
+
+    /// Lists a new copy of a session beside it: only a running session
+    /// writes itself into the index.
+    async fn index_copy(&self, source: &str, copy: &str, events: u64) -> Result<(), ServerError> {
+        use ram_events::index::SessionRecord;
+        use ram_events::index::SessionStatus;
+        let index = SessionIndex::open(&self.config.root).await?;
+        let agent = index
+            .get(source)
+            .await?
+            .map_or(ram_events::DEFAULT_AGENT_ID.to_string(), |row| row.agent_id);
+        let dir = self.config.root.join(copy);
+        let mut record = SessionRecord::started(copy, agent, dir.to_string_lossy());
+        record.event_count = events;
+        record.last_seq = events.checked_sub(1);
+        record.status = SessionStatus::Closed;
+        index.upsert(&record).await?;
+        index.close().await;
+        Ok(())
+    }
+
+    /// `session/title`: asks a model for a short name for the chat. `title`
+    /// is `null` when it gave none.
+    async fn session_title(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: crate::params::TitleParams = decode(params)?;
+        let (root, id) = (self.config.root.clone(), params.session_id.clone());
+        let history = tokio::task::spawn_blocking(move || ram_core::history_from_log(root, &id))
+            .await
+            .map_err(|err| ServerError::InvalidParams(err.to_string()))??;
+        if history.is_empty() {
+            return Err(ServerError::SessionNotFound(params.session_id));
+        }
+        let client = ProviderSpec::parse_route(&params.model)?.chat_client()?;
+        let title = crate::title::name(client, &history.messages).await;
+        Ok(json!({"session_id": params.session_id, "title": title}))
     }
 
     /// Runs `UserPromptExpansion` hooks on an expanded command: a block

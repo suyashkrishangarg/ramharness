@@ -161,6 +161,9 @@ export class Transcript {
   turnStartedAt = 0;
   /** When the current model step began, for how long it thought. */
   private stepAt = 0;
+  /** What each call of the last model step asked for: a call that is denied, or that the
+   * engine answers itself, never sends `tool.started`. */
+  private asked = new Map<string, unknown>();
   private turnStart = new Map<string, number>();
   private turnModel = new Map<string, string>();
   private turnCheckpoint = new Map<string, string>();
@@ -299,9 +302,8 @@ export class Transcript {
           (it): it is Extract<Item, { kind: 'tool' }> => it.kind === 'tool' && it.callId === callId,
         );
         if (!item) {
-          // A denied call never starts: the policy stops it before it runs.
           const tool = str(p.tool);
-          const args = parseArgs(p.arguments);
+          const args = parseArgs(p.arguments ?? this.asked.get(callId));
           item = {
             kind: 'tool',
             id: this.id(),
@@ -333,6 +335,8 @@ export class Transcript {
         return true;
       }
       case 'model.call': {
+        const calls = (Array.isArray(p.tool_calls) ? p.tool_calls : []) as { id?: string; arguments?: unknown }[];
+        this.asked = new Map(calls.map((call) => [str(call.id), call.arguments]));
         if (typeof p.model === 'string') {
           this.model = p.model;
           if (turnId) this.turnModel.set(turnId, p.model);

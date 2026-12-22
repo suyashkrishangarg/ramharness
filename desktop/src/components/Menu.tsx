@@ -8,6 +8,8 @@ import * as Icon from './icons';
 export type MenuEntry =
   | 'line'
   | { heading: string }
+  /** Opens more choices in the same place; `value` is the current one. */
+  | { label: string; icon?: typeof Icon.Plus; value?: string; sub: () => MenuEntry[] }
   | {
       label: string;
       desc?: string;
@@ -85,6 +87,8 @@ function MenuList({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<React.CSSProperties>({ visibility: 'hidden' });
+  const [sub, setSub] = useState<{ label: string; entries: () => MenuEntry[] } | null>(null);
+  const back = useRef(-1);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -104,8 +108,12 @@ function MenuList({
 
   useEffect(() => {
     if (at.visibility) return;
-    ref.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
-  }, [at.visibility]);
+    // Coming back, the entry that was opened; otherwise the current choice or the first one.
+    const all = ref.current?.querySelectorAll<HTMLButtonElement>('button');
+    const on = sub && ref.current?.querySelector<HTMLButtonElement>('[aria-checked=true]');
+    const first = ref.current?.querySelector<HTMLButtonElement>('button:not(:disabled)');
+    ((!sub && all?.[back.current]) || on || first)?.focus({ preventScroll: true });
+  }, [at.visibility, sub]);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -122,6 +130,16 @@ function MenuList({
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     e.stopPropagation();
+    if (sub && (e.key === 'Escape' || e.key === 'ArrowLeft')) {
+      e.preventDefault();
+      setSub(null);
+      return;
+    }
+    if (e.key === 'ArrowRight') {
+      const el = document.activeElement as HTMLButtonElement;
+      if (el.getAttribute('aria-haspopup')) el.click();
+      return;
+    }
     if (e.key === 'Escape' || e.key === 'Tab') {
       e.preventDefault();
       onClose();
@@ -138,11 +156,37 @@ function MenuList({
   return createPortal(
     // React sends a portal's events to its parents too; a row under the menu must not hear them.
     <div className="menu" role="menu" ref={ref} style={{ ...at, width }} onKeyDown={onKeyDown} onClick={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
-      {items.map((m, i) => {
+      {sub && (
+        <button className="opt sub-back" role="menuitem" onClick={() => setSub(null)}>
+          <Icon.Chevron size={16} style={{ transform: 'rotate(180deg)' }} />
+          <span className="main"><span>{sub.label}</span></span>
+        </button>
+      )}
+      {(sub ? sub.entries() : items).map((m, i) => {
         if (!m) return null;
         if (m === 'line') return <div key={i} className="menu-sep" role="separator" />;
         if ('heading' in m) return <div key={i} className="menu-head">{m.heading}</div>;
         const I = m.icon;
+        if ('sub' in m) {
+          return (
+            <button
+              key={i}
+              role="menuitem"
+              aria-haspopup="menu"
+              className="opt"
+              onMouseEnter={(e) => e.currentTarget.focus({ preventScroll: true })}
+              onClick={(e) => {
+                back.current = [...(ref.current?.querySelectorAll('button') ?? [])].indexOf(e.currentTarget);
+                setSub({ label: m.label, entries: m.sub });
+              }}
+            >
+              {I && <I size={16} />}
+              <span className="main"><span>{m.label}</span></span>
+              {m.value && <span className="kbd">{m.value}</span>}
+              <Icon.Chevron size={15} />
+            </button>
+          );
+        }
         return (
           <button
             key={i}

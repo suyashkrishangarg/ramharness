@@ -37,6 +37,7 @@ pub mod server;
 pub mod session_worktree;
 pub mod subagent;
 pub mod team;
+mod title;
 pub mod transport;
 pub mod web;
 pub mod web_search;

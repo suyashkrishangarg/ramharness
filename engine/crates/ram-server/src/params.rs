@@ -78,6 +78,15 @@ pub struct ForkParams {
     pub before_seq: Option<u64>,
 }
 
+/// `session/title`: a short name for a chat.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TitleParams {
+    pub session_id: String,
+    /// `provider:model` that is asked.
+    pub model: String,
+}
+
 /// `session/steer`: words for the session's running turn.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -257,7 +257,8 @@ def command_for(args, harness: str, workspace: Path, url: str, prompt: str, env:
     if harness == "ramharness":
         env.update(RAMHARNESS_USER_HOME=str(home), RAMHARNESS_NIM_BASE_URL=f"{url}/v1", NVIDIA_API_KEY="bench")
         return [named or "ramharness", "run", "--provider", "nim", "--model", args.model, "--workspace", str(workspace),
-                "--root", str(workspace.parent / "sessions"), "--session-id", "task", prompt]
+                "--root", str(workspace.parent / "sessions"), "--session-id", "task",
+                *(["--variant", str(args.variant.resolve())] if args.variant else []), prompt]
     env.update(HOME=str(home), USERPROFILE=str(home))
     if harness == "opencode":
         config = {
@@ -348,6 +349,9 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
         "changed": bool(diff.strip()), "exit": process.returncode, "timed_out": timed_out,
         "seconds": round(seconds, 1), **usage,
     }
+    if (work / "sessions").exists():
+        # `ramharness log task --json --root <this folder>` shows every step.
+        shutil.copytree(work / "sessions", out / f"{run_id}.sessions", dirs_exist_ok=True)
     remove(work)
     say(f"{'PASS' if result['passed'] else 'FAIL'} {run_id} {seconds:.0f}s {usage.get('input', 0) + usage.get('output', 0):,} tokens, {usage.get('calls', 0)} calls")
     return result
@@ -431,6 +435,7 @@ def main() -> None:
     r.add_argument("--tasks", default="tasks.json", help="the file in --cache to read")
     r.add_argument("--harness", nargs="+", choices=HARNESSES, default=HARNESSES)
     r.add_argument("--exe", nargs="*", default=[], metavar="HARNESS=PATH")
+    r.add_argument("--variant", type=Path, help="a ramharness variant file, to compare settings; not for comparing harnesses")
     r.add_argument("--model", default="nvidia/nemotron-3.5-super-vl-120b-a12b")
     r.add_argument("--upstream", default="https://integrate.api.nvidia.com/v1")
     r.add_argument("--key-env", default="NVIDIA_API_KEY")

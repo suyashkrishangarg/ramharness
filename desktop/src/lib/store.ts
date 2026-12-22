@@ -885,6 +885,23 @@ export class Store {
     this.emit();
   }
 
+  /** Gives a chat that is known by its long first message a short name, once. */
+  private async nameChat(chat: Chat): Promise<void> {
+    const id = chat.sessionId;
+    const first = cleanTitle(chat.transcript.title);
+    if (!id || !this.settings.nameChats || chat.temporary || first.length < 40 || chat.transcript.prompts().length !== 1) return;
+    const { renamed, title, side } = this.meta[id] ?? {};
+    if (renamed || side || title !== first) return;
+    try {
+      const engine = await this.ensureEngine(chat.project);
+      const named = await engine.request<{ title: string | null }>('session/title', { session_id: id, model: chat.model || this.defaultRoute });
+      // The user may have named it meanwhile.
+      if (named.title && !this.meta[id]?.renamed && !this.meta[id]?.deleted) this.setMeta(id, { title: named.title });
+    } catch {
+      /* it keeps its first message as its name */
+    }
+  }
+
   /** Chats in which either side said `text`, with the words around it. */
   async searchChats(text: string): Promise<ChatMatch[]> {
     const { matches } = await this.cliJson<{ matches: ChatMatch[] }>(['search', `--text=${text}`], true);
@@ -1069,6 +1086,7 @@ export class Store {
       this.markUnread(chat);
       this.emit();
       void this.refreshSessions();
+      void this.nameChat(chat);
       if (!document.hasFocus() && this.settings.notifyOnDone) void this.attention(chat, 'Finished');
     }
     const next = chat.queue.shift();

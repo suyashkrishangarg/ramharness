@@ -96,6 +96,13 @@ describe('Transcript', () => {
     expect(t.lastSeq).toBe(3);
   });
 
+  it('takes what a denied call asked for from the model step', () => {
+    const t = new Transcript();
+    t.apply(ev('model.call', { turn_id: 't', tool_calls: [{ id: 'd', name: 'pwsh', arguments: '{"command":"python --version"}' }] }, 0));
+    t.apply(ev('tool.denied', { turn_id: 't', call_id: 'd', tool: 'pwsh', reason: 'policy' }, 1));
+    expect(t.items.at(-1)).toMatchObject({ kind: 'tool', status: 'denied', summary: 'python --version' });
+  });
+
   it('shows a denied call that never started', () => {
     const t = new Transcript();
     t.apply(ev('tool.denied', { turn_id: 't', call_id: 'd', tool: 'shell', reason: 'policy' }, 0));

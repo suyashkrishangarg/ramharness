@@ -59,6 +59,12 @@ async fn a_fork_starts_before_the_turn_it_names_and_leaves_the_original() {
     assert_eq!(fork["forked_from"], "a");
     assert_eq!(fork["events"], second);
     let id = fork["session_id"].clone();
+    let list = call("session/list", json!({})).await.expect("list");
+    let listed = |id: &Value| {
+        let rows = list["sessions"].as_array().into_iter().flatten();
+        rows.filter(|row| row["session_id"] == *id).count()
+    };
+    assert_eq!(listed(&id), 1, "a copy is listed before it is used");
 
     let resumed = call("session/resume", json!({"session_id": id}))
         .await

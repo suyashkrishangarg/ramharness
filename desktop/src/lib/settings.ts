@@ -15,6 +15,8 @@ export interface AppSettings {
   expandTools: boolean;
   showTurnStats: boolean;
   notifyOnDone: boolean;
+  /** Ask the model for a short name for a new chat. */
+  nameChats: boolean;
   reduceMotion: boolean;
   /** Closing the window leaves the app in the tray, so scheduled tasks still run. */
   stayInTray: boolean;
@@ -68,6 +70,7 @@ export const DEFAULTS: AppSettings = {
   expandTools: false,
   showTurnStats: true,
   notifyOnDone: true,
+  nameChats: true,
   reduceMotion: false,
   stayInTray: false,
   quickKeys: 'Ctrl+Alt+Space',

@@ -95,6 +95,7 @@ a { color: inherit; }
 .pop.down { top: calc(100% + 6px); }
 @keyframes pop-in { from { opacity: 0; transform: translateY(3px); } }
 .menu-head, .pop-label { font-size: 12px; color: var(--muted); padding: 6px 9px 3px; }
+.sub-back { font-weight: 500; }
 .menu-sep { height: 1px; background: var(--line); margin: 5px 4px; }
 .opt { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; text-align: left; padding: 6px 9px; border-radius: var(--r-sm); font-size: var(--t-m); line-height: 1.4; }
 .opt > svg { flex: none; color: var(--muted); }

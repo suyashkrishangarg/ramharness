@@ -386,7 +386,7 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
     { label: 'Add files or images', desc: 'Or drop or paste them here', icon: Icon.Paperclip, run: () => fileInput.current?.click() },
     !!navigator.mediaDevices?.getDisplayMedia && {
       label: 'Take a screenshot',
-      desc: 'Of a screen or window you choose',
+      desc: 'Of a window or a whole screen',
       icon: Icon.Camera,
       run: () => void takeScreenshot().then(
         (shot) => setImages((prev) => [...prev, shot].slice(0, 20)),
@@ -394,16 +394,20 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
       ),
     },
     { label: 'Mention a file', icon: Icon.At, kbd: '@', run: () => insert('@') },
-    { label: 'Research', desc: 'Reads many pages and writes a report with sources', icon: Icon.Search, run: () => { if (!s.allowNetwork) store.update({ allowNetwork: true }); setText((t) => `/research ${t}`); ta.current?.focus(); } },
+    { label: 'Research', desc: 'A report from many pages', icon: Icon.Search, run: () => { if (!s.allowNetwork) store.update({ allowNetwork: true }); setText((t) => `/research ${t}`); ta.current?.focus(); } },
     { label: 'Use a command or skill', icon: Icon.Slash, kbd: '/', run: () => insert('/') },
     'line',
     { label: 'Let it use another folder…', icon: Icon.Folder, run: () => void addFolder() },
-    { label: 'Instructions for this folder', desc: 'Its AGENTS.md, read before every chat', icon: Icon.Book, run: () => store.openSettings('memory') },
+    { label: 'Instructions for this folder', desc: 'AGENTS.md, read in every chat', icon: Icon.Book, run: () => store.openSettings('memory') },
     { label: 'Connectors', icon: Icon.Plug, run: () => store.openSettings('connectors') },
     'line',
-    { label: 'Web access', desc: 'Lets commands and tools reach the internet', icon: Icon.Globe, on: s.allowNetwork, run: () => store.update({ allowNetwork: !s.allowNetwork }) },
-    { heading: 'Reply style' },
-    ...STYLES.map(([id, label, desc]) => ({ label, desc, on: (s.outputStyle || 'default') === id, run: () => store.update({ outputStyle: id === 'default' ? '' : id }) })),
+    { label: 'Web access', desc: 'For commands and tools', icon: Icon.Globe, on: s.allowNetwork, run: () => store.update({ allowNetwork: !s.allowNetwork }) },
+    {
+      label: 'Reply style',
+      icon: Icon.Pencil,
+      value: STYLES.find(([id]) => id === (s.outputStyle || 'default'))?.[1],
+      sub: () => STYLES.map(([id, label, desc]) => ({ label, desc, on: (s.outputStyle || 'default') === id, run: () => store.update({ outputStyle: id === 'default' ? '' : id }) })),
+    },
   ];
 
   const mode = MODES.find((m) => m.id === chat.mode) ?? MODES[1];
@@ -497,7 +501,7 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
         />
         <div className="composer-bar">
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => { void addFiles(e.target.files).then(() => { if (fileInput.current) fileInput.current.value = ''; }); }} />
-          <Menu title="Add files, folders and more" side="up" width={270} items={addEntries}><Icon.Plus size={18} /></Menu>
+          <Menu title="Add files, folders and more" side="up" width={290} items={addEntries}><Icon.Plus size={18} /></Menu>
           <span className="grow" />
           {navigator.userAgent.includes('Windows') && (
             <button

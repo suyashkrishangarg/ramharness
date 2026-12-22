@@ -128,6 +128,9 @@ function General() {
         <Row title="Notifications" desc="When the app is in the background and the agent finishes or needs you.">
           <Switch on={v.notifyOnDone} onChange={(x) => s.update({ notifyOnDone: x })} />
         </Row>
+        <Row title="Name chats for me" desc="Asks the model for a short name after the first reply.">
+          <Switch on={v.nameChats} onChange={(x) => s.update({ nameChats: x })} />
+        </Row>
       </Section>
       <Section title="In the background">
         <Row title="Keep running in the tray" desc="Closing the window hides it, and scheduled tasks still run. Quit from the tray icon.">
