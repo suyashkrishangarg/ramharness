@@ -10,11 +10,6 @@ mkdir -p "$out"
 cd "$root/dist"
 deb="$(ls ramharness-linux-*.deb)"; rpm="$(ls ramharness-linux-*.rpm)"; image="$(ls ramharness-linux-*.AppImage)"
 
-dpkg-deb --info "$deb"
-sudo apt-get install -y -qq "./$deb" xvfb imagemagick dbus-x11
-command -v ramharness ramharness-desktop bwrap
-ramharness version
-
 # $1: the picture's name; the rest: how to start the app.
 open_app() {
   local picture="$1" pid; shift
@@ -27,11 +22,18 @@ open_app() {
   pgrep -af 'ramharness' || true
   kill "$pid"; sleep 2; pkill -f ramharness-desktop || true
 }
-export -f open_app
-export out image
-xvfb-run -a -s '-screen 0 1400x900x24' dbus-run-session -- bash -c 'set -e
+# The part that needs a screen: this script again, inside one.
+if [ "${1:-}" = "--open" ]; then
   open_app deb ramharness-desktop
   chmod +x "$image"
-  open_app appimage env APPIMAGE_EXTRACT_AND_RUN=1 "./$image"'
+  open_app appimage env APPIMAGE_EXTRACT_AND_RUN=1 "./$image"
+  exit 0
+fi
+
+dpkg-deb --info "$deb"
+sudo apt-get install -y -qq "./$deb" xvfb imagemagick dbus-x11
+command -v ramharness ramharness-desktop bwrap
+ramharness version
+xvfb-run -a -s '-screen 0 1400x900x24' dbus-run-session -- bash "$root/scripts/smoke-desktop-linux.sh" --open
 
 docker run --rm -v "$PWD:/dist:ro" fedora:latest bash -c "dnf install -y -q /dist/$rpm && ramharness version && rpm -q bubblewrap && test -x /usr/bin/ramharness-desktop"
