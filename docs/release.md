@@ -43,6 +43,8 @@ The workflow builds:
   (twice: versioned, and as `ramharness-setup-x64.exe`), the installer's updater signature
   (`.sig`), `latest.json`, the `.vsix`, and `install.ps1`.
 - On Linux and macOS, x64 and arm64 (`scripts/package-release.sh`): a CLI tarball each.
+- On macOS, arm64 and x64 (`scripts/package-desktop-macos.sh`): the desktop app as a `.dmg`, and as
+  an `.app.tar.gz` with its updater signature, which is added to `latest.json`.
 - Then `SHA256SUMS.txt` over everything, with `install.sh` added. It publishes these as the latest
   release.
 
@@ -60,7 +62,66 @@ files are attached to the run. Or run `scripts/release-assets.ps1` locally: the 
 
 ## Code signing
 
-The installer and binaries are not Authenticode-signed yet, so Windows SmartScreen warns on first
-run. The SignPath Foundation signs open-source projects for free. This repository meets its basic
-conditions as it is (public, with an OSI license), and SignPath reviews each application. Applying
-is an owner decision (PROGRESS.md §21).
+Nothing is signed with a certificate that Windows or macOS knows yet. The updater's signature
+(above) is a different one: it proves an update to the app itself, not to the system. Without a
+known signature:
+
+- **Windows SmartScreen** warns about an unknown publisher: More info → Run anyway.
+- **Windows Smart App Control**, where it is on, blocks the app, and there is no "run anyway". It
+  lets an app run when Microsoft knows it or when a trusted certificate signed it
+  ([overview](https://learn.microsoft.com/windows/apps/develop/smart-app-control/overview)).
+- **macOS Gatekeeper** refuses the first start of an app downloaded with a browser, until System
+  Settings → Privacy & Security → Open Anyway. `install.sh --app` downloads it without a browser
+  and checks its SHA-256, so macOS does not ask.
+
+### Windows, free: the Microsoft Store
+
+Microsoft signs what the Store hands out, so there is no SmartScreen warning and no certificate to
+buy, and a developer account for one person is free
+([signing options](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options)).
+`scripts/package-store.ps1` builds the package. The `desktop` workflow installs it on a clean
+Windows machine and opens it on every change.
+
+1. The owner registers at <https://storedeveloper.microsoft.com> (individual, with an identity
+   check) and reserves the name `ramharness` in Partner Center.
+2. Product management → Product identity shows three values. Build with them:
+   `scripts/package-store.ps1 -Identity <Package/Identity/Name> -Publisher <Package/Identity/Publisher> -PublisherName <PublisherDisplayName>`.
+3. Upload the `.msix`, with the pictures, a description and a privacy policy address. The package
+   asks for `runFullTrust`; say why: it is a desktop program that runs the user's own developer
+   tools.
+
+The Store updates its copy, so the app and `ramharness update` leave that to it. The Store package
+does not install Node.js, trail or ego lite.
+
+### Windows, free: SignPath Foundation
+
+This is for the installer on GitHub. SignPath signs open-source projects at no cost, in its own
+name ([conditions](https://signpath.org/terms)), and decides about each project. Smart App Control
+accepts a trusted certificate at once; SmartScreen may go on warning until enough people have run
+the file. Its conditions ask for a verifiable reputation, no tools that get around security
+measures, two-factor sign-in on GitHub and SignPath, a "Code signing policy" on the home page, and
+a person who approves each release. Once accepted, the release workflow signs `ramharness.exe` and
+`ramharness-desktop.exe` first, then the installer around them.
+
+### Windows, paid
+
+An OV certificate costs about $150 to $300 a year. Azure Artifact Signing costs about $10 a month,
+but a person can use it only from the USA or Canada, and an organization only from there, the EU or
+the UK. Neither stops SmartScreen's warning on the first day, and neither does a dearer EV
+certificate.
+
+### macOS
+
+Only an Apple Developer Program membership ($99 a year) removes Gatekeeper's question. The build is
+ready for it. Add these repository secrets, and `scripts/package-desktop-macos.sh` signs the app
+and has Apple notarize it:
+
+| Secret | Value |
+| --- | --- |
+| `APPLE_CERTIFICATE` | the "Developer ID Application" certificate as a `.p12`, in base64 |
+| `APPLE_CERTIFICATE_PASSWORD` | the password of the `.p12` |
+| `APPLE_ID`, `APPLE_PASSWORD` | the Apple account and an app-specific password for it |
+| `APPLE_TEAM_ID` | the team's id |
+
+Until then the app is signed "ad hoc", for one build at a time. macOS may therefore ask again after
+an update whether ramharness may read its keys from the Keychain.

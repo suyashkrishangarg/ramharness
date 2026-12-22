@@ -50,6 +50,8 @@ export const native = {
   /** Keeps a page the model made; returns the address its sandboxed frame loads. */
   artifactPut: (key: string, html: string, folder: string | null, network: boolean) =>
     invoke<string>('artifact_put', { key, html, folder, network }),
+  /** Whether the Microsoft Store installed the app, and so updates it. */
+  fromStore: () => invoke<boolean>('from_store'),
   launchFolder: () => invoke<string | null>('launch_folder'),
   envPresent: (names: string[]) => invoke<Record<string, boolean>>('env_present', { names }),
 };

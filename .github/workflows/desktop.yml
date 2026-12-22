@@ -1,7 +1,8 @@
 name: desktop
 
-# Builds the desktop app for the Mac on both kinds of Mac, runs its tests, opens it and keeps
-# pictures of it. Releases build it again with the same script (release.yml).
+# Builds the desktop app for the Mac on both kinds of Mac, and the Microsoft Store package on
+# Windows; runs the app's tests, installs and opens each, and keeps pictures of them. Releases
+# build them again with the same scripts (release.yml).
 
 on:
   push:
@@ -9,11 +10,13 @@ on:
     paths:
       - 'desktop/**'
       - 'scripts/*desktop-macos.sh'
+      - 'scripts/*store.ps1'
       - '.github/workflows/desktop.yml'
   pull_request:
     paths:
       - 'desktop/**'
       - 'scripts/*desktop-macos.sh'
+      - 'scripts/*store.ps1'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
 
@@ -77,5 +80,63 @@ jobs:
           name: mac-app-${{ matrix.os }}
           path: |
             dist/*.dmg
+            dist/smoke/
+          retention-days: 7
+
+  store:
+    name: store package (windows x64)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust 1.99.1
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            engine -> target
+            desktop/src-tauri -> target
+
+      - name: Install Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build the engine
+        run: cargo build --release --locked -p ramharness-cli
+        working-directory: engine
+
+      - name: Build the app
+        run: |
+          npm ci --no-audit --no-fund
+          npm run installer -- --no-bundle
+        working-directory: desktop
+
+      - name: Test the app's own code
+        run: cargo test --locked
+        working-directory: desktop/src-tauri
+
+      - name: Package it for the Store
+        shell: pwsh
+        run: ./scripts/package-store.ps1
+
+      # Windows PowerShell: the Appx commands do not load in PowerShell 7.
+      - name: Install and open it
+        shell: powershell
+        run: ./scripts/smoke-store.ps1
+
+      - name: Keep the package and the picture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: store-package
+          path: |
+            dist/*.msix
             dist/smoke/
           retention-days: 7

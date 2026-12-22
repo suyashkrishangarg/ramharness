@@ -503,6 +503,17 @@ fn launch_folder() -> Option<String> {
         })
 }
 
+/// Whether the Microsoft Store installed the app, and so updates it. The Store
+/// keeps its apps in a folder of that name, which only Windows can write to.
+#[tauri::command]
+fn from_store() -> bool {
+    cfg!(windows)
+        && std::env::current_exe().is_ok_and(|exe| {
+            exe.components()
+                .any(|part| part.as_os_str().eq_ignore_ascii_case("WindowsApps"))
+        })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(target_os = "macos")]
@@ -535,6 +546,7 @@ pub fn run() {
             secret_set,
             env_present,
             launch_folder,
+            from_store,
             artifacts::artifact_put,
             tools::tool,
             tools::editors,
