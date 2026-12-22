@@ -250,6 +250,7 @@ export class Store {
     this.ready = true;
     this.emit();
     void native.editors().then((list) => { this.editors = list ?? []; this.emit(); }, () => undefined);
+    void listen<string>('open-folder', (e) => this.addProject(e.payload)).catch(() => undefined);
     void listen<string>('quick-ask', (e) => this.quickAsk(e.payload)).catch(() => undefined);
     this.applyShell();
     if (this.zoom !== 1) this.setZoom(this.zoom);
@@ -266,6 +267,7 @@ export class Store {
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => this.applyTheme());
     this.runDueSchedules();
     setInterval(() => this.runDueSchedules(), 20_000);
+    this.subscribe(this.holdAwake);
   }
 
   /** Tells the native side about the tray and the quick question keys. */
@@ -273,6 +275,15 @@ export class Store {
     void native.stayInTray(this.settings.stayInTray).catch(() => undefined);
     void native.quickKeys(this.settings.quickKeys).catch((e) => this.toast(String(e), 'error'));
   }
+
+  private awake = false;
+  /** Holds off sleep while a reply runs, but not while it waits for the user. */
+  private holdAwake = (): void => {
+    const want = this.settings.keepAwake && [...this.chats.values()].some((c) => c.busy && !c.approvals.length && !c.questions.length);
+    if (want === this.awake) return;
+    this.awake = want;
+    void native.keepAwake(want).catch(() => undefined);
+  };
 
   /** A question from the box that opens anywhere: a new chat without a folder. */
   private quickAsk(text: string): void {

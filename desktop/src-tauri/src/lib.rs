@@ -4,6 +4,7 @@
 //! client, not a dependency).
 
 mod artifacts;
+mod awake;
 #[cfg(unix)]
 mod login_path;
 #[cfg(unix)]
@@ -497,14 +498,30 @@ fn env_present(names: Vec<String>) -> HashMap<String, bool> {
 /// opened as a project.
 #[tauri::command]
 fn launch_folder() -> Option<String> {
-    std::env::args()
+    folder_in(std::env::args(), &std::env::current_dir().unwrap_or_default())
+}
+
+fn folder_in(args: impl IntoIterator<Item = String>, cwd: &Path) -> Option<String> {
+    args.into_iter()
         .skip(1)
-        .find(|arg| !arg.starts_with('-') && Path::new(arg).is_dir())
-        .map(|arg| {
-            std::fs::canonicalize(&arg)
-                .map(|p| p.to_string_lossy().trim_start_matches(r"\\?\").to_string())
-                .unwrap_or(arg)
+        .filter(|arg| !arg.starts_with('-'))
+        .map(|arg| cwd.join(arg))
+        .find(|path| path.is_dir())
+        .map(|path| {
+            let full = std::fs::canonicalize(&path).unwrap_or(path);
+            full.to_string_lossy().trim_start_matches(r"\\?\").to_string()
         })
+}
+
+/// The app was opened while it runs: the window that is there comes forward, with the folder.
+fn opened_again(app: &tauri::AppHandle, args: Vec<String>, cwd: &Path) {
+    if args.iter().any(|arg| arg == awake::BACKGROUND) {
+        return;
+    }
+    quick::show_main(app);
+    if let Some(folder) = folder_in(args, cwd) {
+        let _ = app.emit_to("main", "open-folder", folder);
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -519,17 +536,26 @@ pub fn run() {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
     tauri::Builder::default()
+        // Two copies would run each scheduled task twice. This has to be the first plugin.
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            opened_again(app, args, Path::new(&cwd));
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![awake::BACKGROUND]),
+        ))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| Ok(quick::setup(app)?))
         .manage(Engines::default())
         .manage(artifacts::Pages::default())
         .manage(terminal::Terminals::default())
         .manage(quick::StayInTray::default())
+        .manage(awake::Awake::default())
         .invoke_handler(tauri::generate_handler![
             engine_start,
             engine_send,
@@ -558,6 +584,9 @@ pub fn run() {
             quick::quick_keys,
             quick::quick_ask,
             quick::stay_in_tray,
+            awake::keep_awake,
+            awake::starts_at_login,
+            awake::start_at_login,
         ])
         .register_uri_scheme_protocol("artifact", |context, request| {
             let pages = context.app_handle().state::<artifacts::Pages>();
@@ -576,7 +605,20 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    use super::folder_in;
     use super::keep;
+
+    #[test]
+    fn the_folder_to_open_is_found_from_where_the_command_was_typed() {
+        let root = std::fs::canonicalize(std::env::temp_dir()).expect("temp");
+        let root = root.join(format!("rh-open-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("app")).expect("folder");
+        let args = |list: &[&str]| list.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        let found = folder_in(args(&["exe", "--flag", "app"]), &root).expect("found");
+        assert!(found.ends_with("app") && !found.starts_with(r"\\?\"), "{found}");
+        assert_eq!(folder_in(args(&["exe", "missing"]), &root), None);
+        std::fs::remove_dir_all(&root).expect("clean up");
+    }
 
     #[test]
     fn an_added_file_stays_in_the_chats_folder_and_keeps_its_neighbours() {

@@ -169,6 +169,10 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
 
     if let Some(window) = handle.get_webview_window("main") {
         fit(&window);
+        // Started with the computer, it waits in the tray.
+        if !std::env::args().any(|arg| arg == crate::awake::BACKGROUND) {
+            let _ = window.show();
+        }
         let app = handle.clone();
         window.on_window_event(move |event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

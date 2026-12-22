@@ -23,6 +23,7 @@ export interface AppSettings {
   reduceMotion: boolean;
   /** Closing the window leaves the app in the tray, so scheduled tasks still run. */
   stayInTray: boolean;
+  keepAwake: boolean;
   /** Keys that open the quick question box from anywhere; empty: off. */
   quickKeys: string;
 
@@ -78,6 +79,7 @@ export const DEFAULTS: AppSettings = {
   nameChats: true,
   reduceMotion: false,
   stayInTray: false,
+  keepAwake: false,
   quickKeys: 'Ctrl+Alt+Space',
   enginePath: '',
   defaultModel: '',

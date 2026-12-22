@@ -1,10 +1,26 @@
 // Look, keys to send, notifications and the tray.
+import { useEffect, useState } from 'react';
+import { native } from '../lib/bridge';
 import { keys, MAC } from '../lib/platform';
 import { DEFAULTS } from '../lib/settings';
 import { useStore } from '../lib/store';
 import { Row, Switch, confirmAction } from '../components/common';
 import * as Icon from '../components/icons';
 import { Page, Section } from './parts';
+
+/** The system keeps this one, so it is read from there. */
+function StartAtLogin() {
+  const s = useStore();
+  const [on, setOn] = useState<boolean>();
+  useEffect(() => void native.startsAtLogin().then(setOn, () => undefined), []);
+  if (on === undefined) return null;
+  const change = (x: boolean) => native.startAtLogin(x).then(() => setOn(x), (e) => s.toast(String(e), 'error'));
+  return (
+    <Row title="Start with the computer" desc="Opens quietly in the tray when you sign in, so scheduled tasks run.">
+      <Switch on={on} label="Start with the computer" onChange={(x) => void change(x)} />
+    </Row>
+  );
+}
 
 export function General() {
   const s = useStore();
@@ -72,6 +88,10 @@ export function General() {
         </Row>
       </Section>
       <Section title="In the background">
+        <StartAtLogin />
+        <Row title="Keep the computer awake" desc="While a reply is running. The screen can still turn off.">
+          <Switch on={v.keepAwake} label="Keep the computer awake" onChange={(x) => s.update({ keepAwake: x })} />
+        </Row>
         {/* A Mac app always stays open when its window closes. */}
         {!MAC && (
           <Row title="Keep running in the tray" desc="Closing the window hides it, and scheduled tasks still run. Quit from the tray icon.">
