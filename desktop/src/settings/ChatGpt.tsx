@@ -75,7 +75,7 @@ export function ChatGpt() {
           )}
         </Row>
       ))}
-      <Row title={here.length ? 'Another account' : 'Use your ChatGPT plan'} desc={waiting ? 'Finish in your browser. Nothing opened? Press the button again.' : here.length ? 'Or another workspace of the same account.' : 'Its models then show up in the model menu. You need no key.'}>
+      <Row title={here.length ? 'Another account' : 'Use your ChatGPT plan'} desc={waiting ? 'Finish in your browser; it may ask twice. Nothing opened? Press the button again.' : here.length ? 'Or another workspace of the same account.' : 'For ChatGPT Plus and Pro. Its models then show up in the model menu, with no key.'}>
         {button(here.length > 0)}
       </Row>
       {said && <p className="server-said" role="alert">{said}</p>}

@@ -141,7 +141,7 @@ ramharness chat --provider gemini --model gemini-3.5-flash-lite
 
 Keys are read from the environment only. They are never written to a session log.
 
-**Your ChatGPT plan.** Sign in once, and ChatGPT's models use the plan you already pay for:
+**Your ChatGPT plan** (Plus or Pro). Sign in once, and ChatGPT's models use the plan you already pay for:
 
 ```powershell
 ramharness chatgpt login

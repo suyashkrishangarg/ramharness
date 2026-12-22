@@ -291,84 +291,34 @@ impl ChatGpt {
             let known = saved.active().or(saved.accounts.last()).cloned();
             (saved.host_id, known.filter(|_| !new))
         };
-        let listener = tiny_http::Server::http("127.0.0.1:0")
-            .map_err(|err| format!("could not open a port for the sign-in: {err}"))?;
-        let port = listener
-            .server_addr()
-            .to_ip()
-            .map(|addr| addr.port())
-            .ok_or("the sign-in has no port")?;
-        let redirect = format!("http://127.0.0.1:{port}{CALLBACK}");
-        let (state, nonce) = (random(), random());
-        let verifier = format!("{}{}", random(), random());
-        let challenge = URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(verifier.as_bytes()));
-
-        let mut address = url::Url::parse(&format!("{}/api/accounts/authorize", self.auth))
-            .map_err(|err| format!("the sign-in address: {err}"))?;
-        {
-            let mut query = address.query_pairs_mut();
-            query
-                .append_pair("ext_agent_host_id", &host_id)
-                .append_pair("response_type", "code")
-                .append_pair("redirect_uri", &redirect)
-                .append_pair("scope", SCOPES)
-                .append_pair("resource", RESOURCE)
-                .append_pair("state", &state)
-                .append_pair("nonce", &nonce)
-                .append_pair("code_challenge_method", "S256")
-                .append_pair("code_challenge", &challenge);
-            match &known {
-                None => {
-                    query
-                        .append_pair("client_id", NEW_CLIENT)
-                        .append_pair("agent_name_hint", "ramharness");
+        // OpenAI may refuse a first code. It asks for one fresh sign-in, with
+        // the client id it gave.
+        let mut issued = None;
+        let mut again = true;
+        let granted = loop {
+            match self
+                .authorize(&host_id, known.as_ref(), issued.as_deref(), open)
+                .await?
+            {
+                Ok(granted) => break granted,
+                Err((client_id, _)) if again => {
+                    again = false;
+                    issued = Some(client_id);
                 }
-                Some(account) => {
-                    query
-                        .append_pair("client_id", &account.client_id)
-                        .append_pair("login_hint", &account.email);
-                    if let Some(token) = &account.id_token {
-                        query.append_pair("id_token_hint", token);
-                    }
-                    // They said no before and now ask for it.
-                    if !account.may_use_plan() {
-                        query.append_pair("prompt", "consent");
-                    }
+                Err((_, reason)) => {
+                    return Err(format!(
+                        "OpenAI signed you in but refused the use of your plan ({reason}). It \
+                         allows this for ChatGPT Plus and Pro. On another plan, use an API key."
+                    ));
                 }
             }
-        }
-        open(address.as_str());
-
-        let expected = state.clone();
-        let back = tokio::task::spawn_blocking(move || wait(&listener, &expected))
-            .await
-            .map_err(|err| format!("the sign-in stopped: {err}"))??;
-        let client_id = match (&known, back.client_id) {
-            (Some(account), Some(id)) if id != account.client_id => {
-                return Err("ChatGPT answered for another account. To add one, use \
-                            `ramharness chatgpt login --new`."
-                    .to_string());
-            }
-            (Some(account), _) => account.client_id.clone(),
-            (None, Some(id)) if id != NEW_CLIENT => id,
-            (None, _) => return Err("ChatGPT did not finish the sign-in; try again".to_string()),
         };
-        let discovery = self.discovery().await?;
-        let issuer = discovery["issuer"].as_str().unwrap_or(AUTH_URL);
-        if back.issuer.is_some_and(|said| said != issuer) {
-            return Err("the answer did not come from ChatGPT's sign-in".to_string());
-        }
-        let answer = self
-            .tokens(&[
-                ("grant_type", "authorization_code"),
-                ("client_id", &client_id),
-                ("code", &back.code),
-                ("code_verifier", &verifier),
-                ("redirect_uri", &redirect),
-                ("resource", RESOURCE),
-            ])
-            .await
-            .map_err(|err| format!("the sign-in failed: {err}"))?;
+        let Granted {
+            client_id,
+            nonce,
+            discovery,
+            answer,
+        } = granted;
         let id_token = answer["id_token"]
             .as_str()
             .ok_or("ChatGPT sent no identity")?;
@@ -406,6 +356,108 @@ impl ChatGpt {
         saved.active = Some(client_id);
         self.write(&saved)?;
         Ok(done)
+    }
+
+    /// One trip through the browser, and its code changed for tokens. The
+    /// inner error is a refused code: the client id it was for, and why.
+    async fn authorize(
+        &self,
+        host_id: &str,
+        known: Option<&Account>,
+        issued: Option<&str>,
+        open: &(dyn Fn(&str) + Sync),
+    ) -> Result<Result<Granted, (String, String)>, String> {
+        let listener = tiny_http::Server::http("127.0.0.1:0")
+            .map_err(|err| format!("could not open a port for the sign-in: {err}"))?;
+        let port = listener
+            .server_addr()
+            .to_ip()
+            .map(|addr| addr.port())
+            .ok_or("the sign-in has no port")?;
+        let redirect = format!("http://127.0.0.1:{port}{CALLBACK}");
+        let (state, nonce) = (random(), random());
+        let verifier = format!("{}{}", random(), random());
+        let challenge = URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(verifier.as_bytes()));
+
+        let mut address = url::Url::parse(&format!("{}/api/accounts/authorize", self.auth))
+            .map_err(|err| format!("the sign-in address: {err}"))?;
+        {
+            let mut query = address.query_pairs_mut();
+            query
+                .append_pair("ext_agent_host_id", host_id)
+                .append_pair("response_type", "code")
+                .append_pair("redirect_uri", &redirect)
+                .append_pair("scope", SCOPES)
+                .append_pair("resource", RESOURCE)
+                .append_pair("state", &state)
+                .append_pair("nonce", &nonce)
+                .append_pair("code_challenge_method", "S256")
+                .append_pair("code_challenge", &challenge);
+            match (known, issued) {
+                (None, Some(id)) => {
+                    query.append_pair("client_id", id);
+                }
+                (None, None) => {
+                    query
+                        .append_pair("client_id", NEW_CLIENT)
+                        .append_pair("agent_name_hint", "ramharness");
+                }
+                (Some(account), _) => {
+                    query
+                        .append_pair("client_id", &account.client_id)
+                        .append_pair("login_hint", &account.email);
+                    if let Some(token) = &account.id_token {
+                        query.append_pair("id_token_hint", token);
+                    }
+                    // They said no before and now ask for it.
+                    if !account.may_use_plan() {
+                        query.append_pair("prompt", "consent");
+                    }
+                }
+            }
+        }
+        open(address.as_str());
+
+        let expected = state.clone();
+        let back = tokio::task::spawn_blocking(move || wait(&listener, &expected))
+            .await
+            .map_err(|err| format!("the sign-in stopped: {err}"))??;
+        let asked = known.map(|account| account.client_id.as_str()).or(issued);
+        let client_id = match (asked, back.client_id) {
+            (Some(asked), Some(id)) if id != asked => {
+                return Err("ChatGPT answered for another account. To add one, use \
+                            `ramharness chatgpt login --new`."
+                    .to_string());
+            }
+            (Some(asked), _) => asked.to_string(),
+            (None, Some(id)) if id != NEW_CLIENT => id,
+            (None, _) => return Err("ChatGPT did not finish the sign-in; try again".to_string()),
+        };
+        let discovery = self.discovery().await?;
+        let issuer = discovery["issuer"].as_str().unwrap_or(AUTH_URL);
+        if back.issuer.is_some_and(|said| said != issuer) {
+            return Err("the answer did not come from ChatGPT's sign-in".to_string());
+        }
+        let answer = self
+            .tokens(&[
+                ("grant_type", "authorization_code"),
+                ("client_id", &client_id),
+                ("code", &back.code),
+                ("code_verifier", &verifier),
+                ("redirect_uri", &redirect),
+                ("resource", RESOURCE),
+            ])
+            .await;
+        Ok(match answer {
+            Ok(answer) => Ok(Granted {
+                client_id,
+                nonce,
+                discovery,
+                answer,
+            }),
+            Err(Refusal::Spent(reason)) => Err((client_id, reason)),
+            Err(Refusal::Other(reason)) => return Err(format!("the sign-in failed: {reason}")),
+        })
     }
 
     /// Signs the account in use out, here and at OpenAI. Its client id stays,
@@ -638,6 +690,14 @@ pub(super) fn token(home: &Path) -> impl Future<Output = Result<String, String>>
             TokenError::SignIn(reason) | TokenError::Temporary(reason) => reason,
         })
     }
+}
+
+/// What a finished authorization gave.
+struct Granted {
+    client_id: String,
+    nonce: String,
+    discovery: Value,
+    answer: Value,
 }
 
 enum Refusal {

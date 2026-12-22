@@ -41,6 +41,8 @@ struct World {
     /// How often a refresh token was used, and an error to give instead.
     refreshes: usize,
     refresh_error: Option<&'static str>,
+    /// How many codes it refuses.
+    refused_codes: usize,
     current_token: String,
     revoked: Vec<String>,
     /// Bodies sent to `/v1/responses`, with their token.
@@ -130,6 +132,10 @@ fn answer(base: &str, world: &mut World, path: &str, body: &str, bearer: String)
                 if let Some(error) = world.refresh_error {
                     return (400, json!({"error": error}).to_string());
                 }
+            }
+            if !renewing && world.refused_codes > 0 {
+                world.refused_codes -= 1;
+                return (400, json!({"error": "invalid_grant"}).to_string());
             }
             world.current_token = format!("access-{}", world.refreshes);
             let mut said = json!({
@@ -261,6 +267,37 @@ async fn a_first_sign_in_registers_and_a_later_one_is_the_same_client() {
     let digest = sha2::Sha256::digest(sent["code_verifier"].as_bytes());
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest);
     assert_eq!(challenge, first["code_challenge"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_code_is_tried_once_more_with_the_client_it_was_for() {
+    let (base, world) = stand_in();
+    let home = tempfile::tempdir().expect("home");
+    world.lock().expect("world").refused_codes = 1;
+    signed_in(home.path(), &base, &world).await;
+    {
+        let world = world.lock().expect("world");
+        let (first, second) = (&world.opened[0], &world.opened[1]);
+        assert_eq!(world.opened.len(), 2);
+        assert_eq!(second["client_id"], "oaiapp_1");
+        assert!(!second.contains_key("agent_name_hint"));
+        for fresh in ["state", "nonce", "code_challenge"] {
+            assert_ne!(first[fresh], second[fresh]);
+        }
+    }
+
+    // Refused again: it stops, says which plans work, and keeps nothing.
+    let home = tempfile::tempdir().expect("home");
+    world.lock().expect("world").refused_codes = 9;
+    let chatgpt = ChatGpt::at(home.path(), &base);
+    let err = chatgpt
+        .login(false, &browser(&world, "oaiapp_2"))
+        .await
+        .expect_err("refused");
+    assert!(err.contains("Plus and Pro"), "{err}");
+    assert!(err.contains("invalid_grant"), "{err}");
+    assert_eq!(world.lock().expect("world").opened.len(), 4);
+    assert_eq!(chatgpt.status().expect("status")["accounts"], json!([]));
 }
 
 #[tokio::test(flavor = "multi_thread")]

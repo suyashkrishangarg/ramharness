@@ -2039,7 +2039,13 @@ async fn chatgpt(action: Option<ChatGptAction>, json: bool) -> anyhow::Result<()
     let manage = ram_agent::responses::MANAGE_USAGE;
     match action {
         Some(ChatGptAction::Login { new, no_browser }) => {
-            let open = |address: &str| send_to("ChatGPT", address, no_browser);
+            let again = std::sync::atomic::AtomicBool::new(false);
+            let open = |address: &str| {
+                if again.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    eprintln!("OpenAI refused the first answer. Trying once more:");
+                }
+                send_to("ChatGPT", address, no_browser);
+            };
             let done = chatgpt
                 .login(new, &open)
                 .await

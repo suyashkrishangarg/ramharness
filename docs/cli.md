@@ -258,7 +258,7 @@ that server's tools returns the same reason.
 
 ```bash
 ramharness chatgpt                 # who is signed in; --json for programs
-ramharness chatgpt login           # sign in with the browser; --new adds an account
+ramharness chatgpt login           # sign in with the browser (Plus or Pro); --new adds an account
 ramharness chatgpt use EMAIL       # change to another signed-in account
 ramharness chatgpt logout          # sign out, here and at OpenAI
 ramharness models chatgpt          # what the plan offers
