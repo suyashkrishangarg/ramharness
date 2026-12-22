@@ -104,17 +104,21 @@ fn fit(window: &tauri::WebviewWindow) {
     else {
         return;
     };
-    let free = screen.work_area().size;
+    let area = screen.work_area();
+    let free = area.size;
     if outer.width <= free.width && outer.height <= free.height {
         return;
     }
     // The size that is set leaves out the window's frame.
     let (frame_w, frame_h) = (outer.width - inner.width, outer.height - inner.height);
-    let _ = window.set_size(tauri::PhysicalSize::new(
-        inner.width.min(free.width.saturating_sub(frame_w)),
-        inner.height.min(free.height.saturating_sub(frame_h)),
+    let width = inner.width.min(free.width.saturating_sub(frame_w));
+    let height = inner.height.min(free.height.saturating_sub(frame_h));
+    let _ = window.set_size(tauri::PhysicalSize::new(width, height));
+    // `center()` would still use the old size here: a Mac applies the new one a moment later.
+    let _ = window.set_position(tauri::PhysicalPosition::new(
+        area.position.x + (free.width.saturating_sub(width + frame_w) / 2) as i32,
+        area.position.y + (free.height.saturating_sub(height + frame_h) / 2) as i32,
     ));
-    let _ = window.center();
 }
 
 /// The tray icon, and what closing the window means.

@@ -1,16 +1,9 @@
-## What's new in v0.4.0
+## What's new in v0.4.1
 
-- **A new desktop app.** Rebuilt around the conversation: chats without a project folder, chats that name themselves, search over everything said, replies you can edit and compare, side chats, a terminal, a page preview, Git changes, and new chats in a worktree of their own.
-- **Artifacts and a library.** Pages, drawings, diagrams and documents open beside the chat, and every one is kept in the library.
-- **Any model, any provider.** Settings → Providers adds any server that speaks the OpenAI API (Groq, DeepSeek, Mistral, LM Studio, your own) and asks it for its models at once. In the terminal: `ramharness providers add`.
-- **A new model picker.** A short menu with the models you use, and a window with every model by provider, with search. The list keeps itself up to date.
-- **Effort up to extra high and max**, temperature and every other setting a provider takes. A level the model refuses becomes the next lower one.
-- **Plugins and skills from anywhere.** Look at a collection on GitHub or in a folder, see what is inside, including every program it runs, then add, update, switch off or remove it. In the terminal: `ramharness plugins look`.
-- **Scheduled tasks**, a quick question from anywhere (Ctrl+Alt+Space), dictation and reading aloud.
-- **Terminal chat.** Pick sessions, files and earlier prompts from a list; `/resume`, `/rewind`, `/diff`, `/copy`, `/usage` and more; `!command` runs a command yourself.
-- **A steadier agent.** It gets out of loops, says why an edit missed, reads PDF and Office files itself, and is told when it has worked a long time without changing anything. Rate limits that arrive in the middle of a reply are waited out.
-- **Windows sandbox.** Python virtual environments, Rust, Java and Go start in it, PowerShell starts in the project folder, and it no longer changes the permissions of your desktop, which could leave windows black until a restart. Windows 10 has no command sandbox yet, and the app says so.
-- **No pretend answers.** Without a key, ramharness says what to set up instead of repeating your prompt.
+- **The desktop app on a Mac.** For Apple silicon and Intel, macOS 13 or newer, with the Mac's own window buttons, menu bar and ⌘ shortcuts. It finds the tools your terminal finds, and it updates itself.
+- **VS Code replies are formatted.** Headings, lists, tables and code show as they should, and tool output leaves out ramharness's own bookkeeping lines.
+- **Terminal chat.** `/btw` asks something on the side without adding it to the conversation, and `/memory` shows what is remembered. Notes about retries no longer break the screen, and long prompts break between words.
+- **A new app icon**, the pixel sprout, and a window that fits small screens.
 
 ## Install (Windows 10/11, x64)
 
@@ -23,9 +16,19 @@ It installs for your user only into `%LOCALAPPDATA%\ramharness`. Then it install
 
 Add an API key in the app under Settings → Providers (NVIDIA NIM, OpenAI, OpenRouter, Gemini), or run a local model with raminfer or Ollama.
 
-## Install (Linux and macOS, x64 and arm64)
+## Install (macOS 13 or newer)
 
-The command line only (the desktop app is Windows only for now):
+The simplest way gets you the desktop app and the `ramharness` command together:
+
+```sh
+gh release download {TAG} --repo suyashkrishangarg/ramharness --pattern install.sh && bash install.sh --app
+```
+
+Or download the app by itself, open the file and drag ramharness into Applications: **[Apple silicon](https://github.com/suyashkrishangarg/ramharness/releases/download/{TAG}/ramharness-macos-arm64.dmg)** (M1 and later) or **[Intel](https://github.com/suyashkrishangarg/ramharness/releases/download/{TAG}/ramharness-macos-x64.dmg)**. Apple has not checked this app, so macOS stops it the first time: open it once, then go to System Settings → Privacy & Security and choose **Open Anyway**.
+
+## Install the command only (Linux and macOS, x64 and arm64)
+
+There is no desktop app for Linux yet:
 
 ```sh
 gh release download {TAG} --repo suyashkrishangarg/ramharness --pattern install.sh && bash install.sh
@@ -38,5 +41,6 @@ gh release download {TAG} --repo suyashkrishangarg/ramharness --pattern install.
 - `ramharness_{VERSION}_x64-setup.exe`: the same installer under its versioned name.
 - `ramharness-{VERSION}-windows-x64.zip` (+ `.sha256`): the CLI only, for servers and CI. `install.ps1` installs it into the same folder the desktop installer uses.
 - `ramharness-{VERSION}-linux-x64.tar.gz`, `-linux-arm64`, `-macos-arm64`, `-macos-x64` (+ `.sha256`): the CLI for Linux and macOS.
+- `ramharness_{VERSION}_macos-arm64.app.tar.gz`, `-x64`: the Mac app that `install.sh --app` and the app's own updates use.
 - `ramharness-{VERSION}.vsix`: the VS Code extension (`code --install-extension ramharness-{VERSION}.vsix`).
 - `SHA256SUMS.txt`: checksums for every file (`sha256sum -c SHA256SUMS.txt`).

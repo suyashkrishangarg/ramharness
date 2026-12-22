@@ -46,15 +46,22 @@ gh release download --repo suyashkrishangarg/ramharness --pattern install.ps1 --
 powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install.ps1"   # -Version v0.3.2, -InstallDir, -NoPath, -NoDependencies
 ```
 
-**Linux and macOS (x64 and arm64), CLI only.** Releases from v0.3.2 carry a tarball per platform.
+**Linux and macOS (x64 and arm64), the command.** Releases from v0.3.2 carry a tarball per platform.
 `install.sh` picks yours, checks its SHA-256 and puts `ramharness` in `~/.local/bin`:
 
 ```sh
 gh release download --repo suyashkrishangarg/ramharness --pattern install.sh && bash install.sh   # --version v0.3.2, --dir
 ```
 
-On Linux the sandbox needs Bubblewrap (`sudo apt install bubblewrap slirp4netns`). The desktop
-app is Windows only for now.
+On Linux the sandbox needs Bubblewrap (`sudo apt install bubblewrap slirp4netns`). There is no
+desktop app for Linux yet.
+
+**The desktop app on a Mac (macOS 13 or newer, from v0.4.1).** `bash install.sh --app` puts
+ramharness into Applications beside the command. You can also download `ramharness-macos-arm64.dmg`
+(Apple silicon) or `ramharness-macos-x64.dmg` (Intel) from the release and drag the app into
+Applications. Apple has not checked the app, so macOS stops a copy downloaded with a browser the
+first time: open it once, then choose **Open Anyway** in System Settings → Privacy & Security.
+Closing the window leaves the app in the Dock; ⌘Q ends it.
 
 **Updating.** From v0.3.3 each part keeps itself current (ADR 0055):
 
@@ -72,12 +79,12 @@ Users of v0.3.2 and earlier download the new release by hand once.
 
 **Making a release (maintainers).** Set one version in `engine/Cargo.toml`,
 `desktop/src-tauri/tauri.conf.json`, `desktop/package.json` and `ide/vscode/package.json`, commit,
-then push a matching tag: `git tag v0.4.0 && git push origin v0.4.0`. The `release` workflow
+then push a matching tag: `git tag v0.4.1 && git push origin v0.4.1`. The `release` workflow
 builds the installer, the CLI zip and the VS Code extension with `scripts/release-assets.ps1`,
 the Linux and macOS tarballs with `scripts/package-release.sh`, and checksums over all of them,
 and publishes them as the latest release. To try it without
 publishing, run that script locally (files land in `dist/release/`) or start the workflow with
-`gh workflow run release -f tag=v0.4.0 -f dry_run=true`. The release needs the updater's signing
+`gh workflow run release -f tag=v0.4.1 -f dry_run=true`. The release needs the updater's signing
 key as two repository secrets; see [release.md](release.md).
 
 **From source.** ramharness is built from source with Rust 1.99.1, which `engine/rust-toolchain.toml` selects

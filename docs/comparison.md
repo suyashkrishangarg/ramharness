@@ -58,10 +58,10 @@
 ## Where others are stronger today
 
 - **Interfaces.** Claude Code and others also have JetBrains plugins and web apps. ramharness
-  has a terminal UI, a desktop app (Windows), a VS Code extension, a server and SDKs, but no
+  has a terminal UI, a desktop app (Windows and macOS), a VS Code extension, a server and SDKs, but no
   JetBrains plugin or web app. Its VS Code extension has selection context, a diff view and
   undo for each turn, but it does not yet let you accept or reject an edit before it is made.
-- **Platforms for the apps.** The desktop app is Windows only; Linux and macOS get the CLI.
+- **Platforms for the apps.** The desktop app is for Windows and macOS; Linux gets the CLI.
 - **Polish and scale of use.** The others have far more users, so their edge cases are better
   known.
 - **Computer use beyond Windows.** ramharness's desktop control is Windows only for now.

@@ -46,7 +46,7 @@ It is written in Rust and runs on Windows, Linux and macOS.
 - **In VS Code and Desktop.** A sidebar chat extension ([ide/vscode](ide/vscode/README.md)) with
   active-file/selection context, a diff view and undo for each turn, plus a desktop app
   ([desktop](desktop/README.md), Tauri 2, with approvals, plan mode, undo, generative UI and full
-  settings; its Windows installer also puts the `ramharness` CLI on PATH;
+  settings, for Windows and macOS; the Windows installer also puts the `ramharness` CLI on PATH;
   [ADR 0053](docs/adr/0053-tauri-desktop-and-installer.md)).
 - **Embeddable.** A JSON-RPC server (stdio, pipe, TCP, HTTP+SSE, WebSocket) with Python and
   TypeScript SDKs.
@@ -60,8 +60,18 @@ gives you the desktop app and the `ramharness` command (added to your PATH), wit
 administrator rights. It also sets up Node.js, trail and the ego lite browser (ego lite asks for
 administrator approval once). It is not code-signed yet, so SmartScreen may ask: **More info → Run anyway**.
 
-**Linux and macOS (x64 and arm64):** the CLI, with `install.sh` from the release (from v0.3.2;
-see the [guide](docs/guide.md#1-install)).
+**Install on macOS 13 or newer:** this gives you the desktop app and the `ramharness` command:
+
+```sh
+gh release download --repo suyashkrishangarg/ramharness --pattern install.sh && bash install.sh --app
+```
+
+Or download the app for [Apple silicon](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness-macos-arm64.dmg)
+or [Intel](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness-macos-x64.dmg).
+Apple has not checked it, so the first time you need System Settings → Privacy & Security → **Open Anyway**.
+
+**Linux (x64 and arm64):** the CLI, with the same `install.sh` without `--app`
+(see the [guide](docs/guide.md#1-install)).
 
 **CLI only** (servers, CI): the script checks the download's SHA-256, puts `ramharness.exe` in
 `%LOCALAPPDATA%\ramharness` and adds it to your PATH:

@@ -35,7 +35,7 @@ users of older versions to download that release by hand once.
    `ide/vscode/package.json` (and its lock). `scripts/release-assets.ps1` refuses to run when they
    differ.
 2. Write the release's section in `.github/release-notes.md`.
-3. Commit, then push a matching tag: `git tag v0.4.0 && git push origin v0.4.0`.
+3. Commit, then push a matching tag: `git tag v0.4.1 && git push origin v0.4.1`.
 
 The workflow builds:
 
@@ -48,7 +48,7 @@ The workflow builds:
 - Then `SHA256SUMS.txt` over everything, with `install.sh` added. It publishes these as the latest
   release.
 
-To try a release without publishing: `gh workflow run release -f tag=v0.4.0 -f dry_run=true`. The
+To try a release without publishing: `gh workflow run release -f tag=v0.4.1 -f dry_run=true`. The
 files are attached to the run. Or run `scripts/release-assets.ps1` locally: the files land in
 `dist/release/`. Without the key it builds the installer with no updater files and warns.
 

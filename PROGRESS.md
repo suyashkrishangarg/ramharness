@@ -2526,6 +2526,16 @@ Released as v0.3.3.
   The harness was tuned on these tasks, so this says nothing about rivals; the held-out comparison
   with opencode and Claude Code has not been run yet.
 
+## 20.6 v0.4.1: the Mac app and the way to signed installs (22 December 2026)
+
+- **Desktop app on macOS 13+**, Apple silicon and Intel: native window buttons, menu bar, ⌘ keys, the
+  login shell's PATH, Dock behaviour, a DMG and updates. The `desktop` workflow builds it, opens it
+  on a GitHub Mac and keeps pictures. It is ad-hoc signed; notarizing needs a paid Apple account.
+- **Microsoft Store package** (`scripts/package-store.ps1`, `desktop/store/`). The Store signs it,
+  which answers SmartScreen and Smart App Control for free. It waits for the owner's Store account.
+- VS Code shows formatted replies; `/btw` and `/memory` in the terminal chat; engine notices go
+  through the terminal UI (`ram_events::notice!`) instead of over it.
+
 ## 21. Open owner decisions
 
 1. ~~Make GitHub repo public now or after engine alpha?~~ Public.
@@ -2540,6 +2550,9 @@ Released as v0.3.3.
 8. Code signing: apply to the SignPath Foundation (free for open-source projects) so the installer
    and binaries are Authenticode-signed and SmartScreen stops warning. The repository meets its
    basic conditions as it is; SignPath reviews each application (docs/release.md).
+9. Microsoft Store: register a free individual developer account, reserve the name `ramharness`
+   and pass on the three Product identity values (docs/release.md).
+10. Apple Developer Program ($99 a year), to end the "Open Anyway" step on a Mac. Optional.
 
 ## 22. How to update this file
 

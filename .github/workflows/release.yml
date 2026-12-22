@@ -7,9 +7,9 @@ name: release
 # scripts/release-assets.ps1 builds the Windows files and scripts/package-release.sh the others;
 # run them locally to try a release without publishing.
 #
-# Start it by pushing a version tag (git tag v0.4.0 && git push origin v0.4.0), or by hand
+# Start it by pushing a version tag (git tag v0.4.1 && git push origin v0.4.1), or by hand
 # (Actions → release → Run workflow) with a tag; tick `dry_run` to build everything and attach
-# the files to the run without publishing (gh workflow run release -f tag=v0.4.0 -f dry_run=true). The tag
+# the files to the run without publishing (gh workflow run release -f tag=v0.4.1 -f dry_run=true). The tag
 # must match the version in engine/Cargo.toml, desktop/ and ide/vscode/.
 
 on:
@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag, such as v0.4.0
+        description: Release tag, such as v0.4.1
         required: true
       dry_run:
         description: Build and attach the files to this run, without publishing a release

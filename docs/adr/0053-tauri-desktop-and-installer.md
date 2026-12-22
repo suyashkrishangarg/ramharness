@@ -72,4 +72,5 @@ the redesign did not need a widget library.
   reinstall (no duplicate PATH entry) and uninstall (folder removed, PATH restored byte for byte
   with its registry type) were verified on Windows 11; the installed app found and started its
   bundled engine.
-- macOS and Linux packaging, code signing and auto-update are not done yet.
+- Auto-update came with v0.3.3 (ADR 0055) and the Mac app with v0.4.1. Code signing and a Linux
+  desktop app are not done yet (docs/release.md, "Code signing").
