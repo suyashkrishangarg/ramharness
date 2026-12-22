@@ -2503,9 +2503,7 @@ Not released yet; ready for v0.3.3 once the updater secrets are set (docs/releas
   window-station flakes are fixed. Details: docs/platform-matrix.md, "Findings, 21 December 2026".
 - **Still open:** Linux ARM64 allowed network (slirp4netns timeout) is unexplained, and Windows 10
   ARM64 is unverified (no runner). Ubuntu 24.04's AppArmor limit now gets a hint in the
-  command's output rather than a silent failure. In the AppContainer fallback (no MXC), Windows
-  PowerShell 5.1 starts at `C:\` and cannot enter the workspace, so its relative paths miss;
-  needs a decision on granting read on the workspace's parent folders. On Windows build 26100 (the
+  command's output rather than a silent failure. On Windows build 26100 (the
   runners), git inside MXC cannot open `/dev/null` and a streamed `cmd` run hits "Access is
   denied", and a pwsh call after a warm one can hit an MXC state-file error; unfixed, needs a 26100
   machine. Windows 11 ARM64 (build 26200) now runs in CI; its allowed network is aborted, like

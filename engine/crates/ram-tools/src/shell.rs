@@ -66,7 +66,11 @@ impl Shell {
         let mut argv = Vec::with_capacity(flags.len() + 2);
         argv.push(self.program.to_string_lossy().into_owned());
         argv.extend(flags.iter().map(|flag| (*flag).to_string()));
-        argv.push(script.to_string());
+        argv.push(if self.kind == ShellKind::PowerShell {
+            format!("{POWERSHELL_LOCATION}{script}")
+        } else {
+            script.to_string()
+        });
         argv
     }
 
@@ -108,6 +112,29 @@ impl Shell {
         dirs
     }
 }
+
+/// Puts PowerShell in its process's folder when it could not get there itself.
+///
+/// PowerShell reads every folder above a path before it goes there. A sandbox
+/// that shows only the workspace refuses that, and PowerShell then starts at
+/// `C:\\` without a word: each relative path misses. A drive rooted at the
+/// topmost readable folder needs none of the folders above it, and programs
+/// started there still get the real path. `cd` to a full path goes through the
+/// drive too. Off Windows, and wherever PowerShell got there, nothing happens.
+pub const POWERSHELL_LOCATION: &str = concat!(
+    "& { $d = [Environment]::CurrentDirectory; ",
+    "if ([IO.Path]::DirectorySeparatorChar -ne '\\' -or $PWD.ProviderPath.TrimEnd('\\') -eq $d.TrimEnd('\\')) { return }; ",
+    "$r = $d; while ($true) { $up = [IO.Path]::GetDirectoryName($r); if (-not $up) { break }; ",
+    "try { $null = [IO.Directory]::GetDirectories($up) } catch { break }; $r = $up }; ",
+    "try { $null = New-PSDrive -Name work -PSProvider FileSystem -Root $r -Scope Global -ErrorAction Stop; ",
+    "$global:__ramh_root = $r.TrimEnd('\\'); ",
+    "function global:Set-Location { param([Parameter(Position = 0)][Alias('Path')][string]$LiteralPath = 'work:\\', [switch]$PassThru) ",
+    "$p = $LiteralPath.Replace('/', '\\'); $r = $global:__ramh_root; ",
+    "if ($p -eq $r -or $p.StartsWith($r + '\\', [StringComparison]::OrdinalIgnoreCase)) { $p = 'work:\\' + $p.Substring($r.Length).TrimStart('\\') }; ",
+    "Microsoft.PowerShell.Management\\Set-Location -LiteralPath $p -PassThru:$PassThru }; ",
+    "Set-Location $d -ErrorAction Stop } ",
+    "catch { [Console]::Error.WriteLine('ramharness: PowerShell could not open ' + $d + ', so relative paths start at ' + $PWD.Path + '. Use full paths.') } }; "
+);
 
 /// What PowerShell runs when its script comes on stdin.
 ///
@@ -292,7 +319,10 @@ mod tests {
         let argv = shell.argv("Write-Output hi");
         assert!(argv.contains(&"-NoProfile".to_string()));
         assert!(argv.contains(&"-NonInteractive".to_string()));
-        assert_eq!(argv.last().map(String::as_str), Some("Write-Output hi"));
+        assert!(
+            argv.last()
+                .is_some_and(|last| last.ends_with("}; Write-Output hi"))
+        );
     }
 
     #[test]

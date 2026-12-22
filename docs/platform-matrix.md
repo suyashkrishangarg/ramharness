@@ -153,13 +153,14 @@ Before claiming full 8-combination GA coverage:
   PowerShell 7 is not affected. The sandbox now sets `PSModulePath` to the system's own module
   folders (`System32\WindowsPowerShell\v1.0\Modules` and `Program Files\WindowsPowerShell\Modules`).
   Any machine with an unreadable folder in its module path would have failed the same way.
-- **Known gap: Windows PowerShell's location under AppContainer.** Inside the AppContainer
-  fallback (used when MXC is not installed), Windows PowerShell 5.1 starts at `C:\` and cannot
-  `Set-Location` into the workspace ("Access is denied"): its file provider reads the folders
-  above the workspace, which the container may not. The process's own directory is right, so
-  `cmd` and absolute paths work, but a relative path in a 5.1 command resolves
-  against `C:\`. Not fixed: granting read on the user's parent folders is a policy change of its
-  own. Whether MXC's Windows container (the default when installed) does the same is not checked.
+- **PowerShell's location under a sandbox (fixed 22 December 2026).** PowerShell reads the folders
+  above a path before it goes there, and a sandbox that shows only the workspace refuses that. It
+  then started at `C:\` without a word, so every relative path in a command missed: Windows
+  PowerShell 5.1 in the AppContainer fallback, and PowerShell 7 in MXC on build 26100. The shell
+  now opens a drive, `work:`, at the topmost folder it may read and starts there
+  (`POWERSHELL_LOCATION` in `ram-tools/src/shell.rs`). Programs get the real path, and `cd` to a
+  full path works. No permission on the parent folders is needed. `Get-Location` shows `work:\...`
+  in that case.
 - **One failure hid the next.** `cargo test` stops at the first failing test binary, so on Linux
   the recovery failure hid three ram-tools tests that assumed Windows (a backslash path, `cmd.exe`,
   and an edit through a symlink that skipped the resolve step the tool does). They are fixed, and
