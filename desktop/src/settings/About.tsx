@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { openPath } from '@tauri-apps/plugin-opener';
 import { getVersion } from '@tauri-apps/api/app';
+import { keys } from '../lib/platform';
 import { useStore } from '../lib/store';
 import type { UpdateState } from '../lib/updater';
 import { Row } from '../components/common';
@@ -39,7 +40,7 @@ export function Shortcuts() {
     <Page title="Keyboard" lead="Everything has a key.">
       <Section>
         {SHORTCUTS.map(([k, d]) => (
-          <Row key={k} title={d}><span className="kbd" style={{ fontSize: 12 }}>{k}</span></Row>
+          <Row key={k} title={d}><span className="kbd" style={{ fontSize: 12 }}>{keys(k)}</span></Row>
         ))}
       </Section>
     </Page>

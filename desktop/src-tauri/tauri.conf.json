@@ -30,13 +30,11 @@
   },
   "bundle": {
     "active": true,
-    "targets": [
-      "nsis"
-    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
+      "icons/icon.icns",
       "icons/icon.ico",
       "icons/icon.png"
     ],
@@ -46,16 +44,6 @@
       "binaries/ramharness"
     ],
     "publisher": "ramharness",
-    "windows": {
-      "nsis": {
-        "installMode": "currentUser",
-        "installerHooks": "./installer.nsh",
-        "displayLanguageSelector": false
-      }
-    },
-    "resources": {
-      "../../scripts/setup-deps.ps1": "setup-deps.ps1"
-    },
     "createUpdaterArtifacts": true
   },
   "plugins": {

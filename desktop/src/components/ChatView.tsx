@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { keys } from '../lib/platform';
 import { type Chat, store, useStore } from '../lib/store';
 import { Topbar } from './Chrome';
 import { Composer } from './Composer';
@@ -71,7 +72,7 @@ function ChatBar({ chat }: { chat: Chat }) {
         </button>
       )}
       {chat.project && !s.rightPanel && (
-        <button className="icon-btn" title="Files, changes and artifacts (Ctrl+J)" onClick={() => s.togglePanel()}>
+        <button className="icon-btn" title={keys('Files, changes and artifacts (Ctrl+J)')} onClick={() => s.togglePanel()}>
           <Icon.PanelRight size={17} />
         </button>
       )}

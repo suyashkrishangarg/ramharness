@@ -1,5 +1,6 @@
 import { Suspense, lazy, useMemo, useState } from 'react';
 import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener';
+import { keys } from '../lib/platform';
 import type { LineNote } from '../lib/attach';
 import { joinPath, native } from '../lib/bridge';
 import { highlight, languageOf } from '../lib/markdown';
@@ -323,7 +324,7 @@ export function RightPanel() {
             <Icon.Retry size={15} />
           </button>
         )}
-        <button className="icon-btn on" title="Close this panel (Ctrl+J)" onClick={() => s.togglePanel()}>
+        <button className="icon-btn on" title={keys('Close this panel (Ctrl+J)')} onClick={() => s.togglePanel()}>
           <Icon.PanelRight size={17} />
         </button>
       </header>

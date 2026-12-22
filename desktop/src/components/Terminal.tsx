@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as Screen } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
+import { isMod } from '../lib/platform';
 import { native, onTermData, onTermExit } from '../lib/bridge';
 import { type Chat, store, useStore } from '../lib/store';
 import * as Icon from './icons';
@@ -87,9 +88,9 @@ function open(folder: string): Session {
   screen.onResize(({ cols, rows }) => {
     if (t.id !== null) void native.termResize(t.id, cols, rows).catch(() => undefined);
   });
-  // Copy with Ctrl+C only while something is selected; the app's own keys go to the app.
+  // Copy with Ctrl+C (Command+C on a Mac) only while something is selected; the app's own keys go to the app.
   screen.attachCustomKeyEventHandler((e) => {
-    const mod = e.ctrlKey || e.metaKey;
+    const mod = isMod(e);
     if (mod && e.key === 'c' && screen.hasSelection()) {
       if (e.type === 'keydown') void navigator.clipboard.writeText(screen.getSelection());
       return false;

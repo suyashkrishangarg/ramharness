@@ -5,6 +5,7 @@ import { RightPanel } from './components/RightPanel';
 import { Topbar, WindowButtons } from './components/Chrome';
 import { pickProject } from './components/chat-actions';
 import { Sidebar } from './components/Sidebar';
+import { isMod, MAC } from './lib/platform';
 import { useStore } from './lib/store';
 import { Library } from './components/Artifacts';
 import { Scheduled } from './components/Scheduled';
@@ -20,8 +21,10 @@ export function App() {
   useEffect(() => {
     void s.init();
     const onKey = (e: KeyboardEvent) => {
-      if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); s.go(e.key === 'ArrowLeft' ? -1 : 1); return; }
-      const mod = e.ctrlKey || e.metaKey;
+      // On a Mac, Option with an arrow moves by a word; back and forward are ⌘[ and ⌘].
+      const [back, on] = MAC ? ['[', ']'] : ['ArrowLeft', 'ArrowRight'];
+      if ((MAC ? e.metaKey : e.altKey) && (e.key === back || e.key === on)) { e.preventDefault(); s.go(e.key === back ? -1 : 1); return; }
+      const mod = isMod(e);
       if (!mod) return;
       const k = e.key.toLowerCase();
       if (k === 'n' && !e.shiftKey) { e.preventDefault(); s.newChat(); }
@@ -42,7 +45,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     // Keep links and the context menu native-feeling: no browser reload keys.
-    const noReload = (e: KeyboardEvent) => { if (e.key === 'F5' || (e.ctrlKey && e.key.toLowerCase() === 'r')) e.preventDefault(); };
+    const noReload = (e: KeyboardEvent) => { if (e.key === 'F5' || (isMod(e) && e.key.toLowerCase() === 'r')) e.preventDefault(); };
     window.addEventListener('keydown', noReload);
     return () => {
       window.removeEventListener('keydown', onKey);

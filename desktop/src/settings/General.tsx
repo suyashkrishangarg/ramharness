@@ -1,4 +1,5 @@
 // Look, keys to send, notifications and the tray.
+import { keys, MAC } from '../lib/platform';
 import { DEFAULTS } from '../lib/settings';
 import { useStore } from '../lib/store';
 import { Row, Switch, confirmAction } from '../components/common';
@@ -11,7 +12,7 @@ export function General() {
   return (
     <Page title="General" lead="How the app looks and behaves.">
       <Section title="Appearance">
-        <Row title="Theme" desc="Follow Windows, or choose.">
+        <Row title="Theme" desc="Follow the system, or choose.">
           <div className="seg">
             {(['system', 'light', 'dark'] as const).map((t) => (
               <button key={t} className={v.theme === t ? 'on' : ''} onClick={() => s.update({ theme: t })}>
@@ -46,7 +47,7 @@ export function General() {
         <Row title="Send with" desc="The other combination adds a new line.">
           <div className="seg">
             <button className={v.sendKey === 'enter' ? 'on' : ''} onClick={() => s.update({ sendKey: 'enter' })}>Enter</button>
-            <button className={v.sendKey === 'ctrl-enter' ? 'on' : ''} onClick={() => s.update({ sendKey: 'ctrl-enter' })}>Ctrl+Enter</button>
+            <button className={v.sendKey === 'ctrl-enter' ? 'on' : ''} onClick={() => s.update({ sendKey: 'ctrl-enter' })}>{keys('Ctrl+Enter')}</button>
           </div>
         </Row>
         <Row title="Generative UI" desc="Let the agent answer with charts, tables, choices and forms where they help.">
@@ -66,10 +67,13 @@ export function General() {
         </Row>
       </Section>
       <Section title="In the background">
-        <Row title="Keep running in the tray" desc="Closing the window hides it, and scheduled tasks still run. Quit from the tray icon.">
-          <Switch on={v.stayInTray} onChange={(x) => s.update({ stayInTray: x })} />
-        </Row>
-        <Row title="Quick question" desc="Ctrl+Alt+Space opens a small box from any app. What you ask starts a chat.">
+        {/* A Mac app always stays open when its window closes. */}
+        {!MAC && (
+          <Row title="Keep running in the tray" desc="Closing the window hides it, and scheduled tasks still run. Quit from the tray icon.">
+            <Switch on={v.stayInTray} onChange={(x) => s.update({ stayInTray: x })} />
+          </Row>
+        )}
+        <Row title="Quick question" desc={keys('Ctrl+Alt+Space opens a small box from any app. What you ask starts a chat.')}>
           <Switch on={!!v.quickKeys} onChange={(x) => s.update({ quickKeys: x ? DEFAULTS.quickKeys : '' })} />
         </Row>
       </Section>

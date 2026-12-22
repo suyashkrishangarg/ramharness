@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { keys } from '../lib/platform';
 import { type SessionRow, useStore } from '../lib/store';
 import { Nav } from './Chrome';
 import { Menu, type MenuEntry } from './Menu';
@@ -278,7 +279,7 @@ export function Sidebar() {
     const I = icon;
     return (
       <button className={`side-item ${on ? 'on' : ''}`} aria-current={on || undefined} onClick={run}>
-        <I size={17} /> {label} {kbd && <span className="kbd">{kbd}</span>}
+        <I size={17} /> {label} {kbd && <span className="kbd">{keys(kbd)}</span>}
       </button>
     );
   };

@@ -1,8 +1,9 @@
 name: release
 
 # Publishes a release with everything a user downloads: the desktop installer (app + engine,
-# puts `ramharness` on PATH) with its updater signature and latest.json, the CLI zip and install.ps1, the VS Code extension, the CLI for
-# Linux and macOS (x64 and arm64) with install.sh, and checksums over all of them.
+# puts `ramharness` on PATH) with its updater signature and latest.json, the CLI zip and
+# install.ps1, the VS Code extension, the Mac app (arm64 and x64), the CLI for Linux and macOS
+# (x64 and arm64) with install.sh, and checksums over all of them.
 # scripts/release-assets.ps1 builds the Windows files and scripts/package-release.sh the others;
 # run them locally to try a release without publishing.
 #
@@ -75,7 +76,7 @@ jobs:
           retention-days: 14
 
   unix:
-    name: cli (${{ matrix.label }})
+    name: ${{ matrix.label }}
     strategy:
       fail-fast: true
       matrix:
@@ -105,7 +106,9 @@ jobs:
       - name: Cache Rust builds
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: engine -> target
+          workspaces: |
+            engine -> target
+            desktop/src-tauri -> target
 
       - name: Check the tag matches the version
         run: |
@@ -115,11 +118,34 @@ jobs:
       - name: Build and package the CLI
         run: bash scripts/package-release.sh
 
+      - name: Install Node 22
+        if: runner.os == 'macOS'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # The APPLE_* secrets are optional: with them the app is signed with a Developer ID and
+      # notarized (docs/release.md).
+      - name: Build and package the Mac app
+        if: runner.os == 'macOS'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash scripts/package-desktop-macos.sh --require-updater
+
       - name: Attach the files to the run
         uses: actions/upload-artifact@v4
         with:
           name: ramharness-${{ env.TAG }}-${{ matrix.os }}
-          path: dist/ramharness-*.tar.gz*
+          path: |
+            dist/*.tar.gz*
+            dist/*.dmg
+            dist/updater-*.json
           retention-days: 14
 
   publish:
@@ -138,6 +164,14 @@ jobs:
         with:
           path: dist/release
           merge-multiple: true
+
+      - name: Tell the updater about the Mac app
+        run: |
+          cd dist/release
+          jq -s '.[0] * {platforms: (.[1:] | add)}' latest.json updater-darwin-*.json > merged.json
+          jq -e '.platforms | has("windows-x86_64") and has("darwin-aarch64") and has("darwin-x86_64")' merged.json
+          mv merged.json latest.json
+          rm updater-darwin-*.json
 
       - name: Checksums over every file
         run: |

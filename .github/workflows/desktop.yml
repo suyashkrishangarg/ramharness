@@ -1,0 +1,81 @@
+name: desktop
+
+# Builds the desktop app for the Mac on both kinds of Mac, runs its tests, opens it and keeps
+# pictures of it. Releases build it again with the same script (release.yml).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - 'scripts/*desktop-macos.sh'
+      - '.github/workflows/desktop.yml'
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - 'scripts/*desktop-macos.sh'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: mac app (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: apple silicon
+            os: macos-15
+          - label: intel
+            os: macos-15-intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust 1.99.1
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            engine -> target
+            desktop/src-tauri -> target
+
+      - name: Install Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build the engine
+        run: cd engine && CARGO_INCREMENTAL=0 cargo build --release --locked -p ramharness-cli
+
+      - name: Build and package the app
+        run: bash scripts/package-desktop-macos.sh
+
+      - name: Test the app's own code
+        run: cd desktop/src-tauri && cargo test --locked
+
+      - name: Open it
+        run: bash scripts/smoke-desktop-macos.sh
+
+      - name: Keep the app and the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-app-${{ matrix.os }}
+          path: |
+            dist/*.dmg
+            dist/smoke/
+          retention-days: 7

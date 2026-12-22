@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { keys } from '../lib/platform';
 import * as Icon from './icons';
 
 export type MenuEntry =
@@ -205,7 +206,7 @@ function MenuList({
               <span>{m.label}</span>
               {m.desc && <span className="d">{m.desc}</span>}
             </span>
-            {m.kbd && <span className="kbd">{m.kbd}</span>}
+            {m.kbd && <span className="kbd">{keys(m.kbd)}</span>}
             {m.on && <Icon.Check size={15} className="tick" />}
           </button>
         );

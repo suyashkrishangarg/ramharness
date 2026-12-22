@@ -1,15 +1,17 @@
 // The window's edges. There is no system title bar: the top strip of the sidebar and of each
-// page is what you drag, and the window buttons sit over the right end of it.
+// page is what you drag, and the window buttons sit over the right end of it. A Mac draws its
+// own buttons over the left end (tauri.macos.conf.json).
 
 import { type ReactNode } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import { keys, MAC } from '../lib/platform';
 import { useStore } from '../lib/store';
 import * as Icon from './icons';
 
-const MAC = navigator.userAgent.includes('Mac');
 document.documentElement.classList.toggle('mac', MAC);
 
 export function WindowButtons() {
+  if (MAC) return null;
   const win = () => getCurrentWindow();
   return (
     <div className="win-controls">
@@ -25,17 +27,17 @@ export function Nav() {
   const s = useStore();
   return (
     <div className="nav">
-      <button className="icon-btn" title={`${s.sidebar ? 'Hide' : 'Show'} sidebar (Ctrl+B)`} onClick={() => s.toggleSidebar()}>
+      <button className="icon-btn" title={keys(`${s.sidebar ? 'Hide' : 'Show'} sidebar (Ctrl+B)`)} onClick={() => s.toggleSidebar()}>
         <Icon.Sidebar size={17} />
       </button>
-      <button className="icon-btn" title="Back (Alt+Left)" disabled={!s.canGo(-1)} onClick={() => s.go(-1)}>
+      <button className="icon-btn" title={keys('Back (Alt+Left)')} disabled={!s.canGo(-1)} onClick={() => s.go(-1)}>
         <Icon.Chevron size={17} style={{ transform: 'rotate(180deg)' }} />
       </button>
-      <button className="icon-btn" title="Forward (Alt+Right)" disabled={!s.canGo(1)} onClick={() => s.go(1)}>
+      <button className="icon-btn" title={keys('Forward (Alt+Right)')} disabled={!s.canGo(1)} onClick={() => s.go(1)}>
         <Icon.Chevron size={17} />
       </button>
       {!s.sidebar && (
-        <button className="icon-btn" title="New chat (Ctrl+N)" onClick={() => s.newChat()}>
+        <button className="icon-btn" title={keys('New chat (Ctrl+N)')} onClick={() => s.newChat()}>
           <Icon.Plus size={17} />
         </button>
       )}

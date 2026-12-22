@@ -24,8 +24,8 @@ button.title:hover, button.title.open { background: var(--hover); }
 .win-controls button:focus-visible { outline-offset: -3px; }
 .win-controls svg { width: 10px; height: 10px; fill: none; stroke: currentColor; shape-rendering: crispEdges; }
 .win-controls .close svg { shape-rendering: auto; }
-.mac .win-controls { right: auto; left: 0; flex-direction: row-reverse; }
-.mac .nav { padding-left: 138px; }
+/* Room for the Mac's own window buttons. */
+.mac .nav { padding-left: 72px; }
 
 /* sidebar */
 .sidebar { width: var(--side-w); flex: none; background: var(--side); display: flex; flex-direction: column; border-right: 1px solid var(--line); transition: margin 0.2s var(--ease); }

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { keys } from '../lib/platform';
 import { type Approval, type Chat, type Question, store } from '../lib/store';
 import * as Icon from './icons';
 
@@ -7,8 +8,8 @@ export function ApprovalCard({ chat, a }: { chat: Chat; a: Approval }) {
     const onKey = (e: KeyboardEvent) => {
       const el = document.activeElement as HTMLElement | null;
       if (el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') && (el as HTMLTextAreaElement).value) return;
-      if (e.key === 'y' && e.altKey) void store.resolveApproval(chat, a.id, true);
-      if (e.key === 'n' && e.altKey) void store.resolveApproval(chat, a.id, false);
+      if (e.code === 'KeyY' && e.altKey) void store.resolveApproval(chat, a.id, true);
+      if (e.code === 'KeyN' && e.altKey) void store.resolveApproval(chat, a.id, false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -29,14 +30,14 @@ export function ApprovalCard({ chat, a }: { chat: Chat; a: Approval }) {
       <div className="sum">{what}</div>
       <div className="acts">
         <button className="btn primary" title="Alt+Y" onClick={() => void store.resolveApproval(chat, a.id, true)}>
-          Allow once <span className="kbd">Alt Y</span>
+          Allow once <span className="kbd">{keys('Alt Y')}</span>
         </button>
         <button className="btn" onClick={() => void store.resolveApproval(chat, a.id, true, true)}>
           {shell ? 'Allow commands in this chat' : 'Allow in this chat'}
         </button>
         <span className="grow" />
         <button className="btn ghost" title="Alt+N" onClick={() => void store.resolveApproval(chat, a.id, false)}>
-          Deny <span className="kbd">Alt N</span>
+          Deny <span className="kbd">{keys('Alt N')}</span>
         </button>
       </div>
     </div>

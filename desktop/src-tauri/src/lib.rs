@@ -4,6 +4,8 @@
 //! client, not a dependency).
 
 mod artifacts;
+#[cfg(target_os = "macos")]
+mod login_path;
 mod quick;
 mod terminal;
 mod tools;
@@ -503,6 +505,8 @@ fn launch_folder() -> Option<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    login_path::adopt();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -548,8 +552,15 @@ pub fn run() {
             let pages = context.app_handle().state::<artifacts::Pages>();
             artifacts::serve(&pages, request.uri().path())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running the ramharness desktop app");
+        .build(tauri::generate_context!())
+        .expect("error while starting the ramharness desktop app")
+        .run(|_app, _event| {
+            // A click on the Dock icon.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                quick::show_main(_app);
+            }
+        });
 }
 
 #[cfg(test)]

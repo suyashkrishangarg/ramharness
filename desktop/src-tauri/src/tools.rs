@@ -62,7 +62,29 @@ fn find(command: &str) -> Option<std::path::PathBuf> {
     };
     std::env::split_paths(&std::env::var_os("PATH")?)
         .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+        .chain(in_app(command))
         .find(|path| path.is_file())
+}
+
+/// On a Mac, the command an editor keeps inside its app: it is on PATH only
+/// when the user asked the editor to put it there.
+fn in_app(command: &str) -> Vec<std::path::PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return Vec::new();
+    }
+    let inside = match command {
+        "code" => "Visual Studio Code.app/Contents/Resources/app/bin/code",
+        "cursor" => "Cursor.app/Contents/Resources/app/bin/cursor",
+        "windsurf" => "Windsurf.app/Contents/Resources/app/bin/windsurf",
+        "codium" => "VSCodium.app/Contents/Resources/app/bin/codium",
+        "zed" => "Zed.app/Contents/MacOS/cli",
+        _ => return Vec::new(),
+    };
+    let own = std::env::var_os("HOME").map(|home| Path::new(&home).join("Applications"));
+    std::iter::once(Path::new("/Applications").to_path_buf())
+        .chain(own)
+        .map(|apps| apps.join(inside))
+        .collect()
 }
 
 /// The editors on this computer, as `[command, name]`.

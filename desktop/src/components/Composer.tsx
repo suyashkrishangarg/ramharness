@@ -1,6 +1,7 @@
 // The message box, and under it what the next message runs with: folder, permissions, model.
 
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { WINDOWS } from '../lib/platform';
 import { native } from '../lib/bridge';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { MAX_FILE_CHARS, type TextFile, isLongPaste, isText, keptAt, withFiles, withNotes } from '../lib/attach';
@@ -504,7 +505,7 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => { void addFiles(e.target.files).then(() => { if (fileInput.current) fileInput.current.value = ''; }); }} />
           <Menu title="Add files, folders and more" side="up" width={290} items={addEntries}><Icon.Plus size={18} /></Menu>
           <span className="grow" />
-          {navigator.userAgent.includes('Windows') && (
+          {WINDOWS && (
             <button
               className="icon-btn"
               title="Dictate (Win+H)"

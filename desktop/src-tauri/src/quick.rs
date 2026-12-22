@@ -135,7 +135,8 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
         let app = handle.clone();
         window.on_window_event(move |event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                if app.state::<StayInTray>().0.load(Ordering::Relaxed) {
+                // A Mac app stays open without a window; the Dock icon brings it back.
+                if cfg!(target_os = "macos") || app.state::<StayInTray>().0.load(Ordering::Relaxed) {
                     api.prevent_close();
                     if let Some(window) = app.get_webview_window("main") {
                         let _ = window.hide();

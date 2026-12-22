@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Builds the desktop app on a Mac, for the Mac it runs on, into dist/:
+#   ramharness-macos-<arch>.dmg               what a person downloads;
+#   ramharness_<version>_macos-<arch>.app.tar.gz  the same app, for the updater and install.sh --app;
+#   ... .sha256 and, with the updater key set, ... .sig and updater-darwin-<arch>.json, the entry
+#   the release workflow adds to latest.json.
+# <arch> is arm64 or x64.
+#
+#   scripts/package-desktop-macos.sh                  # the engine must be built (package-release.sh)
+#   scripts/package-desktop-macos.sh --require-updater  # fail without TAURI_SIGNING_PRIVATE_KEY
+#
+# Signing: with APPLE_CERTIFICATE (a base64 .p12), APPLE_CERTIFICATE_PASSWORD, APPLE_ID,
+# APPLE_PASSWORD and APPLE_TEAM_ID set, Tauri signs with that Developer ID and Apple notarizes the
+# app. Without them it is signed for this build only ("ad hoc"), and macOS asks before the first
+# start (docs/release.md).
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+desktop="$root/desktop"
+dist="$root/dist"
+version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/engine/Cargo.toml" | head -n 1)"
+
+[ "$(uname -s)" = Darwin ] || { echo "The Mac app is built on a Mac." >&2; exit 1; }
+case "$(uname -m)" in
+  arm64) arch=arm64; updater_arch=aarch64 ;;
+  x86_64) arch=x64; updater_arch=x86_64 ;;
+  *) echo "Unsupported machine $(uname -m)" >&2; exit 1 ;;
+esac
+
+# A missing repository secret arrives as an empty variable, which Tauri takes for a real one.
+for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID \
+  APPLE_PASSWORD APPLE_TEAM_ID TAURI_SIGNING_PRIVATE_KEY; do
+  [ -n "${!name:-}" ] || unset "$name"
+done
+
+args=()
+if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+  if [ "${1:-}" = "--require-updater" ]; then
+    echo "TAURI_SIGNING_PRIVATE_KEY is not set: the app could not update itself (docs/release.md)." >&2
+    exit 1
+  fi
+  args=(-- --config '{"bundle":{"createUpdaterArtifacts":false}}')
+fi
+
+cd "$desktop"
+npm ci --no-audit --no-fund
+npm test
+npm run installer ${args[@]+"${args[@]}"}
+
+bundle="$desktop/src-tauri/target/release/bundle"
+app="$bundle/macos/ramharness.app"
+codesign --verify --deep --strict "$app"
+# The engine must be inside, and start.
+"$app/Contents/MacOS/ramharness" version
+
+mkdir -p "$dist"
+cp "$bundle"/dmg/*.dmg "$dist/ramharness-macos-$arch.dmg"
+name="ramharness_${version}_macos-$arch.app.tar.gz"
+if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+  cp "$bundle/macos/ramharness.app.tar.gz" "$dist/$name"
+  cp "$bundle/macos/ramharness.app.tar.gz.sig" "$dist/$name.sig"
+  repo="${GITHUB_REPOSITORY:-suyashkrishangarg/ramharness}"
+  printf '{"darwin-%s":{"signature":"%s","url":"https://github.com/%s/releases/download/v%s/%s"}}\n' \
+    "$updater_arch" "$(tr -d '\r\n' < "$dist/$name.sig")" "$repo" "$version" "$name" \
+    > "$dist/updater-darwin-$arch.json"
+else
+  COPYFILE_DISABLE=1 tar -czf "$dist/$name" -C "$bundle/macos" ramharness.app
+fi
+(cd "$dist" && shasum -a 256 "$name" > "$name.sha256")
+ls -la "$dist"
