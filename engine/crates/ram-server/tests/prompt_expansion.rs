@@ -124,6 +124,16 @@ async fn expansion_hooks_add_context_or_block_a_command() {
     )
     .await
     .expect("prompt");
+    // The log keeps what was typed beside what it stands for.
+    let history = call(&server, "session/events", json!({"session_id": "s"}))
+        .await
+        .expect("history");
+    let started = (history["events"].as_array().into_iter().flatten())
+        .find(|event| event["kind"] == "turn.started")
+        .expect("a turn");
+    assert_eq!(started["payload"]["typed"], "/deploy api");
+    let prompt = started["payload"]["prompt"].as_str().expect("prompt");
+    assert!(prompt.starts_with("Deploy api to staging."), "{prompt}");
     let body = bodies.recv().expect("request");
     assert!(body.contains("Deploy api to staging."), "{body}");
     assert!(

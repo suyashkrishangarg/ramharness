@@ -19,6 +19,12 @@ describe('Transcript', () => {
     expect(t.items.findIndex((i) => i.kind === 'status')).toBeGreaterThan(t.items.findIndex((i) => i.kind === 'assistant'));
   });
 
+  it('shows a command as it was typed, not the text it stands for', () => {
+    const t = new Transcript();
+    t.apply(ev('turn.started', { turn_id: 't1', prompt: 'Review the changes. First…', typed: '/review' }));
+    expect(t.items[0]).toMatchObject({ kind: 'user', text: '/review' });
+  });
+
   it('keeps replies of different turns apart although item ids repeat', () => {
     seq = 0;
     const t = new Transcript();

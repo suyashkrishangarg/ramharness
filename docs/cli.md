@@ -532,7 +532,9 @@ Every line is one JSON object with a `type` field.
   notice text.
 - `event` lines are the durable events of this turn in sequence order:
   `turn.started`, `item.started`, `item.delta`, `item.completed`,
-  `turn.completed` (or `turn.failed` / `turn.cancelled`).
+  `turn.completed` (or `turn.failed` / `turn.cancelled`). When the prompt was a
+  `/command`, `turn.started` has its full text in `prompt` and what was typed in
+  `typed`.
 - `result` is always the last line and repeats the terminal summary:
   `status` is `completed`, `failed` or `cancelled`; `message` is the final
   reply; `reason` and `error` explain a failure; `usage` carries token counts.

@@ -2531,7 +2531,7 @@ fn first_prompt(session_dir: &Path) -> Option<String> {
         .events
         .iter()
         .filter(|event| event.kind == ram_events::kinds::TURN_STARTED)
-        .find_map(|event| event.payload["prompt"].as_str())?;
+        .find_map(|event| (event.payload["typed"].as_str()).or(event.payload["prompt"].as_str()))?;
     let words = typed_part(prompt)
         .split_whitespace()
         .collect::<Vec<_>>()

@@ -32,20 +32,21 @@ export const isLocal = (name: string) => OWN.some((c) => c.name === name);
 
 const known = new Map<string, Command[]>();
 
-/** Every command in `project`; the app's own win a clash of names. */
+/** The commands of `project` as last read. */
+export const knownCommands = (project: string) => known.get(project) ?? BUILT_IN;
+
+/** Every command in `project`, read again: a plugin, a skill or a file may have added one. */
 export async function commandsFor(project: string): Promise<Command[]> {
-  const cached = known.get(project);
-  if (cached) return cached;
   try {
     const [tasks, skills] = await Promise.all([
-      store.cliJson<{ commands: Named }>(['commands']).then((r) => r.commands),
-      store.cliJson<{ skills: Named }>(['skills']).then((r) => r.skills, () => []),
+      store.cliJson<{ commands: Named }>(['commands'], false, project).then((r) => r.commands),
+      store.cliJson<{ skills: Named }>(['skills'], false, project).then((r) => r.skills, () => []),
     ]);
     const list = merge(tasks, skills);
     known.set(project, list);
     return list;
   } catch {
-    return BUILT_IN;
+    return knownCommands(project);
   }
 }
 

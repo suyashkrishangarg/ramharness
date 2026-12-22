@@ -963,7 +963,7 @@ export class Store {
           const out = await native.cli(this.exe!, ['log', id, '--json', '--full'], undefined, {});
           const data = JSON.parse(out.stdout) as { events: EngineEvent[] };
           const first = data.events.find((e) => e.kind === 'turn.started');
-          const title = cleanTitle(String(first?.payload.prompt ?? '')) || 'Untitled';
+          const title = cleanTitle(String(first?.payload.typed ?? first?.payload.prompt ?? '')) || 'Untitled';
           this.meta = { ...this.meta, [id]: { ...this.meta[id], title } };
         } catch {
           this.meta = { ...this.meta, [id]: { ...this.meta[id], title: 'Untitled' } };
@@ -1512,8 +1512,8 @@ export class Store {
   }
 
   /** Runs an engine command that prints JSON; `anywhere` is for one that does not look at a folder. */
-  async cliJson<T>(args: string[], anywhere = false): Promise<T> {
-    const ws = anywhere ? null : this.activeProject;
+  async cliJson<T>(args: string[], anywhere = false, project = this.activeProject): Promise<T> {
+    const ws = anywhere ? null : project;
     const out = await this.cli(ws ? [...args, '--json', '--workspace', ws] : [...args, '--json']);
     if (out.code !== 0) throw new Error(out.stderr.trim() || `ramharness ${args.join(' ')} failed`);
     return JSON.parse(out.stdout) as T;

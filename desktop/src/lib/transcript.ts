@@ -245,7 +245,7 @@ export class Transcript {
         this.items.push({
           kind: 'user',
           id: this.id(),
-          text: str(p.prompt),
+          text: str(p.typed ?? p.prompt),
           turnId,
           seq: event.seq,
           ...(this.nextImages.length ? { images: this.nextImages } : {}),

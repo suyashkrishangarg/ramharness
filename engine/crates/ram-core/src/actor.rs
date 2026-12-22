@@ -230,6 +230,8 @@ impl Drop for ActiveSessionGuard {
 enum SessionCmd {
     Prompt {
         prompt: String,
+        /// What the user typed, when `prompt` is what it stands for.
+        typed: Option<String>,
         images: Vec<String>,
         reply: oneshot::Sender<Result<String, CoreError>>,
     },
@@ -323,10 +325,23 @@ impl SessionHandle {
         prompt: impl Into<String>,
         images: Vec<String>,
     ) -> Result<String, CoreError> {
+        self.submit_typed(prompt, None, images).await
+    }
+
+    /// [`Self::submit_with_images`] for a prompt the user typed in another
+    /// form, such as `/review` for a command's text. The log keeps both, so
+    /// a client can show what was typed.
+    pub async fn submit_typed(
+        &self,
+        prompt: impl Into<String>,
+        typed: Option<String>,
+        images: Vec<String>,
+    ) -> Result<String, CoreError> {
         let (reply, reply_rx) = oneshot::channel();
         self.sender()?
             .send(SessionCmd::Prompt {
                 prompt: prompt.into(),
+                typed,
                 images,
                 reply,
             })
@@ -342,6 +357,7 @@ impl SessionHandle {
         self.sender()?
             .try_send(SessionCmd::Prompt {
                 prompt: prompt.into(),
+                typed: None,
                 images: Vec::new(),
                 reply,
             })
@@ -940,6 +956,7 @@ async fn run_event_loop(
                         }
                         Some(SessionCmd::Prompt {
                             prompt,
+                            typed,
                             images,
                             reply,
                         }) => {
@@ -961,6 +978,7 @@ async fn run_event_loop(
                                 bus,
                                 root,
                                 &prompt,
+                                typed,
                                 images,
                                 turns_started + 1,
                                 &history,
@@ -1067,22 +1085,21 @@ fn start_turn(
     bus: &EventBus,
     root: &CancellationToken,
     prompt: &str,
+    typed: Option<String>,
     images: Vec<String>,
     turn_index: u32,
     history: &[TurnMessage],
 ) -> Result<(String, RunningTurn), CoreError> {
     let turn_id = config.turn_ids.next_turn_id();
-    record(
-        log,
-        bus,
-        kinds::TURN_STARTED,
-        json!({
-            "turn_id": turn_id,
-            "turn_index": turn_index,
-            "prompt": prompt,
-        }),
-        true,
-    )?;
+    let mut payload = json!({
+        "turn_id": turn_id,
+        "turn_index": turn_index,
+        "prompt": prompt,
+    });
+    if let Some(typed) = typed {
+        payload["typed"] = json!(typed);
+    }
+    record(log, bus, kinds::TURN_STARTED, payload, true)?;
 
     let (event_tx, event_rx) = mpsc::channel(config.provider_event_capacity.max(1));
     let (done_tx, done_rx) = oneshot::channel();

@@ -152,7 +152,7 @@ export class Transcript {
         return true;
       }
       case 'turn.started':
-        this.items.push({ kind: 'user', text: str(p.prompt) });
+        this.items.push({ kind: 'user', text: str(p.typed ?? p.prompt) });
         return true;
       case 'checkpoint.created': {
         // The workspace was snapshotted before this turn's first change: the turn can be undone.

@@ -5,7 +5,7 @@ import { WINDOWS } from '../lib/platform';
 import { native } from '../lib/bridge';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { MAX_FILE_CHARS, type TextFile, isLongPaste, isText, keptAt, withFiles, withNotes } from '../lib/attach';
-import { BUILT_IN, commandsFor, isLocal, rank } from '../lib/commands';
+import { commandsFor, knownCommands, isLocal, rank } from '../lib/commands';
 import { EFFORTS, modelName, settingsLabel, typed } from '../lib/models';
 import type { PermissionMode } from '../lib/settings';
 import { type Attachment, type Chat, store } from '../lib/store';
@@ -96,7 +96,7 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
   const [attached, setAttached] = useState<TextFile[]>([]);
   const [menu, setMenu] = useState<null | 'model' | 'mode'>(null);
   const [sel, setSel] = useState(0);
-  const [cmds, setCmds] = useState(BUILT_IN);
+  const [cmds, setCmds] = useState(() => knownCommands(chat.project));
   const [caret, setCaret] = useState(0);
   const [drag, setDrag] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
@@ -149,10 +149,6 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
       window.removeEventListener('focus', onFocus);
     };
   }, []);
-  useEffect(() => {
-    if (!chat.project) return;
-    void commandsFor(chat.project).then(setCmds);
-  }, [chat.project]);
   useLayoutEffect(() => {
     const el = ta.current;
     if (!el) return;
@@ -162,6 +158,13 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
 
   // Slash commands while the first word is typed; @ mentions at the caret.
   const slash = /^\/(\S*)$/.exec(text);
+  useEffect(() => {
+    setCmds(knownCommands(chat.project));
+    if (!chat.project) return;
+    let live = true;
+    void commandsFor(chat.project).then((list) => live && setCmds(list));
+    return () => { live = false; };
+  }, [chat.project, !!slash]);
   const before = text.slice(0, caret);
   const at = /(?:^|\s)@([^\s@]*)$/.exec(before);
   const files = store.files.get(chat.project) ?? [];

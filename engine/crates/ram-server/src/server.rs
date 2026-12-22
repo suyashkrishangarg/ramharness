@@ -885,51 +885,52 @@ impl Server {
         // `/name args` runs a custom command: its template is the prompt.
         let home = crate::provider::user_home();
         let workspace = self.workspace_for(&params.session_id);
-        let prompt = match ram_agent::commands::Commands::discover(&workspace, home.as_deref())
-            .expansion(&params.prompt)
-            .or_else(|| {
-                params.prompt.trim_start().starts_with('/').then(|| {
-                    ram_agent::skills::Skills::discover(&workspace, home.as_deref())
-                        .expansion(&params.prompt)
-                })?
-            }) {
-            Some(expansion) => {
-                let shell = expansion.shell.clone();
-                let (name, source) = (expansion.name.clone(), expansion.source);
-                // A workspace's commands run shell only in a trusted
-                // workspace; the user's own and plugins' always may.
-                let may_run = !expansion.from_workspace
-                    || self.config.trust == ram_policy::ProjectTrust::Trusted;
-                let mut prompt = self
-                    .prompt_expansion_hooks(expansion, &workspace, home.as_deref())
-                    .await?;
-                if !shell.is_empty() && !may_run {
-                    prompt.push_str(
-                        "\n\n[The !`...` shell commands of this command were not run: \
+        let (prompt, typed) =
+            match ram_agent::commands::Commands::discover(&workspace, home.as_deref())
+                .expansion(&params.prompt)
+                .or_else(|| {
+                    params.prompt.trim_start().starts_with('/').then(|| {
+                        ram_agent::skills::Skills::discover(&workspace, home.as_deref())
+                            .expansion(&params.prompt)
+                    })?
+                }) {
+                Some(expansion) => {
+                    let shell = expansion.shell.clone();
+                    let (name, source) = (expansion.name.clone(), expansion.source);
+                    // A workspace's commands run shell only in a trusted
+                    // workspace; the user's own and plugins' always may.
+                    let may_run = !expansion.from_workspace
+                        || self.config.trust == ram_policy::ProjectTrust::Trusted;
+                    let mut prompt = self
+                        .prompt_expansion_hooks(expansion, &workspace, home.as_deref())
+                        .await?;
+                    if !shell.is_empty() && !may_run {
+                        prompt.push_str(
+                            "\n\n[The !`...` shell commands of this command were not run: \
                              the workspace is not trusted.]",
-                    );
-                } else if !shell.is_empty() {
-                    let queue = self
-                        .prompt_shells
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .get(&params.session_id)
-                        .cloned();
-                    if let Some(queue) = queue {
-                        queue.push(ram_agent::prompt_shell::Job {
-                            prompt: prompt.clone(),
-                            commands: shell,
-                            command_name: name,
-                            command_source: source.to_string(),
-                        });
+                        );
+                    } else if !shell.is_empty() {
+                        let queue = self
+                            .prompt_shells
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .get(&params.session_id)
+                            .cloned();
+                        if let Some(queue) = queue {
+                            queue.push(ram_agent::prompt_shell::Job {
+                                prompt: prompt.clone(),
+                                commands: shell,
+                                command_name: name,
+                                command_source: source.to_string(),
+                            });
+                        }
                     }
+                    (prompt, Some(params.prompt))
                 }
-                prompt
-            }
-            None => params.prompt,
-        };
+                None => (params.prompt, None),
+            };
         let mut stream = handle.subscribe_from_current();
-        let turn_id = handle.submit_with_images(prompt, params.images).await?;
+        let turn_id = handle.submit_typed(prompt, typed, params.images).await?;
 
         loop {
             let event = stream.next().await.map_err(|err| match err {
