@@ -1,0 +1,96 @@
+//! What counts as a lost answer: silence before it begins, not a provider that
+//! says it is still queueing the request, nor one that holds a tool call back.
+
+use std::sync::Arc;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use ram_agent::model::ChatMessage;
+use ram_agent::model::ModelClient;
+use ram_agent::model::ModelRequest;
+use ram_agent::model::StreamTarget;
+use ram_agent::openai::OpenAiChatClient;
+use ram_agent::patience::Patience;
+use tokio::io::AsyncReadExt;
+use tokio::io::AsyncWriteExt;
+
+const HELLO: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+const ROLE: &str = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n";
+
+/// Sends `lines`, each after its wait in milliseconds. The first request gets
+/// no more than that; a second one is answered at once.
+async fn answered(lines: Vec<(u64, &'static str)>) -> (bool, usize) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|err| panic!("bind: {err}"));
+    let address = listener
+        .local_addr()
+        .unwrap_or_else(|err| panic!("address: {err}"));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let first = count.fetch_add(1, Ordering::SeqCst) == 0;
+            let lines = if first {
+                lines.clone()
+            } else {
+                vec![(0, HELLO)]
+            };
+            tokio::spawn(async move {
+                let mut buffer = [0; 8192];
+                let _ = socket.read(&mut buffer).await;
+                let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+                let _ = socket.write_all(head.as_bytes()).await;
+                for (wait, line) in lines {
+                    tokio::time::sleep(Duration::from_millis(wait)).await;
+                    if socket.write_all(line.as_bytes()).await.is_err() {
+                        return;
+                    }
+                }
+                if first {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                }
+            });
+        }
+    });
+    let client = OpenAiChatClient::new("test", format!("http://{address}/v1"), "m", None)
+        .with_patience(Patience {
+            start: Duration::from_millis(400),
+            within: Duration::from_millis(1500),
+            queued: Duration::from_millis(2500),
+        });
+    let (events, _kept) = tokio::sync::mpsc::channel(64);
+    let request = ModelRequest {
+        messages: vec![ChatMessage::user("hi")],
+        tools: Vec::new(),
+        sampling: Default::default(),
+    };
+    let target = StreamTarget {
+        events,
+        item_id: "a".to_string(),
+    };
+    let reply = client.complete(request, target, Default::default()).await;
+    let said = reply.is_ok_and(|reply| reply.text == "hello");
+    (said, asked.load(Ordering::SeqCst))
+}
+
+#[tokio::test]
+async fn only_a_lost_answer_is_asked_for_again() {
+    let queued = std::iter::repeat_n((150, ": waiting\n\n"), 6)
+        .chain([(0, HELLO)])
+        .collect();
+    let held_back = vec![(0, ROLE), (900, HELLO)];
+    let lost = vec![(0, "")];
+    let for_ever = std::iter::repeat_n((150, ": waiting\n\n"), 40).collect();
+    let (queued, held_back, lost, for_ever) = tokio::join!(
+        answered(queued),
+        answered(held_back),
+        answered(lost),
+        answered(for_ever)
+    );
+    assert_eq!(queued, (true, 1), "a queue that says so");
+    assert_eq!(held_back, (true, 1), "a tool call held back");
+    assert_eq!(lost, (true, 2), "nothing at all");
+    assert_eq!(for_ever, (true, 2), "a queue without an end");
+}

@@ -38,6 +38,7 @@ pub mod model_switch;
 pub mod monitors;
 pub mod openai;
 pub mod output_style;
+pub mod patience;
 pub mod permission_updates;
 pub mod plan_exit;
 pub mod plugins;

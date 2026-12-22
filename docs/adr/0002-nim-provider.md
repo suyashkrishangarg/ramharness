@@ -165,3 +165,17 @@ every endpoint.
 - A stream that stops after partial output is still not retried, as before.
 - The text-only `OpenAiCompatibleProvider` got the same header timeout.
 - Unit test: `local_endpoints_wait_longer_than_cloud_ones`.
+
+## Addendum, 23 December 2026: silence within an answer
+
+The 90 s above now hold only until an answer begins. NIM sends some models' tool calls whole: a
+21 KB file in one call was 51 s of silence (Nemotron 3.5 Super VL and Lightning; Nemotron 3 Ultra
+streams them). At 90 s ramharness gave such calls up and asked again, twice. So:
+
+- nothing at all for 90 s (300 s on this computer or network): ask again;
+- silence within an answer: 300 s;
+- lines that keep the connection open, such as OpenRouter's `: OPENROUTER PROCESSING`, count as a
+  sign of life for up to 10 minutes;
+- TCP and HTTP/2 keep-alives find a connection that is really gone.
+
+`ram-agent/src/patience.rs`, tested in `ram-agent/tests/patience.rs`.

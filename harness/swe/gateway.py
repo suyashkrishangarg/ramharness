@@ -300,7 +300,7 @@ class Gateway:
         if not body.get("stream"):
             return self.ask(run, body)
         handler.stream()
-        done = threading.Event()
+        done, gone = threading.Event(), threading.Event()
 
         def ping():
             while not done.wait(PING):
@@ -308,18 +308,19 @@ class Gateway:
                     handler.wfile.write(b": waiting\n\n")
                     handler.wfile.flush()
                 except OSError:
-                    return
+                    return gone.set()
 
         pinger = threading.Thread(target=ping, daemon=True)
         pinger.start()
         try:
-            return self.ask(run, body)
+            return self.ask(run, body, gone)
         finally:
             done.set()
             pinger.join()
 
-    def ask(self, run: str, body: dict):
-        """Sends one call; returns the open answer, or (status, error) once it is out of tries."""
+    def ask(self, run: str, body: dict, gone: threading.Event | None = None):
+        """Sends one call; returns the open answer, or (status, error) once it is out of tries.
+        A client that hung up while its call was in the queue does not get one."""
         body = {k: v for k, v in body.items() if k not in SETTINGS}
         body.update(self.settings, model=self.model)
         if body.get("stream"):
@@ -330,6 +331,8 @@ class Gateway:
         self.slots.acquire()
         for _ in range(TRIES):
             self.turn()
+            if gone and gone.is_set():
+                break
             request = urllib.request.Request(
                 f"{self.upstream}/chat/completions", data,
                 {"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"},

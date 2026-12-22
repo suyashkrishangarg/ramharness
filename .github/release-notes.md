@@ -5,7 +5,7 @@
 - The first edit of a turn no longer waits while the whole project is read again. Only files that changed are, and the first look happens while the model is still reading.
 - Search reads files side by side and skips what `.gitignore` leaves out.
 - Long chats stay quick in the app: a growing reply only draws its last part.
-- A cloud provider that goes silent behind a proxy is asked again after 90 seconds, not after five minutes.
+- A cloud provider that never starts to answer is asked again after 90 seconds, also behind a proxy.
 
 **Longer chats for less**
 
@@ -22,6 +22,7 @@
 
 **Fixed**
 
+- Long files could be cut off: some providers send a tool call only once it is whole, and ramharness gave up on the silence after 90 seconds. It now waits.
 - In Windows PowerShell, `head`, `tail`, `grep`, `wc`, `/dev/null` and here-documents now work when a model writes them out of habit.
 - A model that called a tool named `finish` was refused again and again. Now that ends its turn.
 - Headings, labels and contrast were checked on every page of the app with an accessibility checker.

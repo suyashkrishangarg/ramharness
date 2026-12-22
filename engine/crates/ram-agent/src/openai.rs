@@ -30,6 +30,7 @@ use ram_core::TokenUsage;
 use ram_core::TurnEvent;
 use serde_json::Value;
 use serde_json::json;
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::guard::REPETITION_MARK;
@@ -43,6 +44,10 @@ use crate::model::ModelReply;
 use crate::model::ModelRequest;
 use crate::model::ModelToolCall;
 use crate::model::StreamTarget;
+use crate::patience::Heard;
+use crate::patience::Patience;
+use crate::patience::Silent;
+use crate::patience::next_part;
 use crate::responses;
 use crate::responses::Step;
 use crate::responses::TokenError;
@@ -61,7 +66,7 @@ pub struct OpenAiChatClient {
     model: String,
     keys: Arc<Keys>,
     client: reqwest::Client,
-    idle_timeout: Duration,
+    patience: Patience,
     max_attempts: u32,
     /// Attempts for HTTP 429; fewer when a fallback model can take over.
     rate_limit_attempts: u32,
@@ -82,6 +87,18 @@ struct Plan {
     tokens: Arc<dyn TokenSource>,
     /// Whether to send the model's thinking back to it.
     thoughts: Arc<AtomicBool>,
+}
+
+/// A client that notices when the other side is gone: silence alone does not
+/// say so ([`crate::patience`]).
+fn connection() -> reqwest::Client {
+    let often = Duration::from_secs(30);
+    reqwest::Client::builder()
+        .tcp_keepalive(often)
+        .http2_keep_alive_interval(often)
+        .http2_keep_alive_timeout(often)
+        .build()
+        .unwrap_or_default()
 }
 
 /// Whether a provider and model cache only at explicit `cache_control`
@@ -114,13 +131,13 @@ impl OpenAiChatClient {
         let (name, model) = (name.into(), model.into());
         let base_url = base_url.into().trim_end_matches('/').to_string();
         Self {
-            idle_timeout: default_idle_timeout(&name, &base_url),
+            patience: Patience::with(&name, &base_url),
             cache_breakpoints: needs_cache_breakpoints(&name, &model),
             name,
             base_url,
             model,
             keys: Arc::new(Keys::new(api_key.as_deref())),
-            client: reqwest::Client::new(),
+            client: connection(),
             max_attempts: 3,
             rate_limit_attempts: RATE_LIMIT_ATTEMPTS,
             extra: serde_json::Map::new(),
@@ -138,8 +155,8 @@ impl OpenAiChatClient {
         self
     }
 
-    pub fn with_idle_timeout(mut self, timeout: Duration) -> Self {
-        self.idle_timeout = timeout;
+    pub fn with_patience(mut self, patience: Patience) -> Self {
+        self.patience = patience;
         self
     }
 
@@ -348,7 +365,12 @@ impl OpenAiChatClient {
             ));
         }
 
-        let mut events = response.bytes_stream().eventsource();
+        let (asked, heard) = (Instant::now(), Heard::now());
+        let ear = heard.clone();
+        let mut last = None;
+        let mut events = (response.bytes_stream())
+            .inspect(move |_| ear.mark())
+            .eventsource();
         let mut acc = Accumulator::default();
         let mut reader = self
             .plan
@@ -358,10 +380,11 @@ impl OpenAiChatClient {
         loop {
             let next = tokio::select! {
                 _ = cancel.cancelled() => return Err(Attempt::Fatal(CoreError::Cancelled)),
-                next = tokio::time::timeout(self.idle_timeout, events.next()) => next,
+                next = next_part(&mut events, &heard, asked, last, self.patience) => next,
             };
+            last = Some(Instant::now());
             let event = match next {
-                Err(_) => {
+                Err(Silent) => {
                     return Err(Attempt::stream(
                         "the provider stopped streaming",
                         acc.emitted,
@@ -522,7 +545,7 @@ impl OpenAiChatClient {
         }
         tokio::select! {
             _ = cancel.cancelled() => return Err(Attempt::Fatal(CoreError::Cancelled)),
-            response = tokio::time::timeout(self.idle_timeout, builder.send()) => match response {
+            response = tokio::time::timeout(self.patience.start, builder.send()) => match response {
                 Ok(response) => response,
                 // A queued request can hold the connection open without
                 // answering; retry rather than wait for ever.
@@ -530,7 +553,7 @@ impl OpenAiChatClient {
                     return Err(Attempt::Retryable(format!(
                         "{} sent no response in {} s",
                         self.base_url,
-                        self.idle_timeout.as_secs()
+                        self.patience.start.as_secs()
                     )));
                 }
             },
@@ -989,44 +1012,6 @@ enum Attempt {
 
 /// Attempts allowed for rate limits, which free tiers hit often.
 const RATE_LIMIT_ATTEMPTS: u32 = 6;
-const LOCAL_IDLE: Duration = Duration::from_secs(300);
-const CLOUD_IDLE: Duration = Duration::from_secs(90);
-/// Providers that are never on this computer, also when a proxy on it stands
-/// in between.
-const HOSTED: [&str; 5] = ["nim", "openai", "gemini", "openrouter", "chatgpt"];
-
-/// How long to wait for the response headers, and then for each chunk.
-/// A local model on a laptop can think for minutes before its first token,
-/// so loopback and private-network endpoints get 300 s. A cloud endpoint that is silent for
-/// 90 s has stalled or queued the request, and a retry does better.
-fn default_idle_timeout(name: &str, base_url: &str) -> Duration {
-    if HOSTED.contains(&name) {
-        return CLOUD_IDLE;
-    }
-    let host = base_url
-        .split("://")
-        .nth(1)
-        .unwrap_or(base_url)
-        .split('/')
-        .next()
-        .unwrap_or_default();
-    let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
-    let host = if host.starts_with('[') {
-        host.split(']')
-            .next()
-            .map_or(host, |h| h.trim_start_matches('['))
-    } else {
-        host.split(':').next().unwrap_or(host)
-    };
-    let local = host.eq_ignore_ascii_case("localhost")
-        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
-            std::net::IpAddr::V4(v4) => {
-                v4.is_loopback() || v4.is_unspecified() || v4.is_private() || v4.is_link_local()
-            }
-            std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
-        });
-    if local { LOCAL_IDLE } else { CLOUD_IDLE }
-}
 
 /// A longer requested wait means a quota, not a burst limit.
 const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(120);
@@ -1148,29 +1133,6 @@ fn truncate(body: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn local_endpoints_wait_longer_than_cloud_ones() {
-        let idle = |url| super::default_idle_timeout("compatible", url);
-        let proxied = super::default_idle_timeout("nim", "http://127.0.0.1:4000/v1");
-        assert_eq!(proxied, Duration::from_secs(90));
-        for local in [
-            "http://localhost:8080/v1",
-            "http://127.0.0.1:11434/v1",
-            "http://[::1]:8000/v1",
-            "http://0.0.0.0:9000",
-            "http://192.168.1.20:8080/v1",
-        ] {
-            assert_eq!(idle(local), Duration::from_secs(300), "{local}");
-        }
-        for cloud in [
-            "https://integrate.api.nvidia.com/v1",
-            "https://openrouter.ai/api/v1",
-            "https://user:pw@api.example.com:443/v1",
-        ] {
-            assert_eq!(idle(cloud), Duration::from_secs(90), "{cloud}");
-        }
-    }
-
     use super::*;
     use pretty_assertions::assert_eq;
 
