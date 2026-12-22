@@ -19,8 +19,8 @@ Rules that follow from this:
    code and inputs stay in the text and mono fonts. One scene per view at most.
 3. **Paper and ink.** Light surfaces are warm bone, not white; dark surfaces are night moss, not
    black or grey. Text is ink, never pure #000 or #fff on large areas.
-4. **Hard, not soft.** Shadows are short, hard offsets (pixel drops), not blurry. Corners are small
-   (3–10px) or stepped. No pill shapes (`999px`).
+4. **Crisp, not puffy.** Corners are small (12px at most) or stepped, and there are no pill shapes
+   (`999px`). The website uses hard pixel drops; the desktop app uses hairlines and faint shadows.
 5. **Colour carries meaning, never alone.** Red = removed or failed, green = added or done,
    yellow = needs you, sea = code and links. Every state also has a word or a symbol.
 6. **Motion is slow and optional.** Stepped animations (`steps()`), short travel, nothing that
@@ -51,7 +51,7 @@ Text on a moss fill is ink (`#0e120d`), never white.
 |---|---|---|
 | Text | Space Grotesk 400/500/600 | everything people read |
 | Pixel display | Pixelify Sans 600/700 | brand word, page titles, hero lines |
-| Labels | Silkscreen 400, 9–12px, `letter-spacing: .06em`, uppercase | section labels, kickers, code-block heads, status |
+| Labels | Silkscreen 400, 11–13px, `letter-spacing: .06em`, uppercase | website and VS Code: section labels, kickers. The desktop app uses the text font for its labels |
 | Mono | the platform mono (Cascadia, Consolas, VS Code's editor font) | code, paths, diffs |
 | Terminal (website only) | VT323 | terminal mock-ups |
 
@@ -59,13 +59,14 @@ Fonts ship with the app (`@fontsource/*`, or `media/fonts` in the extension), ne
 
 ## Shape and depth
 
-- Radii (desktop names): `--r-xs 3px`, `--r-sm 4px`, `--r 6px`, `--r-lg 8px`, `--r-xl 10px`. Nothing rounder.
-- Shadows: a hard drop, for example `0 2px 0 var(--accent-deep)` under a primary button, or
-  `7px 8px 0 rgba(14,18,13,.14)` under a card on the website. Pressing a button removes the drop
-  and moves it down 2px.
-- The **active marker** is a 3px moss bar on the left (`box-shadow: inset 3px 0 0 var(--accent)`)
-  on an accent-soft background: chat rows, palette rows, the user message in VS Code.
-- Dashed lines mean "steps" or "optional" (tool step groups, starter prompts).
+- **Website:** hard drops, for example `0 6px 0 rgba(14,18,13,.1)` under a card. Pressing a button
+  removes its drop and moves it down.
+- **Desktop:** quieter, because people work in it all day. Radii are `--r-xs 4px`, `--r-sm 6px`,
+  `--r 8px`, `--r-lg 10px`, `--r-xl 12px`; nothing is rounder. Lines are hairlines (`--line`).
+  Only things that float have a shadow (`--shadow`, `--shadow-pop`), and it is soft and faint.
+- **VS Code:** the user's message carries a 3px moss bar on the left.
+- **Rows in the desktop app** are neutral: `--hover` under the pointer, `--press` for the open one.
+  Moss is for the primary button, switches that are on, and ticks.
 - Stepped pixel corners (clip-path or box-shadow notches) are for framed art: scenes and hero
   panels, not for every card.
 
@@ -96,10 +97,10 @@ contrast. Pixel kickers type themselves out, headings drop in word by word, and 
 with a dither. Hover = 2px lift plus a hard shadow. The sunset closes the page. Product pictures
 are real screenshots of real runs, never invented UI.
 
-**Desktop app (Tauri).** All colour, type and shape come from the tokens at the top of
-`desktop/src/styles.css`. The "house style: pixel details" block at the end holds the pixel
-touches. Don't hard-code colours or radii in components. The welcome and empty chat show
-`<Scene />`. One moss primary action per view.
+**Desktop app (Tauri).** All colour, type and shape come from `desktop/src/styles/tokens.css`; the
+other files there are one per area (`base`, `shell`, `chat`, `composer`, `pages`). Don't hard-code
+colours or radii in components. Pixel type is for the brand word, the greeting and page titles.
+A new chat shows `<Scene />`. One moss primary action per view.
 
 **VS Code extension.** The webview follows the user's VS Code theme (`--vscode-*` variables) for
 surfaces and text, and adds only `--rh-accent` (moss) and `--rh-soft`. That covers the pixel
@@ -118,5 +119,5 @@ square (`▖ ▘ ▝ ▗`). `NO_COLOR` turns everything off. See Design.md for t
 - [ ] Light and dark both checked, with a screenshot of each.
 - [ ] Reduced motion checked (static scene, no looping animation).
 - [ ] Every coloured state also has a word or a symbol.
-- [ ] Text contrast is at least 4.5:1 (labels in Silkscreen at least 9.5px).
+- [ ] Text contrast is at least 4.5:1 (labels in Silkscreen at least 11px).
 - [ ] Any mock-up or screenshot is a real render of the real product.

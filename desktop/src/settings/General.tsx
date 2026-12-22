@@ -1,0 +1,85 @@
+// Look, keys to send, notifications and the tray.
+import { DEFAULTS } from '../lib/settings';
+import { useStore } from '../lib/store';
+import { Row, Switch, confirmAction } from '../components/common';
+import * as Icon from '../components/icons';
+import { Page, Section } from './parts';
+
+export function General() {
+  const s = useStore();
+  const v = s.settings;
+  return (
+    <Page title="General" lead="How the app looks and behaves.">
+      <Section title="Appearance">
+        <Row title="Theme" desc="Follow Windows, or choose.">
+          <div className="seg">
+            {(['system', 'light', 'dark'] as const).map((t) => (
+              <button key={t} className={v.theme === t ? 'on' : ''} onClick={() => s.update({ theme: t })}>
+                {t === 'system' ? 'System' : t === 'light' ? <><Icon.Sun size={14} /> Light</> : <><Icon.Moon size={14} /> Dark</>}
+              </button>
+            ))}
+          </div>
+        </Row>
+        <Row title="Text size">
+          <div className="seg">
+            {[13, 14, 15, 16, 17].map((n) => (
+              <button key={n} className={v.fontSize === n ? 'on' : ''} onClick={() => s.update({ fontSize: n })} style={{ fontSize: n - 1 }}>
+                Aa
+              </button>
+            ))}
+          </div>
+        </Row>
+        <Row title="Conversation width">
+          <div className="seg">
+            {(['narrow', 'normal', 'wide'] as const).map((w) => (
+              <button key={w} className={v.chatWidth === w ? 'on' : ''} onClick={() => s.update({ chatWidth: w })}>
+                {w[0].toUpperCase() + w.slice(1)}
+              </button>
+            ))}
+          </div>
+        </Row>
+        <Row title="Reduce motion" desc="Turn off animations.">
+          <Switch on={v.reduceMotion} onChange={(x) => s.update({ reduceMotion: x })} />
+        </Row>
+      </Section>
+      <Section title="Chat">
+        <Row title="Send with" desc="The other combination adds a new line.">
+          <div className="seg">
+            <button className={v.sendKey === 'enter' ? 'on' : ''} onClick={() => s.update({ sendKey: 'enter' })}>Enter</button>
+            <button className={v.sendKey === 'ctrl-enter' ? 'on' : ''} onClick={() => s.update({ sendKey: 'ctrl-enter' })}>Ctrl+Enter</button>
+          </div>
+        </Row>
+        <Row title="Generative UI" desc="Let the agent answer with charts, tables, choices and forms where they help.">
+          <Switch on={v.generativeUi} onChange={(x) => s.update({ generativeUi: x })} />
+        </Row>
+        <Row title="Show tool details" desc="Expand every tool call instead of summarizing it.">
+          <Switch on={v.expandTools} onChange={(x) => s.update({ expandTools: x })} />
+        </Row>
+        <Row title="Show time and tokens" desc="Under each answer.">
+          <Switch on={v.showTurnStats} onChange={(x) => s.update({ showTurnStats: x })} />
+        </Row>
+        <Row title="Notifications" desc="When the app is in the background and the agent finishes or needs you.">
+          <Switch on={v.notifyOnDone} onChange={(x) => s.update({ notifyOnDone: x })} />
+        </Row>
+        <Row title="Name chats for me" desc="Asks the model for a short name after the first reply.">
+          <Switch on={v.nameChats} onChange={(x) => s.update({ nameChats: x })} />
+        </Row>
+      </Section>
+      <Section title="In the background">
+        <Row title="Keep running in the tray" desc="Closing the window hides it, and scheduled tasks still run. Quit from the tray icon.">
+          <Switch on={v.stayInTray} onChange={(x) => s.update({ stayInTray: x })} />
+        </Row>
+        <Row title="Quick question" desc="Ctrl+Alt+Space opens a small box from any app. What you ask starts a chat.">
+          <Switch on={!!v.quickKeys} onChange={(x) => s.update({ quickKeys: x ? DEFAULTS.quickKeys : '' })} />
+        </Row>
+      </Section>
+      <Section title="Reset">
+        <Row title="Restore default settings" desc="API keys, projects and chats are kept.">
+          <button className="btn sm" onClick={() => void confirmAction('Restore every setting to its default?', 'Reset', true).then((ok) => ok && s.update({ ...DEFAULTS, enginePath: v.enginePath }))}>
+            Restore
+          </button>
+        </Row>
+      </Section>
+    </Page>
+  );
+}

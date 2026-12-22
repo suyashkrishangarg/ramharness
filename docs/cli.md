@@ -87,7 +87,9 @@ takes the same options as `run`, except `--json` and `--worktree`, and the promp
   - Esc interrupts a turn;
   - Enter during a turn steers it: the agent reads the message at its next step (ADR 0049). A
     slash command, or a message the turn ended before reading, is queued for when it ends;
-  - Up and Down walk the history, which is kept per workspace across sessions;
+  - Up and Down walk the history, which is kept per workspace across sessions, and Ctrl+R
+    searches it;
+  - `@` picks a file from the workspace, and Tab completes a command or a path;
   - Shift+Tab toggles plan mode;
   - Alt+V (or Ctrl+V) pastes the clipboard's image as `[Image #N]`, and a pasted or dropped
     image file path does the same;
@@ -96,8 +98,16 @@ takes the same options as `run`, except `--json` and `--worktree`, and the promp
     and what you type goes to it as a message, even during a turn. Going past the last teammate
     returns to the lead;
   - Ctrl+D exits.
-- **Commands:** `/model provider:model`, `/mode`, `/plan`, `/cost`, `/context`, `/status`,
-  `/export [file]`, `/add-dir <path>`, `/clear`, `/help` and `/exit`.
+- **Commands** (`/help` lists them):
+  - model: `/model provider:model`, `/effort`, `/temperature`, and `/set` for any other setting
+    the model takes;
+  - session: `/resume`, `/clear`, `/rewind`, `/diff`, `/copy`, `/export [file]`,
+    `/add-dir <path>`, `/exit`;
+  - how it works: `/mode`, `/plan`;
+  - what is going on: `/status`, `/context`, `/cost`, `/usage`, `/doctor`;
+  - what is installed: `/skills`, `/mcp`, `/agents`, `/hooks`, `/plugins`.
+- **`!command`** runs a command yourself. The model sees it, and its output, with your next
+  message.
 - A `statusLine` command in the settings files replaces the status line (Design.md).
 - `--init` and `--maintenance` run the Setup hooks first. `--init-only` runs the Setup `init`
   hooks and the SessionStart `startup` hooks, then exits; on `run` it needs no prompt.
@@ -586,6 +596,14 @@ its effect (in particular, wait for `session/start` before prompting).
 {"jsonrpc":"2.0","method":"event","params":{"session_id":"demo","event":{"seq":3,"kind":"item.delta","recorded_at_ms":0,"payload":{"turn_id":"...","item_id":"msg-1","delta":"hel"}}}}
 ```
 
+Besides the turn, item, tool and approval events, two kinds show work in progress. A client can
+ignore both:
+
+| Kind | Payload | Meaning |
+| --- | --- | --- |
+| `reasoning.delta` | `turn_id`, `item_id`, `delta` | the model's reasoning as it streams, when the provider sends it. It is for people to read; replay does not send it back to the model |
+| `tool.input` | `turn_id`, `tool`, `target`, `bytes` | the model is still writing a long tool call, such as a new file |
+
 ### Transcript
 
 ```text
@@ -629,6 +647,7 @@ drift-checked.
 | `RAMHARNESS_USER_HOME` | folder user-level skills, MCP servers and hooks are read from, instead of the home folder; the Harness Lab points it at each run's own folder |
 | `RAMHARNESS_AGENT_TEAMS` | `1` turns on agent teams for top-level sessions: `spawn_teammate`, `team_wait`, the shared task list, and `send_message` to teammates (ADR 0046). Claude Code's `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` works too |
 | `RAMHARNESS_AUTO_MEMORY` | `0` turns off auto memory, the per-project notes kept in `~/.ramharness/projects/<key>/memory` (ADR 0036) |
+| `RAMHARNESS_APPROVAL_TIMEOUT_SECS` | how long a client has to answer an approval before it counts as denied, for clients that keep showing it, such as the desktop app |
 | `RAMHARNESS_NO_UPDATE_CHECK` | `1` stops `chat` from checking, once a day, whether a newer release is out (ADR 0055) |
 | `RAMHARNESS_UPDATE_URL` | the repository URL `update` and that check read releases from, for a fork or a test server |
 | `GEMINI_API_KEY` | key for `--provider gemini` (Google's OpenAI-compatible endpoint; default model `gemini-3.5-flash-lite`) |
