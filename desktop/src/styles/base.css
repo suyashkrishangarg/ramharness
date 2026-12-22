@@ -109,6 +109,8 @@ a { color: inherit; }
 
 /* a window over the window */
 .overlay { position: fixed; inset: 0; z-index: 60; background: var(--veil); display: grid; place-items: center; animation: fade 0.12s; }
+/* Dialogs stay clear of a Mac's own window buttons. */
+.mac .overlay { padding-top: 30px; }
 @keyframes fade { from { opacity: 0; } }
 .modal { background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-xl); box-shadow: var(--shadow-pop); overflow: hidden; animation: pop-in 0.14s var(--ease); }
 .ask { width: min(420px, calc(100vw - 40px)); padding: 20px; margin: auto; color: var(--text); }

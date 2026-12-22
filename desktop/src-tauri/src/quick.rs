@@ -97,6 +97,26 @@ pub fn stay_in_tray(state: tauri::State<'_, StayInTray>, on: bool) {
     state.0.store(on, Ordering::Relaxed);
 }
 
+/// Makes the window no larger than the free part of its screen, and centres it.
+fn fit(window: &tauri::WebviewWindow) {
+    let (Ok(Some(screen)), Ok(outer), Ok(inner)) =
+        (window.current_monitor(), window.outer_size(), window.inner_size())
+    else {
+        return;
+    };
+    let free = screen.work_area().size;
+    if outer.width <= free.width && outer.height <= free.height {
+        return;
+    }
+    // The size that is set leaves out the window's frame.
+    let (frame_w, frame_h) = (outer.width - inner.width, outer.height - inner.height);
+    let _ = window.set_size(tauri::PhysicalSize::new(
+        inner.width.min(free.width.saturating_sub(frame_w)),
+        inner.height.min(free.height.saturating_sub(frame_h)),
+    ));
+    let _ = window.center();
+}
+
 /// The tray icon, and what closing the window means.
 pub fn setup(app: &tauri::App) -> tauri::Result<()> {
     let handle = app.handle();
@@ -126,12 +146,16 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
                 show_main(tray.app_handle());
             }
         });
-    if let Some(icon) = app.default_window_icon() {
+    if cfg!(target_os = "macos") {
+        // A silhouette, which macOS colours to suit the menu bar.
+        tray = tray.icon_templated(tauri::include_image!("icons/tray-mac.png"));
+    } else if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
 
     if let Some(window) = handle.get_webview_window("main") {
+        fit(&window);
         let app = handle.clone();
         window.on_window_event(move |event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
