@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::Command;
 use std::process::Stdio;
 
-use crate::no_window;
+use crate::prepare;
 use crate::CliOutput;
 
 const TOOLS: &[&str] = &["git", "gh"];
@@ -30,7 +30,7 @@ pub async fn tool(name: String, args: Vec<String>, cwd: String) -> Result<CliOut
             .env("GIT_OPTIONAL_LOCKS", "0")
             .env("GH_PROMPT_DISABLED", "1")
             .env("NO_COLOR", "1");
-        no_window(&mut cmd);
+        prepare(&mut cmd);
         let output = cmd.output().map_err(|err| match err.kind() {
             std::io::ErrorKind::NotFound => format!("{name} is not installed"),
             _ => format!("could not run {name}: {err}"),
@@ -116,7 +116,7 @@ pub fn open_in_editor(command: String, folder: String, file: Option<String>) -> 
         cmd.arg(file);
     }
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    no_window(&mut cmd);
+    prepare(&mut cmd);
     cmd.spawn().map(drop).map_err(|err| err.to_string())
 }
 

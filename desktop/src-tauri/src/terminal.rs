@@ -54,6 +54,13 @@ fn shell() -> CommandBuilder {
     }
     let mut cmd = CommandBuilder::new(std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()));
     cmd.arg("-l");
+    #[cfg(unix)]
+    for (name, value) in crate::own_env::changes() {
+        match value {
+            Some(value) => cmd.env(name, value),
+            None => cmd.env_remove(name),
+        }
+    }
     cmd
 }
 

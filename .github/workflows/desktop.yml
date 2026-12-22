@@ -1,7 +1,7 @@
 name: desktop
 
 # Builds the desktop app for the Mac on both kinds of Mac, runs its tests, opens it and
-# keeps pictures; and builds the Windows installer, installs it on a clean machine and checks what
+# keeps pictures; does the same with the Linux packages; and builds the Windows installer, installs it on a clean machine and checks what
 # it left. Releases build them again with the same scripts (release.yml).
 
 on:
@@ -10,12 +10,16 @@ on:
     paths:
       - 'desktop/**'
       - 'scripts/*desktop-macos.sh'
+      - 'scripts/*desktop-linux.sh'
+      - 'scripts/macos-pkg/**'
       - 'scripts/smoke-desktop.ps1'
       - '.github/workflows/desktop.yml'
   pull_request:
     paths:
       - 'desktop/**'
       - 'scripts/*desktop-macos.sh'
+      - 'scripts/*desktop-linux.sh'
+      - 'scripts/macos-pkg/**'
       - 'scripts/smoke-desktop.ps1'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
@@ -80,6 +84,66 @@ jobs:
           name: mac-app-${{ matrix.os }}
           path: |
             dist/*.dmg
+            dist/*.pkg
+            dist/smoke/
+          retention-days: 7
+
+  linux:
+    name: linux app (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest supported Ubuntu, so the app runs with older libraries too.
+          - label: x64
+            os: ubuntu-22.04
+          - label: arm64
+            os: ubuntu-22.04-arm
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust 1.99.1
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            engine -> target
+            desktop/src-tauri -> target
+
+      - name: Install Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install what the build needs
+        run: bash scripts/package-desktop-linux.sh --deps
+
+      - name: Build the engine
+        run: cd engine && CARGO_INCREMENTAL=0 cargo build --release --locked -p ramharness-cli
+
+      - name: Build and package the app
+        run: bash scripts/package-desktop-linux.sh
+
+      - name: Test the app's own code
+        run: cd desktop/src-tauri && cargo test --locked
+
+      - name: Install and open it
+        run: bash scripts/smoke-desktop-linux.sh
+
+      - name: Keep the packages and the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-app-${{ matrix.label }}
+          path: |
+            dist/ramharness-linux-*
             dist/smoke/
           retention-days: 7
 

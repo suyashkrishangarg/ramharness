@@ -1,4 +1,4 @@
-//! An app opened from the Dock gets the system's short PATH, not the one the
+//! An app opened from the Dock, or from a Linux menu, gets the system's short PATH, not the one the
 //! user's shell sets up, so `git` from Homebrew, `node` or `gh` would be
 //! missing from the app, the engine and every tool it runs. This asks the login
 //! shell for its PATH once, at start.
@@ -18,7 +18,7 @@ pub fn adopt() {
     if std::env::var_os("TERM").is_some() {
         return;
     }
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/sh" }.into());
     let asked = ask(&shell).unwrap_or_default();
     let now = std::env::var("PATH").unwrap_or_default();
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
@@ -35,7 +35,9 @@ pub fn adopt() {
 
 /// `printenv` rather than `echo $PATH`: it reads the same in every shell.
 fn ask(shell: &str) -> Option<String> {
-    let mut child = Command::new(shell)
+    let mut cmd = Command::new(shell);
+    crate::own_env::restore(&mut cmd);
+    let mut child = cmd
         .args(["-ilc", "/usr/bin/printenv PATH"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -82,7 +84,7 @@ mod tests {
 
     #[test]
     fn the_login_shell_answers() {
-        assert!(ask("/bin/zsh").expect("an answer").contains("/usr/bin"));
+        assert!(ask(if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/bash" }).expect("an answer").contains("/usr/bin"));
         assert_eq!(ask("/no/such/shell"), None);
     }
 }

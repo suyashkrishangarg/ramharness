@@ -9,8 +9,9 @@
 #
 #   bash install.sh                       # the latest release into ~/.local/bin
 #   bash install.sh --version v0.3.2 --dir /opt/ramharness/bin
-#   bash install.sh --app                # on a Mac, the desktop app too, into Applications
-#   bash install.sh --no-deps            # skip trail and ego lite
+#   bash install.sh --app                 # the desktop app too: into Applications on a Mac; on Linux
+#                                         # as a .deb or .rpm (asks for sudo), else as an AppImage
+#   bash install.sh --no-deps             # skip trail and ego lite; --deps-only does just those
 #
 # Afterwards it installs trail (`npm install -g @trailhq/trail-code`, when npm is there; on macOS
 # Node.js comes from Homebrew when it is missing) and, on macOS, the ego lite browser with ego
@@ -22,6 +23,7 @@ version=""
 dir="${HOME}/.local/bin"
 deps=1
 app=0
+only_deps=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --version) version="$2"; shift 2 ;;
@@ -29,7 +31,8 @@ while [ $# -gt 0 ]; do
     --repo) repo="$2"; shift 2 ;;
     --app) app=1; shift ;;
     --no-deps) deps=0; shift ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    --deps-only) only_deps=1; shift ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
     *) echo "Unknown option $1" >&2; exit 1 ;;
   esac
 done
@@ -44,10 +47,6 @@ case "$(uname -m)" in
   arm64|aarch64) arch=arm64 ;;
   *) echo "No ramharness build for $(uname -m)." >&2; exit 1 ;;
 esac
-if [ "$app" = 1 ] && [ "$os" != macos ]; then
-  echo "--app is for macOS: there is no desktop app for Linux yet." >&2
-  exit 1
-fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -97,26 +96,28 @@ fetch() {
   echo "Checksum OK."
 }
 
-fetch "$os-$arch.tar.gz"
+install_cli() {
+  fetch "$os-$arch.tar.gz"
 
-mkdir -p "$work/unpacked" "$dir"
-tar -xzf "$got" -C "$work/unpacked"
-install -m 0755 "$work/unpacked/ramharness" "$dir/ramharness"
-if [ "$os" = macos ]; then
-  # A downloaded binary carries the quarantine flag; the checksum above vouches for it.
-  xattr -d com.apple.quarantine "$dir/ramharness" 2>/dev/null || true
-fi
-"$dir/ramharness" version
+  mkdir -p "$work/unpacked" "$dir"
+  tar -xzf "$got" -C "$work/unpacked"
+  install -m 0755 "$work/unpacked/ramharness" "$dir/ramharness"
+  if [ "$os" = macos ]; then
+    # A downloaded binary carries the quarantine flag; the checksum above vouches for it.
+    xattr -d com.apple.quarantine "$dir/ramharness" 2>/dev/null || true
+  fi
+  "$dir/ramharness" version
 
-case ":$PATH:" in
-  *":$dir:"*) ;;
-  *) echo "Add $dir to your PATH, for example: echo 'export PATH=\"$dir:\$PATH\"' >> ~/.profile" ;;
-esac
-if [ "$os" = linux ] && ! command -v bwrap >/dev/null 2>&1; then
-  echo "The sandbox needs Bubblewrap: install the 'bubblewrap' package (and 'slirp4netns' for network rules)."
-fi
+  case ":$PATH:" in
+    *":$dir:"*) ;;
+    *) echo "Add $dir to your PATH, for example: echo 'export PATH=\"$dir:\$PATH\"' >> ~/.profile" ;;
+  esac
+  if [ "$os" = linux ] && ! command -v bwrap >/dev/null 2>&1; then
+    echo "The sandbox needs Bubblewrap: install the 'bubblewrap' package (and 'slirp4netns' for network rules)."
+  fi
+}
 
-if [ "$app" = 1 ]; then
+install_mac_app() {
   fetch "macos-$arch.app.tar.gz"
   apps=/Applications
   [ -w "$apps" ] || { apps="$HOME/Applications"; mkdir -p "$apps"; }
@@ -125,6 +126,40 @@ if [ "$app" = 1 ]; then
   rm -rf "$apps/ramharness.app"
   mv "$work/app/ramharness.app" "$apps/"
   echo "The app is in $apps: open ramharness from Launchpad or with 'open $apps/ramharness.app'."
+}
+
+# The packages bring the command and Bubblewrap with them; the AppImage is the app alone.
+install_linux_app() {
+  local root=""
+  [ "$(id -u)" = 0 ] || root=sudo
+  if command -v apt-get >/dev/null 2>&1; then
+    fetch "linux-$arch.deb"
+    chmod 755 "$work" && chmod 644 "$got" # apt reads it as another user
+    $root apt-get install -y "$got"
+  elif command -v dnf >/dev/null 2>&1; then
+    fetch "linux-$arch.rpm"
+    $root dnf install -y "$got"
+  else
+    install_cli
+    fetch "linux-$arch.AppImage"
+    local home="$HOME/.local/share/ramharness"
+    mkdir -p "$home" "$HOME/.local/share/applications"
+    install -m 0755 "$got" "$home/ramharness.AppImage"
+    printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=ramharness' "Exec=\"$home/ramharness.AppImage\"" \
+      'Categories=Development;' 'Terminal=false' > "$HOME/.local/share/applications/ramharness.desktop"
+    echo "The app is $home/ramharness.AppImage, and in your applications menu."
+    return
+  fi
+  echo "ramharness is in your applications menu, and the ramharness command is installed."
+}
+
+if [ "$only_deps" = 0 ]; then
+  if [ "$app" = 1 ] && [ "$os" = linux ]; then
+    install_linux_app
+  else
+    install_cli
+    [ "$app" = 0 ] || install_mac_app
+  fi
 fi
 
 [ "$deps" = 1 ] || exit 0

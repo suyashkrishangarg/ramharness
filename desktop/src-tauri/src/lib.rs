@@ -4,8 +4,10 @@
 //! client, not a dependency).
 
 mod artifacts;
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 mod login_path;
+#[cfg(unix)]
+mod own_env;
 mod quick;
 mod terminal;
 mod tools;
@@ -72,7 +74,9 @@ struct CliOutput {
     stderr: String,
 }
 
-fn no_window(cmd: &mut Command) {
+/// For a program that is not the app itself: no console window on Windows, and
+/// the user's own settings instead of an AppImage's.
+fn prepare(cmd: &mut Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -80,7 +84,7 @@ fn no_window(cmd: &mut Command) {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     #[cfg(not(windows))]
-    let _ = cmd;
+    own_env::restore(cmd);
 }
 
 fn secret_entry(name: &str) -> Result<keyring::Entry, String> {
@@ -159,7 +163,7 @@ fn engine_start(
         cmd.current_dir(dir);
     }
     apply_env(&mut cmd, &env);
-    no_window(&mut cmd);
+    prepare(&mut cmd);
     let mut child = cmd
         .spawn()
         .map_err(|err| format!("could not start {exe}: {err}"))?;
@@ -244,7 +248,7 @@ async fn cli(
             cmd.current_dir(dir);
         }
         apply_env(&mut cmd, &env);
-        no_window(&mut cmd);
+        prepare(&mut cmd);
         let output = cmd
             .output()
             .map_err(|err| format!("could not run {exe}: {err}"))?;
@@ -505,8 +509,15 @@ fn launch_folder() -> Option<String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    #[cfg(target_os = "macos")]
+    #[cfg(unix)]
     login_path::adopt();
+    // WebKitGTK shows an empty window with NVIDIA's own driver unless this is off.
+    #[cfg(target_os = "linux")]
+    if Path::new("/proc/driver/nvidia/version").exists()
+        && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
+    {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())

@@ -119,10 +119,18 @@ jobs:
         run: bash scripts/package-release.sh
 
       - name: Install Node 22
-        if: runner.os == 'macOS'
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Build and package the Linux app
+        if: runner.os == 'Linux'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          bash scripts/package-desktop-linux.sh --deps
+          bash scripts/package-desktop-linux.sh --require-updater
 
       # The APPLE_* secrets are optional: with them the app is signed with a Developer ID and
       # notarized (docs/release.md).
@@ -145,6 +153,8 @@ jobs:
           path: |
             dist/*.tar.gz*
             dist/*.dmg
+            dist/*.pkg
+            dist/ramharness-linux-*
             dist/updater-*.json
           retention-days: 14
 
@@ -165,13 +175,13 @@ jobs:
           path: dist/release
           merge-multiple: true
 
-      - name: Tell the updater about the Mac app
+      - name: Tell the updater about the Mac and Linux apps
         run: |
           cd dist/release
-          jq -s '.[0] * {platforms: (.[1:] | add)}' latest.json updater-darwin-*.json > merged.json
-          jq -e '.platforms | has("windows-x86_64") and has("darwin-aarch64") and has("darwin-x86_64")' merged.json
+          jq -s '.[0] * {platforms: (.[1:] | add)}' latest.json updater-*.json > merged.json
+          jq -e '.platforms | has("windows-x86_64") and has("darwin-aarch64") and has("darwin-x86_64") and has("linux-x86_64-deb") and has("linux-aarch64-appimage")' merged.json
           mv merged.json latest.json
-          rm updater-darwin-*.json
+          rm updater-*.json
 
       - name: Checksums over every file
         run: |

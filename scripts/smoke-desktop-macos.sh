@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# Opens the built Mac app the way a person does, checks that it stays up with a window, and saves
+# Installs the built Mac installer, opens the app the way a person does, checks that it stays up with a window, and saves
 # pictures of the screen in the folder given (default dist/smoke).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="${1:-$root/dist/smoke}"
-app="$root/desktop/src-tauri/target/release/bundle/macos/ramharness.app"
+app=/Applications/ramharness.app
+[ -n "${CI:-}" ] || { echo "This installs ramharness on the machine; it runs in CI only." >&2; exit 1; }
 mkdir -p "$out"
+
+sudo installer -pkg "$(ls "$root"/dist/ramharness-macos-*.pkg)" -target /
+/usr/local/bin/ramharness version
+[ "$(stat -f %Su "$app")" = "$(id -un)" ] || { echo "The app could not update itself: $(stat -f %Su "$app") owns it." >&2; exit 1; }
 
 open "$app"
 sleep 12
@@ -25,3 +30,7 @@ sleep 2
 screencapture -x "$out/settings.png" || true
 kill -0 "$pid" || { echo "The app ended." >&2; exit 1; }
 kill "$pid"
+
+# What the installer set up in the background.
+sleep 20
+cat "$HOME/Library/Logs/ramharness-setup.log" || true

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds the desktop app on a Mac, for the Mac it runs on, into dist/:
-#   ramharness-macos-<arch>.dmg               what a person downloads;
+#   ramharness-macos-<arch>.pkg               the installer: the app and the `ramharness` command;
+#   ramharness-macos-<arch>.dmg               the app by itself, to drag into Applications;
 #   ramharness_<version>_macos-<arch>.app.tar.gz  the same app, for the updater and install.sh --app;
 #   ... .sha256 and, with the updater key set, ... .sig and updater-darwin-<arch>.json, the entry
 #   the release workflow adds to latest.json.
@@ -55,6 +56,26 @@ codesign --verify --deep --strict "$app"
 
 mkdir -p "$dist"
 cp "$bundle"/dmg/*.dmg "$dist/ramharness-macos-$arch.dmg"
+
+# The installer (scripts/macos-pkg). The app must land in /Applications, not over a copy elsewhere.
+pkg="$(mktemp -d)"
+mkdir -p "$pkg/root/Applications" "$pkg/scripts" "$pkg/resources"
+ditto "$app" "$pkg/root/Applications/ramharness.app"
+cp "$root/scripts/macos-pkg/scripts/postinstall" "$root/scripts/install.sh" "$pkg/scripts/"
+chmod 755 "$pkg/scripts/"*
+cp "$root/scripts/macos-pkg/resources/welcome.html" "$root/LICENSE" "$pkg/resources/"
+pkgbuild --analyze --root "$pkg/root" "$pkg/parts.plist"
+/usr/libexec/PlistBuddy -c 'Set :0:BundleIsRelocatable false' "$pkg/parts.plist"
+pkgbuild --root "$pkg/root" --component-plist "$pkg/parts.plist" --scripts "$pkg/scripts" \
+  --identifier dev.ramharness.desktop.pkg --version "$version" "$pkg/app.pkg"
+sed -e "s/{VERSION}/$version/" -e "s/{ARCH}/$(uname -m)/" "$root/scripts/macos-pkg/distribution.xml" > "$pkg/distribution.xml"
+# With a "Developer ID Installer" certificate in the keychain, name it here to sign the installer.
+sign=()
+[ -z "${APPLE_INSTALLER_IDENTITY:-}" ] || sign=(--sign "$APPLE_INSTALLER_IDENTITY")
+productbuild --distribution "$pkg/distribution.xml" --package-path "$pkg" --resources "$pkg/resources" \
+  ${sign[@]+"${sign[@]}"} "$dist/ramharness-macos-$arch.pkg"
+rm -rf "$pkg"
+
 name="ramharness_${version}_macos-$arch.app.tar.gz"
 if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
   cp "$bundle/macos/ramharness.app.tar.gz" "$dist/$name"
