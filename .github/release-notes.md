@@ -1,24 +1,7 @@
-## What's new in v0.4.1
+## What's new in v0.4.2
 
-- **The desktop app on a Mac.** For Apple silicon and Intel, macOS 13 or newer, with an installer that brings the app and the command, and with the Mac's own window buttons, menu bar and ⌘ shortcuts. It finds the tools your terminal finds, and it updates itself.
-- **The desktop app on Linux.** As a `.deb`, an `.rpm` and an AppImage, for x64 and arm64. It updates itself too.
-- **Full access means full access.** In this mode there is no sandbox any more: the agent may use any file, run any command as you, and use the internet, without asking. That goes for `--permission-mode danger-full-access` too, so choose it only when you mean it. It can be chosen in any chat, also while the agent works; before, the choice was refused when new chats started in another mode.
-- **"Sandbox only" works.** Choosing it in a chat did nothing.
-- **Plans you can read.** A finished plan shows formatted, with **Start** and **Keep planning**. Starting it turns "Plan first" off, and so does choosing another mode.
-- **Your message stays when it cannot be sent**, marked "Not sent", with the reason and a button to send it again.
-- **You see why it waits.** When a provider asks to wait or does not answer, the app says so and when it tries again, instead of only "Thinking".
-- **Chats open again.** A chat no longer needs the default provider's key when it uses another one, and a chat cut off in its first reply no longer disappears from the list.
-- **New chats start with the model you picked last.**
-- **Pictures follow the model.** After switching to a model that takes images, it gets yours; before, the model the chat began with decided. When a model takes none, the chat says so.
-- **You see what you allow.** Asking to use the web or a connector shows the address, the search or what is sent.
-- **Commands read as you typed them.** `/review` stays `/review` in the chat instead of turning into a page of instructions, and a command from a new plugin is offered at once.
-- **Sign in to connectors in the app.** Web connectors such as Notion and Linear now have their **Sign in** button.
-- **VS Code replies are formatted.** Headings, lists, tables and code show as they should, and tool output leaves out ramharness's own bookkeeping lines.
-- **Terminal chat.** `/btw` asks something on the side without adding it to the conversation, and `/memory` shows what is remembered. Notes about retries no longer break the screen, long lines break between words, and `--continue` after `/clear` opens the new chat, not the one before it. A connector that does not start says why in plain words.
-- **Windows files say who they are.** Each program carries its name, version and publisher, and the installer lists the other tools it adds before it starts.
-- **Computer use on a Mac and on Linux.** The agent can see the screen and use the mouse and keyboard there too. A Mac asks for Screen Recording and Accessibility; Linux needs an X11 session, not Wayland.
-- **ego lite is gone.** The installers no longer add it, and the `browser` tool and `--browser` are removed. If an earlier version installed ego lite and you do not use it, uninstall it like any other app.
-- **A new app icon**, the pixel sprout, and a window that fits small screens.
+- **Use your ChatGPT plan.** With ChatGPT Plus or Pro, sign in once and its models need no API key: **Continue with ChatGPT** under Settings → Providers, or `ramharness chatgpt login`. Chats then use the plan's included usage, which you can see and limit in [ChatGPT's settings](https://chatgpt.com/settings/usage). The sign-in stays on your computer, you can have several accounts, and signing out ends it at OpenAI too. This is a preview at OpenAI and may change.
+- **Retry notices and model settings work in chats without tools too.**
 
 ## Install (Windows 10/11, x64)
 
@@ -36,7 +19,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install.ps1" -App
 
 Smart App Control, where it is on, blocks every unsigned app, this one too.
 
-Add an API key in the app under Settings → Providers (NVIDIA NIM, OpenAI, OpenRouter, Gemini), or run a local model with raminfer or Ollama.
+Sign in with ChatGPT (Plus or Pro) or add an API key in the app under Settings → Providers (NVIDIA NIM, OpenAI, OpenRouter, Gemini), or run a local model with raminfer or Ollama.
 
 ## Install (macOS 13 or newer)
 

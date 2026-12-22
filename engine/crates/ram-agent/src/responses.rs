@@ -11,6 +11,8 @@
 
 use std::collections::BTreeMap;
 use std::future::Future;
+use std::hash::Hash;
+use std::hash::Hasher;
 use std::pin::Pin;
 
 use serde_json::Map;
@@ -68,6 +70,10 @@ pub(crate) fn body(
     for message in messages {
         add_message(&mut input, model, message, thoughts);
     }
+    body.insert(
+        "prompt_cache_key".to_string(),
+        json!(cache_key(&request.messages)),
+    );
     body.insert("model".to_string(), json!(model));
     body.insert("input".to_string(), Value::Array(input));
     body.insert("store".to_string(), json!(false));
@@ -120,6 +126,16 @@ pub(crate) fn body(
     }
     body.insert("reasoning".to_string(), reasoning);
     Value::Object(body)
+}
+
+/// The same for every request of a conversation: it brings them to the server
+/// that has read the start already, which counts for less of the plan.
+fn cache_key(messages: &[ChatMessage]) -> String {
+    let mut hash = std::hash::DefaultHasher::new();
+    for message in messages.iter().take(2) {
+        message.content.hash(&mut hash);
+    }
+    format!("ramharness-{:016x}", hash.finish())
 }
 
 fn add_message(input: &mut Vec<Value>, model: &str, message: &ChatMessage, thoughts: bool) {
@@ -412,7 +428,17 @@ mod tests {
             "effort": "off", "temperature": 0.5, "max_tokens": 9, "verbosity": "low", "seed": 1,
         });
         let sampling = Sampling::parse(settings.as_object().expect("object")).expect("settings");
-        let said = body("gpt", &request(), &sampling, true);
+        let mut said = body("gpt", &request(), &sampling, true);
+        // A conversation keeps its key as it grows.
+        let mut longer = request();
+        longer.messages.push(longer.messages[1].clone());
+        let later = body("gpt", &longer, &sampling, true);
+        let key = said
+            .as_object_mut()
+            .expect("object")
+            .remove("prompt_cache_key");
+        assert!(key.is_some());
+        assert_eq!(key.as_ref(), later.get("prompt_cache_key"));
         assert_eq!(
             said,
             json!({

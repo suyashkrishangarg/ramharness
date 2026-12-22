@@ -804,9 +804,12 @@ fn read_callback(target: &str, state: &str) -> Option<Result<Callback, String>> 
         return None;
     }
     Some(match (get("error"), get("code")) {
-        (Some(error), _) if error == "access_denied" => {
-            Err("you did not allow it, so nothing was changed".to_string())
-        }
+        (Some(error), _) if error == "access_denied" => Err(
+            "the sign-in ended without permission to use your plan. If you did not \
+                 say no yourself, the plan may not include this: OpenAI allows it for ChatGPT \
+                 Plus and Pro."
+                .to_string(),
+        ),
         (Some(error), _) => {
             let detail = get("error_description").unwrap_or_default();
             Err(format!("ChatGPT refused the sign-in: {error} {detail}")
@@ -837,6 +840,6 @@ mod tests {
         assert_eq!(back.code, "a+b");
         assert_eq!(back.client_id.as_deref(), Some("oaiapp_1"));
         let no = read_callback("/auth/callback?error=access_denied&state=s", "s").expect("ours");
-        assert!(no.err().expect("refused").contains("did not allow"));
+        assert!(no.err().expect("refused").contains("without permission"));
     }
 }

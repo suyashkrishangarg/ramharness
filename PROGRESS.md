@@ -2585,7 +2585,9 @@ Driven control by control with the stand-in model, on Windows, in the debug buil
   limit. **Against OpenAI itself:** the owner's first
   sign-in passed the browser step and was refused at the code exchange (`invalid_grant`). The engine now
   tries once more with the issued client id, and names the plans that work if that is refused too. A
-  sign-in that succeeds has not been seen yet, so this is not released.
+  later sign-in succeeded: nine models listed, and turns that read and edited a file, with a follow-up in
+  the same session, on `gpt-6-luna` and `gpt-6.2-sol`. Each conversation sends its own
+  `prompt_cache_key`; cached input was seen in one run and not in others, so do not count on it.
 - **Claude and Google plans** cannot be a sign-in (their terms). The owner decided against running
   Claude Code or Antigravity as a helper. Google's pilot for Ultra plans is open to seven named
   programs only.

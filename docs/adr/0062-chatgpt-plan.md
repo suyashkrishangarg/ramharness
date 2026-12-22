@@ -34,7 +34,7 @@ We read what each company allows, on 22 December 2026:
 - **Requests** go to `https://api.openai.com/v1/responses`, the only address the plan pays for. The
   chat client keeps its retries, loop guard and progress events; `responses.rs` translates both
   ways. Tools are in a namespace, `store` is false, and only the settings the route takes are sent
-  (effort, verbosity, parallel tools). The model's sealed thinking is kept with its tool calls and
+  (effort, verbosity, parallel tools), with a `prompt_cache_key` that a conversation keeps. The model's sealed thinking is kept with its tool calls and
   goes back only to the same model.
 - **A refused code** (`invalid_grant`) is followed by one fresh sign-in with the client id OpenAI gave,
   as its documentation asks. A second refusal ends the sign-in, and the message names the plans that
