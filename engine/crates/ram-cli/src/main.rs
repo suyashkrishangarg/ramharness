@@ -779,9 +779,15 @@ struct ServeArgs {
     /// Permission mode: read-only, workspace-write or danger-full-access.
     /// Without it the sandbox is the only boundary. Calls the policy marks
     /// "ask" go to connected clients as `approval/request`; unanswered ones
-    /// are denied after two minutes.
+    /// are denied after two minutes. A client can only switch a session to a
+    /// stricter mode than this one.
     #[arg(long)]
     permission_mode: Option<String>,
+
+    /// Let a client switch a session to any permission mode, full access too:
+    /// for an app that starts this server for the person who uses it.
+    #[arg(long)]
+    any_permission_mode: bool,
 
     /// Do not snapshot the workspace before each turn's first change.
     #[arg(long)]
@@ -1371,6 +1377,7 @@ fn server_for(
         .with_profile(args.profile.clone())
         .with_context_window(args.context_window)
         .with_permissions(mode, approver)
+        .with_any_permission_mode(true) // the person at this terminal decides
         .with_trust(ram_policy::ProjectTrust::Trusted)
         .with_routing(routing)
         .with_variant(variant)
@@ -2388,6 +2395,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         .with_profile(args.profile.clone())
         .with_context_window(args.context_window)
         .with_permissions(permission_mode(args.permission_mode.as_deref())?, None)
+        .with_any_permission_mode(args.any_permission_mode)
         .with_client_approvals(true)
         .with_routing(routing)
         .with_variant(variant)

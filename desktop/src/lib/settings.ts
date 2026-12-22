@@ -144,6 +144,8 @@ export function serveArgs(s: AppSettings): string[] {
     if (model) args.push('--model', model);
   }
   if (s.permissionMode !== 'default') args.push('--permission-mode', s.permissionMode);
+  // The mode above is where a chat starts, not the most it may have.
+  args.push('--any-permission-mode');
   if (s.allowNetwork) args.push('--allow-network');
   if (s.computerUse) args.push('--computer-use');
   if (s.browser) args.push('--browser');

@@ -2,6 +2,7 @@
 
 - **The desktop app on a Mac.** For Apple silicon and Intel, macOS 13 or newer, with an installer that brings the app and the command, and with the Mac's own window buttons, menu bar and ⌘ shortcuts. It finds the tools your terminal finds, and it updates itself.
 - **The desktop app on Linux.** As a `.deb`, an `.rpm` and an AppImage, for x64 and arm64. It updates itself too.
+- **Full access works.** Choosing it in a chat was refused when new chats start in another mode, in the app and in the terminal.
 - **VS Code replies are formatted.** Headings, lists, tables and code show as they should, and tool output leaves out ramharness's own bookkeeping lines.
 - **Terminal chat.** `/btw` asks something on the side without adding it to the conversation, and `/memory` shows what is remembered. Notes about retries no longer break the screen, and long prompts break between words.
 - **Windows files say who they are.** Each program carries its name, version and publisher, and the installer lists the other tools it adds before it starts.

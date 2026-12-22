@@ -1055,7 +1055,11 @@ export class Store {
     if (chat.plan || chat.mode !== this.settings.permissionMode) {
       const params: Record<string, unknown> = { session_id: chat.sessionId, plan: chat.plan };
       if (chat.mode !== 'default') params.permission_mode = chat.mode;
-      await engine.request('session/mode', params).catch((e) => this.toast(`Mode: ${e.message}`, 'error'));
+      await engine.request('session/mode', params).catch((e) => {
+        chat.mode = this.settings.permissionMode;
+        this.emit();
+        this.toast(`Mode: ${e.message}`, 'error');
+      });
     }
     return engine;
   }
@@ -1305,6 +1309,7 @@ export class Store {
   }
 
   async setMode(chat: Chat, patch: { plan?: boolean; mode?: PermissionMode }): Promise<void> {
+    const before = { plan: chat.plan, mode: chat.mode };
     if (patch.plan !== undefined) chat.plan = patch.plan;
     if (patch.mode !== undefined) chat.mode = patch.mode;
     this.emit();
@@ -1314,6 +1319,9 @@ export class Store {
       try {
         await this.engines.get(chat.project)?.request('session/mode', params);
       } catch (e) {
+        // The picker must show the mode the chat really has.
+        Object.assign(chat, before);
+        this.emit();
         this.toast(`Could not change mode: ${(e as Error).message}`, 'error');
       }
     }

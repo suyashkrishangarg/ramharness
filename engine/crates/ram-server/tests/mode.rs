@@ -64,6 +64,36 @@ fn has(body: &str, text: &str) -> bool {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_persons_own_app_can_raise_the_mode() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let config = ServerConfig::new(temp.path().join("sessions"), temp.path())
+        .with_provider(ProviderSpec::Chat {
+            name: "compatible",
+            base_url: "http://127.0.0.1:9".to_string(),
+            model: "test-model".to_string(),
+            key_env: None,
+            key_required: false,
+        })
+        .with_permissions(Some(ram_policy::PermissionMode::ReadOnly), None)
+        .with_any_permission_mode(true)
+        .with_checkpoints(false);
+    let server = Server::new(config).expect("server");
+    call(&server, "session/start", json!({"session_id": "s"}))
+        .await
+        .expect("start");
+    for mode in ["workspace-write", "danger-full-access"] {
+        let set = call(
+            &server,
+            "session/mode",
+            json!({"session_id": "s", "permission_mode": mode}),
+        )
+        .await
+        .expect("raised");
+        assert_eq!(set["permission_mode"], mode);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_client_switches_the_mode_and_the_next_turn_is_told() {
     let (base_url, bodies) = model_server();
     let temp = tempfile::tempdir().expect("tempdir");

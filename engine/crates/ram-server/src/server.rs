@@ -114,6 +114,9 @@ pub struct ServerConfig {
     /// Permission mode for tool calls. `None` lets the sandbox be the only
     /// boundary (every call runs); a mode adds the policy engine.
     pub permission_mode: Option<ram_policy::PermissionMode>,
+    /// Lets a client switch a session to any mode, not only to a stricter one
+    /// than `permission_mode`: for a client that is the person's own app.
+    pub any_permission_mode: bool,
     /// Who answers the policy's "ask"; `None` denies those calls.
     pub approver: Option<crate::provider::ApproverHandle>,
     /// The workspace's trust decision. `Unknown` (the default) refuses shell
@@ -163,6 +166,7 @@ impl ServerConfig {
             profile: "standard".to_string(),
             context_window: None,
             permission_mode: None,
+            any_permission_mode: false,
             approver: None,
             trust: ram_policy::ProjectTrust::Unknown,
             routing: crate::provider::Routing::default(),
@@ -271,6 +275,12 @@ impl ServerConfig {
     ) -> Self {
         self.permission_mode = mode;
         self.approver = approver.map(crate::provider::ApproverHandle);
+        self
+    }
+
+    /// Lets clients switch a session to any permission mode.
+    pub fn with_any_permission_mode(mut self, any: bool) -> Self {
+        self.any_permission_mode = any;
         self
     }
 
@@ -1212,7 +1222,7 @@ impl Server {
                 })?),
             };
         }
-        if !mode.within(self.config.permission_mode) {
+        if !self.config.any_permission_mode && !mode.within(self.config.permission_mode) {
             return Err(ServerError::InvalidParams(format!(
                 "this server runs sessions with at most {}; a client cannot raise it",
                 self.config
