@@ -1241,7 +1241,7 @@ impl AgentLoop {
             let item_id = format!("msg-{step}");
             let mut overflow_retried = false;
             let mut sampling;
-            let reply = loop {
+            let mut reply = loop {
                 bytes_at_call = message_bytes(&messages);
                 sampling = self.sampling.get();
                 let result = client
@@ -1294,6 +1294,7 @@ impl AgentLoop {
                     other => break other?,
                 }
             };
+            crate::written::take_calls(&mut reply, &tools, step);
             last_input = reply.usage.input_tokens;
             total.add(reply.usage);
             let answered = reply
@@ -1436,7 +1437,9 @@ impl AgentLoop {
                 });
             }
 
-            let meter = self.profile.meter.then(|| {
+            let numbers =
+                self.profile.meter && self.profile.kind == crate::profile::ProfileKind::Minimal;
+            let mut meter = numbers.then(|| {
                 format!(
                     "\n[meter] step {step}/{} | context {} tokens ({} cached) | output so far {} tokens | {}s elapsed",
                     self.profile.max_steps,
@@ -1446,6 +1449,9 @@ impl AgentLoop {
                     started.elapsed().as_secs()
                 )
             });
+            if self.profile.meter && !numbers {
+                meter = pace(step, self.profile.max_steps);
+            }
             // `forget` is answered by the loop itself: it clears older outputs
             // through the same logged change as automatic clearing.
             let mut forget_ids: Vec<String> = Vec::new();
@@ -2778,6 +2784,23 @@ struct ModelState {
     notes: Vec<String>,
 }
 
+/// What a long turn is told about its length. The step number on every result
+/// ("step 40/200") read as room to go on: models kept testing finished work.
+fn pace(step: u32, budget: u32) -> Option<String> {
+    const EVERY: u32 = 30;
+    let left = budget.saturating_sub(step);
+    if left > 0 && left <= 10 {
+        return Some(format!(
+            "\n[meter] {left} steps are left in this turn. Finish the change and reply."
+        ));
+    }
+    (step > 0 && step.is_multiple_of(EVERY)).then(|| {
+        format!(
+            "\n[meter] {step} steps so far. If the change is made and checked, delete your scratch files and reply now. If not, do only what is still missing."
+        )
+    })
+}
+
 /// State that lasts one turn: the repeated-call guard and whether the
 /// workspace was already snapshotted.
 #[derive(Debug, Default)]
@@ -3128,6 +3151,15 @@ struct ShellOrigin<'a> {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn a_long_turn_is_told_now_and_then() {
+        assert_eq!(pace(1, 200), None);
+        assert_eq!(pace(29, 200), None);
+        assert!(pace(30, 200).is_some_and(|text| text.contains("30 steps so far")));
+        assert!(pace(195, 200).is_some_and(|text| text.contains("5 steps are left")));
+        assert_eq!(pace(200, 200), None);
+    }
 
     #[test]
     fn a_tool_call_written_as_text_is_recognised() {

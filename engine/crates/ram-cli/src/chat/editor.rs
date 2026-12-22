@@ -26,6 +26,15 @@ impl Editor {
         self.browsing = None;
     }
 
+    pub fn history(&self) -> &[String] {
+        &self.history
+    }
+
+    /// Whether the cursor is after all of the text.
+    pub fn at_end(&self) -> bool {
+        self.cursor == self.text.len()
+    }
+
     pub fn clear(&mut self) {
         self.text.clear();
         self.cursor = 0;

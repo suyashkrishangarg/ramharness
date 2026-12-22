@@ -9,11 +9,13 @@ mod clipboard;
 pub(crate) mod display;
 mod editor;
 mod history;
+mod pick;
 mod status_line;
 mod style;
 pub(crate) mod ui;
 
 use std::io::Write;
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -45,10 +47,18 @@ pub(crate) enum UiEvent {
     TurnDone(Result<Value, String>),
     Ask(Ask),
     Note(String),
+    /// What a command the user asked for printed.
+    Ran {
+        command: String,
+        output: String,
+        tell: bool,
+    },
     Error(String),
     Model(String),
     /// The `statusLine` command's output (`None`: the built-in line).
     Status(Option<String>),
+    /// The workspace's files, to offer after `@`.
+    Files(Vec<String>),
     /// A pasted image as a `data:` URL, or why there is none.
     Image(Result<String, String>),
     InputClosed,
@@ -263,6 +273,7 @@ pub(crate) async fn run_loop<W: Write>(
     let mut team_ticker = tokio::time::interval(Duration::from_secs(1));
     let mut viewing: Option<Viewing> = None;
     listen(&server, &session_id, &tx, display.clone());
+    list_files(&ui.info.workspace, &tx);
     if let Some(line) = &status_line {
         line.refresh(ui, &tx);
     }
@@ -345,7 +356,7 @@ pub(crate) async fn run_loop<W: Write>(
                             session_id =
                                 info["session_id"].as_str().unwrap_or_default().to_string();
                             listen(&server, &session_id, &tx, display.clone());
-                            ui.info.session = session_id.clone();
+                            ui.switch_session(&session_id);
                             ui.note(&format!("new session {session_id}"));
                             if !ui.info.settings.is_empty() {
                                 later.push(Action::Settings(ui.info.settings.clone()));
@@ -357,6 +368,78 @@ pub(crate) async fn run_loop<W: Write>(
                         }
                     }
                 }
+                Action::Resume(id) if id.is_empty() => {
+                    match crate::earlier_sessions(&server.config().root, &session_id).await {
+                        Ok(sessions) => ui.offer_sessions(sessions),
+                        Err(err) => ui.error(&format!("/resume: {err}")),
+                    }
+                }
+                Action::Resume(id) => match resume(&server, &session_id, &id).await {
+                    Ok(found) => {
+                        server.broadcaster().detach(&session_id, CHAT_CLIENT);
+                        session_id = found;
+                        let workspace = PathBuf::from(&ui.info.workspace);
+                        let _ =
+                            crate::recent::record(&server.config().root, &workspace, &session_id);
+                        listen(&server, &session_id, &tx, display.clone());
+                        ui.switch_session(&session_id);
+                        show_last(ui, &server.config().root, &session_id);
+                        if !ui.info.settings.is_empty() {
+                            later.push(Action::Settings(ui.info.settings.clone()));
+                        }
+                    }
+                    Err(err) => ui.error(&format!("/resume: {err}")),
+                },
+                Action::Rewind { apply } => {
+                    let params = json!({"session_id": session_id, "apply": apply});
+                    match server
+                        .handle("session/rewind", Some(params), &NullNotifier)
+                        .await
+                    {
+                        Ok(report) => ui.note(&rewind_text(&report)),
+                        Err(err) if err.to_string().contains("has no checkpoints") => {
+                            ui.note("nothing to undo: no turn of this session changed a file");
+                        }
+                        Err(err) => ui.error(&format!("/rewind: {err}")),
+                    }
+                }
+                Action::Own(args) => {
+                    let (tx, workspace) = (tx.clone(), ui.info.workspace.clone());
+                    tokio::spawn(async move {
+                        let output = own_output(&workspace, &args).await;
+                        let _ = tx.send(UiEvent::Ran {
+                            command: args.join(" "),
+                            output,
+                            tell: false,
+                        });
+                    });
+                }
+                Action::Diff => {
+                    let (tx, workspace) = (tx.clone(), ui.info.workspace.clone());
+                    tokio::spawn(async move {
+                        let output = changes(&workspace).await;
+                        let _ = tx.send(UiEvent::Ran {
+                            command: "git diff".to_string(),
+                            output,
+                            tell: false,
+                        });
+                    });
+                }
+                Action::Shell { command, tell } => {
+                    let (tx, workspace) = (tx.clone(), ui.info.workspace.clone());
+                    tokio::spawn(async move {
+                        let output = shell_output(&workspace, &command).await;
+                        let _ = tx.send(UiEvent::Ran {
+                            command,
+                            output,
+                            tell,
+                        });
+                    });
+                }
+                Action::Copy(text) => match clipboard::write_text(&text) {
+                    Ok(()) => ui.note("copied the last reply"),
+                    Err(err) => ui.error(&format!("/copy: {err}")),
+                },
                 Action::Model(route) => {
                     switch_model(&server, &session_id, &route, false, &tx, ui).await;
                 }
@@ -481,6 +564,10 @@ pub(crate) async fn run_loop<W: Write>(
                 }
                 Vec::new()
             }
+            UiEvent::Files(files) => {
+                ui.offers.files = files;
+                Vec::new()
+            }
             UiEvent::Resize(cols) => {
                 ui.resize(cols);
                 Vec::new()
@@ -491,6 +578,7 @@ pub(crate) async fn run_loop<W: Write>(
             }
             UiEvent::Background(event) => ui.background_event(&event),
             UiEvent::TurnDone(outcome) => {
+                list_files(&ui.info.workspace, &tx);
                 if let Some(line) = &status_line {
                     line.refresh(ui, &tx);
                 }
@@ -508,6 +596,14 @@ pub(crate) async fn run_loop<W: Write>(
                 ui.note(&text);
                 Vec::new()
             }
+            UiEvent::Ran {
+                command,
+                output,
+                tell,
+            } => {
+                ui.ran(&command, &output, tell);
+                Vec::new()
+            }
             UiEvent::Error(text) => {
                 ui.error(&text);
                 Vec::new()
@@ -519,6 +615,147 @@ pub(crate) async fn run_loop<W: Write>(
             }
             UiEvent::InputClosed => vec![Action::Exit],
         };
+    }
+}
+
+/// Opens the session whose id starts with `id` and ends `current`, which
+/// stays open when that fails.
+async fn resume(server: &Server, current: &str, id: &str) -> Result<String, String> {
+    let target = crate::session_named(&server.config().root, id)
+        .await
+        .map_err(|err| err.to_string())?;
+    if target == current {
+        return Err("that is this session".to_string());
+    }
+    let open = json!({"session_id": target});
+    server
+        .handle("session/resume", Some(open), &NullNotifier)
+        .await
+        .map_err(|err| err.to_string())?;
+    let _ = server
+        .handle(
+            "session/end",
+            Some(json!({"session_id": current})),
+            &NullNotifier,
+        )
+        .await;
+    Ok(target)
+}
+
+/// Shows the last exchange of a session that goes on.
+fn show_last<W: Write>(ui: &mut Ui<W>, root: &Path, session_id: &str) {
+    use ram_core::TurnRole;
+    let Ok(history) = ram_core::history_from_log(root, session_id) else {
+        return;
+    };
+    let messages = history.messages;
+    let Some(at) = messages
+        .iter()
+        .rposition(|message| message.role == TurnRole::User && !message.note)
+    else {
+        return;
+    };
+    let reply = messages[at..]
+        .iter()
+        .rfind(|message| message.role == TurnRole::Assistant && !message.text.is_empty())
+        .map_or("", |message| message.text.as_str());
+    ui.left_at(crate::typed_part(&messages[at].text), reply);
+}
+
+/// What `session/rewind` would do or did, in words.
+fn rewind_text(report: &Value) -> String {
+    let mut text = report["plan"].as_str().unwrap_or_default().to_string();
+    for warning in report["warnings"].as_array().into_iter().flatten() {
+        text.push_str(&format!(
+            "\ncannot undo: {}",
+            warning.as_str().unwrap_or_default()
+        ));
+    }
+    text.push_str(if report["noop"] == true {
+        "\nnothing to undo: the files are as they were before the last turn"
+    } else if report["applied"] == true {
+        "\ndone; the model is told with your next message"
+    } else {
+        "\nnothing changed yet: /rewind yes does it"
+    });
+    text
+}
+
+/// What `ramharness <args>` prints.
+async fn own_output(workspace: &str, args: &[String]) -> String {
+    match std::env::current_exe() {
+        Ok(exe) => {
+            let mut command = tokio::process::Command::new(exe);
+            command.args(args);
+            output_of(command, workspace).await
+        }
+        Err(err) => format!("could not find ramharness itself: {err}"),
+    }
+}
+
+/// What a command typed by the user prints, in the shell they would use.
+async fn shell_output(workspace: &str, text: &str) -> String {
+    let command = if cfg!(windows) {
+        let mut command = tokio::process::Command::new("powershell");
+        command.args(["-NoLogo", "-NoProfile", "-Command", text]);
+        command
+    } else {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "sh".to_string());
+        let mut command = tokio::process::Command::new(shell);
+        command.args(["-c", text]);
+        command
+    };
+    output_of(command, workspace).await
+}
+
+/// Lists the workspace's files for `@` in the background.
+fn list_files(workspace: &str, tx: &Sender) {
+    let (root, tx) = (PathBuf::from(workspace), tx.clone());
+    tokio::task::spawn_blocking(move || tx.send(UiEvent::Files(pick::files_in(&root))));
+}
+
+/// What changed since the last commit, new files included, for `/diff`.
+async fn changes(workspace: &str) -> String {
+    let git = |args: &[&str]| {
+        let mut command = tokio::process::Command::new("git");
+        command.args(args);
+        output_of(command, workspace)
+    };
+    let new = git(&["ls-files", "--others", "--exclude-standard"]).await;
+    if new.contains("not a git repository") {
+        return "this folder is not a Git repository".to_string();
+    }
+    let mut text = git(&["--no-pager", "diff", "HEAD", "--stat", "--patch"]).await;
+    if text.contains("ambiguous argument 'HEAD'") {
+        text = "there is no commit yet to compare with".to_string();
+    }
+    if !new.trim().is_empty() {
+        text.push_str(&format!("\nnew files:\n{new}"));
+    }
+    if text.trim().is_empty() {
+        return "nothing has changed since the last commit".to_string();
+    }
+    text
+}
+
+async fn output_of(mut command: tokio::process::Command, workspace: &str) -> String {
+    const LIMIT: Duration = Duration::from_secs(600);
+    command
+        .current_dir(workspace)
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    match tokio::time::timeout(LIMIT, command.output()).await {
+        Err(_) => "stopped after ten minutes".to_string(),
+        Ok(Err(err)) => format!("could not start it: {err}"),
+        Ok(Ok(output)) => {
+            let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+            text.push_str(&String::from_utf8_lossy(&output.stderr));
+            if let Some(code) = output.status.code().filter(|code| *code != 0) {
+                text.push_str(&format!("\n(exit code {code})"));
+            }
+            text
+        }
     }
 }
 
@@ -757,17 +994,27 @@ pub(crate) async fn chat(mut args: crate::RunArgs) -> anyhow::Result<()> {
     }
     let home = ram_server::provider::user_home();
     let commands = ram_agent::commands::Commands::discover(&workspace, home.as_deref());
-    let names: Vec<String> = commands
+    let offered: Vec<(String, String)> = commands
         .list()
         .iter()
-        .map(|command| format!("/{}", command.name))
+        .map(|command| (format!("/{}", command.name), command.description.clone()))
+        .chain(ram_agent::commands::BUILT_IN.iter().map(|command| {
+            (
+                format!("/{}", command.name),
+                command.description.to_string(),
+            )
+        }))
         .chain(
-            ram_agent::commands::BUILT_IN
+            ram_agent::skills::Skills::discover(&workspace, home.as_deref())
+                .list()
                 .iter()
-                .map(|built_in| format!("/{}", built_in.name)),
+                .map(|skill| (format!("/{}", skill.name), skill.description.clone())),
         )
         // the agent loop runs `/compact [focus]` itself (ADR 0016)
-        .chain(std::iter::once("/compact".to_string()))
+        .chain(std::iter::once((
+            "/compact".to_string(),
+            "sum up the conversation to free room: /compact [what to keep]".to_string(),
+        )))
         .collect();
     let info = Info {
         session: session_id.clone(),
@@ -822,12 +1069,15 @@ pub(crate) async fn chat(mut args: crate::RunArgs) -> anyhow::Result<()> {
             cwd: workspace.clone(),
         });
     let mut ui = Ui::new(std::io::stdout(), color, cols, info)
-        .with_commands(names)
+        .with_commands(offered)
         .with_history(
             root.join("chat_history.jsonl"),
             workspace.display().to_string(),
         );
     ui.start();
+    if args.resume {
+        show_last(&mut ui, &server.config().root, &session_id);
+    }
     let first = args
         .prompt
         .clone()

@@ -7288,6 +7288,7 @@ dependencies = [
  "codex-arg0",
  "codex-utils-home-dir",
  "crossterm",
+ "ignore",
  "pretty_assertions",
  "ram-agent",
  "ram-core",

@@ -24,6 +24,45 @@ pub fn read_image() -> Result<String, String> {
     result
 }
 
+/// Puts `text` on the clipboard with the platform's own tool.
+pub fn write_text(text: &str) -> Result<(), String> {
+    use std::io::Write;
+    let (program, args): (&str, &[&str]) = if cfg!(windows) {
+        // clip.exe reads the console's code page; PowerShell is told UTF-8.
+        (
+            "powershell",
+            &[
+                "-NoProfile",
+                "-Command",
+                "[Console]::InputEncoding = [Text.UTF8Encoding]::new(); Set-Clipboard -Value ([Console]::In.ReadToEnd())",
+            ],
+        )
+    } else if cfg!(target_os = "macos") {
+        ("pbcopy", &[])
+    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        ("wl-copy", &[])
+    } else {
+        ("xclip", &["-selection", "clipboard"])
+    };
+    let failed = |err: std::io::Error| format!("could not run {program}: {err}");
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(failed)?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(text.as_bytes()).map_err(failed)?;
+    }
+    let status = child.wait().map_err(failed)?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{program} failed"))
+    }
+}
+
 #[cfg(windows)]
 fn save_clipboard_png(file: &std::path::Path) -> Result<(), String> {
     let path = file.display().to_string().replace('\'', "''");

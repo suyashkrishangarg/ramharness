@@ -19,6 +19,8 @@ use serde_json::json;
 use tokio::sync::oneshot;
 
 use super::editor::Editor;
+use super::pick::Offers;
+use super::pick::Pick;
 use super::style::ACCENT;
 use super::style::BOLD;
 use super::style::BORDER;
@@ -50,6 +52,8 @@ pub enum Action {
     /// Read the clipboard's image (Alt+V or Ctrl+V).
     PasteImage,
     Cancel,
+    /// Show what changed since the last commit (`/diff`).
+    Diff,
     Exit,
     Clear,
     Model(String),
@@ -75,6 +79,23 @@ pub enum Action {
     },
     /// Words for the running turn (`session/steer`, ADR 0049).
     Steer(String),
+    /// Go on with an earlier session, named by the start of its id; empty
+    /// lists the latest.
+    Resume(String),
+    /// Undo the last turn's file changes, or only say what that would do.
+    Rewind {
+        apply: bool,
+    },
+    /// Show what one of ramharness's own subcommands prints (`/mcp`).
+    Own(Vec<String>),
+    /// Run a command the user typed (`!git status`), outside the sandbox as
+    /// in their own shell. `tell`: the model sees it with the next prompt.
+    Shell {
+        command: String,
+        tell: bool,
+    },
+    /// Put text on the clipboard.
+    Copy(String),
 }
 
 /// One teammate, as the team line shows it.
@@ -151,6 +172,26 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/context", "the context size at the last step"),
     ("/status", "session, workspace, model and mode"),
     ("/export", "save the conversation as text: /export [file]"),
+    ("/copy", "copy the last reply"),
+    (
+        "/diff",
+        "what changed in the repository since the last commit",
+    ),
+    (
+        "/rewind",
+        "undo the last turn's file changes: shows the plan, then /rewind yes",
+    ),
+    (
+        "/resume",
+        "go on with an earlier session: /resume lists them",
+    ),
+    ("/usage", "tokens and cost over all sessions"),
+    ("/skills", "the skills found here"),
+    ("/mcp", "the MCP servers set up here"),
+    ("/agents", "the subagents found here"),
+    ("/hooks", "the hooks that run here"),
+    ("/plugins", "the installed plugins"),
+    ("/doctor", "check the sandbox, shells and model"),
     (
         "/add-dir",
         "let the session use another folder: /add-dir <path>",
@@ -223,8 +264,10 @@ pub struct Ui<W: Write> {
     pub info: Info,
     usage: BTreeMap<String, (u64, u64)>,
     context: u64,
-    /// Engine commands for completion (`/review`, custom commands).
-    extra_commands: Vec<String>,
+    /// What to offer while the user types.
+    pub offers: Offers,
+    /// Ctrl+R: the editor's text looks for an earlier prompt.
+    searching: bool,
     /// Prompts typed while a turn ran, sent one by one when it ends.
     queued: VecDeque<String>,
     /// What the model is doing until its next visible step ("Thinking",
@@ -232,6 +275,10 @@ pub struct Ui<W: Write> {
     activity: Option<String>,
     /// What was typed before questions took the editor, put back after.
     stashed: Option<String>,
+    /// The last whole reply, for `/copy`.
+    last_reply: String,
+    /// Commands the user ran with `!`, with their output, for the next prompt.
+    ran: Vec<String>,
     /// The conversation as plain text, for `/export`.
     transcript: Vec<String>,
     /// The `statusLine` command's last output.
@@ -286,10 +333,13 @@ impl<W: Write> Ui<W> {
             info,
             usage: BTreeMap::new(),
             context: 0,
-            extra_commands: Vec::new(),
+            offers: Offers::default(),
+            searching: false,
             queued: VecDeque::new(),
             activity: None,
             stashed: None,
+            last_reply: String::new(),
+            ran: Vec::new(),
             transcript: Vec::new(),
             custom_status: None,
             history_file: None,
@@ -472,8 +522,9 @@ impl<W: Write> Ui<W> {
         }
     }
 
-    pub fn with_commands(mut self, commands: Vec<String>) -> Self {
-        self.extra_commands = commands;
+    /// Commands to offer besides the UI's own: `/name` and what it does.
+    pub fn with_commands(mut self, commands: Vec<(String, String)>) -> Self {
+        self.offers.commands = commands;
         self
     }
 
@@ -644,15 +695,29 @@ impl<W: Write> Ui<W> {
             Phase::Idle => {
                 lines.extend(team);
                 let (row, col) = self.editor_lines(&mut lines);
-                let palette = self.palette_matches();
-                if !palette.is_empty() {
-                    let sel = self.palette_index.min(palette.len() - 1);
+                let picks = self.picks();
+                if self.searching {
+                    let hint = if picks.is_empty() {
+                        "  no earlier prompt has this · esc to stop looking"
+                    } else {
+                        "  earlier prompts · type to search · enter takes one"
+                    };
+                    lines.push(paint(c, DIM, hint));
+                }
+                if !picks.is_empty() {
+                    let sel = self.palette_index.min(picks.len() - 1);
                     let start = sel.saturating_sub(5);
-                    for (idx, (name, desc)) in palette.iter().enumerate().skip(start).take(6) {
-                        let text = truncate(&format!("  {name:<12} {desc}"), self.cols - 1);
+                    let shown = picks.iter().enumerate().skip(start).take(6);
+                    let wide = shown.clone().map(|(_, pick)| width(&pick.label)).max();
+                    let wide = wide.unwrap_or_default().min(24);
+                    for (idx, pick) in shown {
+                        let gap = " ".repeat(wide.saturating_sub(width(&pick.label)) + 2);
+                        let text = format!("  {}{gap}{}", pick.label, pick.detail);
+                        let text = truncate(&text, self.cols - 1);
                         let style = if idx == sel { SELECTED } else { DIM };
                         lines.push(paint(c, style, &text));
                     }
+                } else if self.searching {
                 } else if let Some(notice) = &self.notice {
                     lines.push(paint(c, YELLOW, &format!("  {notice}")));
                 } else {
@@ -663,29 +728,40 @@ impl<W: Write> Ui<W> {
         }
     }
 
-    fn palette_matches(&self) -> Vec<(String, &'static str)> {
-        let text = self.editor.text();
-        if !self.asks.is_empty()
-            || self.running()
-            || !text.starts_with('/')
-            || text.contains(char::is_whitespace)
-        {
+    /// What is offered for the text in the editor.
+    fn picks(&self) -> Vec<Pick> {
+        if !self.asks.is_empty() || self.running() || !self.editor.at_end() {
             return Vec::new();
         }
-        let mut items: Vec<(String, &'static str)> = COMMANDS
-            .iter()
-            .filter(|(name, _)| name.starts_with(text))
-            .map(|(name, desc)| ((*name).to_string(), *desc))
-            .collect();
-        for name in &self.extra_commands {
-            if name.starts_with(text) && !items.iter().any(|(existing, _)| existing == name) {
-                items.push((name.clone(), "custom or built-in command"));
-            }
+        let text = self.editor.text();
+        if self.searching {
+            return super::pick::earlier(self.editor.history(), text);
         }
-        items
+        self.offers.picks(text, COMMANDS)
     }
 
-    /// Adds Claude Code CLI's signature horizontal-rule composer and returns
+    /// Puts the chosen offer in the editor; the text to send, if it is sent.
+    fn take_pick(&mut self, picks: &[Pick]) -> Option<String> {
+        let pick = picks.get(self.palette_index.min(picks.len().saturating_sub(1)))?;
+        self.palette_index = 0;
+        self.searching = false;
+        self.editor.set(&pick.text);
+        pick.send.then(|| self.editor.take())
+    }
+
+    /// Offers `sessions` for `/resume`: ids and how to show them.
+    pub fn offer_sessions(&mut self, sessions: Vec<(String, String)>) {
+        if sessions.is_empty() {
+            self.note("there is no earlier session to go on with");
+            return;
+        }
+        self.offers.sessions = sessions;
+        self.palette_index = 0;
+        self.editor.set("/resume ");
+        self.redraw();
+    }
+
+    /// Adds the rules around the editor and the text in it, and returns
     /// the cursor's row and column.
     fn editor_lines(&self, lines: &mut Vec<String>) -> (usize, usize) {
         let c = self.color;
@@ -997,16 +1073,17 @@ impl<W: Write> Ui<W> {
                     self.editor.backspace();
                     self.editor.insert('\n');
                 } else {
-                    let palette = self.palette_matches();
-                    let text = self.editor.text().to_string();
-                    let exact = palette.iter().any(|(name, _)| name == text.trim());
-                    if !palette.is_empty() && !exact {
-                        let chosen = palette[self.palette_index.min(palette.len() - 1)].0.clone();
-                        self.editor.set(&format!("{chosen} "));
+                    let picks = self.picks();
+                    let whole = self.editor.text().trim();
+                    let exact = !self.searching && picks.iter().any(|pick| pick.label == whole);
+                    let send = if exact || picks.is_empty() {
                         self.palette_index = 0;
+                        self.searching = false;
+                        Some(self.editor.take())
                     } else {
-                        let text = self.editor.take();
-                        self.palette_index = 0;
+                        self.take_pick(&picks)
+                    };
+                    if let Some(text) = send {
                         self.remember(&text);
                         actions = self.submit(text);
                     }
@@ -1028,6 +1105,10 @@ impl<W: Write> Ui<W> {
                 } else {
                     self.editor.delete();
                 }
+            }
+            KeyCode::Char('r') if ctrl => {
+                self.searching = !self.searching;
+                self.palette_index = 0;
             }
             KeyCode::Char('a') if ctrl => self.editor.home(),
             KeyCode::Char('e') if ctrl => self.editor.end(),
@@ -1055,59 +1136,39 @@ impl<W: Write> Ui<W> {
                 actions = self.cycle_focus(-1);
             }
             KeyCode::Up => {
-                let matches = self.palette_matches();
-                if !matches.is_empty() {
+                if !self.picks().is_empty() {
                     self.palette_index = self.palette_index.saturating_sub(1);
                 } else {
                     self.editor.up();
                 }
             }
             KeyCode::Down => {
-                let matches = self.palette_matches();
+                let matches = self.picks();
                 if !matches.is_empty() {
                     self.palette_index = (self.palette_index + 1).min(matches.len() - 1);
                 } else {
                     self.editor.down();
                 }
             }
+            KeyCode::Esc if self.searching => {
+                self.searching = false;
+                self.palette_index = 0;
+            }
             KeyCode::Esc => {
                 self.editor.clear();
                 self.palette_index = 0;
             }
-            KeyCode::Tab => self.complete(),
+            KeyCode::Tab => {
+                let picks = self.picks();
+                if let Some(text) = self.take_pick(&picks) {
+                    actions = self.submit(text);
+                }
+            }
             KeyCode::BackTab => actions.push(Action::Plan(!self.info.plan)),
             _ => {}
         }
         self.redraw();
         actions
-    }
-
-    fn complete(&mut self) {
-        let text = self.editor.text().to_string();
-        if !text.starts_with('/') || text.contains(char::is_whitespace) {
-            return;
-        }
-        let mut names: Vec<String> = COMMANDS
-            .iter()
-            .map(|(name, _)| (*name).to_string())
-            .chain(self.extra_commands.iter().cloned())
-            .filter(|name| name.starts_with(&text))
-            .collect();
-        names.sort();
-        names.dedup();
-        match names.as_slice() {
-            [] => {}
-            [only] => self.editor.set(&format!("{only} ")),
-            many => {
-                let common = common_prefix(many);
-                if common.len() > text.len() {
-                    self.editor.set(&common);
-                } else {
-                    let line = paint(self.color, DIM, &format!("  {}", many.join("  ")));
-                    self.commit(&[line]);
-                }
-            }
-        }
     }
 
     /// Sends `text` as if it was typed and Enter pressed.
@@ -1186,7 +1247,34 @@ impl<W: Write> Ui<W> {
             BOLD,
             &format!("> {}", text.replace('\n', "\n  ")),
         );
+        if let Some(command) = trimmed.strip_prefix('!').map(str::trim)
+            && !command.is_empty()
+        {
+            self.commit(&[String::new(), echo]);
+            return vec![Action::Shell {
+                command: command.to_string(),
+                tell: true,
+            }];
+        }
+        let own = |args: &[&str]| vec![Action::Own(args.iter().map(ToString::to_string).collect())];
         match command {
+            "/copy" if self.last_reply.is_empty() => {
+                self.note("there is no reply to copy yet");
+                return Vec::new();
+            }
+            "/copy" => return vec![Action::Copy(self.last_reply.clone())],
+            "/diff" => {
+                return vec![Action::Diff];
+            }
+            "/rewind" => {
+                return vec![Action::Rewind {
+                    apply: rest == "yes",
+                }];
+            }
+            "/resume" => return vec![Action::Resume(rest.to_string())],
+            "/usage" | "/skills" | "/mcp" | "/agents" | "/hooks" | "/plugins" | "/doctor" => {
+                return own(&[&command[1..]]);
+            }
             "/exit" | "/quit" => return vec![Action::Exit],
             "/help" => {
                 let mut lines = vec![String::new()];
@@ -1197,17 +1285,22 @@ impl<W: Write> Ui<W> {
                         what
                     ));
                 }
-                if !self.extra_commands.is_empty() {
+                if !self.offers.commands.is_empty() {
                     lines.push(format!(
                         "  {}  {}",
                         paint(self.color, BOLD, &format!("{:<9}", "engine")),
-                        self.extra_commands.join(" ")
+                        self.offers
+                            .commands
+                            .iter()
+                            .map(|(name, _)| name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" ")
                     ));
                 }
                 lines.push(paint(
                     self.color,
                     DIM,
-                    "  keys: enter send · shift+enter or ctrl+j new line · esc interrupt or clear · up/down history · tab complete · enter during a turn steers it · shift+tab plan mode · alt+v paste image · shift+↓/↑ view teammates · ctrl+d exit",
+                    "  !command runs a command yourself; the model sees it with your next message\n  keys: enter send · @ files · ctrl+r earlier prompts · shift+enter or ctrl+j new line · esc interrupt or clear · up/down history · tab complete · enter during a turn steers it · shift+tab plan mode · alt+v paste image · shift+↓/↑ view teammates · ctrl+d exit",
                 ));
                 self.commit(&lines);
                 return Vec::new();
@@ -1292,8 +1385,34 @@ impl<W: Write> Ui<W> {
         self.message_started = false;
         self.partial.clear();
         self.markdown.reset();
-        let (text, images) = self.take_images(&text);
+        let (mut text, images) = self.take_images(&text);
+        for ran in self.ran.drain(..) {
+            text.push_str("\n\n");
+            text.push_str(&ran);
+        }
         vec![Action::Prompt(text, images)]
+    }
+
+    /// Shows what a command the user ran printed, and keeps it for the next
+    /// prompt when the model should know.
+    pub fn ran(&mut self, command: &str, output: &str, tell: bool) {
+        const SHOWN: usize = 200;
+        const KEPT: usize = 8_000;
+        let output = output.trim_end();
+        let lines: Vec<&str> = output.lines().collect();
+        if lines.is_empty() {
+            self.note("(no output)");
+        } else {
+            self.note(&lines[..lines.len().min(SHOWN)].join("\n"));
+            if lines.len() > SHOWN {
+                self.note(&format!("... {} more lines", lines.len() - SHOWN));
+            }
+        }
+        if tell {
+            let kept = ram_agent::agent_loop::fit_output(output.to_string(), KEPT);
+            self.ran
+                .push(format!("[I ran `{command}` myself. It printed:]\n{kept}"));
+        }
     }
 
     // ---- questions ----
@@ -1710,6 +1829,33 @@ impl<W: Write> Ui<W> {
         }
     }
 
+    /// Shows where a session was left: its last prompt and the reply to it.
+    pub fn left_at(&mut self, prompt: &str, reply: &str) {
+        const ROWS: usize = 6;
+        let mut lines: Vec<&str> = prompt.lines().take(ROWS).collect();
+        if prompt.lines().count() > ROWS {
+            lines.push("…");
+        }
+        let echo = paint(self.color, BOLD, &format!("> {}", lines.join("\n  ")));
+        self.commit(&[String::new(), echo]);
+        if !reply.is_empty() {
+            self.stream(reply);
+            self.end_message();
+            self.last_reply = reply.to_string();
+        }
+        self.redraw();
+    }
+
+    /// Starts over on another session's screen: what was kept of the last one
+    /// does not belong to it.
+    pub fn switch_session(&mut self, session: &str) {
+        self.info.session = session.to_string();
+        self.last_reply.clear();
+        self.ran.clear();
+        self.usage.clear();
+        self.context = 0;
+    }
+
     /// An interrupt puts queued prompts back in the editor, unsent.
     /// A steering message the turn did not take (it had just ended): it is
     /// sent as the next prompt.
@@ -1750,6 +1896,9 @@ impl<W: Write> Ui<W> {
         self.phase = Phase::Idle;
         match outcome {
             Ok(result) => {
+                if let Some(message) = result["message"].as_str().filter(|m| !m.is_empty()) {
+                    self.last_reply = message.to_string();
+                }
                 if let Some(error) = result["error"].as_str() {
                     self.error(error);
                 } else if let Some(elapsed) = elapsed {
@@ -1790,21 +1939,6 @@ impl<W: Write> Ui<W> {
 
 fn ctrl_c_or(key: KeyEvent, ctrl: bool) -> bool {
     key.code == KeyCode::Esc || (ctrl && key.code == KeyCode::Char('c'))
-}
-
-fn common_prefix(names: &[String]) -> String {
-    let first = &names[0];
-    let mut end = first.len();
-    for name in &names[1..] {
-        end = end.min(
-            first
-                .char_indices()
-                .zip(name.chars())
-                .find(|((_, a), b)| a != b)
-                .map_or(end.min(name.len()), |((i, _), _)| i),
-        );
-    }
-    first[..end].to_string()
 }
 
 /// `12.3k` style token counts.

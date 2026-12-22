@@ -165,8 +165,7 @@ async fn a_turn_reads_edits_and_answers_with_every_call_logged_before_it_runs() 
         "hello ramharness\n"
     );
 
-    // The model saw tool results, including remedies for the two bad calls,
-    // and a meter line.
+    // The model saw tool results, including remedies for the two bad calls.
     let requests = requests.lock().expect("lock");
     assert_eq!(requests.len(), 3);
     let second: Vec<String> = requests[1]
@@ -181,7 +180,8 @@ async fn a_turn_reads_edits_and_answers_with_every_call_logged_before_it_runs() 
     );
     assert!(joined.contains("invalid_arguments"), "{joined}");
     assert!(joined.contains("unknown_tool"), "{joined}");
-    assert!(joined.contains("[meter] step 1/"), "{joined}");
+    // A short turn is not told about its length.
+    assert!(!joined.contains("[meter]"), "{joined}");
 
     // Every executed call has tool.started before its result; refused calls
     // never get tool.started.
@@ -480,8 +480,8 @@ async fn the_same_failing_call_is_flagged_then_the_turn_stops() {
         ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
             .expect("dispatcher"),
     );
-    // After four, one step asks the model to think; the guard stops at seven.
-    let replies = (1..=9)
+    // It is asked to think after four, six and eight; the guard stops at eleven.
+    let replies = (1..=13)
         .map(|n| {
             tools_reply(vec![call(
                 &format!("m{n}"),
@@ -522,7 +522,7 @@ async fn the_same_failing_call_is_flagged_then_the_turn_stops() {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .len(),
-        7
+        11
     );
     let replay = replay_session(sessions.path().join("repeat"), false).expect("replay");
     let outputs: Vec<String> = replay
@@ -536,10 +536,10 @@ async fn the_same_failing_call_is_flagged_then_the_turn_stops() {
                 .to_string()
         })
         .collect();
-    assert_eq!(outputs.len(), 7);
+    assert_eq!(outputs.len(), 11);
     assert!(!outputs[1].contains("[ramharness] This `read` call"));
     assert!(outputs[2].contains("has now failed 3 times."));
-    assert!(outputs[6].contains("has now failed 5 times."));
+    assert!(outputs[10].contains("has now failed 5 times."));
 }
 
 /// Runs one turn on `replies` and returns every request the model saw, plus
@@ -943,7 +943,7 @@ async fn forget_clears_older_outputs_and_replays_identically() {
     assert!(
         answer
             .content
-            .contains("\nYour note on them: big.txt line 3 holds the port\n"),
+            .contains("\nYour note on them: big.txt line 3 holds the port"),
         "the note outlives the outputs: {}",
         answer.content
     );

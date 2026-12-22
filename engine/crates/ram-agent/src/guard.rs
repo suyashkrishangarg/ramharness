@@ -76,8 +76,8 @@ pub struct RepeatGuard {
     visible: HashSet<String>,
     /// The look that came back the same most recently, and how often.
     looked: Option<(String, u32)>,
-    /// Whether the model was already asked to stop and think this turn.
-    steered: bool,
+    /// How often the model was asked to stop and think this turn.
+    steered: u32,
 }
 
 /// A call's result, and how often it came back the same.
@@ -132,6 +132,11 @@ impl RepeatGuard {
     pub const LOOKS: &[&str] = &["read", "grep", "glob", "list_dir"];
     /// Identical looks that end the turn.
     pub const STOP_LOOKING_AT: u32 = 8;
+    /// Identical runs of one command, with no new edit between them, that end
+    /// the turn: a 35B model ran one checksum 102 times (2026-12-22).
+    pub const STOP_RUNNING_AT: u32 = 25;
+    /// Tools that change files.
+    const CHANGES: &[&str] = &["edit", "write", "notebook_edit", "apply_patch"];
     /// Outputs shorter than this are cheaper to repeat than to point at.
     const SHORT: usize = 400;
 
@@ -151,9 +156,19 @@ impl RepeatGuard {
         output: &str,
     ) -> Option<String> {
         let key = (tool.to_string(), normalize(arguments));
+        // A command's running time is not news.
+        let output = &without_duration(output);
         let seen = match self.results.get_mut(&key) {
-            Some(seen) if seen.output == output => seen,
+            Some(seen) if seen.output == *output => seen,
             _ => {
+                // New text in a file makes every command worth running again.
+                // The same edit once more does not.
+                if Self::CHANGES.contains(&tool) {
+                    self.results.retain(|(name, _), _| {
+                        Self::LOOKS.contains(&name.as_str())
+                            || Self::CHANGES.contains(&name.as_str())
+                    });
+                }
                 self.results.insert(
                     key,
                     Seen {
@@ -171,7 +186,16 @@ impl RepeatGuard {
         if !visible {
             seen.call_id = call_id.to_string();
         }
+        // Any call can be part of a circle (write, run, search, again), but a
+        // command may be waiting for something: it gets far more tries.
         if Self::LOOKS.contains(&tool) {
+            self.looked = Some((tool.to_string(), count));
+        } else if !Self::NOT_PROGRESS.contains(&tool) {
+            let count = if count < Self::STOP_RUNNING_AT {
+                count.min(Self::STOP_LOOKING_AT - 1)
+            } else {
+                count
+            };
             self.looked = Some((tool.to_string(), count));
         }
         if !visible || output.len() < Self::SHORT {
@@ -191,11 +215,14 @@ impl RepeatGuard {
     /// Repeats of one call after which the model is asked to stop and think.
     pub const STEER_AT: u32 = 4;
 
-    /// Once a turn, when the model goes round in a circle: what to tell it.
+    /// How often a turn is steered out of a circle before it is given up.
+    pub const STEERS: u32 = 3;
+
+    /// When the model goes round in a circle: what to tell it.
     /// The caller gives it one step without tools to answer. More of the same
     /// context makes a loop more likely; words about what is known break it.
     pub fn circling(&mut self) -> Option<String> {
-        if self.steered {
+        if self.steered >= Self::STEERS {
             return None;
         }
         let over = |last: &Option<(String, u32)>| {
@@ -208,13 +235,13 @@ impl RepeatGuard {
         } else {
             return None;
         };
-        self.steered = true;
+        self.steered += 1;
         // It gets a few more tries, not a full new round.
         for failures in self.failures.values_mut() {
             *failures = (*failures).min(2);
         }
         for seen in self.results.values_mut() {
-            seen.count = seen.count.min(3);
+            seen.count = seen.count.min(2);
         }
         self.worst = None;
         self.looked = None;
@@ -264,6 +291,19 @@ impl RepeatGuard {
             )
         })
     }
+}
+
+/// `output` without the `duration=123ms` of a command's first line.
+fn without_duration(output: &str) -> String {
+    let (first, rest) = output.split_once('\n').unwrap_or((output, ""));
+    if !first.starts_with("exit=") {
+        return output.to_string();
+    }
+    let first: Vec<&str> = first
+        .split(' ')
+        .filter(|word| !word.starts_with("duration="))
+        .collect();
+    format!("{}\n{rest}", first.join(" "))
 }
 
 /// Arguments compared as JSON when they parse, so key order and spacing do
@@ -378,6 +418,29 @@ mod tests {
             assert_eq!(guard.observe_result("pwsh", "{}", "c", "not ready"), None);
         }
         assert!(guard.stopped().is_none());
+        for _ in 0..5 {
+            guard.observe_result("pwsh", "{}", "c", "not ready");
+        }
+        assert!(guard.stopped().is_some());
+    }
+
+    #[test]
+    fn tests_run_again_after_a_new_edit_are_not_a_circle() {
+        let mut guard = RepeatGuard::default();
+        for n in 0..10 {
+            guard.observe_result("edit", &format!("{{\"n\":{n}}}"), "e", "edited");
+            guard.observe_result("pwsh", "{}", "c", "exit=0 duration=9ms\nok");
+            assert_eq!(guard.circling(), None);
+        }
+        // The same write and run, over and over, are one.
+        for n in 0..3 {
+            guard.observe_result("write", "{}", "e", "written");
+            guard.observe_result("pwsh", "{}", "c", &format!("exit=0 duration={n}ms\nok"));
+        }
+        assert_eq!(guard.circling(), None);
+        guard.observe_result("write", "{}", "e", "written");
+        guard.observe_result("pwsh", "{}", "c", "exit=0 duration=7ms\nok");
+        assert!(guard.circling().is_some());
     }
 
     #[test]

@@ -25,6 +25,7 @@ use ram_server::ServerError;
 use serde_json::Value;
 use serde_json::json;
 use std::io::Write;
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
@@ -1340,6 +1341,11 @@ fn list_workspace(args: &ListArgs) -> anyhow::Result<PathBuf> {
     Ok(workspace)
 }
 
+/// Up to the first full stop, for a list; `--json` has all of it.
+fn first_sentence(text: &str) -> &str {
+    text.find(". ").map_or(text, |end| &text[..=end])
+}
+
 fn list_skills(args: &ListArgs) -> anyhow::Result<()> {
     let workspace = list_workspace(args)?;
     let home = ram_server::provider::user_home();
@@ -1366,7 +1372,7 @@ fn list_skills(args: &ListArgs) -> anyhow::Result<()> {
         );
     } else {
         for skill in skills.list() {
-            println!("{}  {}", skill.name, skill.description);
+            println!("{}  {}", skill.name, first_sentence(&skill.description));
             println!("    {}", skill.dir.display());
         }
     }
@@ -2268,6 +2274,80 @@ fn doctor(args: DoctorArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A prompt without the files the desktop app puts after the words.
+fn typed_part(prompt: &str) -> &str {
+    let end = prompt.find("<attached-file name=");
+    prompt[..end.unwrap_or(prompt.len())].trim_end()
+}
+
+/// The start of a session's first prompt, on one line: what people know it by.
+fn first_prompt(session_dir: &Path) -> Option<String> {
+    const SHOWN: usize = 70;
+    let replay = replay_session(session_dir, false).ok()?;
+    let prompt = replay
+        .events
+        .iter()
+        .filter(|event| event.kind == ram_events::kinds::TURN_STARTED)
+        .find_map(|event| event.payload["prompt"].as_str())?;
+    let words = typed_part(prompt)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(if words.chars().count() > SHOWN {
+        words.chars().take(SHOWN - 1).collect::<String>() + "…"
+    } else {
+        words
+    })
+}
+
+/// `5m ago`, from milliseconds.
+fn ago(ms: i64) -> String {
+    let minutes = ms / 60_000;
+    match minutes {
+        ..1 => "now".to_string(),
+        1..60 => format!("{minutes}m ago"),
+        60..1440 => format!("{}h ago", minutes / 60),
+        _ => format!("{}d ago", minutes / 1440),
+    }
+}
+
+/// The recent session whose id starts with `start`.
+async fn session_named(root: &Path, start: &str) -> anyhow::Result<String> {
+    let index = SessionIndex::open(root).await?;
+    let rows = index.list_recent(1000).await?;
+    index.close().await;
+    let mut found = rows
+        .into_iter()
+        .map(|row| row.session_id)
+        .filter(|id| id.starts_with(start));
+    let first = found
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("no session starts with `{start}`"))?;
+    if found.next().is_some() {
+        anyhow::bail!("more than one session starts with `{start}`; type more of it");
+    }
+    Ok(first)
+}
+
+/// Earlier sessions to go on with, newest first: the id, and when and how
+/// each began. Sessions without a prompt are left out.
+async fn earlier_sessions(root: &Path, current: &str) -> anyhow::Result<Vec<(String, String)>> {
+    let index = SessionIndex::open(root).await?;
+    let rows = index.list_recent(200).await?;
+    index.close().await;
+    let now = chrono::Utc::now().timestamp_millis();
+    Ok(rows
+        .into_iter()
+        .filter(|row| row.session_id != current)
+        .filter_map(|row| {
+            let title = first_prompt(Path::new(&row.session_dir))?;
+            let when = ago(now.saturating_sub(row.updated_at_ms));
+            Some((row.session_id, format!("{when:>8}  {title}")))
+        })
+        .take(50)
+        .collect())
+}
+
 async fn sessions(limit: u32, json: bool, root: Option<PathBuf>) -> anyhow::Result<()> {
     let root = session_root(root)?;
     if !root.is_dir() {
@@ -2287,6 +2367,7 @@ async fn sessions(limit: u32, json: bool, root: Option<PathBuf>) -> anyhow::Resu
             .map(|row| {
                 json!({
                     "session_id": row.session_id,
+                    "title": first_prompt(Path::new(&row.session_dir)),
                     "agent_id": row.agent_id,
                     "status": row.status.as_str(),
                     "last_seq": row.last_seq,
@@ -2303,19 +2384,13 @@ async fn sessions(limit: u32, json: bool, root: Option<PathBuf>) -> anyhow::Resu
     if rows.is_empty() {
         println!("no sessions yet ({})", root.display());
     }
+    let now = chrono::Utc::now().timestamp_millis();
     for row in rows {
-        let last_seq = row
-            .last_seq
-            .map(|seq| seq.to_string())
-            .unwrap_or_else(|| "-".to_string());
         println!(
-            "{}  {:<11}  events {:>6}  last_seq {:>6}  updated_at_ms {}  {}",
+            "{}  {:>8}  {}",
             row.session_id,
-            row.status.as_str(),
-            row.event_count,
-            last_seq,
-            row.updated_at_ms,
-            row.session_dir
+            ago(now.saturating_sub(row.updated_at_ms)),
+            first_prompt(Path::new(&row.session_dir)).unwrap_or_else(|| "(no prompt)".to_string()),
         );
     }
     Ok(())
@@ -2891,6 +2966,14 @@ mod tests {
         }
         let cli = TopCli::try_parse_from(["ramharness", "version", "--json"]).expect("version");
         assert!(matches!(cli.command, Command::Version { json: true }));
+    }
+
+    #[test]
+    fn ages_are_short() {
+        assert_eq!(ago(30_000), "now");
+        assert_eq!(ago(5 * 60_000), "5m ago");
+        assert_eq!(ago(3 * 3_600_000), "3h ago");
+        assert_eq!(ago(50 * 3_600_000), "2d ago");
     }
 
     #[test]

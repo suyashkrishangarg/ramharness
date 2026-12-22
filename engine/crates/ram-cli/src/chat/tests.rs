@@ -759,6 +759,70 @@ fn the_team_line_and_a_viewed_teammates_activity_are_shown() {
     }
 }
 
+fn submit(ui: &mut Ui<Vec<u8>>, text: &str) -> Vec<Action> {
+    for key in typed(text) {
+        ui.key(key);
+    }
+    ui.key(key(KeyCode::Enter))
+}
+
+#[test]
+fn a_command_the_user_runs_is_told_to_the_model_once() {
+    let mut ui = ui();
+    assert_eq!(
+        submit(&mut ui, "!git status"),
+        vec![Action::Shell {
+            command: "git status".to_string(),
+            tell: true
+        }]
+    );
+    assert!(!ui.running());
+    ui.ran("git status", "clean\n", true);
+    ui.ran("git --no-pager diff", "+secret", false);
+    let sent = submit(&mut ui, "go on");
+    let Some(Action::Prompt(prompt, _)) = sent.first() else {
+        panic!("{sent:?}");
+    };
+    assert_eq!(
+        prompt,
+        "go on\n\n[I ran `git status` myself. It printed:]\nclean"
+    );
+    ui.turn_done(Ok(json!({"message": "All done.", "status": "completed"})));
+    let sent = submit(&mut ui, "more");
+    assert_eq!(sent, vec![Action::Prompt("more".to_string(), Vec::new())]);
+}
+
+#[test]
+fn session_commands_become_actions() {
+    let mut ui = ui();
+    assert_eq!(submit(&mut ui, "/copy"), vec![]);
+    ui.turn_done(Ok(json!({"message": "All done.", "status": "completed"})));
+    assert_eq!(
+        submit(&mut ui, "/copy"),
+        vec![Action::Copy("All done.".to_string())]
+    );
+    assert_eq!(
+        submit(&mut ui, "/rewind"),
+        vec![Action::Rewind { apply: false }]
+    );
+    assert_eq!(
+        submit(&mut ui, "/rewind yes"),
+        vec![Action::Rewind { apply: true }]
+    );
+    assert_eq!(
+        submit(&mut ui, "/resume 01a"),
+        vec![Action::Resume("01a".to_string())]
+    );
+    assert_eq!(
+        submit(&mut ui, "/mcp"),
+        vec![Action::Own(vec!["mcp".to_string()])]
+    );
+    ui.switch_session("s2");
+    assert_eq!(submit(&mut ui, "/copy"), vec![]);
+    let shown = screen(ui);
+    assert!(shown.contains("there is no reply to copy yet"), "{shown}");
+}
+
 #[test]
 fn slash_command_popup_filters_live_under_the_composer() {
     let mut ui = ui();
@@ -1027,5 +1091,47 @@ fn a_reply_cut_short_says_so_when_the_turn_ends() {
     assert!(
         !ordinary.contains("cut short") && !ordinary.contains("⚠"),
         "{ordinary}"
+    );
+}
+
+#[test]
+fn offers_are_taken_with_enter_and_sessions_open_at_once() {
+    let mut ui = ui();
+    ui.offers.files = vec!["src/main.rs".to_string()];
+    let mut keys = typed("read @mai");
+    keys.push(key(KeyCode::Enter));
+    keys.extend(typed("now"));
+    keys.push(key(KeyCode::Enter));
+    assert_eq!(
+        press(&mut ui, keys),
+        vec![Action::Prompt(
+            "read @src/main.rs now".to_string(),
+            Vec::new()
+        )]
+    );
+    ui.turn_done(Ok(json!({})));
+
+    // Ctrl+R finds it again; it can be changed before it is sent.
+    let mut keys = vec![KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)];
+    keys.extend(typed("MAIN"));
+    keys.push(key(KeyCode::Enter));
+    keys.extend(typed(" again"));
+    keys.push(key(KeyCode::Enter));
+    assert_eq!(
+        press(&mut ui, keys),
+        vec![Action::Prompt(
+            "read @src/main.rs now again".to_string(),
+            Vec::new()
+        )]
+    );
+    ui.turn_done(Ok(json!({})));
+
+    ui.offer_sessions(vec![
+        ("01ab".to_string(), "Fix the login".to_string()),
+        ("01cd".to_string(), "Write docs".to_string()),
+    ]);
+    assert_eq!(
+        press(&mut ui, vec![key(KeyCode::Down), key(KeyCode::Enter)]),
+        vec![Action::Resume("01cd".to_string())]
     );
 }
