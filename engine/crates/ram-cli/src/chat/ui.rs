@@ -82,6 +82,10 @@ pub enum Action {
     /// Go on with an earlier session, named by the start of its id; empty
     /// lists the latest.
     Resume(String),
+    /// Ask something on the side (`/btw`): the session never hears of it.
+    Aside(String),
+    /// Show what the agent remembers about this project (`/memory`).
+    Memory,
     /// Undo the last turn's file changes, or only say what that would do.
     Rewind {
         apply: bool,
@@ -185,6 +189,11 @@ const COMMANDS: &[(&str, &str)] = &[
         "/resume",
         "go on with an earlier session: /resume lists them",
     ),
+    (
+        "/btw",
+        "ask on the side, even during a turn; the session never sees it: /btw <question>",
+    ),
+    ("/memory", "what the agent remembers about this project"),
     ("/usage", "tokens and cost over all sessions"),
     ("/skills", "the skills found here"),
     ("/mcp", "the MCP servers set up here"),
@@ -1272,6 +1281,15 @@ impl<W: Write> Ui<W> {
                 }];
             }
             "/resume" => return vec![Action::Resume(rest.to_string())],
+            "/memory" => return vec![Action::Memory],
+            "/btw" if rest.is_empty() => {
+                self.note("usage: /btw <question>");
+                return Vec::new();
+            }
+            "/btw" => {
+                self.commit(&[String::new(), echo]);
+                return vec![Action::Aside(rest.to_string())];
+            }
             "/usage" | "/skills" | "/mcp" | "/agents" | "/hooks" | "/plugins" | "/doctor" => {
                 return own(&[&command[1..]]);
             }

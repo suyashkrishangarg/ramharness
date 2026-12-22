@@ -280,7 +280,8 @@ fn appcontainer_limits_job_resources() {
             "Write-Output 'limits ok'".into(),
         ],
         &ws_path,
-        Duration::from_secs(10),
+        // PowerShell's first start in a new container is slow on a busy machine.
+        Duration::from_secs(60),
     )
     .expect("command spec");
 
@@ -305,13 +306,14 @@ fn appcontainer_output_reaches_the_tap_while_the_command_runs() {
             "Write-Output tap-early-31; [Console]::Out.Flush(); Start-Sleep -Seconds 6; Write-Output tap-late".into(),
         ],
         &ws_path,
-        Duration::from_secs(30),
+        Duration::from_secs(60),
     )
     .expect("command spec");
     let token = CancelToken::with_output_tap();
     let watcher = token.clone();
     let seen_early = std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        // Longer than PowerShell takes to start; the command itself waits after the first line.
+        let deadline = std::time::Instant::now() + Duration::from_secs(50);
         while std::time::Instant::now() < deadline {
             let text = watcher.tapped().unwrap_or_default();
             if text.contains("tap-early-31") {

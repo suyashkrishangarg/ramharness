@@ -491,6 +491,12 @@ async fn the_loop_runs_turns_on_a_real_server_until_ctrl_d() {
             let _ = keys.send(UiEvent::Key(k));
         }
         tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        let mut script = typed("/btw on the side");
+        script.push(key(KeyCode::Enter));
+        for k in script {
+            let _ = keys.send(UiEvent::Key(k));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
         let mut script = typed("/clear");
         script.push(key(KeyCode::Enter));
         for k in script {
@@ -523,8 +529,16 @@ async fn the_loop_runs_turns_on_a_real_server_until_ctrl_d() {
     .expect("the loop ends");
     assert_ne!(last, first, "/clear starts a new session");
     server.shutdown().await;
+    let sessions = std::fs::read_dir(root.path())
+        .expect("root")
+        .flatten()
+        .filter(|entry| entry.file_name().len() == 36)
+        .count();
+    assert_eq!(sessions, 2, "/btw leaves no session behind");
     let shown = screen(ui);
     for expected in [
+        "> /btw on the side\n",
+        "echo: on the side",
         "> first prompt\n",
         "● echo: first prompt\n",
         "> second prompt\n",
@@ -798,6 +812,12 @@ fn a_command_the_user_runs_is_told_to_the_model_once() {
 #[test]
 fn session_commands_become_actions() {
     let mut ui = ui();
+    assert_eq!(submit(&mut ui, "/memory"), vec![Action::Memory]);
+    assert_eq!(submit(&mut ui, "/btw"), vec![]);
+    assert_eq!(
+        submit(&mut ui, "/btw why this way?"),
+        vec![Action::Aside("why this way?".to_string())]
+    );
     assert_eq!(submit(&mut ui, "/copy"), vec![]);
     ui.turn_done(Ok(json!({"message": "All done.", "status": "completed"})));
     assert_eq!(

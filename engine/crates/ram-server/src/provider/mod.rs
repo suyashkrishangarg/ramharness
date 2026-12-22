@@ -475,14 +475,8 @@ impl ProviderSpec {
             && !options.is_subagent
             && ram_agent::automemory::enabled())
         .then(|| {
-            home.as_ref().map(|home| {
-                ram_agent::automemory::AutoMemory::new(
-                    home.join(".ramharness")
-                        .join("projects")
-                        .join(workspace_key(&root))
-                        .join("memory"),
-                )
-            })
+            home.as_ref()
+                .map(|home| ram_agent::automemory::AutoMemory::new(memory_dir(home, &root)))
         })
         .flatten();
         if let Some(memory) = &memory {
@@ -1030,6 +1024,14 @@ impl std::fmt::Debug for ApproverHandle {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("ApproverHandle")
     }
+}
+
+/// Where the notes the agent keeps about `workspace` are (ADR 0036).
+pub fn memory_dir(home: &Path, workspace: &Path) -> PathBuf {
+    home.join(".ramharness")
+        .join("projects")
+        .join(workspace_key(workspace))
+        .join("memory")
 }
 
 /// A stable folder name for a workspace's checkpoint store: its last path

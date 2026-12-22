@@ -101,6 +101,8 @@ takes the same options as `run`, except `--json` and `--worktree`, and the promp
 - **Commands** (`/help` lists them):
   - model: `/model provider:model`, `/effort`, `/temperature`, and `/set` for any other setting
     the model takes;
+  - on the side: `/btw <question>` asks in a copy of the session that may only read, even during
+    a turn; the session never sees it. `/memory` shows what is remembered about the project;
   - session: `/resume`, `/clear`, `/rewind`, `/diff`, `/copy`, `/export [file]`,
     `/add-dir <path>`, `/exit`;
   - how it works: `/mode`, `/plan`;

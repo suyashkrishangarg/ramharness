@@ -390,6 +390,18 @@ pub(crate) async fn run_loop<W: Write>(
                     }
                     Err(err) => ui.error(&format!("/resume: {err}")),
                 },
+                Action::Aside(question) => {
+                    let (server, tx) = (server.clone(), tx.clone());
+                    let (session_id, settings) = (session_id.clone(), ui.info.settings.clone());
+                    tokio::spawn(async move {
+                        let said = aside(&server, &session_id, settings, &question).await;
+                        let _ = tx.send(match said {
+                            Ok(reply) => UiEvent::Note(format!("on the side:\n{reply}")),
+                            Err(err) => UiEvent::Error(format!("/btw: {err}")),
+                        });
+                    });
+                }
+                Action::Memory => ui.note(&memory_text(&ui.info.workspace)),
                 Action::Rewind { apply } => {
                     let params = json!({"session_id": session_id, "apply": apply});
                     match server
@@ -640,6 +652,84 @@ async fn resume(server: &Server, current: &str, id: &str) -> Result<String, Stri
         )
         .await;
     Ok(target)
+}
+
+/// Answers `question` in a copy of the session that may only look, and
+/// throws the copy away, so the session never hears of it.
+async fn aside(
+    server: &Server,
+    session_id: &str,
+    settings: serde_json::Map<String, Value>,
+    question: &str,
+) -> Result<String, String> {
+    let call = async |method: &str, params: Value| {
+        server
+            .handle(method, Some(params), &NullNotifier)
+            .await
+            .map_err(|err| err.to_string())
+    };
+    let copy = call("session/fork", json!({"session_id": session_id})).await?;
+    let copy = copy["session_id"].as_str().unwrap_or_default().to_string();
+    let answer = async {
+        call("session/resume", json!({"session_id": copy})).await?;
+        // The echo provider has no tools, and so no mode.
+        if !matches!(server.config().provider, ram_server::ProviderSpec::Echo) {
+            let look = json!({"session_id": copy, "plan": false, "permission_mode": "read-only"});
+            call("session/mode", look).await?;
+        }
+        if !settings.is_empty() {
+            let mut settings = settings;
+            settings.insert("session_id".to_string(), json!(copy));
+            call("session/settings", Value::Object(settings)).await?;
+        }
+        let turn = json!({"session_id": copy, "prompt": question});
+        let done = call("session/prompt", turn).await?;
+        match done["message"].as_str() {
+            Some(text) if done["status"] == "completed" => Ok(text.to_string()),
+            _ => Err(done["error"].as_str().unwrap_or("no answer").to_string()),
+        }
+    }
+    .await;
+    let _ = call("session/end", json!({"session_id": copy})).await;
+    forget(&server.config().root, &copy).await;
+    answer
+}
+
+/// Deletes a session this UI made for itself.
+async fn forget(root: &Path, session_id: &str) {
+    // Only ever a folder directly in the root.
+    if session_id.is_empty()
+        || !session_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return;
+    }
+    let _ = std::fs::remove_dir_all(root.join(session_id));
+    if let Ok(index) = ram_events::index::SessionIndex::open(root).await {
+        let _ = index.delete(session_id).await;
+        index.close().await;
+    }
+}
+
+/// The project's notes from earlier sessions, and where they are.
+fn memory_text(workspace: &str) -> String {
+    let Some(home) = ram_server::provider::user_home() else {
+        return "there is no home folder to keep memories in".to_string();
+    };
+    // The path the tools use, which names the folder.
+    let workspace = dunce::canonicalize(workspace).unwrap_or_else(|_| PathBuf::from(workspace));
+    let dir = ram_server::provider::memory_dir(&home, &workspace);
+    let index = std::fs::read_to_string(dir.join("MEMORY.md")).unwrap_or_default();
+    if index.trim().is_empty() {
+        return "nothing remembered about this project yet; ask the agent to remember something"
+            .to_string();
+    }
+    format!(
+        "{}\n\nThe notes are in {}. Edit or delete them there, or ask the agent to forget one.",
+        index.trim_end(),
+        dir.display()
+    )
 }
 
 /// Shows the last exchange of a session that goes on.
