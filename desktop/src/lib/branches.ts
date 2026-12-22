@@ -43,9 +43,9 @@ export function root(meta: Metas, id: string): string {
   return b ? root(meta, b.of) : id;
 }
 
-/** Whether the chat list shows `id`: not a side chat, and the version last looked at. */
+/** Whether the chat list shows `id`: not a side or temporary chat, and the version last looked at. */
 export function isListed(meta: Metas, id: string): boolean {
-  if (meta[id]?.side) return false;
+  if (meta[id]?.side || meta[id]?.temporary) return false;
   const first = root(meta, id);
   return (meta[first]?.shown ?? first) === id;
 }

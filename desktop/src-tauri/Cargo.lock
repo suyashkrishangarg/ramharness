@@ -2781,6 +2781,7 @@ name = "ramharness-desktop"
 version = "0.3.3"
 dependencies = [
  "keyring",
+ "percent-encoding",
  "portable-pty",
  "serde",
  "serde_json",

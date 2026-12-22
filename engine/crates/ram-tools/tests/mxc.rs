@@ -75,6 +75,8 @@ fn developer_tools_start_in_the_sandbox() {
     if !pwsh_available(&tools) {
         return;
     }
+    // Some Windows builds close the null device to the sandbox, and git needs it.
+    let git_can_start = ram_sandbox::null_device_open_to_sandbox() != Some(false);
     let mut commands: Vec<&str> = [
         ("python", "python -c 'import json, ssl; print(1)'"),
         ("node", "node -e 'console.log(1)'"),
@@ -86,6 +88,7 @@ fn developer_tools_start_in_the_sandbox() {
         ("uv", "uv --version"),
     ]
     .into_iter()
+    .filter(|(program, _)| *program != "git" || git_can_start)
     .filter_map(|(program, command)| installed(program).then_some(command))
     .collect();
     if venv {

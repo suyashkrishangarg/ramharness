@@ -1,4 +1,5 @@
-//! `read`: numbered text lines with a bounded window.
+//! `read`: numbered text lines with a bounded window. PDF and office files
+//! read as their text (see `document`).
 
 use std::path::PathBuf;
 
@@ -39,14 +40,15 @@ pub fn read(request: &ReadRequest, limits: &Limits) -> Result<(String, bool), To
 
     let bytes =
         std::fs::read(&request.path).map_err(|error| ToolFailure::io(&request.path, &error))?;
-    if looks_binary(&bytes) {
+    let document = crate::document::text_of(&request.path, &bytes).transpose()?;
+    if document.is_none() && looks_binary(&bytes) {
         return Err(ToolFailure::new(
             ToolErrorCode::Unsupported,
             format!("{} looks like a binary file", request.path.display()),
             "Use bash with `xxd`, `od` or `file` to inspect binary data.",
         ));
     }
-    let mut text = String::from_utf8_lossy(&bytes).into_owned();
+    let mut text = document.unwrap_or_else(|| String::from_utf8_lossy(&bytes).into_owned());
     // A notebook reads as its cells and outputs, not its JSON.
     if crate::notebook::is_notebook(&request.path)
         && let Some(rendered) = crate::notebook::render(&text)
@@ -83,7 +85,7 @@ pub fn read(request: &ReadRequest, limits: &Limits) -> Result<(String, bool), To
     Ok((output, truncated))
 }
 
-fn truncate_line(line: &str, max_chars: usize) -> String {
+pub(crate) fn truncate_line(line: &str, max_chars: usize) -> String {
     if line.chars().count() <= max_chars {
         return line.to_string();
     }

@@ -50,6 +50,45 @@ pub struct EditOutcome {
     pub bytes_written: usize,
     /// The file did not exist: an empty `old_string` created it.
     pub created: bool,
+    /// The changed place as it is now, numbered, with the lines around it.
+    pub now: String,
+}
+
+/// Lines shown on each side of a change.
+const AROUND: usize = 3;
+/// Changed lines shown at most.
+const SHOWN: usize = 40;
+
+/// The place an edit changed, so the model need not read the file again to
+/// see where its text landed. A longer exact replacement is only pointed at:
+/// the model has just written it.
+fn place(updated: &str, first_line: usize, new_lines: usize, kind: MatchKind) -> String {
+    let lines: Vec<&str> = updated.lines().collect();
+    let start = first_line.saturating_sub(1).min(lines.len());
+    let end = (start + new_lines).min(lines.len());
+    let show = |from: usize, to: usize| -> String {
+        let shown = lines.iter().enumerate().take(to).skip(from);
+        shown
+            .map(|(index, line)| {
+                let line = crate::read::truncate_line(line, 200);
+                format!("{:>6}\t{line}\n", index + 1)
+            })
+            .collect()
+    };
+    let mut shown = show(start.saturating_sub(AROUND), start);
+    if kind == MatchKind::Exact && end - start > 3 {
+        shown.push_str(&format!(
+            "       lines {}-{end}: your new text, exactly as sent\n",
+            start + 1
+        ));
+    } else {
+        shown.push_str(&show(start, end.min(start + SHOWN)));
+        if end > start + SHOWN {
+            shown.push_str(&format!("       ... up to line {end}\n"));
+        }
+    }
+    shown.push_str(&show(end, end + AROUND));
+    shown
 }
 
 /// Applies one edit to a file.
@@ -72,6 +111,7 @@ pub fn edit(request: &EditRequest, max_bytes: usize) -> Result<EditOutcome, Tool
             first_line: 1,
             bytes_written: bytes.len(),
             created: true,
+            now: String::new(),
         });
     }
     if request.old_string == request.new_string {
@@ -99,6 +139,11 @@ pub fn edit(request: &EditRequest, max_bytes: usize) -> Result<EditOutcome, Tool
         first_line,
         bytes_written: bytes.len(),
         created: false,
+        now: if replacements == 1 {
+            place(&updated, first_line, new.lines().count(), strategy)
+        } else {
+            String::new()
+        },
     })
 }
 
@@ -689,5 +734,23 @@ mod tests {
                 .is_symlink()
         );
         assert_eq!(std::fs::read_to_string(&target).expect("target"), "new\n");
+    }
+
+    #[test]
+    fn an_edit_shows_where_it_landed() {
+        let text = (1..=9).map(|n| format!("line {n}\n")).collect::<String>();
+        assert_eq!(
+            place(&text, 5, 1, MatchKind::Exact),
+            "     2\tline 2\n     3\tline 3\n     4\tline 4\n     5\tline 5\n     6\tline 6\n     7\tline 7\n     8\tline 8\n"
+        );
+        assert_eq!(
+            place(&text, 1, 6, MatchKind::Exact),
+            "       lines 1-6: your new text, exactly as sent\n     7\tline 7\n     8\tline 8\n     9\tline 9\n"
+        );
+        // Text that was moved to another indentation is shown in full.
+        assert!(place(&text, 1, 6, MatchKind::Fuzzy).contains("     5\tline 5\n"));
+        // At the end of the file, or with nothing left, it must not go out of bounds.
+        assert_eq!(place("", 1, 0, MatchKind::Exact), "");
+        assert_eq!(place("a\n", 2, 0, MatchKind::Exact), "     1\ta\n");
     }
 }

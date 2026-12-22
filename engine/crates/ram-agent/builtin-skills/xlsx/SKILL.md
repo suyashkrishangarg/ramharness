@@ -1,18 +1,14 @@
 ---
 name: xlsx
-description: Create or read Excel spreadsheets (.xlsx), with formulas, number formats and several sheets. Use when the user asks for a spreadsheet, an Excel file, a .xlsx or a table to open in Excel, or gives a .xlsx to read or analyze.
+description: Create Excel spreadsheets (.xlsx), with formulas, number formats and several sheets. Use when the user asks for a spreadsheet, an Excel file, a .xlsx or a table to open in Excel. To read one, use the `read` tool.
 ---
 
 # Excel spreadsheets
 
-Two scripts come with this skill. They need Python 3 and nothing else.
-
-- `make_xlsx.py SPEC.json OUT.xlsx` writes a workbook from a JSON spec.
-- `read_xlsx.py IN.xlsx [--formulas]` prints each sheet as CSV.
-
-Run the scripts where they are: the `Folder:` line above this text is this skill's folder.
+`make_xlsx.py SPEC.json OUT.xlsx` writes a workbook from a JSON spec. It needs Python 3 and
+nothing else. Run it where it is: the `Folder:` line above this text is this skill's folder.
 For example: `python "<Folder>/make_xlsx.py" spec.json out.xlsx`.
-Keep the spec and the output in the workspace. Do not copy the scripts.
+Keep the spec and the output in the workspace. Do not copy the script.
 
 ## Making a workbook
 
@@ -41,7 +37,7 @@ Keep the spec and the output in the workspace. Do not copy the scripts.
 ```
 
 3. Run `python make_xlsx.py spec.json out.xlsx`.
-4. Check the result with `python read_xlsx.py out.xlsx --formulas`.
+4. Check the result with the `read` tool: it shows each formula.
 
 Cell and sheet rules:
 
@@ -56,12 +52,6 @@ Cell and sheet rules:
 - **`widths`:** column widths in characters.
 - **`formats`:** number formats by column letter. Common ones are `0%`, `#,##0`, `#,##0.00`,
   `yyyy-mm-dd` and `"₹"#,##0.00`.
-- **Calculation:** Excel and LibreOffice recalculate formulas when the file opens. `read_xlsx.py`
-  shows formulas, not their results, for files this script made.
+- **Calculation:** Excel and LibreOffice recalculate formulas when the file opens. Until then
+  `read` shows formulas, not their results, for files this script made.
 - **Sheet names:** up to 31 characters, without `[ ] : * ? / \`.
-
-## Reading a workbook
-
-`python read_xlsx.py in.xlsx` prints each sheet as `## Sheet name` followed by CSV rows of
-values, using the results Excel saved. `--formulas` shows each formula as `=...` in place of its
-value.

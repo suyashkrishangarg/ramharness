@@ -1,18 +1,14 @@
 ---
 name: pptx
-description: Create or read PowerPoint decks (.pptx). Use when the user asks for slides, a deck, a presentation or a PowerPoint file, or gives a .pptx to read or summarize.
+description: Create PowerPoint decks (.pptx). Use when the user asks for slides, a deck, a presentation or a PowerPoint file. To read one, use the `read` tool.
 ---
 
 # PowerPoint decks
 
-Two scripts come with this skill. They need Python 3 and nothing else.
-
-- `make_pptx.py SPEC.json OUT.pptx` writes a 16:9 deck from a JSON spec.
-- `read_pptx.py IN.pptx` prints each slide's text and speaker notes.
-
-Run the scripts where they are: the `Folder:` line above this text is this skill's folder.
+`make_pptx.py SPEC.json OUT.pptx` writes a 16:9 deck from a JSON spec. It needs Python 3 and
+nothing else. Run it where it is: the `Folder:` line above this text is this skill's folder.
 For example: `python "<Folder>/make_pptx.py" spec.json out.pptx`.
-Keep the spec and the output in the workspace. Do not copy the scripts.
+Keep the spec and the output in the workspace. Do not copy the script.
 
 ## Making a deck
 
@@ -38,7 +34,7 @@ Keep the spec and the output in the workspace. Do not copy the scripts.
 ```
 
 3. Run `python make_pptx.py spec.json out.pptx`.
-4. Check the result with `python read_pptx.py out.pptx`.
+4. Check the result with the `read` tool.
 
 Slide rules:
 
@@ -53,8 +49,3 @@ Slide rules:
 - **`theme.accent`:** a hex colour for title bars and section slides.
 - **Text that does not fit is not shrunk.** Keep bullets short, and split a long slide into
   two.
-
-## Reading a deck
-
-`python read_pptx.py in.pptx` prints `## Slide N` followed by the slide's text, in shape order,
-with tables as rows, and then `Notes:` and the speaker notes.

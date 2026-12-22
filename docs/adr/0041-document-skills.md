@@ -73,3 +73,12 @@ would add about 50 MB of packages to every machine, against the lean-storage rul
     python-docx confirmed the title, intro, three list items, a heading and the 4×2 table.
     Before the read grant, the same run failed with "can't open file".
   - "Make budget.xlsx …": the file has a `=SUM(B2:B4)` total and `#,##0.00` formats.
+
+## Addendum: reading moved into the `read` tool
+
+Reading no longer needs a skill. The `read` tool opens PDF, Word, Excel and PowerPoint files itself
+(`ram-tools/src/document.rs`): it returns headings, lists and tables as Markdown, sheets as rows
+with their formulas, slides with their notes, and pages with their numbers. It works in plan mode,
+starts no Python and costs one call. `read_docx.py`, `read_xlsx.py`, `read_pptx.py` and the `text`
+command of `pdf_tool.py` were removed; the skills now cover making and changing files. A scanned
+PDF has no text to return, and the tool says so.

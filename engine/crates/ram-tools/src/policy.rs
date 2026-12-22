@@ -158,6 +158,12 @@ pub fn workspace_policy(workspace: &Path, shells: &ShellInventory) -> SandboxPol
     policy
         .environment
         .insert("LANG".to_string(), "C.UTF-8".to_string());
+    // Python writes the console's code page when its output is not a console,
+    // so on Windows printing "β" ended in an error. Only the standard
+    // streams: the encoding `open` uses stays the project's own business.
+    policy
+        .environment
+        .insert("PYTHONIOENCODING".to_string(), "utf-8".to_string());
     policy
         .environment
         .insert("GIT_PAGER".to_string(), "cat".to_string());

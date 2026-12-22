@@ -118,3 +118,12 @@
 .diagram { border: 1px solid var(--line); border-radius: var(--r-lg); margin: 0 0 1em; overflow: hidden; background: var(--raised); }
 .diagram .mermaid-view { padding: 16px; }
 .mermaid-view svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
+
+/* Printing a chat, or saving it as a PDF: the conversation alone, on white paper. */
+@media print {
+  html, body, #root, .window, .main, .chat, .scroll { display: block !important; height: auto !important; overflow: visible !important; background: none !important; }
+  .sidebar, .topbar, .right, .dock, .win-controls, .toasts, .modal, .menu, .jump, .turn-end button { display: none !important; }
+  .thread { width: auto !important; max-width: none !important; padding: 0 !important; }
+  .prose pre { white-space: pre-wrap; } .prose table, .prose pre, .bubble, img { break-inside: avoid; }
+  :root { --text: #0e120d; --muted: #566151; --line: rgba(14, 18, 13, 0.2); }
+}

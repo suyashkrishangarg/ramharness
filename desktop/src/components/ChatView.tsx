@@ -53,9 +53,23 @@ function ChatBar({ chat }: { chat: Chat }) {
           )}
         </>
       ) : (
-        <span className="crumb">New chat</span>
+        <span className="crumb">{chat.temporary ? 'Temporary chat' : 'New chat'}</span>
       )}
+      {id && title && chat.temporary && <span className="tag" title="It is deleted when you open another chat">Temporary</span>}
       <span className="spacer" data-tauri-drag-region />
+      {!id && !chat.busy && (
+        <button
+          className={`icon-btn ${chat.temporary ? 'on' : ''}`}
+          title={chat.temporary ? 'Keep this chat' : 'Temporary chat: not listed, and deleted when you open another one'}
+          aria-pressed={chat.temporary}
+          onClick={() => {
+            chat.temporary = !chat.temporary;
+            s.emit();
+          }}
+        >
+          <Icon.Hourglass size={17} />
+        </button>
+      )}
       {chat.project && !s.rightPanel && (
         <button className="icon-btn" title="Files, changes and artifacts (Ctrl+J)" onClick={() => s.togglePanel()}>
           <Icon.PanelRight size={17} />
@@ -145,7 +159,8 @@ export function ChatView() {
         <div className="hero">
           <div className="hero-inner">
             <Scene />
-            <h1>{greeting()}</h1>
+            <h1>{chat.temporary ? 'Just for now' : greeting()}</h1>
+            {chat.temporary && <p className="lead">This chat stays out of the list and is deleted when you open another one. Files it changes stay changed.</p>}
             {cards}
             <Composer chat={chat} hero focusKey={focusKey} />
             <div className="starters">

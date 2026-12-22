@@ -10,8 +10,12 @@
 //!   [`RepeatGuard::WARN_AT`] and ends the turn at [`RepeatGuard::STOP_AT`].
 //!   Counting per call, not only back to back, also catches a model that
 //!   alternates between two failing commands (seen live the same day).
+//!   It also catches a call that keeps succeeding with the same result: a
+//!   35B model read one file 31 times in a row until its steps ran out
+//!   (2026-12-22). The repeat gets a pointer to the output instead of a copy.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 
 /// The shortest periodic tail treated as a loop, in bytes.
 const MIN_LOOP_BYTES: usize = 2000;
@@ -66,6 +70,21 @@ pub struct RepeatGuard {
     /// alternated a successful read with a denied edit (2026-12-16).
     denials: u32,
     last_denied: Option<String>,
+    /// The last result of each succeeding call.
+    results: HashMap<(String, String), Seen>,
+    /// The tool calls whose output the model still sees in full.
+    visible: HashSet<String>,
+    /// The look that came back the same most recently, and how often.
+    looked: Option<(String, u32)>,
+}
+
+/// A call's result, and how often it came back the same.
+#[derive(Debug)]
+struct Seen {
+    /// The call whose output holds it.
+    call_id: String,
+    output: String,
+    count: u32,
 }
 
 impl RepeatGuard {
@@ -106,6 +125,67 @@ impl RepeatGuard {
         })
     }
 
+    /// Tools that only look: the same call with the same result cannot tell
+    /// the model anything new.
+    pub const LOOKS: &[&str] = &["read", "grep", "glob", "list_dir"];
+    /// Identical looks that end the turn.
+    pub const STOP_LOOKING_AT: u32 = 8;
+    /// Outputs shorter than this are cheaper to repeat than to point at.
+    const SHORT: usize = 400;
+
+    /// Sets the calls whose output is still in the conversation in full.
+    pub fn set_visible(&mut self, call_ids: HashSet<String>) {
+        self.visible = call_ids;
+    }
+
+    /// Records a succeeding call's output. When the same call gave the same
+    /// output before and the model can still see it, returns the text to send
+    /// in its place.
+    pub fn observe_result(
+        &mut self,
+        tool: &str,
+        arguments: &str,
+        call_id: &str,
+        output: &str,
+    ) -> Option<String> {
+        let key = (tool.to_string(), normalize(arguments));
+        let seen = match self.results.get_mut(&key) {
+            Some(seen) if seen.output == output => seen,
+            _ => {
+                self.results.insert(
+                    key,
+                    Seen {
+                        call_id: call_id.to_string(),
+                        output: output.to_string(),
+                        count: 1,
+                    },
+                );
+                return None;
+            }
+        };
+        seen.count += 1;
+        let count = seen.count;
+        let visible = self.visible.contains(&seen.call_id);
+        if !visible {
+            seen.call_id = call_id.to_string();
+        }
+        if Self::LOOKS.contains(&tool) {
+            self.looked = Some((tool.to_string(), count));
+        }
+        if !visible || output.len() < Self::SHORT {
+            return None;
+        }
+        let mut text = format!(
+            "[ramharness] Exactly the same output as your earlier identical `{tool}` call. It is still in the conversation above, so it is not repeated here."
+        );
+        if count >= Self::WARN_AT {
+            text.push_str(&format!(
+                " You have now sent this call {count} times. Do not send it again: make the change you have in mind, or run something that tells you something new."
+            ));
+        }
+        Some(text)
+    }
+
     /// Records a call the permission policy refused and returns a note for
     /// its result once refusals pile up.
     pub fn observe_denial(&mut self, tool: &str) -> Option<String> {
@@ -128,6 +208,15 @@ impl RepeatGuard {
         {
             return Some(format!(
                 "Stopped: the model sent the same failing `{tool}` call {count} times without any call succeeding. The last error is in the tool output above; rephrase the task or try a stronger model."
+            ));
+        }
+        if let Some((tool, count)) = self
+            .looked
+            .as_ref()
+            .filter(|(_, count)| *count >= Self::STOP_LOOKING_AT)
+        {
+            return Some(format!(
+                "Stopped: the model sent the same `{tool}` call {count} times and got the same answer each time. Say how to go on, or try a stronger model."
             ));
         }
         (self.denials >= Self::STOP_AT).then(|| {
@@ -201,6 +290,57 @@ mod tests {
                 .stopped()
                 .is_some_and(|why| why.contains("`pwsh` call 5 times"))
         );
+    }
+
+    #[test]
+    fn the_same_successful_look_points_back_and_finally_stops() {
+        let mut guard = RepeatGuard::default();
+        let args = "{\"path\":\"a.py\"}";
+        let text = "x = 1\n".repeat(200);
+        assert_eq!(guard.observe_result("read", args, "c1", &text), None);
+        guard.set_visible(HashSet::from(["c1".to_string()]));
+        let again = guard
+            .observe_result("read", args, "c2", &text)
+            .expect("a pointer");
+        assert!(
+            again.len() < 200 && !again.contains("Do not send it again"),
+            "{again}"
+        );
+        let third = guard
+            .observe_result("read", args, "c3", &text)
+            .expect("a pointer");
+        assert!(third.contains("3 times"), "{third}");
+
+        // Cleared from the conversation: the model gets it in full again.
+        guard.set_visible(HashSet::new());
+        assert_eq!(guard.observe_result("read", args, "c4", &text), None);
+        guard.set_visible(HashSet::from(["c4".to_string()]));
+        for call in ["c5", "c6", "c7"] {
+            assert!(guard.observe_result("read", args, call, &text).is_some());
+            assert!(guard.stopped().is_none());
+        }
+        assert!(guard.observe_result("read", args, "c8", &text).is_some());
+        assert!(
+            guard
+                .stopped()
+                .expect("stopped")
+                .contains("same `read` call 8 times")
+        );
+    }
+
+    #[test]
+    fn a_changed_result_and_a_polling_command_are_left_alone() {
+        let mut guard = RepeatGuard::default();
+        guard.set_visible(HashSet::from(["c".to_string()]));
+        let args = "{\"path\":\"a.py\"}";
+        for n in 0..20 {
+            let text = format!("version {n}\n").repeat(100);
+            assert_eq!(guard.observe_result("read", args, "c", &text), None);
+        }
+        for _ in 0..20 {
+            assert_eq!(guard.observe_result("pwsh", "{}", "c", "not ready"), None);
+        }
+        assert!(guard.stopped().is_none());
     }
 
     #[test]

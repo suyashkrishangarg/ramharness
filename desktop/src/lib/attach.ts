@@ -17,6 +17,12 @@ export function withFiles(message: string, files: TextFile[]): string {
   }, message).trimStart();
 }
 
+/** Stands in the message for a file that is kept in the chat's folder instead. */
+export const keptAt = (path: string) => `[Not included here. The whole file is at ${path}, in this folder. The read tool opens it, also a PDF, Word, Excel or PowerPoint file.]`;
+
+/** A paste this long is shown as a file, so it does not bury what is being asked. */
+export const isLongPaste = (text: string) => text.length > 6000 || text.split('\n', 121).length > 120;
+
 /** What the user said about one line of a change. */
 export interface LineNote {
   path: string;

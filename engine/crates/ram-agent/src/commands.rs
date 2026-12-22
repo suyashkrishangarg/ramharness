@@ -61,6 +61,74 @@ break callers. For each give the file and line, what goes wrong and a concrete i
 state that triggers it, most severe first. Skip style preferences. Do not edit any file. \
 If you find nothing wrong, say so in one line.",
     },
+    BuiltIn {
+        name: "security-review",
+        description: "look for security holes in the current changes",
+        body: "Review the uncommitted changes in this repository for security holes (run \
+`git status` and `git diff HEAD`; when arguments below name a branch, commit or path, review \
+that instead).\n\n\
+Follow data that someone else controls (requests, files, environment, other services) from \
+where it enters to where it is used, reading the code around the change. Look for injection \
+into commands, queries, paths and pages; missing or wrong permission checks; secrets in code \
+or logs; unsafe parsing; weak or misused cryptography; and requests an attacker can aim. \
+Report only what the code shows can be reached. For each give the file and line, how it is \
+attacked, what the attacker gains and the smallest fix, most severe first. Leave out \
+theoretical risks and holes the change neither adds nor touches. Do not edit any file. If you \
+find nothing, say what you checked in two lines.",
+    },
+    BuiltIn {
+        name: "simplify",
+        description: "make the current changes simpler without changing what they do",
+        body: "Simplify the uncommitted changes in this repository (`git diff HEAD`; when \
+arguments below name files or a folder, work on those instead).\n\n\
+Look for code the project already has a helper for, repeated blocks, cases that cannot \
+happen, options nobody uses, needless layers and comments that only repeat the code. Prefer \
+deleting to moving. Keep behaviour, public names and test coverage as they are, and leave \
+unrelated code alone. Make the changes, run the tests that cover them, and end with a short \
+list of what went and why.",
+    },
+    BuiltIn {
+        name: "commit",
+        description: "commit the current changes with good messages",
+        body: "Commit the uncommitted changes. Look at `git status`, `git diff HEAD` and the \
+last ten commit messages first, and write messages the way this repository does. Split \
+changes that are about different things into separate commits. Leave out files that look like \
+secrets, local settings or build output, and say which. Do not push and do not change \
+history.",
+    },
+    BuiltIn {
+        name: "research",
+        description: "research a question on the web and write a report with sources",
+        body: "Research the question below and write a report. If there is no question, or \
+what is asked could mean very different things, ask first.\n\n\
+1. Split it into the three to six smaller questions its answer depends on, and list them as \
+todos.\n\
+2. For each, search with several wordings, then open and read the best pages: a search result \
+line is not a source. Prefer primary sources (the maker's documents, the paper, the law, the \
+data) and recent ones, and note each page's date. Use subagents for questions that do not \
+depend on each other.\n\
+3. Check every claim that matters against a second, independent source. Where sources \
+disagree, say so and say which you trust and why.\n\
+4. Write the report: the answer in a few sentences first, then the sections, each claim with a \
+link to the page it came from, then what is uncertain or could not be found. Never cite a page \
+you did not open, and never fill a gap with a guess.\n\n\
+If web search is not available here, say how to turn it on and stop.",
+    },
+    BuiltIn {
+        name: "new-skill",
+        description: "write a skill: instructions the agent opens when a task needs them",
+        body: "Write a skill for what is described below; if nothing is, make one from what \
+was just done in this conversation. Ask at most two questions, and only if you cannot go on \
+without the answers.\n\n\
+A skill is a folder `.claude/skills/<name>/` in the workspace with a `SKILL.md`: front matter \
+with `name` (lower case, hyphens) and `description`, then the instructions. The description is \
+all the agent sees until it opens the skill, so say what the skill does and when to use it, \
+in the words a user would use, under 200 characters. Write the instructions for someone \
+capable who does not know this project: the steps, exact commands, what a good result looks \
+like and the traps, under about 150 lines. Put long references and scripts in files beside it \
+and say when to open each. Run any script you add. Then show the user the description and how \
+to try it: `/<name>`.",
+    },
 ];
 
 /// A command file larger than this is skipped.

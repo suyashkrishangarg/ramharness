@@ -1,5 +1,6 @@
 //! The tool loop, as a [`TurnProvider`].
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -1608,6 +1609,7 @@ impl AgentLoop {
                 internal.push(Some(answer));
                 forget_ids.extend(ids);
             }
+            guards.repeats.set_visible(whole_outputs(&messages));
             let results = self
                 .run_tools(
                     &reply.tool_calls,
@@ -2566,6 +2568,12 @@ impl AgentLoop {
             }
             if status != ToolStatus::Completed {
                 guards.failures += 1;
+            } else if let Some(pointer) =
+                guards
+                    .repeats
+                    .observe_result(&call.name, &call.arguments, &call.id, &text)
+            {
+                text = pointer;
             }
             // Denials add up over the turn whatever the arguments: a model
             // told "no" retries the same action in new words.
@@ -2820,6 +2828,17 @@ pub fn fit_output(text: String, cap: usize) -> String {
         tail - head,
         &text[tail..]
     )
+}
+
+/// The calls whose output is in the conversation as it was, not cleared.
+fn whole_outputs(messages: &[ChatMessage]) -> HashSet<String> {
+    let stub = cleared_stub(0);
+    let prefix = stub.split('(').next().unwrap_or(&stub);
+    messages
+        .iter()
+        .filter(|message| message.role == ChatRole::Tool && !message.content.starts_with(prefix))
+        .filter_map(|message| message.tool_call_id.clone())
+        .collect()
 }
 
 /// Replaces the outputs of `ids` with the cleared stub.

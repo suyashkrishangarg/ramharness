@@ -293,7 +293,59 @@ fn write_text(path: String, content: String) -> Result<(), String> {
     std::fs::write(&path, content).map_err(|err| format!("{}: {err}", path.display()))
 }
 
+/// Where files the user adds to a chat are kept, in the chat's folder, when
+/// they are not text the message itself can carry.
+const KEPT_FILES: &str = ".ramharness-files";
+
+/// Saves an added file (the request's body) in the chat's folder and returns
+/// its path from there. A name already taken by another file gets a number.
+#[tauri::command]
+fn keep_file(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("no file in the request".into());
+    };
+    let header = |name: &str| {
+        let value = request.headers().get(name).and_then(|value| value.to_str().ok());
+        let value = value.ok_or_else(|| format!("no {name}"))?;
+        percent_encoding::percent_decode_str(value)
+            .decode_utf8()
+            .map(std::borrow::Cow::into_owned)
+            .map_err(|err| err.to_string())
+    };
+    keep(Path::new(&header("folder")?), &header("name")?, data)
+}
+
+fn keep(folder: &Path, name: &str, data: &[u8]) -> Result<String, String> {
+    let name = Path::new(name)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("the file has no name")?;
+    let dir = folder.join(KEPT_FILES);
+    let fail = |err: std::io::Error| format!("{}: {err}", dir.display());
+    std::fs::create_dir_all(&dir).map_err(fail)?;
+    // Not part of the project: Git leaves the folder alone.
+    std::fs::write(dir.join(".gitignore"), "*\n").map_err(fail)?;
+    let (stem, end) = match name.rfind('.') {
+        Some(at) if at > 0 => name.split_at(at),
+        _ => (name, ""),
+    };
+    let mut tries = 1;
+    loop {
+        let name = if tries == 1 { name.to_string() } else { format!("{stem}-{tries}{end}") };
+        let path = dir.join(&name);
+        let same = std::fs::read(&path).map(|old| old == data);
+        if same.is_err() {
+            std::fs::write(&path, data).map_err(fail)?;
+        }
+        if same.unwrap_or(true) {
+            return Ok(format!("{KEPT_FILES}/{name}"));
+        }
+        tries += 1;
+    }
+}
+
 const SKIP_DIRS: &[&str] = &[
+    KEPT_FILES,
     ".git", "node_modules", "target", "dist", "build", ".next", "__pycache__", ".venv",
     "venv", ".ramharness", ".trail", ".idea", ".vs", "out", ".cache",
 ];
@@ -441,6 +493,7 @@ pub fn run() {
             resolve_engine,
             read_text,
             write_text,
+            keep_file,
             list_files,
             delete_session,
             secret_status,
@@ -466,4 +519,22 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running the ramharness desktop app");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::keep;
+
+    #[test]
+    fn an_added_file_stays_in_the_chats_folder_and_keeps_its_neighbours() {
+        let root = std::env::temp_dir().join(format!("rh-keep-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("folder");
+        assert_eq!(keep(&root, "a.pdf", b"one").as_deref(), Ok(".ramharness-files/a.pdf"));
+        assert_eq!(keep(&root, "a.pdf", b"one").as_deref(), Ok(".ramharness-files/a.pdf"));
+        assert_eq!(keep(&root, "a.pdf", b"two").as_deref(), Ok(".ramharness-files/a-2.pdf"));
+        assert_eq!(keep(&root, "../../up", b"x").as_deref(), Ok(".ramharness-files/up"));
+        assert!(!root.parent().expect("parent").join("up").exists());
+        assert!(keep(&root, "..", b"x").is_err());
+        std::fs::remove_dir_all(&root).expect("clean up");
+    }
 }

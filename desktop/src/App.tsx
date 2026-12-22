@@ -32,6 +32,10 @@ export function App() {
       else if (k === ';') { e.preventDefault(); s.setRight('side'); }
       else if (k === '`') { e.preventDefault(); s.setRight('terminal'); }
       else if (k === 'f' && !e.shiftKey) { e.preventDefault(); if (s.view === 'chat') s.setFind(true); }
+      else if (k === '=' || k === '+') { e.preventDefault(); s.setZoom(s.zoom + 0.1); }
+      else if (k === '-') { e.preventDefault(); s.setZoom(s.zoom - 0.1); }
+      else if (k === '0') { e.preventDefault(); s.setZoom(1); }
+      else if (k === 'i' && e.shiftKey) { e.preventDefault(); s.newChat(true); }
       else if (k === 'j') { e.preventDefault(); s.togglePanel(); }
       else if (k === 'e' && e.shiftKey) { e.preventDefault(); s.setRight('changes'); }
       else if (k === 'f' && e.shiftKey) { e.preventDefault(); s.setRight('files'); }

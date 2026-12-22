@@ -38,6 +38,9 @@ export const Mark = ({ size = 20, className }: P) => (
 );
 
 export const Star = ({ filled, ...p }: P & { filled?: boolean }) => <I {...p}><path d="m12 4 2.4 5 5.6.7-4.1 3.8 1.1 5.5-5-2.8-5 2.8 1.1-5.5L4 9.7 9.6 9z" fill={filled ? 'currentColor' : 'none'} /></I>;
+export const Hourglass = (p: P) => <I {...p}><path d="M6 3.5h12M6 20.5h12M7.5 3.5c0 5 4.5 5.5 4.5 8.5s-4.5 3.5-4.5 8.5M16.5 3.5c0 5-4.5 5.5-4.5 8.5s4.5 3.5 4.5 8.5" /></I>;
+export const Camera = (p: P) => <I {...p}><path d="M4 8.5V6a2 2 0 0 1 2-2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1-2 2h-2.5M8.5 20H6a2 2 0 0 1-2-2v-2.5" /><circle cx="12" cy="12" r="3" /></I>;
+export const Printer = (p: P) => <I {...p}><path d="M7 8V3.5h10V8M7 16.5H5A1.5 1.5 0 0 1 3.5 15v-5.5A1.5 1.5 0 0 1 5 8h14a1.5 1.5 0 0 1 1.5 1.5V15a1.5 1.5 0 0 1-1.5 1.5h-2M7 13.5h10v7H7z" /></I>;
 export const Archive = (p: P) => <I {...p}><path d="M3.5 5h17v4h-17zM5 9v8.5A1.5 1.5 0 0 0 6.5 19h11a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4" /></I>;
 export const Dot = (p: P) => <I {...p}><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none" /></I>;
 export const Filter = (p: P) => <I {...p}><path d="M4 7h16M7 12h10M10 17h4" /></I>;

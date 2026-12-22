@@ -202,7 +202,13 @@ impl PolicyRequest {
     /// A short, model- and user-visible description of the call.
     pub fn summary(&self) -> String {
         if let Some(command) = &self.command {
-            let rendered = command.tokens.join(" ");
+            // As it was written: whoever approves it must see the quotes and
+            // operators, which the parsed words have lost.
+            let written = self.arguments.get("command").and_then(Value::as_str);
+            let rendered = match written.map(str::trim) {
+                Some(written) if !written.is_empty() => written.to_string(),
+                _ => command.tokens.join(" "),
+            };
             if rendered.is_empty() {
                 return format!("run {}", self.tool);
             }

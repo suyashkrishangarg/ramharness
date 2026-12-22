@@ -849,11 +849,12 @@ impl ToolDispatcher {
                             )
                         } else {
                             format!(
-                                "edited {}: {} replacement(s) using {} match; first match at line {}\n",
+                                "edited {}: {} replacement(s) using {} match; first match at line {}\n{}",
                                 request.path.display(),
                                 outcome.replacements,
                                 outcome.strategy.as_str(),
-                                outcome.first_line
+                                outcome.first_line,
+                                outcome.now
                             )
                         },
                         false,

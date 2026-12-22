@@ -258,6 +258,7 @@ pretty_assertions = "1.4.1"
 proptest = { version = "1.9.0", default-features = false, features = ["std", "bit-set"] }
 pulldown-cmark = { version = "0.10", default-features = false }
 quick-xml = "0.41.0"
+pdf-extract = "0.12.1"
 rand = "0.9"
 rand_regex = "0.18.1"
 rcgen = { version = "0.14.7", default-features = false, features = [

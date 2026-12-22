@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 vi.mock('./bridge', () => ({ native: {}, joinPath: (...p: string[]) => p.join('/') }));
-import { parsePull, parseStatus, splitDiff } from './git';
+import { parsePull, parseStatus, splitDiff, trimLog } from './git';
 
 describe('git status', () => {
   it('reads the branch and every kind of change', () => {
@@ -42,6 +42,12 @@ Binary files a/pic.png and b/pic.png differ
 `);
   expect([...d.keys()]).toEqual(['x y.ts', 'gone.ts']);
   expect(d.get('x y.ts')).toBe('@@ -1 +1 @@\n-old\n+diff --git is only text here');
+});
+
+it('keeps the end of a failed log, without the clutter', () => {
+  const log = 'job\tstep\t\uFEFF2026-12-22T00:00:00.1234567Z \x1b[31merror: one\x1b[0m\njob\tstep\t2026-12-22T00:00:01.0Z at a.rs:3';
+  expect(trimLog(log, 100)).toBe('error: one\nat a.rs:3');
+  expect(trimLog(log, 9)).toBe('…at a.rs:3');
 });
 
 it('counts the checks of a pull request', () => {

@@ -39,6 +39,8 @@ export interface SessionMeta {
   shown?: string;
   /** A question asked on the side of this chat. */
   side?: string;
+  /** Never listed, and deleted once it is left. */
+  temporary?: boolean;
   /** Out of the list, but kept. */
   archived?: boolean;
   /** Finished or stopped for an answer while another chat was open. */
@@ -84,6 +86,8 @@ export class Chat {
   draft = '';
   /** Make a worktree for it when it starts. */
   worktree = false;
+  /** Not kept: deleted when another chat is opened, or at the next start. */
+  temporary = false;
   /** Comments on changes, sent with the next message. */
   notes: LineNote[] = [];
   /** Text another part of the app adds to the next message; the composer takes it. */

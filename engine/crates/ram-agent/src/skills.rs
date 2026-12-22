@@ -240,10 +240,6 @@ const BUILTIN: &[BuiltinSkill] = &[
                 "make_docx.py",
                 include_str!("../builtin-skills/docx/make_docx.py"),
             ),
-            (
-                "read_docx.py",
-                include_str!("../builtin-skills/docx/read_docx.py"),
-            ),
         ],
     ),
     (
@@ -254,10 +250,6 @@ const BUILTIN: &[BuiltinSkill] = &[
                 "make_xlsx.py",
                 include_str!("../builtin-skills/xlsx/make_xlsx.py"),
             ),
-            (
-                "read_xlsx.py",
-                include_str!("../builtin-skills/xlsx/read_xlsx.py"),
-            ),
         ],
     ),
     (
@@ -267,10 +259,6 @@ const BUILTIN: &[BuiltinSkill] = &[
             (
                 "make_pptx.py",
                 include_str!("../builtin-skills/pptx/make_pptx.py"),
-            ),
-            (
-                "read_pptx.py",
-                include_str!("../builtin-skills/pptx/read_pptx.py"),
             ),
         ],
     ),
@@ -650,7 +638,7 @@ mod tests {
             .join(".ramharness/builtin-skills/docx/make_docx.py");
         assert!(script.is_file());
         let answer = skills.answer(&json!({"name": "xlsx"}));
-        assert!(answer.contains("make_xlsx.py, read_xlsx.py"), "{answer}");
+        assert!(answer.contains("make_xlsx.py"), "{answer}");
         assert!(!answer.contains(".stamp"), "{answer}");
         let file = skills.answer(&json!({"name": "pdf", "file": "make_pdf.py"}));
         assert!(file.starts_with("#!/usr/bin/env python3"), "{file}");

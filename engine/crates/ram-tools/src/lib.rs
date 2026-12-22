@@ -20,6 +20,7 @@
 pub mod args;
 pub mod chain;
 pub mod dispatch;
+mod document;
 pub mod edit;
 pub mod error;
 pub mod glob;

@@ -214,7 +214,7 @@ impl Profile {
             kind,
             system_prompt,
             tools,
-            max_steps: 60,
+            max_steps: 200,
             meter: true,
             context_window: DEFAULT_CONTEXT_WINDOW,
             clear_tool_outputs_at: match kind {

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Read and edit PDFs with pypdf.
+"""Inspect, join and split PDFs with pypdf.
 
 Usage:
-  python pdf_tool.py text IN.pdf [--pages 1-3]
   python pdf_tool.py info IN.pdf
   python pdf_tool.py merge OUT.pdf A.pdf B.pdf ...
   python pdf_tool.py split IN.pdf OUT.pdf --pages 2,4-6
@@ -49,15 +48,7 @@ def main():
         raise SystemExit(__doc__)
     command, args = args[0], args[1:]
     pages = option(args, "--pages")
-    if command == "text" and len(args) == 1:
-        reader = PdfReader(args[0])
-        chosen = page_list(pages, len(reader.pages)) if pages else range(len(reader.pages))
-        for index in chosen:
-            text = (reader.pages[index].extract_text() or "").strip()
-            print(f"## Page {index + 1}")
-            print(text if text else "(no text on this page: it may be a scanned image)")
-            print()
-    elif command == "info" and len(args) == 1:
+    if command == "info" and len(args) == 1:
         reader = PdfReader(args[0])
         print(f"pages: {len(reader.pages)}")
         sizes = {(round(float(p.mediabox.width)), round(float(p.mediabox.height))) for p in reader.pages}

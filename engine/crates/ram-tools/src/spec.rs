@@ -98,7 +98,7 @@ pub fn catalog() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: "read",
-            description: "Read a text file from the workspace. Returns numbered lines and records the path for later edits.",
+            description: "Read a file from the workspace: text, or the text of a PDF, Word, Excel or PowerPoint file. Returns numbered lines and records the path for later edits.",
             class: ToolClass::ReadOnly,
             parameters: json!({
                 "type": "object",

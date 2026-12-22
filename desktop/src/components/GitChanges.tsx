@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { withFiles } from '../lib/attach';
 import * as git from '../lib/git';
 import { type Chat, useStore } from '../lib/store';
 import { diffStats } from '../lib/transcript';
@@ -32,14 +33,17 @@ function File({ file, notes, onDiscard }: { file: git.FileChange; notes: DiffNot
   );
 }
 
-function PullLine({ pr }: { pr: git.PullRequest }) {
+function PullLine({ pr, fix }: { pr: git.PullRequest; fix?: () => void }) {
   const checks = pr.failed ? `${pr.failed} failed` : pr.running ? `${pr.running} running` : pr.passed ? 'checks passed' : 'no checks';
   return (
-    <button className="pull" title={pr.url} onClick={() => void openUrl(pr.url)}>
-      <span className="t">#{pr.number} {pr.title}</span>
-      <span className={`d ${pr.failed ? 'bad' : ''}`}>{pr.state} · {checks}</span>
-      <Icon.External size={13} />
-    </button>
+    <div className="pull">
+      <button title={pr.url} onClick={() => void openUrl(pr.url)}>
+        <span className="t">#{pr.number} {pr.title}</span>
+        <span className={`d ${pr.failed ? 'bad' : ''}`}>{pr.state} · {checks}</span>
+        <Icon.External size={13} />
+      </button>
+      {pr.failed > 0 && fix && <button className="btn sm" title="Reads the failed checks' logs and lets the agent fix them" onClick={fix}>Fix</button>}
+    </div>
   );
 }
 
@@ -128,7 +132,15 @@ export function GitChanges({ chat, notes }: { chat: Chat; notes: (path: string) 
           <Icon.Dots size={16} />
         </Menu>
       </div>
-      {pr && <PullLine pr={pr} />}
+      {pr && (
+        <PullLine
+          pr={pr}
+          fix={doing || chat.busy ? undefined : () => void act('Reading the logs…', async () => {
+            const text = await git.failedLogs(folder);
+            void s.send(chat, withFiles('The checks of this pull request failed. Find out why from their logs and fix it. Run what you can here to be sure, and do not push.', [{ name: 'failed-checks.log', text }]));
+          })}
+        />
+      )}
       {files.length === 0 && <div className="empty-note">Everything is committed.</div>}
       {files.map((f) => (
         <File

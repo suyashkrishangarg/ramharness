@@ -928,8 +928,14 @@ fn start_turn() -> std::sync::MutexGuard<'static, std::time::SystemTime> {
     last
 }
 
+/// Only Windows starts have to take turns.
 #[cfg(not(windows))]
-fn start_turn() {}
+struct Turn;
+
+#[cfg(not(windows))]
+fn start_turn() -> Turn {
+    Turn
+}
 
 /// Whether sandboxed programs may open the null device (`NUL`).
 ///

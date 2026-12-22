@@ -5,6 +5,7 @@ import { chatOf } from './usage';
 import { addWorktree, isRepo, removeWorktree } from './worktree';
 import { useSyncExternalStore } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
 import { type Attachment, Chat, type Project, type Question, type SessionMeta, type SessionRow } from './chat';
@@ -107,6 +108,7 @@ interface SavedUi {
   project?: string;
   sidebar?: boolean;
   right?: number;
+  zoom?: number;
   list?: Partial<ListOptions>;
 }
 const CATALOG_KEY = 'ramharness.models.v2';
@@ -150,6 +152,8 @@ export class Store {
   sidebar = ui.sidebar ?? true;
   /** Width of the panel beside the chat, in pixels. */
   rightWidth = ui.right ?? 460;
+  /** How large the whole window is drawn; 1 is its usual size. */
+  zoom = ui.zoom ?? 1;
   list: ListOptions = { scope: 'all', group: 'date', archived: false, ...ui.list };
   view: View = 'chat';
   /** The resolved theme, set before anything renders with it. */
@@ -198,7 +202,7 @@ export class Store {
     });
   }
   private persistUi(): void {
-    localStorage.setItem(UI_KEY, JSON.stringify({ project: this.activeProject ?? undefined, sidebar: this.sidebar, right: this.rightWidth, list: this.list } satisfies SavedUi));
+    localStorage.setItem(UI_KEY, JSON.stringify({ project: this.activeProject ?? undefined, sidebar: this.sidebar, right: this.rightWidth, zoom: this.zoom, list: this.list } satisfies SavedUi));
   }
   private persistMeta(): void {
     localStorage.setItem(META_KEY, JSON.stringify(this.meta));
@@ -239,11 +243,12 @@ export class Store {
     void native.editors().then((list) => { this.editors = list ?? []; this.emit(); }, () => undefined);
     void listen<string>('quick-ask', (e) => this.quickAsk(e.payload)).catch(() => undefined);
     this.applyShell();
+    if (this.zoom !== 1) this.setZoom(this.zoom);
     // Only inside the app: a browser preview has no updater.
     if ('__TAURI_INTERNALS__' in window) setTimeout(() => void this.updater.check(false), 8000);
     await this.refreshSessions();
-    // Side chats last as long as the app is open.
-    for (const id of Object.keys(this.meta)) if (this.meta[id].side && !this.meta[id].deleted) void this.deleteOne(id);
+    // Side chats last as long as the app is open, temporary ones no longer than that.
+    for (const [id, m] of Object.entries(this.meta)) if ((m.side || m.temporary) && !m.deleted) void this.deleteOne(id);
     if (this.activeProject) {
       void this.ensureEngine(this.activeProject).catch(() => undefined);
       void this.loadFiles(this.activeProject);
@@ -280,6 +285,14 @@ export class Store {
     this.emit();
   }
 
+  /** Draws the whole window larger or smaller, between half and double its size. */
+  setZoom(zoom: number): void {
+    this.zoom = Math.min(2, Math.max(0.5, Math.round(zoom * 10) / 10));
+    this.persistUi();
+    this.emit();
+    void getCurrentWebview().setZoom(this.zoom).catch(() => undefined);
+  }
+
   toggleTheme(): void {
     this.update({ theme: this.dark ? 'light' : 'dark' });
   }
@@ -304,6 +317,9 @@ export class Store {
   /** Remembers where the user is now, dropping whatever was ahead. */
   private visit(): void {
     const here = { view: this.view, chat: this.view === 'chat' ? this.activeChat : null };
+    for (const c of this.chats.values()) {
+      if (here.chat && c.temporary && c.sessionId && !c.busy && c.key !== here.chat) void this.deleteSession(c.sessionId);
+    }
     const last = this.places[this.at];
     if (last?.view === here.view && last.chat === here.chat) return;
     this.places = [...this.places.slice(0, this.at + 1), here].slice(-50);
@@ -875,7 +891,7 @@ export class Store {
     const seen = new Set<string>();
     return matches
       .map((m) => ({ ...m, session_id: chatOf(m.session_id) }))
-      .filter((m) => !this.meta[m.session_id]?.deleted && !seen.has(m.session_id) && seen.add(m.session_id));
+      .filter((m) => !this.meta[m.session_id]?.deleted && !this.meta[m.session_id]?.temporary && !seen.has(m.session_id) && seen.add(m.session_id));
   }
 
   /** Fills in titles of listed sessions from their first prompt, a few at a time. */
@@ -905,16 +921,19 @@ export class Store {
     return this.activeChat ? this.chats.get(this.activeChat) : undefined;
   }
 
-  newChat(): void {
+  newChat(temporary = false): void {
     this.view = 'chat';
     const current = this.active();
     if (current && !current.sessionId && !current.busy && current.project === this.folder) {
+      current.temporary = temporary;
       this.visit();
       this.emit();
       return;
     }
     const key = `new-${++chatCounter}`;
-    this.chats.set(key, new Chat(key, this.folder, this.settings));
+    const chat = new Chat(key, this.folder, this.settings);
+    chat.temporary = temporary;
+    this.chats.set(key, chat);
     this.activeChat = key;
     this.rightPanel = this.rightPanel === 'changes' || this.rightPanel === 'tasks' || this.rightPanel === 'artifacts' ? null : this.rightPanel;
     this.visit();
@@ -972,7 +991,7 @@ export class Store {
       chat.sessionId = res.session_id;
       this.chats.delete(chat.key);
       this.chats.set(chat.key, chat);
-      this.setMeta(res.session_id, { project: chat.project });
+      this.setMeta(res.session_id, { project: chat.project, ...(chat.temporary && { temporary: true }) });
       chat.onStarted?.(res.session_id);
       const now = Date.now();
       this.rows = [
@@ -1065,11 +1084,27 @@ export class Store {
       ...(beforeSeq === undefined ? {} : { before_seq: beforeSeq }),
     });
     const copy = new Chat(session_id, chat.project, this.settings);
-    Object.assign(copy, { sessionId: session_id, model: chat.model, modelSettings: chat.modelSettings, plan: chat.plan, mode: chat.mode, allowed: new Set(chat.allowed) });
+    Object.assign(copy, { sessionId: session_id, temporary: chat.temporary, model: chat.model, modelSettings: chat.modelSettings, plan: chat.plan, mode: chat.mode, allowed: new Set(chat.allowed) });
     await this.catchUp(copy, engine);
     copy.transcript.running = false;
     this.chats.set(copy.key, copy);
     return copy;
+  }
+
+  /** Opens a second chat that starts as this one is now. The two then go their own ways. */
+  async duplicate(sessionId: string): Promise<void> {
+    try {
+      if (!this.openChat(sessionId)) await this.openSession(sessionId);
+      const chat = this.openChat(sessionId)!;
+      const copy = await this.fork(chat);
+      copy.temporary = false;
+      this.setMeta(copy.sessionId!, { title: `${this.chatTitle(chat)} (copy)`, renamed: true, project: chat.project, modelSettings: chat.modelSettings });
+      this.show(copy);
+      this.visit();
+      await this.refreshSessions();
+    } catch (e) {
+      this.toast(`Could not copy the chat: ${(e as Error).message}`, 'error');
+    }
   }
 
   /** Sends message number `turn` again, with other words or the same, as a new version of the
@@ -1082,8 +1117,9 @@ export class Store {
       const next = await this.fork(chat, item.seq);
       const { title, renamed, pinned, project, modelSettings } = this.meta[chat.sessionId] ?? {};
       this.setMeta(next.sessionId!, {
-        title, renamed, project, modelSettings, pinned,
-        branch: branchAt(this.meta, chat.sessionId, turn, Date.now()),
+        title, renamed, project, modelSettings, pinned, temporary: chat.temporary || undefined,
+        // A temporary chat keeps only its latest version.
+        branch: chat.temporary ? undefined : branchAt(this.meta, chat.sessionId, turn, Date.now()),
       });
       this.setMeta(root(this.meta, next.sessionId!), { shown: next.sessionId! });
       this.show(next);
@@ -1116,6 +1152,7 @@ export class Store {
     try {
       if (!side) {
         side = await this.fork(chat);
+        side.temporary = false;
         side.mode = 'read-only';
         side.plan = false;
         side.from = side.transcript.items.length;
@@ -1281,6 +1318,19 @@ export class Store {
       void this.loadFiles(chat.project);
     }
     else this.toast(out.stderr.trim() || 'Rewind failed', 'error');
+  }
+
+  /** The chats ticked in the sidebar; null while it is not choosing. */
+  picked: Set<string> | null = null;
+  pick(sessionId?: string): void {
+    const next = new Set(this.picked);
+    if (sessionId && !next.delete(sessionId)) next.add(sessionId);
+    this.picked = next;
+    this.emit();
+  }
+  endPick(): void {
+    this.picked = null;
+    this.emit();
   }
 
   archive(sessionId: string, archived: boolean): void {

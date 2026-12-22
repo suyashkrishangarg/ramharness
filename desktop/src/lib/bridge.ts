@@ -40,6 +40,9 @@ export const native = {
   resolveEngine: (preferred?: string) => invoke<string | null>('resolve_engine', { preferred }),
   readText: (path: string) => invoke<string | null>('read_text', { path }),
   writeText: (path: string, content: string) => invoke<void>('write_text', { path, content }),
+  /** Copies an added file into the chat's folder; returns its path from there. */
+  keepFile: (folder: string, name: string, data: ArrayBuffer) =>
+    invoke<string>('keep_file', data, { headers: { folder: encodeURIComponent(folder), name: encodeURIComponent(name) } }),
   listFiles: (root: string, limit?: number) => invoke<FileEntry[]>('list_files', { root, limit }),
   deleteSession: (root: string, sessionId: string) => invoke<void>('delete_session', { root, sessionId }),
   secretStatus: () => invoke<Record<string, boolean>>('secret_status'),

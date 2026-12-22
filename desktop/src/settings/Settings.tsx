@@ -666,6 +666,7 @@ function Engine() {
 
 const SHORTCUTS: [string, string][] = [
   ['Ctrl+N', 'New chat'],
+  ['Ctrl+Shift+I', 'New temporary chat'],
   ['Ctrl+K', 'Search chats and commands'],
   ['Ctrl+,', 'Settings'],
   ['Ctrl+B', 'Show or hide the sidebar'],
@@ -677,6 +678,8 @@ const SHORTCUTS: [string, string][] = [
   ['Ctrl+;', 'Ask on the side'],
   ['Ctrl+Shift+E', 'Changes panel'],
   ['Ctrl+Shift+F', 'Files panel'],
+  ['Ctrl+Plus / Ctrl+Minus / Ctrl+0', 'Larger, smaller, or usual size'],
+  ['Ctrl+click on chats', 'Choose several to archive or delete'],
   ['Enter', 'Send (or steer a running turn)'],
   ['Shift+Enter', 'New line'],
   ['Shift+Tab', 'Toggle plan mode'],

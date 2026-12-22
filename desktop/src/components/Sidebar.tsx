@@ -6,7 +6,7 @@ import { type SessionRow, useStore } from '../lib/store';
 import { Nav } from './Chrome';
 import { Menu, type MenuEntry } from './Menu';
 import { chatEntries } from './chat-actions';
-import { relativeDay } from './common';
+import { confirmAction, relativeDay } from './common';
 import * as Icon from './icons';
 
 const RELEASES = 'https://github.com/suyashkrishangarg/ramharness/releases';
@@ -48,7 +48,8 @@ function ChatRow({ id }: { id: string }) {
   const chat = s.openChat(id);
   const active = s.view === 'chat' && s.active()?.sessionId === id;
   const waiting = !!chat && chat.approvals.length + chat.questions.length > 0;
-  const open = () => void s.openSession(id);
+  const picked = s.picked?.has(id);
+  const open = (e?: React.MouseEvent) => (s.picked || e?.ctrlKey || e?.metaKey ? s.pick(id) : void s.openSession(id));
   const project = s.projectAt(s.meta[id]?.project)?.name;
   return (
     <div
@@ -56,6 +57,7 @@ function ChatRow({ id }: { id: string }) {
       tabIndex={0}
       className={`chat-row ${active ? 'on' : ''} ${menu ? 'menu-open' : ''}`}
       aria-current={active || undefined}
+      aria-pressed={s.picked ? picked : undefined}
       title={project ? `${title}\n${project}` : title}
       onClick={open}
       onDoubleClick={() => setEditing(true)}
@@ -68,6 +70,7 @@ function ChatRow({ id }: { id: string }) {
         setMenu(true);
       }}
     >
+      {s.picked && <span className={`tick ${picked ? 'on' : ''}`} aria-hidden="true">{picked && <Icon.Check size={12} />}</span>}
       <span className="t"><ChatTitle id={id} title={title} editing={editing} onDone={() => setEditing(false)} /></span>
       {waiting ? (
         <span className="mark wait" title="Needs you">?</span>
@@ -76,9 +79,9 @@ function ChatRow({ id }: { id: string }) {
       ) : (
         s.meta[id]?.unread && !active && <span className="mark unread" role="img" aria-label="Not read yet" />
       )}
-      <Menu title="More" className="icon-btn sm row-menu" width={210} items={() => chatEntries(id, () => setEditing(true))} open={menu} onOpen={setMenu}>
+      {!s.picked && <Menu title="More" className="icon-btn sm row-menu" width={210} items={() => chatEntries(id, () => setEditing(true))} open={menu} onOpen={setMenu}>
         <Icon.Dots size={16} />
-      </Menu>
+      </Menu>}
     </div>
   );
 }
@@ -127,6 +130,8 @@ function ListMenu() {
         { heading: 'Group by' },
         { label: 'Date', on: group === 'date', run: () => s.setList({ group: 'date' }) },
         { label: 'Folder', on: group === 'project', run: () => s.setList({ group: 'project' }) },
+        'line',
+        { label: 'Choose several chats', icon: Icon.Tasks, kbd: 'Ctrl click', run: () => s.pick() },
       ]}
     >
       <Icon.Filter size={15} />
@@ -175,6 +180,37 @@ function Chats() {
         </>
       )}
       {!archived && <Group label="From the terminal" rows={loose} folded />}
+    </div>
+  );
+}
+
+/** What to do with the ticked chats. */
+function PickBar() {
+  const s = useStore();
+  if (!s.picked) return null;
+  const ids = [...s.picked];
+  const archived = s.list.archived;
+  const some = ids.length > 0;
+  const many = ids.length === 1 ? 'this chat' : `these ${ids.length} chats`;
+  return (
+    <div className="pick-bar" role="toolbar" aria-label="Chosen chats">
+      <span>{ids.length} chosen</span>
+      <button className="icon-btn sm" disabled={!some} title={archived ? 'Bring back from the archive' : 'Archive'} onClick={() => { ids.forEach((id) => s.archive(id, !archived)); s.endPick(); }}>
+        <Icon.Archive size={16} />
+      </button>
+      <button
+        className="icon-btn sm"
+        disabled={!some}
+        title="Delete…"
+        onClick={() => void confirmAction(`Delete ${many}? The history is removed from disk.`, 'Delete', true).then(async (ok) => {
+          if (!ok) return;
+          s.endPick();
+          for (const id of ids) await s.deleteSession(id);
+        })}
+      >
+        <Icon.Trash size={16} />
+      </button>
+      <button className="btn sm" onClick={() => s.endPick()}>Done</button>
     </div>
   );
 }
@@ -258,6 +294,7 @@ export function Sidebar() {
         {item('Plugins', Icon.Plug, () => s.openSettings('plugins'))}
       </nav>
       <Chats />
+      <PickBar />
       <UpdateNote />
       <AppMenu />
     </aside>

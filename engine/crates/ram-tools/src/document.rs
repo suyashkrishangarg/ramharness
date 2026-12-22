@@ -1,0 +1,480 @@
+//! Reads the text of PDF, Word, Excel and PowerPoint files, so `read` opens
+//! them like any other file, without Python or an office program.
+//!
+//! Only text comes out: no layout, pictures or styling. A scanned PDF has no
+//! text, and the reader says so rather than returning nothing.
+
+use std::io::Cursor;
+use std::io::Read;
+use std::panic::AssertUnwindSafe;
+use std::path::Path;
+
+use quick_xml::events::BytesStart;
+use quick_xml::events::Event;
+use zip::ZipArchive;
+
+use crate::error::ToolErrorCode;
+use crate::error::ToolFailure;
+
+/// The most text taken from one part of an office file. A small archive can
+/// unpack to gigabytes.
+const MAX_PART: u64 = 64 * 1024 * 1024;
+
+type Archive<'a> = ZipArchive<Cursor<&'a [u8]>>;
+
+/// The text of a document this module knows, or `None` for any other file.
+pub fn text_of(path: &Path, bytes: &[u8]) -> Option<Result<String, ToolFailure>> {
+    let kind = path.extension()?.to_str()?.to_ascii_lowercase();
+    let read = match kind.as_str() {
+        "pdf" => pdf(bytes),
+        "docx" => office(bytes, word),
+        "xlsx" | "xlsm" => office(bytes, excel),
+        "pptx" => office(bytes, slides),
+        _ => return None,
+    };
+    let failure = |message: String, remedy: &str| {
+        ToolFailure::new(ToolErrorCode::Unsupported, message, remedy)
+    };
+    Some(match read {
+        Ok(text) if text.trim().is_empty() => Err(failure(
+            format!("{} has no text in it", path.display()),
+            "It may be a scan or hold only pictures. Tell the user instead of guessing what it says.",
+        )),
+        Ok(text) => Ok(text),
+        Err(reason) => Err(failure(
+            format!("could not read {}: {reason}", path.display()),
+            "The file may be damaged or have a password. Tell the user, or try the skill for this kind of file.",
+        )),
+    })
+}
+
+fn pdf(bytes: &[u8]) -> Result<String, String> {
+    // The parser panics on some broken files; that must not end the session.
+    let pages = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        pdf_extract::extract_text_from_mem_by_pages(bytes)
+    }))
+    .map_err(|_| "the PDF is not well formed".to_string())?
+    .map_err(|error| error.to_string())?;
+    let mut text = String::new();
+    for (index, page) in pages.iter().enumerate() {
+        let page = page.trim();
+        if !page.is_empty() {
+            text.push_str(&format!("== Page {} ==\n{page}\n\n", index + 1));
+        }
+    }
+    Ok(text)
+}
+
+fn office(
+    bytes: &[u8],
+    read: fn(&mut Archive<'_>) -> Result<String, String>,
+) -> Result<String, String> {
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|error| error.to_string())?;
+    read(&mut archive)
+}
+
+fn part(archive: &mut Archive<'_>, name: &str) -> Result<String, String> {
+    let file = archive
+        .by_name(name)
+        .map_err(|error| format!("{name}: {error}"))?;
+    let mut text = String::new();
+    file.take(MAX_PART)
+        .read_to_string(&mut text)
+        .map_err(|error| format!("{name}: {error}"))?;
+    Ok(text)
+}
+
+/// Calls `on` for every tag and piece of text of an XML part, in order.
+fn walk(xml: &str, mut on: impl FnMut(Node<'_>)) -> Result<(), String> {
+    let mut reader = quick_xml::Reader::from_str(xml);
+    loop {
+        match reader.read_event().map_err(|error| error.to_string())? {
+            Event::Start(tag) => on(Node::Open(&tag)),
+            Event::Empty(tag) => {
+                on(Node::Open(&tag));
+                on(Node::Close(tag.local_name().as_ref()));
+            }
+            Event::End(tag) => on(Node::Close(tag.local_name().as_ref())),
+            Event::Text(text) => {
+                on(Node::Text(
+                    &text.decode().map_err(|error| error.to_string())?,
+                ));
+            }
+            Event::GeneralRef(name) => {
+                if let Ok(Some(ch)) = name.resolve_char_ref() {
+                    on(Node::Text(ch.encode_utf8(&mut [0; 4])));
+                } else if let Some(text) = name
+                    .decode()
+                    .ok()
+                    .and_then(|name| quick_xml::escape::resolve_predefined_entity(&name))
+                {
+                    on(Node::Text(text));
+                }
+            }
+            Event::Eof => return Ok(()),
+            _ => {}
+        }
+    }
+}
+
+enum Node<'a> {
+    Open(&'a BytesStart<'a>),
+    Close(&'a [u8]),
+    Text(&'a str),
+}
+
+fn attribute(tag: &BytesStart<'_>, name: &[u8]) -> Option<String> {
+    tag.attributes()
+        .flatten()
+        .find(|attribute| attribute.key.local_name().as_ref() == name)
+        .map(|attribute| String::from_utf8_lossy(&attribute.value).into_owned())
+}
+
+/// The paragraphs of a Word or PowerPoint part: headings start with `#`, list
+/// items with `-`, and table cells are split by tabs.
+fn paragraphs(xml: &str) -> Result<String, String> {
+    let mut text = String::new();
+    let mut inside = false;
+    let mut cells = 0usize;
+    let mut start = 0usize;
+    let mut mark = String::new();
+    walk(xml, |node| match node {
+        Node::Open(tag) => match tag.local_name().as_ref() {
+            b"p" => {
+                start = text.len();
+                mark.clear();
+            }
+            b"pStyle" => {
+                let style = attribute(tag, b"val").unwrap_or_default();
+                let level = style.strip_prefix("Heading").and_then(|n| n.parse().ok());
+                if let Some(level) = level.or((style == "Title").then_some(1usize)) {
+                    mark = format!("{} ", "#".repeat(level.min(6)));
+                }
+            }
+            b"numPr" => mark = "- ".to_string(),
+            b"t" => inside = true,
+            b"tab" => text.push('\t'),
+            b"br" | b"cr" => text.push('\n'),
+            b"tc" => cells += 1,
+            _ => {}
+        },
+        Node::Close(b"t") => inside = false,
+        Node::Close(b"p") if cells > 0 => text.push(' '),
+        Node::Close(b"p") => {
+            if !mark.is_empty() && text.len() > start {
+                text.insert_str(start, &mark);
+            }
+            text.push('\n');
+        }
+        Node::Close(b"tc") => {
+            cells = cells.saturating_sub(1);
+            text.truncate(text.trim_end_matches(' ').len());
+            text.push('\t');
+        }
+        Node::Close(b"tr") => {
+            text.truncate(text.trim_end_matches('\t').len());
+            text.push('\n');
+        }
+        Node::Text(piece) if inside => text.push_str(piece),
+        _ => {}
+    })?;
+    Ok(text)
+}
+
+fn word(archive: &mut Archive<'_>) -> Result<String, String> {
+    let mut text = paragraphs(&part(archive, "word/document.xml")?)?;
+    for name in ["word/footnotes.xml", "word/comments.xml"] {
+        if let Ok(xml) = part(archive, name) {
+            let notes = paragraphs(&xml)?;
+            if !notes.trim().is_empty() {
+                let title = name.trim_start_matches("word/").trim_end_matches(".xml");
+                text.push_str(&format!("\n== {title} ==\n{}\n", notes.trim()));
+            }
+        }
+    }
+    Ok(text)
+}
+
+/// The parts named `<stem><number>.xml`, in number order.
+fn numbered(archive: &Archive<'_>, stem: &str) -> Vec<(u32, String)> {
+    let mut found: Vec<(u32, String)> = archive
+        .file_names()
+        .filter_map(|name| {
+            let name = name.ok()?;
+            let number = name.strip_prefix(stem)?.strip_suffix(".xml")?;
+            Some((number.parse().ok()?, name.to_string()))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+fn slides(archive: &mut Archive<'_>) -> Result<String, String> {
+    let mut text = String::new();
+    for (number, name) in numbered(archive, "ppt/slides/slide") {
+        let slide = paragraphs(&part(archive, &name)?)?;
+        text.push_str(&format!("== Slide {number} ==\n{}\n", slide.trim()));
+        if let Ok(xml) = part(archive, &format!("ppt/notesSlides/notesSlide{number}.xml")) {
+            let notes = paragraphs(&xml)?;
+            if !notes.trim().is_empty() {
+                text.push_str(&format!("Notes: {}\n", notes.trim()));
+            }
+        }
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+/// Each sheet as rows of tab-separated values. A formula follows its result,
+/// or stands alone in a file no spreadsheet program has calculated yet.
+fn excel(archive: &mut Archive<'_>) -> Result<String, String> {
+    let mut shared: Vec<String> = Vec::new();
+    if let Ok(xml) = part(archive, "xl/sharedStrings.xml") {
+        let mut inside = false;
+        walk(&xml, |node| match node {
+            Node::Open(tag) => match tag.local_name().as_ref() {
+                b"si" => shared.push(String::new()),
+                b"t" => inside = true,
+                _ => {}
+            },
+            Node::Close(b"t") => inside = false,
+            Node::Text(piece) if inside => {
+                if let Some(last) = shared.last_mut() {
+                    last.push_str(piece);
+                }
+            }
+            _ => {}
+        })?;
+    }
+    // The workbook names the sheets in order; its relations say which part
+    // holds each.
+    let mut targets = std::collections::HashMap::new();
+    if let Ok(xml) = part(archive, "xl/_rels/workbook.xml.rels") {
+        walk(&xml, |node| {
+            if let Node::Open(tag) = node
+                && let (Some(id), Some(target)) = (attribute(tag, b"Id"), attribute(tag, b"Target"))
+            {
+                let target = target.strip_prefix("/xl/").unwrap_or(&target);
+                targets.insert(id, format!("xl/{target}"));
+            }
+        })?;
+    }
+    let mut sheets = Vec::new();
+    walk(&part(archive, "xl/workbook.xml")?, |node| {
+        if let Node::Open(tag) = node
+            && tag.local_name().as_ref() == b"sheet"
+            && let Some(target) = attribute(tag, b"id").and_then(|id| targets.get(&id))
+        {
+            sheets.push((attribute(tag, b"name").unwrap_or_default(), target.clone()));
+        }
+    })?;
+
+    let mut text = String::new();
+    for (name, part_name) in sheets {
+        text.push_str(&format!("== Sheet: {name} ==\n"));
+        let mut row: Vec<String> = Vec::new();
+        let mut kind = String::new();
+        let mut value = String::new();
+        let mut formula = String::new();
+        let mut inside = false;
+        let mut in_formula = false;
+        walk(&part(archive, &part_name)?, |node| match node {
+            Node::Open(tag) => match tag.local_name().as_ref() {
+                b"c" => {
+                    kind = attribute(tag, b"t").unwrap_or_default();
+                    value.clear();
+                    formula.clear();
+                    // Empty cells are left out of the file: keep the columns.
+                    let column = attribute(tag, b"r").map_or(row.len(), |cell| column_of(&cell));
+                    if column > row.len() && column < 1024 {
+                        row.resize(column, String::new());
+                    }
+                }
+                b"v" | b"t" => inside = true,
+                b"f" => in_formula = true,
+                _ => {}
+            },
+            Node::Close(b"v" | b"t") => inside = false,
+            Node::Close(b"f") => in_formula = false,
+            Node::Close(b"c") => {
+                let shown = if kind == "s" {
+                    value
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|index| shared.get(index).cloned())
+                        .unwrap_or_default()
+                } else {
+                    value.clone()
+                };
+                let shown = match (shown.is_empty(), formula.is_empty()) {
+                    (_, true) => shown,
+                    (true, false) => format!("={formula}"),
+                    (false, false) => format!("{shown} (={formula})"),
+                };
+                row.push(shown.replace(['\n', '\t'], " "));
+            }
+            Node::Close(b"row") => {
+                text.push_str(row.join("\t").trim_end());
+                text.push('\n');
+                row.clear();
+            }
+            Node::Text(piece) if inside => value.push_str(piece),
+            Node::Text(piece) if in_formula => formula.push_str(piece),
+            _ => {}
+        })?;
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+/// The column of a cell name, from 0: `C7` is 2.
+fn column_of(cell: &str) -> usize {
+    cell.bytes()
+        .take_while(u8::is_ascii_alphabetic)
+        .fold(0usize, |column, letter| {
+            column
+                .saturating_mul(26)
+                .saturating_add(usize::from(letter.to_ascii_uppercase() - b'A') + 1)
+        })
+        .saturating_sub(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+    use std::io::Write;
+
+    fn archive(parts: &[(&str, &str)]) -> Vec<u8> {
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, text) in parts {
+            writer
+                .start_file(*name, zip::write::SimpleFileOptions::default())
+                .expect("part");
+            writer.write_all(text.as_bytes()).expect("write");
+        }
+        writer.finish().expect("finish").into_inner()
+    }
+
+    fn read(name: &str, bytes: &[u8]) -> String {
+        text_of(Path::new(name), bytes)
+            .expect("a known kind")
+            .unwrap_or_else(|failure| panic!("{}", failure.render()))
+    }
+
+    #[test]
+    fn a_word_file_reads_as_paragraphs_and_rows() {
+        let body = r#"<w:document xmlns:w="w"><w:body>
+            <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Menu</w:t></w:r></w:p>
+            <w:p><w:pPr><w:numPr/></w:pPr><w:r><w:t>one</w:t></w:r></w:p>
+            <w:p><w:r><w:t>Fish &amp; chips</w:t></w:r><w:r><w:tab/><w:t xml:space="preserve"> 5&#8364;</w:t></w:r></w:p>
+            <w:tbl><w:tr><w:tc><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>b</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+            </w:body></w:document>"#;
+        let text = read("a.DOCX", &archive(&[("word/document.xml", body)]));
+        assert_eq!(text, "## Menu\n- one\nFish & chips\t 5€\na\tb\n");
+    }
+
+    #[test]
+    fn a_workbook_reads_as_rows_with_empty_cells_kept() {
+        let text = read(
+            "a.xlsx",
+            &archive(&[
+                (
+                    "xl/workbook.xml",
+                    r#"<workbook><sheets><sheet name="Costs" r:id="b"/><sheet name="Sums" r:id="a"/></sheets></workbook>"#,
+                ),
+                (
+                    "xl/_rels/workbook.xml.rels",
+                    r#"<Relationships><Relationship Id="a" Target="worksheets/sheet2.xml"/><Relationship Id="b" Target="/xl/worksheets/sheet1.xml"/></Relationships>"#,
+                ),
+                (
+                    "xl/worksheets/sheet2.xml",
+                    r#"<worksheet><sheetData><row><c r="A1"><f>SUM(Costs!C2)</f></c></row></sheetData></worksheet>"#,
+                ),
+                (
+                    "xl/sharedStrings.xml",
+                    "<sst><si><t>Item</t></si><si><r><t>Pri</t></r><r><t>ce</t></r></si></sst>",
+                ),
+                (
+                    "xl/worksheets/sheet1.xml",
+                    r#"<worksheet><sheetData>
+                    <row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="s"><v>1</v></c></row>
+                    <row r="2"><c r="A2" t="inlineStr"><is><t>Tea</t></is></c><c r="C2"><f>1+1</f><v>2</v></c></row>
+                    </sheetData></worksheet>"#,
+                ),
+            ]),
+        );
+        assert_eq!(
+            text,
+            "== Sheet: Costs ==\nItem\t\tPrice\nTea\t\t2 (=1+1)\n\n== Sheet: Sums ==\n=SUM(Costs!C2)\n\n"
+        );
+    }
+
+    #[test]
+    fn slides_come_in_order() {
+        let slide = |text: &str| format!("<p><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p>");
+        let text = read(
+            "a.pptx",
+            &archive(&[
+                ("ppt/slides/slide10.xml", &slide("last")),
+                ("ppt/slides/slide2.xml", &slide("second")),
+                ("ppt/notesSlides/notesSlide2.xml", &slide("say hi")),
+            ]),
+        );
+        assert_eq!(
+            text,
+            "== Slide 2 ==\nsecond\nNotes: say hi\n\n== Slide 10 ==\nlast\n\n"
+        );
+    }
+
+    #[test]
+    fn a_broken_or_empty_document_is_an_error_not_a_crash() {
+        for (name, bytes) in [
+            ("a.pdf", b"%PDF-1.4 nonsense".as_slice()),
+            ("a.docx", b"PK nonsense".as_slice()),
+        ] {
+            let failure = text_of(Path::new(name), bytes)
+                .expect("known")
+                .expect_err("broken");
+            assert!(failure.render().contains("could not read"));
+        }
+        let empty = archive(&[("word/document.xml", "<w:document/>")]);
+        let failure = text_of(Path::new("a.docx"), &empty)
+            .expect("known")
+            .expect_err("empty");
+        assert!(failure.render().contains("no text in it"));
+        assert!(text_of(Path::new("a.png"), b"x").is_none());
+    }
+
+    #[test]
+    fn a_pdf_reads_page_by_page() {
+        let mut pdf = String::from("%PDF-1.4\n");
+        let mut offsets = Vec::new();
+        let stream = "BT /F1 18 Tf 20 100 Td (The code word is heron) Tj ET";
+        for (index, body) in [
+            "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+            "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_string(),
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>".to_string(),
+            format!("<</Length {}>>stream\n{stream}\nendstream", stream.len()),
+            "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>".to_string(),
+        ]
+        .iter()
+        .enumerate()
+        {
+            offsets.push(pdf.len());
+            pdf.push_str(&format!("{} 0 obj{body}endobj\n", index + 1));
+        }
+        let table = pdf.len();
+        pdf.push_str("xref\n0 6\n0000000000 65535 f \n");
+        for offset in offsets {
+            pdf.push_str(&format!("{offset:010} 00000 n \n"));
+        }
+        pdf.push_str(&format!(
+            "trailer<</Root 1 0 R/Size 6>>\nstartxref\n{table}\n%%EOF"
+        ));
+        assert_eq!(
+            read("a.pdf", pdf.as_bytes()),
+            "== Page 1 ==\nThe code word is heron\n\n"
+        );
+    }
+}

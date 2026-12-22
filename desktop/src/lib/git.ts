@@ -186,6 +186,30 @@ export async function readPull(folder: string): Promise<PullRequest | null> {
   return run('gh', folder, ['pr', 'view', '--json', 'number,title,url,state,isDraft,statusCheckRollup']).then(parsePull, () => null);
 }
 
+/** The end of a log, where a failing job says why. */
+const LOG_END = 40_000;
+
+/** What the pull request's failed checks printed: the failed steps' logs from GitHub Actions, and
+ * the address of any check from elsewhere. */
+export async function failedLogs(folder: string): Promise<string> {
+  const out = await native.tool('gh', ['pr', 'checks', '--json', 'name,bucket,link'], folder);
+  const checks = (JSON.parse(out.stdout || '[]') as { name: string; bucket: string; link: string }[]).filter((c) => c.bucket === 'fail');
+  if (!checks.length) throw new Error(out.stderr.trim() || 'No failed check was found.');
+  const each = Math.floor(LOG_END / checks.length);
+  const parts = await Promise.all(checks.map(async ({ name, link }) => {
+    const job = /\/actions\/runs\/\d+\/job\/(\d+)/.exec(link)?.[1];
+    const log = job ? await run('gh', folder, ['run', 'view', '--job', job, '--log-failed']).catch((e: Error) => e.message) : `See ${link}`;
+    return `== ${name}\n${trimLog(log, each)}`;
+  }));
+  return parts.join('\n\n');
+}
+
+/** A job's log without what `gh` puts before each line, and only its end. */
+export function trimLog(log: string, max: number): string {
+  const text = log.replace(/^[^\t\n]*\t[^\t\n]*\t\uFEFF?(\d{4}-\d\d-\d\dT[\d:.]+Z )?/gm, '').replace(/\x1b\[[\d;]*m/g, '').trim();
+  return text.length > max ? `…${text.slice(-max)}` : text;
+}
+
 /** Opens a pull request from the branch's commits and returns its address. */
 export async function openPull(folder: string, draft: boolean): Promise<string> {
   return (await run('gh', folder, ['pr', 'create', '--fill', ...(draft ? ['--draft'] : [])])).trim();

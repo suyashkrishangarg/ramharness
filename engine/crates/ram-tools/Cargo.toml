@@ -12,11 +12,14 @@ dirs = { workspace = true }
 dunce = { workspace = true }
 encoding_rs = { workspace = true }
 globset = { workspace = true }
+pdf-extract = { workspace = true }
+quick-xml = { workspace = true }
 regex = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 walkdir = { workspace = true }
+zip = { version = "9.0.0", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }

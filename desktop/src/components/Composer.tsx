@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { native } from '../lib/bridge';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { MAX_FILE_CHARS, type TextFile, isText, withFiles, withNotes } from '../lib/attach';
+import { MAX_FILE_CHARS, type TextFile, isLongPaste, isText, keptAt, withFiles, withNotes } from '../lib/attach';
 import { BUILT_IN, commandsFor, isLocal, rank } from '../lib/commands';
 import { EFFORTS, modelName, settingsLabel, typed } from '../lib/models';
 import type { PermissionMode } from '../lib/settings';
@@ -68,6 +68,25 @@ function readImage(file: File): Promise<Attachment | null> {
     r.onerror = () => resolve(null);
     r.readAsDataURL(file);
   });
+}
+
+/** One picture of a screen or window the user picks. */
+async function takeScreenshot(): Promise<Attachment> {
+  const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+  try {
+    const video = document.createElement('video');
+    video.srcObject = stream;
+    await video.play();
+    // The first frames can still show the window the choice was made in.
+    await new Promise((done) => setTimeout(done, 400));
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext('2d')!.drawImage(video, 0, 0);
+    return { name: 'screenshot', dataUrl: canvas.toDataURL('image/png') };
+  } finally {
+    stream.getTracks().forEach((t) => t.stop());
+  }
 }
 
 export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean; focusKey?: number }) {
@@ -308,13 +327,33 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
         if (f) found.push(f);
       }
     }
-    if (!found.length) return;
+    if (found.length) {
+      e.preventDefault();
+      void addFiles(found);
+      return;
+    }
+    const pasted = e.clipboardData.getData('text/plain');
+    if (!isLongPaste(pasted) || pasted.length > MAX_FILE_CHARS) return;
     e.preventDefault();
-    const read = (await Promise.all(found.map(readImage))).filter(Boolean) as Attachment[];
-    setImages((prev) => [...prev, ...read].slice(0, 20));
+    setAttached((prev) => {
+      const n = prev.filter((f) => f.name.startsWith('Pasted text')).length;
+      return [...prev, { name: `Pasted text${n ? ` ${n + 1}` : ''}`, text: pasted }];
+    });
   };
 
-  const addFiles = async (list: FileList | null) => {
+  /** For what the message cannot carry: a PDF, a spreadsheet, a very long text. */
+  const keepFile = async (file: File) => {
+    if (file.size > 100 * 1024 * 1024) return store.toast(`${file.name} is larger than 100 MB. Mention it with @ from its folder instead.`, 'error');
+    if (chat.worktree) return store.toast(`The new worktree does not exist yet. Send a message first, then add ${file.name}.`, 'error');
+    try {
+      const path = await native.keepFile(chat.project, file.name, await file.arrayBuffer());
+      setAttached((prev) => [...prev.filter((f) => f.name !== file.name), { name: file.name, text: keptAt(path) }].slice(0, 10));
+    } catch (e) {
+      store.toast(`Could not add ${file.name}: ${e}`, 'error');
+    }
+  };
+
+  const addFiles = async (list: Iterable<File> | null) => {
     if (!list) return;
     for (const file of [...list]) {
       const image = await readImage(file);
@@ -322,10 +361,8 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
         setImages((prev) => [...prev, image].slice(0, 20));
         continue;
       }
-      const text = file.size <= MAX_FILE_CHARS * 4 ? await file.text().catch(() => '\0') : '';
-      if (!text && file.size > 0) store.toast(`${file.name} is too long to attach. Put it in the project and mention it with @.`, 'error');
-      else if (!isText(text)) store.toast(`${file.name} is not text or an image. Put it in the project and ask about it there.`, 'error');
-      else if (text.length > MAX_FILE_CHARS) store.toast(`${file.name} is too long to attach. Put it in the project and mention it with @.`, 'error');
+      const text = file.size <= MAX_FILE_CHARS * 4 ? await file.text().catch(() => null) : null;
+      if (text === null || text.length > MAX_FILE_CHARS || !isText(text)) await keepFile(file);
       else setAttached((prev) => [...prev.filter((f) => f.name !== file.name), { name: file.name, text }].slice(0, 10));
     }
   };
@@ -345,9 +382,19 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
     if (typeof dir === 'string') void store.addDir(chat, dir);
   };
 
-  const addEntries = (): MenuEntry[] => [
+  const addEntries = (): (MenuEntry | false)[] => [
     { label: 'Add files or images', desc: 'Or drop or paste them here', icon: Icon.Paperclip, run: () => fileInput.current?.click() },
+    !!navigator.mediaDevices?.getDisplayMedia && {
+      label: 'Take a screenshot',
+      desc: 'Of a screen or window you choose',
+      icon: Icon.Camera,
+      run: () => void takeScreenshot().then(
+        (shot) => setImages((prev) => [...prev, shot].slice(0, 20)),
+        (e: Error) => e.name !== 'NotAllowedError' && store.toast(`No screenshot: ${e.message}`, 'error'),
+      ),
+    },
     { label: 'Mention a file', icon: Icon.At, kbd: '@', run: () => insert('@') },
+    { label: 'Research', desc: 'Reads many pages and writes a report with sources', icon: Icon.Search, run: () => { if (!s.allowNetwork) store.update({ allowNetwork: true }); setText((t) => `/research ${t}`); ta.current?.focus(); } },
     { label: 'Use a command or skill', icon: Icon.Slash, kbd: '/', run: () => insert('/') },
     'line',
     { label: 'Let it use another folder…', icon: Icon.Folder, run: () => void addFolder() },
@@ -365,7 +412,7 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
   const tuned = settingsLabel(chat.modelSettings);
   const canSend = !!text.trim() || images.length > 0 || attached.length > 0 || chat.notes.length > 0;
   const project = store.projects.find((p) => p.path === chat.project);
-  const placeholder = chat.busy ? 'Add to what it is doing…' : chat.plan ? 'Describe what to plan…' : hero ? 'What should we work on?' : 'Reply…';
+  const placeholder = chat.busy ? 'Add to what it is doing…' : chat.plan ? 'Describe what to plan…' : chat.temporary && hero ? 'Ask something you do not want to keep' : hero ? 'What should we work on?' : 'Reply…';
 
   return (
     <div className="composer-wrap">

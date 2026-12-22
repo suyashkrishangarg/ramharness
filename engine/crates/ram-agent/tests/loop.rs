@@ -383,7 +383,8 @@ async fn cleared_tool_outputs_are_logged_and_replayed_identically() {
     std::fs::write(workspace.path().join("big.txt"), &big).expect("seed");
     let path = workspace.path().join("big.txt");
     let path_json = serde_json::to_string(&path.to_string_lossy()).expect("path");
-    let read = format!("{{\"path\":{path_json}}}");
+    // Each call differs: a repeat would get a pointer, not the file.
+    let read = |step: i32| format!("{{\"path\":{path_json},\"limit\":{}}}", 1500 + step);
 
     let shells = ShellInventory::discover();
     let new_dispatcher = || {
@@ -396,7 +397,7 @@ async fn cleared_tool_outputs_are_logged_and_replayed_identically() {
     };
     let mut replies: Vec<ModelReply> = (0..5)
         .map(|step| {
-            let mut reply = tools_reply(vec![call(&format!("r{step}"), "read", &read)]);
+            let mut reply = tools_reply(vec![call(&format!("r{step}"), "read", &read(step))]);
             reply.usage.input_tokens = 900; // over 60% of a 1024-token window
             reply
         })
@@ -611,7 +612,10 @@ async fn run_and_replay(
 }
 
 fn read_big(id: &str) -> ModelReply {
-    tools_reply(vec![call(id, "read", "{\"path\":\"big.txt\"}")])
+    // `r3` asks for 1503 lines: a call repeated exactly would get a pointer.
+    let limit = 1500 + id.trim_start_matches('r').parse::<u32>().unwrap_or(0);
+    let arguments = format!("{{\"path\":\"big.txt\",\"limit\":{limit}}}");
+    tools_reply(vec![call(id, "read", &arguments)])
 }
 
 fn text_reply(text: &str) -> ModelReply {
