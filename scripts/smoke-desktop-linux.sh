@@ -31,6 +31,7 @@ if [ "${1:-}" = "--open" ]; then
 fi
 
 dpkg-deb --info "$deb"
+sudo apt-get update -qq
 sudo apt-get install -y -qq "./$deb" xvfb imagemagick dbus-x11
 command -v ramharness ramharness-desktop bwrap
 ramharness version

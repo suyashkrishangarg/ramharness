@@ -135,6 +135,7 @@ install_linux_app() {
   if command -v apt-get >/dev/null 2>&1; then
     fetch "linux-$arch.deb"
     chmod 755 "$work" && chmod 644 "$got" # apt reads it as another user
+    $root apt-get update -qq || true # an old package list names files that are gone
     $root apt-get install -y "$got"
   elif command -v dnf >/dev/null 2>&1; then
     fetch "linux-$arch.rpm"
