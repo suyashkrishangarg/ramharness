@@ -346,7 +346,9 @@ fn truncate(body: &str) -> String {
 /// Retries are rare and worth a line on stderr in a headless process; the
 /// engine has no logging dependency at this layer.
 fn report_retry(provider: &str, attempt: u32, reason: &str) {
-    eprintln!("ramharness: provider {provider:?} attempt {attempt} failed: {reason}; retrying");
+    ram_events::notice!(
+        "{provider} did not answer ({reason}); trying again after attempt {attempt}"
+    );
 }
 
 #[cfg(test)]

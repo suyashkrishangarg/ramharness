@@ -326,8 +326,8 @@ fn builtin(home: &Path) -> Vec<Skill> {
                 std::fs::write(&stamp_file, &stamp)
             });
             if let Err(err) = written {
-                eprintln!(
-                    "ramharness: built-in skill {name} not written to {}: {err}",
+                ram_events::notice!(
+                    "built-in skill {name} not written to {}: {err}",
                     dir.display()
                 );
                 continue;

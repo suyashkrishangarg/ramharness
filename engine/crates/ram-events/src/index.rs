@@ -461,7 +461,7 @@ fn run_index_thread(
         };
         if let Err(err) = result {
             // The index is auxiliary; the segment log stays authoritative.
-            eprintln!("ram-events: session index update failed: {err}");
+            crate::notice!("session index update failed: {err}");
         }
     }
     runtime.block_on(index.close());

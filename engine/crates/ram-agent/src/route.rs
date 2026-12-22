@@ -129,8 +129,8 @@ impl ModelClient for FallbackClient {
                     Err(error) => {
                         this.mark(*index, true);
                         if attempt + 1 < clients.len() {
-                            eprintln!(
-                                "ramharness: {} failed; falling back to {}",
+                            ram_events::notice!(
+                                "{} failed; falling back to {}",
                                 label(client.as_ref()),
                                 label(clients[attempt + 1].1.as_ref())
                             );

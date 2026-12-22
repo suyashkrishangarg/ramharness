@@ -1005,6 +1005,7 @@ struct TerminalGuard;
 
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
+        ram_events::notice::send_to(None);
         let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
         let _ = crossterm::terminal::disable_raw_mode();
     }
@@ -1128,6 +1129,11 @@ pub(crate) async fn chat(mut args: crate::RunArgs) -> anyhow::Result<()> {
 
     crossterm::terminal::enable_raw_mode()?;
     let guard = TerminalGuard;
+    // Anything printed past the UI would break its picture.
+    let notices = tx.clone();
+    ram_events::notice::send_to(Some(Arc::new(move |text| {
+        let _ = notices.send(UiEvent::Note(text));
+    })));
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
     let keys = tx.clone();
     std::thread::spawn(move || {

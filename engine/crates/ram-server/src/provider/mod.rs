@@ -426,7 +426,7 @@ impl ProviderSpec {
             ) {
                 Ok((style, note)) => {
                     if let Some(note) = note {
-                        eprintln!("ramharness: {note}");
+                        ram_events::notice!("{note}");
                     }
                     if let Some(style) = style {
                         profile = profile.with_output_style(&style);
@@ -501,7 +501,7 @@ impl ProviderSpec {
             options.trust == ram_policy::ProjectTrust::Trusted,
         );
         for note in skipped {
-            eprintln!("ramharness: MCP server skipped: {note}");
+            ram_events::notice!("MCP server skipped: {note}");
         }
         let mut mcp_hub = None;
         if !servers.is_empty() {
@@ -529,7 +529,7 @@ impl ProviderSpec {
                 options.trust == ram_policy::ProjectTrust::Trusted,
             );
             for note in notes {
-                eprintln!("ramharness: lsp: {note}");
+                ram_events::notice!("lsp: {note}");
             }
             if !servers.is_empty() {
                 // The same servers answer the tool and check each edit.
@@ -565,7 +565,7 @@ impl ProviderSpec {
         if options.monitors && !options.is_subagent {
             let (specs, notes) = ram_agent::monitors::discover(&root, home.as_deref());
             for note in notes {
-                eprintln!("ramharness: monitors: {note}");
+                ram_events::notice!("monitors: {note}");
             }
             if !specs.is_empty() {
                 agent =
@@ -575,7 +575,7 @@ impl ProviderSpec {
         let trusted = options.trust == ram_policy::ProjectTrust::Trusted;
         let (hooks, notes) = ram_agent::hooks::Hooks::discover(&root, home.as_deref(), trusted);
         for note in notes {
-            eprintln!("ramharness: hooks: {note}");
+            ram_events::notice!("hooks: {note}");
         }
         // The parent's own hooks: its subagents' worktrees use them.
         let worktree_hooks = hooks.clone();
@@ -636,7 +636,7 @@ impl ProviderSpec {
                     agent =
                         agent.with_computer(Arc::new(ram_agent::computer::Computer::new(desktop)));
                 }
-                Err(reason) => eprintln!("ramharness: --computer-use: {reason}"),
+                Err(reason) => ram_events::notice!("--computer-use: {reason}"),
             }
         }
         // ego lite's browser runs on the host, with the user's profile: only
@@ -659,13 +659,13 @@ impl ProviderSpec {
         if let Some(base) = &options.checkpoint_root {
             match crate::rewind::open_checkpoints(base, &root) {
                 Ok(store) => agent = agent.with_checkpoints(Arc::new(store)),
-                Err(err) => eprintln!("ramharness: checkpoints are off for this session: {err}"),
+                Err(err) => ram_events::notice!("checkpoints are off for this session: {err}"),
             }
         }
         let (mut rules, notes) = permission_rules(&root, home.as_deref(), trusted);
         rules.extend(options.overrides.rules.iter().cloned());
         for note in notes {
-            eprintln!("ramharness: permissions: {note}");
+            ram_events::notice!("permissions: {note}");
         }
         // Settings rules apply with or without a permission mode. Without
         // one there was no policy: the rules alone decide, and a call they
@@ -1079,8 +1079,8 @@ pub fn agent_dispatcher(
         policy = match ram_tools::policy::with_profile(policy.clone(), &profile) {
             Ok(moved) => moved,
             Err(err) => {
-                eprintln!(
-                    "ramharness: the sandbox keeps its home in the workspace ({}: {err})",
+                ram_events::notice!(
+                    "the sandbox keeps its home in the workspace ({}: {err})",
                     profile.display()
                 );
                 policy

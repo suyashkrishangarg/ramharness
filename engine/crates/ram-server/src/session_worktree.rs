@@ -154,8 +154,8 @@ impl Place {
             },
         };
         if let Err(err) = saved {
-            eprintln!(
-                "ramharness: {}: {err}; a resumed session may open in the wrong folder",
+            ram_events::notice!(
+                "{}: {err}; a resumed session may open in the wrong folder",
                 self.file.display()
             );
         }

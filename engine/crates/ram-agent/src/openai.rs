@@ -435,8 +435,8 @@ impl ModelClient for OpenAiChatClient {
                         {
                             next.push(format!("with {effort} effort"));
                         }
-                        eprintln!(
-                            "ramharness: {}:{} refused the request; trying {}: {reason}",
+                        ram_events::notice!(
+                            "{}:{} refused the request; trying {}: {reason}",
                             client.name,
                             client.model,
                             next.join(" and ")
@@ -447,8 +447,8 @@ impl ModelClient for OpenAiChatClient {
                     Err(Attempt::RateLimited(_, wait)) if attempt < client.rate_limit_attempts => {
                         let delay = wait.unwrap_or_else(|| rate_limit_backoff(attempt));
                         attempt += 1;
-                        eprintln!(
-                            "ramharness: provider {:?} rate-limited; attempt {attempt} in {} s",
+                        ram_events::notice!(
+                            "{} asks to wait (too many requests); trying again in {} s",
                             client.name,
                             delay.as_secs()
                         );
@@ -466,9 +466,10 @@ impl ModelClient for OpenAiChatClient {
                     Err(Attempt::Retryable(reason)) if attempt < client.max_attempts => {
                         let delay = backoff(attempt);
                         attempt += 1;
-                        eprintln!(
-                            "ramharness: provider {:?} attempt {attempt} after: {reason}",
-                            client.name
+                        ram_events::notice!(
+                            "{} did not answer ({reason}); trying again ({attempt} of {})",
+                            client.name,
+                            client.max_attempts
                         );
                         tokio::select! {
                             _ = cancel.cancelled() => return Err(CoreError::Cancelled),

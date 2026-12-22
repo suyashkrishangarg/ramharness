@@ -1469,7 +1469,7 @@ impl Server {
             self.config.trust == ram_policy::ProjectTrust::Trusted,
         );
         for note in notes {
-            eprintln!("ramharness: permissions: {note}");
+            ram_events::notice!("permissions: {note}");
         }
         match mode {
             Some(ram_policy::settings::DefaultMode::Permission(mode)) => (Some(mode), false),

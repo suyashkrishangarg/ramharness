@@ -426,8 +426,8 @@ impl AgentLoop {
             }
             let outcome = hooks.run(event, Some(&change.key), input).await;
             if let Some(reason) = outcome.blocked {
-                eprintln!(
-                    "ramharness: a {} hook objected to {path}: {reason} (settings apply to new sessions)",
+                ram_events::notice!(
+                    "a {} hook objected to {path}: {reason} (settings apply to new sessions)",
                     event.name()
                 );
             }
@@ -1153,8 +1153,8 @@ impl AgentLoop {
                 && let Some(reason) = escalation.reason(guards.failures, step)
             {
                 escalated = true;
-                eprintln!(
-                    "ramharness: escalating to {} ({reason})",
+                ram_events::notice!(
+                    "escalating to {} ({reason})",
                     crate::route::label(escalation.client.as_ref())
                 );
                 client = escalation.client.clone();
@@ -2047,11 +2047,11 @@ impl AgentLoop {
                 .await
             }
             Ok(Err(err)) => {
-                eprintln!("ramharness: checkpoint failed, continuing without one: {err}");
+                ram_events::notice!("checkpoint failed, continuing without one: {err}");
                 Ok(())
             }
             Err(err) => {
-                eprintln!("ramharness: checkpoint task failed: {err}");
+                ram_events::notice!("checkpoint task failed: {err}");
                 Ok(())
             }
         }
@@ -2708,7 +2708,7 @@ impl TurnProvider for AgentLoop {
             match dirs.dispatcher(&self.dispatcher) {
                 Ok(Some(dispatcher)) => this.dispatcher = dispatcher,
                 Ok(None) => {}
-                Err(err) => eprintln!("ramharness: /add-dir folders not applied: {}", err.render()),
+                Err(err) => ram_events::notice!("/add-dir folders not applied: {}", err.render()),
             }
         }
         Box::pin(async move {

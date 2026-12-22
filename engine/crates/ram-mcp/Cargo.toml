@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 ram-agent = { workspace = true }
+ram-events = { workspace = true }
 http = { workspace = true }
 rmcp = { workspace = true, default-features = false, features = [
     "client",

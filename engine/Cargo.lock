@@ -6810,6 +6810,7 @@ dependencies = [
  "http 1.4.0",
  "pretty_assertions",
  "ram-agent",
+ "ram-events",
  "reqwest 0.13.4",
  "rmcp",
  "serde",

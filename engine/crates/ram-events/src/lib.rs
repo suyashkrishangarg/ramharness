@@ -20,6 +20,7 @@ pub mod audit;
 pub mod blob;
 pub mod encryption;
 pub mod index;
+pub mod notice;
 pub mod retention;
 pub mod segment;
 

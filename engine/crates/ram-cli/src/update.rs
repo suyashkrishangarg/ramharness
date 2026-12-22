@@ -503,8 +503,9 @@ mod tests {
         let source = Path::new("/src/engine/target/release/ramharness");
         assert!(managed_elsewhere(source).is_some_and(|why| why.contains("from source")));
         if cfg!(windows) {
-            let store =
-                Path::new(r"C:\Program Files\WindowsApps\ramharness_0.4.0.0_x64__a1\ramharness.exe");
+            let store = Path::new(
+                r"C:\Program Files\WindowsApps\ramharness_0.4.0.0_x64__a1\ramharness.exe",
+            );
             assert!(managed_elsewhere(store).is_some_and(|why| why.contains("Store")));
         }
     }

@@ -1065,8 +1065,8 @@ impl Hooks {
                             ));
                             return outcome;
                         }
-                        eprintln!(
-                            "ramharness: {} hook `{}` failed ({}): {}",
+                        ram_events::notice!(
+                            "{} hook `{}` failed ({}): {}",
                             self.event_name(event),
                             command.command,
                             code.map_or("killed".to_string(), |c| format!("exit {c}")),
@@ -1200,8 +1200,8 @@ impl Hooks {
                         ));
                         return outcome;
                     }
-                    eprintln!(
-                        "ramharness: {} hook `{}` did not run: {err}",
+                    ram_events::notice!(
+                        "{} hook `{}` did not run: {err}",
                         self.event_name(event),
                         command.command
                     )

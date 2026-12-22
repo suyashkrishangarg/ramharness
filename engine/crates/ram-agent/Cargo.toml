@@ -16,6 +16,7 @@ dunce = { workspace = true }
 ram-checkpoint = { workspace = true }
 ram-context = { workspace = true }
 ram-core = { workspace = true }
+ram-events = { workspace = true }
 ram-policy = { workspace = true }
 ram-sandbox = { workspace = true }
 ram-tools = { workspace = true }
@@ -28,7 +29,6 @@ tokio-util = { workspace = true }
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }
-ram-events = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 

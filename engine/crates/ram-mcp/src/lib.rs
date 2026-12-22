@@ -454,12 +454,12 @@ async fn connect(configs: &[ServerConfig], workspace: &Path, elicitor: &Elicitor
         match result {
             Ok(Ok((service, tools))) => started.push((index, service, tools)),
             Ok(Err(err)) => {
-                eprintln!("ramharness: MCP server {name} did not start: {err}");
+                ram_events::notice!("MCP server {name} did not start: {err}");
                 failed.insert(name, err);
             }
             Err(_) => {
                 let err = format!("it did not start within {} s", START_TIMEOUT.as_secs());
-                eprintln!("ramharness: MCP server {name} did not start: {err}");
+                ram_events::notice!("MCP server {name} did not start: {err}");
                 failed.insert(name, err);
             }
         }
@@ -528,7 +528,7 @@ async fn connect(configs: &[ServerConfig], workspace: &Path, elicitor: &Elicitor
                     }
                 }
                 Err(err) => {
-                    eprintln!("ramharness: MCP server {server_name}: prompts/list failed: {err}")
+                    ram_events::notice!("MCP server {server_name}: prompts/list failed: {err}")
                 }
             }
         }

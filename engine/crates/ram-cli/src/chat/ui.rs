@@ -882,10 +882,20 @@ impl<W: Write> Ui<W> {
         self.draw_live();
     }
 
+    /// What the person said, broken at spaces, with the lines after the first
+    /// under its text.
+    fn said(&self, text: &str) -> String {
+        let room = self.cols.saturating_sub(3);
+        let lines: Vec<String> = text.split('\n').flat_map(|line| wrap(line, room)).collect();
+        paint(self.color, BOLD, &lines.join("\n  "))
+    }
+
     /// Shows text from the controller (a command's answer, an error).
     pub fn note(&mut self, text: &str) {
+        let room = self.cols.saturating_sub(3);
         let lines: Vec<String> = text
             .lines()
+            .flat_map(|line| wrap(line, room))
             .map(|line| paint(self.color, DIM, &format!("  {line}")))
             .collect();
         self.commit(&lines);
@@ -1240,22 +1250,14 @@ impl<W: Write> Ui<W> {
         if let Some(to) = self.focus.clone()
             && !trimmed.starts_with('/')
         {
-            let echo = paint(
-                self.color,
-                BOLD,
-                &format!("→ {to}: {}", text.replace('\n', "\n  ")),
-            );
+            let echo = self.said(&format!("→ {to}: {text}"));
             self.commit(&[String::new(), echo]);
             return vec![Action::TeamMessage {
                 to,
                 text: trimmed.to_string(),
             }];
         }
-        let echo = paint(
-            self.color,
-            BOLD,
-            &format!("> {}", text.replace('\n', "\n  ")),
-        );
+        let echo = self.said(&format!("> {text}"));
         if let Some(command) = trimmed.strip_prefix('!').map(str::trim)
             && !command.is_empty()
         {
@@ -1854,7 +1856,7 @@ impl<W: Write> Ui<W> {
         if prompt.lines().count() > ROWS {
             lines.push("…");
         }
-        let echo = paint(self.color, BOLD, &format!("> {}", lines.join("\n  ")));
+        let echo = self.said(&format!("> {}", lines.join("\n")));
         self.commit(&[String::new(), echo]);
         if !reply.is_empty() {
             self.stream(reply);

@@ -331,10 +331,7 @@ impl Schedules {
                 std::fs::rename(&temp, file)
             });
         if let Err(err) = written {
-            eprintln!(
-                "ramharness: could not save scheduled jobs to {}: {err}",
-                file.display()
-            );
+            ram_events::notice!("could not save scheduled jobs to {}: {err}", file.display());
         }
     }
 
