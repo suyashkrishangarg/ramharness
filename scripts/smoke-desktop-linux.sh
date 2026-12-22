@@ -31,8 +31,7 @@ if [ "${1:-}" = "--open" ]; then
 fi
 
 dpkg-deb --info "$deb"
-sudo apt-get update -qq
-sudo apt-get install -y -qq "./$deb" xvfb imagemagick dbus-x11
+bash "$root/scripts/apt-install.sh" "./$deb" xvfb imagemagick dbus-x11
 command -v ramharness ramharness-desktop bwrap
 ramharness version
 xvfb-run -a -s '-screen 0 1400x900x24' dbus-run-session -- bash "$root/scripts/smoke-desktop-linux.sh" --open

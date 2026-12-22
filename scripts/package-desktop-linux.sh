@@ -11,8 +11,7 @@
 set -euo pipefail
 
 if [ "${1:-}" = "--deps" ]; then
-  sudo apt-get update -qq
-  exec sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+  exec bash "$(dirname "$0")/apt-install.sh" libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
     libdbus-1-dev patchelf xdg-utils file
 fi
 

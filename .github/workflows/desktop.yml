@@ -12,6 +12,7 @@ on:
       - 'scripts/*desktop-macos.sh'
       - 'scripts/*desktop-linux.sh'
       - 'scripts/macos-pkg/**'
+      - 'scripts/apt-install.sh'
       - 'scripts/smoke-desktop.ps1'
       - '.github/workflows/desktop.yml'
   pull_request:
@@ -20,6 +21,7 @@ on:
       - 'scripts/*desktop-macos.sh'
       - 'scripts/*desktop-linux.sh'
       - 'scripts/macos-pkg/**'
+      - 'scripts/apt-install.sh'
       - 'scripts/smoke-desktop.ps1'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
