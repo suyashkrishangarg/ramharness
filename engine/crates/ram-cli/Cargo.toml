@@ -42,6 +42,11 @@ pretty_assertions = { workspace = true }
 tempfile = { workspace = true }
 tiny_http = { workspace = true }
 
+# OpenSSL inside the program: distributions carry different versions of it (Fedora has no
+# libssl.so.3).
+[target.'cfg(target_os = "linux")'.dependencies]
+openssl-sys = { workspace = true, features = ["vendored"] }
+
 [target.'cfg(windows)'.build-dependencies]
 winresource = { version = "0.1.34", default-features = false }
 

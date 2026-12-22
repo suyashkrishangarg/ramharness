@@ -37,4 +37,4 @@ command -v ramharness ramharness-desktop bwrap
 ramharness version
 xvfb-run -a -s '-screen 0 1400x900x24' dbus-run-session -- bash "$root/scripts/smoke-desktop-linux.sh" --open
 
-docker run --rm -v "$PWD:/dist:ro" fedora:latest bash -c "dnf install -y -q /dist/$rpm && ramharness version && rpm -q bubblewrap && test -x /usr/bin/ramharness-desktop"
+docker run --rm -v "$PWD:/dist:ro" fedora:latest bash -c "dnf install -y -q /dist/$rpm && ! ldd /usr/bin/ramharness /usr/bin/ramharness-desktop | grep 'not found' && ramharness version && ramharness update --check && rpm -q bubblewrap"
