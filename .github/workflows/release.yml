@@ -10,8 +10,8 @@ name: release
 # Start it by pushing a version tag (git tag v0.4.1 && git push origin v0.4.1), or by hand
 # (Actions → release → Run workflow) with a tag; tick `dry_run` to build everything and attach
 # the files to the run without publishing (gh workflow run release -f tag=v0.4.1 -f dry_run=true).
-# Then publish exactly those files, in a minute or two instead of a new build:
-# gh workflow run release -f tag=v0.4.1 -f from_run=<the dry run's id>. The tag
+# A tag on a commit with a finished dry run publishes exactly those files, in a minute or two
+# instead of a new build. The tag
 # must match the version in engine/Cargo.toml, desktop/ and ide/vscode/.
 
 on:
@@ -27,7 +27,7 @@ on:
         type: boolean
         default: false
       from_run:
-        description: Publish the files of this finished dry run (its run id) instead of building again
+        description: Publish the files of this finished dry run (its run id); the tag must exist
         default: ''
 
 permissions:
@@ -39,8 +39,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A finished dry run of the tagged commit has built and checked these files already.
+  find:
+    name: look for a dry run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          GIVEN: ${{ github.event.inputs.from_run }}
+        run: |
+          run="$GIVEN"
+          if [ -z "$run" ] && [ "$GITHUB_EVENT_NAME" = push ]; then
+            for id in $(gh api "repos/$GH_REPO/actions/workflows/release.yml/runs?head_sha=$GITHUB_SHA&event=workflow_dispatch&status=success" --jq '.workflow_runs[].id'); do
+              files="$(gh api "repos/$GH_REPO/actions/runs/$id/artifacts?name=ramharness-$TAG-all" --jq '[.artifacts[] | select(.expired | not)] | length')"
+              if [ "$files" -gt 0 ]; then run="$id"; break; fi
+            done
+          fi
+          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
+
   windows-x64:
-    if: ${{ !github.event.inputs.from_run }}
+    needs: find
+    if: ${{ !needs.find.outputs.run }}
     runs-on: windows-latest
     timeout-minutes: 180
     env:
@@ -88,7 +113,8 @@ jobs:
 
   unix:
     name: ${{ matrix.label }}
-    if: ${{ !github.event.inputs.from_run }}
+    needs: find
+    if: ${{ !needs.find.outputs.run }}
     strategy:
       fail-fast: true
       matrix:
@@ -227,12 +253,13 @@ jobs:
   # The files were built and checked by a dry run of the same commit, so nothing is built again.
   promote:
     name: publish a dry run
-    if: ${{ github.event.inputs.from_run }}
+    needs: find
+    if: ${{ needs.find.outputs.run }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      TAG: ${{ github.event.inputs.tag }}
-      RUN: ${{ github.event.inputs.from_run }}
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      RUN: ${{ needs.find.outputs.run }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
@@ -252,10 +279,12 @@ jobs:
         env:
           SHA: ${{ steps.run.outputs.sha }}
         run: |
+          # The tag must name the commit these files were built from.
+          [ "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$SHA" ]
           version="${TAG#v}"
           grep -qx "version = \"$version\"" engine/Cargo.toml
           gh run download "$RUN" --name "ramharness-$TAG-all" --dir dist/release
           (cd dist/release && sha256sum -c SHA256SUMS.txt)
           sed -e "s/{TAG}/$TAG/g" -e "s/{VERSION}/$version/g" .github/release-notes.md > dist/notes.md
           gh release create "$TAG" dist/release/* --title "ramharness $TAG" --notes-file dist/notes.md \
-            --generate-notes --target "$SHA" --latest
+            --generate-notes --verify-tag --latest
