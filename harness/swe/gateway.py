@@ -384,6 +384,24 @@ class Gateway:
         finally:
             self.counted(run, usage)
 
+    @staticmethod
+    def sender(handler):
+        """Writes to the client while it listens. An answer it hangs up on is still read to its end,
+        because the provider says only there what it cost, and that counts for whoever asked."""
+        gone = False
+
+        def send(data: bytes) -> None:
+            nonlocal gone
+            if gone:
+                return
+            try:
+                handler.wfile.write(data)
+                handler.wfile.flush()
+            except OSError:
+                gone = True
+
+        return send
+
     def chat(self, handler, run: str, body: dict) -> None:
         response = self.begin(handler, run, body)
         if isinstance(response, tuple):
@@ -395,10 +413,10 @@ class Gateway:
                 answer = json.load(response)
                 self.counted(run, answer.get("usage"))
                 return handler.answer(200, answer)
+            send = self.sender(handler)
             for chunk in self.chunks(run, response):
-                handler.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
-                handler.wfile.flush()
-            handler.wfile.write(b"data: [DONE]\n\n")
+                send(b"data: " + json.dumps(chunk).encode() + b"\n\n")
+            send(b"data: [DONE]\n\n")
 
     def messages(self, handler, run: str, body: dict) -> None:
         response = self.begin(handler, run, to_chat(body))
@@ -417,10 +435,11 @@ class Gateway:
                 self.counted(run, answer.get("usage"))
                 return handler.answer(200, to_message(answer, model))
 
+            out = self.sender(handler)
+
             def send(events):
                 for kind, value in events:
-                    handler.wfile.write(f"event: {kind}\ndata: {json.dumps({'type': kind, **value})}\n\n".encode())
-                handler.wfile.flush()
+                    out(f"event: {kind}\ndata: {json.dumps({'type': kind, **value})}\n\n".encode())
 
             turn = ToAnthropic(model)
             send(turn.start())
