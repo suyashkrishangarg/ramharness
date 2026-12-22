@@ -2557,6 +2557,23 @@ Released as v0.3.3.
 
 ---
 
+## 20.8 The rest of the app pass, and the terminal chat (22 December 2026)
+
+Driven control by control with the stand-in model, on Windows, in the debug build:
+
+- Fixed: web connectors had no Sign in (`mcp --json` left out `transport` and `signed_in`); a
+  `/command` showed its whole text (the log now keeps `typed` beside `prompt`); new plugin commands
+  were missing from the `/` menu until a restart; a written file counted one line too many; a slider
+  could not take the value it rests on.
+- Fixed in the terminal chat: `--continue` after `/clear` went back to the earlier session; `/help`
+  and errors broke inside words; a one-key prompt left a stray cursor; a connector that does not
+  start printed Rust type names.
+- Checked and right: plugins (look, add, off, on, remove asked), effort and every model setting in
+  the request, temporary chats (deleted), the quick question, commit from the changes pane, "Change" on
+  a provider opens with its saved values, approvals, stop and resume in the terminal.
+- Evidence: CI at `e67abe0` is green on Windows, macOS (arm64 and x64) and Linux (x64 and arm64),
+  with the live computer-use test on all three systems.
+
 ## 21. Open owner decisions
 
 1. ~~Make GitHub repo public now or after engine alpha?~~ Public.

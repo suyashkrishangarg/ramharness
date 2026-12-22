@@ -581,7 +581,8 @@ impl<W: Write> Ui<W> {
         if self.live_cursor_row > 0 {
             self.write(&format!("\x1b[{}A", self.live_cursor_row));
         }
-        self.write("\r\x1b[J");
+        // Shown again after a box that takes one key, where it is hidden.
+        self.write("\r\x1b[J\x1b[?25h");
         self.live_rows = 0;
         self.live_cursor_row = 0;
     }
@@ -859,6 +860,8 @@ impl<W: Write> Ui<W> {
                 self.write("\r");
             }
             at_row = row;
+        } else {
+            self.write("\x1b[?25l");
         }
         self.live_rows = total;
         self.live_cursor_row = at_row;
@@ -911,8 +914,10 @@ impl<W: Write> Ui<W> {
     }
 
     pub fn error(&mut self, text: &str) {
-        let line = paint(self.color, RED, &format!("  ✗ {text}"));
-        self.commit(&[line]);
+        let room = self.cols.saturating_sub(5);
+        let lines: Vec<String> = text.lines().flat_map(|line| wrap(line, room)).collect();
+        let text = lines.join("\n    ");
+        self.commit(&[paint(self.color, RED, &format!("  ✗ {text}"))]);
     }
 
     /// The welcome block: name, model and mode, and the folder.
@@ -1307,30 +1312,29 @@ impl<W: Write> Ui<W> {
             "/exit" | "/quit" => return vec![Action::Exit],
             "/help" => {
                 let mut lines = vec![String::new()];
+                // A long description goes on under itself.
+                let room = self.cols.saturating_sub(14);
+                let mut row = |name: &str, what: &str| {
+                    let name = paint(self.color, BOLD, &format!("{name:<9}"));
+                    let what = wrap(what, room).join("\n             ");
+                    lines.push(format!("  {name}  {what}"));
+                };
                 for (name, what) in COMMANDS {
-                    lines.push(format!(
-                        "  {}  {}",
-                        paint(self.color, BOLD, &format!("{name:<9}")),
-                        what
-                    ));
+                    row(name, what);
                 }
                 if !self.offers.commands.is_empty() {
-                    lines.push(format!(
-                        "  {}  {}",
-                        paint(self.color, BOLD, &format!("{:<9}", "engine")),
-                        self.offers
-                            .commands
-                            .iter()
-                            .map(|(name, _)| name.as_str())
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    ));
+                    let names: Vec<_> = (self.offers.commands.iter())
+                        .map(|(name, _)| name.as_str())
+                        .collect();
+                    row("engine", &names.join(" "));
                 }
-                lines.push(paint(
-                    self.color,
-                    DIM,
-                    "  !command runs a command yourself; the model sees it with your next message\n  keys: enter send · @ files · ctrl+r earlier prompts · shift+enter or ctrl+j new line · esc interrupt or clear · up/down history · tab complete · enter during a turn steers it · shift+tab plan mode · alt+v paste image · shift+↓/↑ view teammates · ctrl+d exit",
-                ));
+                for text in [
+                    "!command runs a command yourself; the model sees it with your next message",
+                    "keys: enter send · @ files · ctrl+r earlier prompts · shift+enter or ctrl+j new line · esc interrupt or clear · up/down history · tab complete · enter during a turn steers it · shift+tab plan mode · alt+v paste image · shift+↓/↑ view teammates · ctrl+d exit",
+                ] {
+                    let text = wrap(text, self.cols.saturating_sub(3)).join("\n  ");
+                    lines.push(paint(self.color, DIM, &format!("  {text}")));
+                }
                 self.commit(&lines);
                 return Vec::new();
             }

@@ -363,6 +363,9 @@ pub(crate) async fn run_loop<W: Write>(
                             server.broadcaster().detach(&session_id, CHAT_CLIENT);
                             session_id =
                                 info["session_id"].as_str().unwrap_or_default().to_string();
+                            let workspace = PathBuf::from(&ui.info.workspace);
+                            let root = &server.config().root;
+                            let _ = crate::recent::record(root, &workspace, &session_id);
                             listen(&server, &session_id, &tx, display.clone());
                             ui.switch_session(&session_id);
                             ui.note(&format!("new session {session_id}"));
@@ -751,7 +754,7 @@ fn show_last<W: Write>(ui: &mut Ui<W>, root: &Path, session_id: &str) {
     let Ok(history) = ram_core::history_from_log(root, session_id) else {
         return;
     };
-    let messages = history.messages;
+    let (messages, typed) = (history.messages, history.typed);
     let Some(at) = messages
         .iter()
         .rposition(|message| message.role == TurnRole::User && !message.note)
@@ -762,7 +765,8 @@ fn show_last<W: Write>(ui: &mut Ui<W>, root: &Path, session_id: &str) {
         .iter()
         .rfind(|message| message.role == TurnRole::Assistant && !message.text.is_empty())
         .map_or("", |message| message.text.as_str());
-    ui.left_at(crate::typed_part(&messages[at].text), reply);
+    let prompt = typed.as_deref().unwrap_or(&messages[at].text);
+    ui.left_at(crate::typed_part(prompt), reply);
 }
 
 /// What `session/rewind` would do or did, in words.

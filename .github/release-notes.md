@@ -11,8 +11,10 @@
 - **New chats start with the model you picked last.**
 - **Pictures follow the model.** After switching to a model that takes images, it gets yours; before, the model the chat began with decided. When a model takes none, the chat says so.
 - **You see what you allow.** Asking to use the web or a connector shows the address, the search or what is sent.
+- **Commands read as you typed them.** `/review` stays `/review` in the chat instead of turning into a page of instructions, and a command from a new plugin is offered at once.
+- **Sign in to connectors in the app.** Web connectors such as Notion and Linear now have their **Sign in** button.
 - **VS Code replies are formatted.** Headings, lists, tables and code show as they should, and tool output leaves out ramharness's own bookkeeping lines.
-- **Terminal chat.** `/btw` asks something on the side without adding it to the conversation, and `/memory` shows what is remembered. Notes about retries no longer break the screen, and long prompts break between words.
+- **Terminal chat.** `/btw` asks something on the side without adding it to the conversation, and `/memory` shows what is remembered. Notes about retries no longer break the screen, long lines break between words, and `--continue` after `/clear` opens the new chat, not the one before it. A connector that does not start says why in plain words.
 - **Windows files say who they are.** Each program carries its name, version and publisher, and the installer lists the other tools it adds before it starts.
 - **Computer use on a Mac and on Linux.** The agent can see the screen and use the mouse and keyboard there too. A Mac asks for Screen Recording and Accessibility; Linux needs an X11 session, not Wayland.
 - **ego lite is gone.** The installers no longer add it, and the `browser` tool and `--browser` are removed. If an earlier version installed ego lite and you do not use it, uninstall it like any other app.

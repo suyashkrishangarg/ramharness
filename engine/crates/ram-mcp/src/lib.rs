@@ -783,7 +783,7 @@ async fn start(
                     "the server asks for authorization.\nRemedy: run `ramharness mcp login {}`",
                     config.name
                 ),
-                None => err.to_string(),
+                None => plain_start_error(&err.to_string()),
             })?
         }
         None => start_stdio(config, workspace, client).await?,
@@ -805,8 +805,33 @@ async fn start_stdio(
         .args(&config.args)
         .envs(&config.env)
         .current_dir(workspace);
-    let transport = TokioChildProcess::new(command).map_err(|err| err.to_string())?;
-    client.serve(transport).await.map_err(|err| err.to_string())
+    let transport = TokioChildProcess::new(command)
+        .map_err(|err| format!("{} could not be run: {err}", config.command))?;
+    client
+        .serve(transport)
+        .await
+        .map_err(|err| plain_start_error(&err.to_string()))
+}
+
+/// The client library's error in words: what happened, without its type names.
+fn plain_start_error(err: &str) -> String {
+    const UNREACHABLE: &str = "error sending request for url (";
+    if let Some((_, rest)) = err.split_once(UNREACHABLE) {
+        let url = rest.split(')').next().unwrap_or_default();
+        return format!("nothing answered at {url}");
+    }
+    if err.starts_with("connection closed") {
+        return "it closed before it was ready. Run its command by itself to see why".to_string();
+    }
+    // `Send message error Transport [some::rust::Type<…>] error: what, when …`
+    let what = match err.split_once("] error: ") {
+        Some((_, what)) => what.trim_start_matches("Client error: "),
+        None => err,
+    };
+    what.split(", when send ")
+        .next()
+        .unwrap_or(what)
+        .to_string()
 }
 
 /// Finds `npx`-style shims on Windows, where spawning needs the extension.
@@ -938,6 +963,30 @@ impl ExternalTools for McpHub {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn a_server_that_does_not_start_is_explained_in_words() {
+        let sent = "Send message error Transport [rmcp::transport::worker::WorkerTransport<rmcp::Client>] error: Client error: ";
+        for (raw, plain) in [
+            (
+                format!(
+                    "{sent}error sending request for url (http://127.0.0.1:1/mcp), when send initialize request"
+                ),
+                "nothing answered at http://127.0.0.1:1/mcp",
+            ),
+            (
+                format!("{sent}unexpected server response: 404, when send initialize request"),
+                "unexpected server response: 404",
+            ),
+            (
+                "connection closed: initialize request".to_string(),
+                "it closed before it was ready. Run its command by itself to see why",
+            ),
+            ("no such thing".to_string(), "no such thing"),
+        ] {
+            assert_eq!(super::plain_start_error(&raw), plain);
+        }
+    }
 
     #[test]
     fn config_is_read_with_trust_and_precedence() {

@@ -57,6 +57,8 @@ pub struct SessionHistory {
     pub turns: u32,
     /// Sequence number of the last durable event, if the log has any.
     pub last_seq: Option<u64>,
+    /// What the user typed for the last prompt, when it was a `/command`.
+    pub typed: Option<String>,
 }
 
 impl SessionHistory {
@@ -319,6 +321,7 @@ pub fn history_from_log(
     for event in &replay.events {
         if event.kind == kinds::TURN_STARTED && event.payload.get("prompt").is_some() {
             history.turns = history.turns.saturating_add(1);
+            history.typed = event.payload["typed"].as_str().map(str::to_string);
         }
         builder.apply(&event.kind, &event.payload, &mut history.messages);
     }
