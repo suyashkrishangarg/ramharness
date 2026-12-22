@@ -91,7 +91,7 @@ The pixel moss sprout (`docs/brand/mark-pixel.svg`, `desktop/src/assets/mark-pix
 
 ## Per surface
 
-**Website (ramyaai.tech).** Bone paper sections, with dark game-screen bands (`.px-dark`) for
+**Website (ramyaai.tech).** Styles live in `app/(site)/pixel.css`, building blocks in `components/pixel/` (`ui.tsx`: `Vista`, `VistaWindow`, `VistaTerm`; `tour.tsx`: `AppShot`, `Tour`; `shots.tsx`: one screenshot per surface). The home hero is centred words in the sky with the real app standing in the meadow (`data-wires="off"` keeps the telephone line off the text). Features are shown, not boxed: a `Tour` row is one idea beside one readable screenshot, and short points are open columns (`.px-open`: a rule, an icon, words). Light panels have a quiet edge (`--edge`); ink edges are for the nav, buttons and pictures. Labels are 11px or larger. Bone paper sections, with dark game-screen bands (`.px-dark`) for
 contrast. Pixel kickers type themselves out, headings drop in word by word, and blocks reveal
 with a dither. Hover = 2px lift plus a hard shadow. The sunset closes the page. Product pictures
 are real screenshots of real runs, never invented UI.

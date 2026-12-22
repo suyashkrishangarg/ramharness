@@ -32,7 +32,7 @@ export interface Artifact {
 
 /** What the model is told. Kept short: it goes with every call. */
 export const ARTIFACTS_PROMPT = `# Artifacts
-The app shows some output in a panel beside the chat. For a page, small app, SVG drawing, diagram or document the user will look at or keep (not for a snippet or a short answer), write a block:
+The app shows some output in a panel beside the chat. For a page, small app, SVG drawing, diagram or document the user will look at or keep (not for a snippet or a short answer), write a block in your reply (there is no artifact tool to call):
 \`\`\`\`artifact id="short-name" title="Plain title" type="html"
 ...the whole thing...
 \`\`\`\`
