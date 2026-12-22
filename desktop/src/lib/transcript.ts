@@ -521,13 +521,18 @@ export interface DiffLine {
   text: string;
 }
 
+/** The lines of a text; the newline that ends it does not start another. */
+function linesOf(text: string): string[] {
+  return text ? text.replace(/\r?\n$/, '').split('\n') : [];
+}
+
 /** A displayable diff for a change. Edits show removed then added lines. */
 export function diffLines(change: ToolChange): DiffLine[] {
   if (change.kind === 'edit') {
-    return lineDiff(change.oldString.split('\n'), change.newString.split('\n'));
+    return lineDiff(linesOf(change.oldString), linesOf(change.newString));
   }
   if (change.kind === 'write') {
-    return change.content.split('\n').map((text) => ({ type: 'add' as const, text }));
+    return linesOf(change.content).map((text) => ({ type: 'add' as const, text }));
   }
   const out: DiffLine[] = [];
   for (const line of change.patch.split('\n')) {

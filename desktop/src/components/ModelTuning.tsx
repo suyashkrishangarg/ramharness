@@ -46,8 +46,10 @@ function Slider({ spec, value, set }: { spec: SettingSpec; value: unknown; set: 
         aria-label={spec.label}
         aria-valuetext={at === null ? 'Auto' : String(at)}
         onChange={(e) => setAt(Number(e.target.value))}
-        onPointerUp={done}
+        // A press where the handle rests changes nothing on screen, yet it picks that value.
+        onPointerUp={(e) => { const v = Number(e.currentTarget.value); setAt(v); if (v !== given) set(v); }}
         onKeyUp={done}
+        onBlur={done}
       />
       <button className={`temp-value ${at === null ? '' : 'set'}`} title={at === null ? 'Set by the model' : 'Back to auto'} onClick={() => set(null)}>
         {at === null ? 'Auto' : at}
