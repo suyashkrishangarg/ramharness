@@ -60,6 +60,27 @@ def say(text: str) -> None:
     print(text, flush=True)
 
 
+def new_folder(cache: Path, prefix: str) -> Path:
+    """A folder to work in. Not in the temp folder: Windows cleans that by itself, and once took
+    every empty `__init__.py` from under all running agents."""
+    root = cache / "work"
+    root.mkdir(exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix=prefix, dir=root))
+
+
+def remove(folder: Path) -> None:
+    """Deletes a work folder, with git's read-only files."""
+
+    def writable(function, path, _):
+        try:
+            os.chmod(path, 0o700)
+            function(path)
+        except OSError:
+            pass
+
+    shutil.rmtree(folder, onexc=writable)
+
+
 def stay_awake() -> None:
     """Keeps Windows from sleeping while this process lives. Changes no setting."""
     if os.name == "nt":
@@ -174,7 +195,7 @@ def wanted(task: dict) -> set[str]:
 
 def check(cache: Path, task: dict) -> dict | None:
     """The tests that decide this task here, or None when it cannot be judged on this computer."""
-    work = Path(tempfile.mkdtemp(prefix="swe-check-"))
+    work = new_folder(cache, "check-")
     try:
         checkout(cache, task, work / "repo")
         apply(work / "repo", task["test_patch"])
@@ -185,7 +206,7 @@ def check(cache: Path, task: dict) -> dict | None:
         say(f"skip {task['instance_id']}: {str(err)[:200]}")
         return None
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        remove(work)
     fixed = [t for t in json.loads(task["FAIL_TO_PASS"]) if t in after and t not in before]
     if len(fixed) != len(json.loads(task["FAIL_TO_PASS"])):
         say(f"skip {task['instance_id']}: its failing tests cannot be told apart here")
@@ -283,7 +304,7 @@ def stop_tree(process: subprocess.Popen) -> None:
 def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dict:
     out = args.out / harness
     run_id = f"{harness}-{task['instance_id']}-{trial}"
-    work = Path(tempfile.mkdtemp(prefix="swe-"))
+    work = new_folder(args.cache, "run-")
     workspace = work / "repo"
     checkout(args.cache, task, workspace)
     env = environment(args.cache, name_of(task), workspace)
@@ -327,7 +348,7 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
         "changed": bool(diff.strip()), "exit": process.returncode, "timed_out": timed_out,
         "seconds": round(seconds, 1), **usage,
     }
-    shutil.rmtree(work, ignore_errors=True)
+    remove(work)
     say(f"{'PASS' if result['passed'] else 'FAIL'} {run_id} {seconds:.0f}s {usage.get('input', 0) + usage.get('output', 0):,} tokens, {usage.get('calls', 0)} calls")
     return result
 

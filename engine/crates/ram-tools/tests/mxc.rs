@@ -102,16 +102,19 @@ fn developer_tools_start_in_the_sandbox() {
         })
         .collect();
     if !failed.is_empty() && venv {
-        let acl = std::process::Command::new("icacls")
-            .arg(temp.path().join(".venv/Scripts/python.exe"))
-            .arg(temp.path().join(".venv/Scripts"))
-            .arg(temp.path())
-            .output();
-        eprintln!(
-            "permissions outside the sandbox:\n{}",
-            acl.map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
-                .unwrap_or_default()
-        );
+        for path in [r".venv\Scripts\python.exe", r".venv\Scripts", ".venv", ""] {
+            let shown = std::process::Command::new("icacls")
+                .arg(temp.path().join(path))
+                .output()
+                .map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
+            eprintln!("outside the sandbox: {}", shown.unwrap_or_default());
+        }
+        let inside = tools.run(&ToolCall::new(
+            "c2",
+            "pwsh",
+            json!({ "command": r"Get-ChildItem .venv, .venv\Scripts; Get-Content .venv\pyvenv.cfg" }),
+        ));
+        eprintln!("inside the sandbox: {}", inside.output);
     }
     assert!(failed.is_empty(), "{}", failed.join("\n---\n"));
 }

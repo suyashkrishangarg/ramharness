@@ -187,6 +187,8 @@ pub enum ApprovalError {
     },
     #[error("approval {id} is already registered")]
     Duplicate { id: ApprovalId },
+    #[error("the client that answers approvals is gone")]
+    Closed,
     #[error("the approval registry lock is poisoned")]
     Poisoned,
 }
@@ -205,6 +207,8 @@ pub struct ApprovalRegistry {
 #[derive(Debug, Default)]
 struct State {
     entries: HashMap<ApprovalId, Entry>,
+    /// Nobody is left to answer.
+    closed: bool,
 }
 
 #[derive(Debug)]
@@ -224,6 +228,9 @@ impl ApprovalRegistry {
         let id = request.id;
         let deadline = Instant::now() + request.timeout;
         let mut state = self.state.lock().map_err(|_| ApprovalError::Poisoned)?;
+        if state.closed {
+            return Err(ApprovalError::Closed);
+        }
         if state.entries.contains_key(&id) {
             return Err(ApprovalError::Duplicate { id });
         }
@@ -316,6 +323,20 @@ impl ApprovalRegistry {
                 .map_err(|_| ApprovalError::Poisoned)?;
             state = next;
         }
+    }
+
+    /// Cancels every pending approval and refuses new ones, for when the
+    /// client that answers them is gone. Waiting out the timeout would keep
+    /// the process alive for as long as that is.
+    pub fn close(&self) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        state.closed = true;
+        for entry in state.entries.values_mut() {
+            entry.resolution.get_or_insert(ApprovalOutcome::Cancelled);
+        }
+        self.changed.notify_all();
     }
 
     /// Cancels a pending approval, waking every waiter.

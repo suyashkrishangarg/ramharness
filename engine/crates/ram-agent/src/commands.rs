@@ -274,7 +274,7 @@ impl Commands {
 pub struct Expansion {
     pub name: String,
     pub args: String,
-    /// `custom` (a command file) or `builtin`.
+    /// `custom` (a command file), `builtin` or `skill`.
     pub source: &'static str,
     pub prompt: String,
     /// The body's `` !`command` `` shell commands, as written.

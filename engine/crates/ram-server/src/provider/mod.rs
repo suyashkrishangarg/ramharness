@@ -482,10 +482,14 @@ impl ProviderSpec {
         }
         if kind == ProfileKind::Standard {
             // Network follows the session's switch, or the policy decides
-            // each call when a permission mode is set.
-            let open = options.allow_network || options.permission_mode.is_some();
-            agent = agent.with_external_tools(Arc::new(crate::web::WebFetch::new(open)));
-            agent = agent.with_external_tools(Arc::new(crate::web_search::WebSearch::new(open)));
+            // each call when a permission mode is set. With neither, every
+            // web call would fail, so the tools are not offered: a 35B model
+            // spent a whole turn on fetches that could not work (2026-12-22).
+            if options.allow_network || options.permission_mode.is_some() {
+                agent = agent.with_external_tools(Arc::new(crate::web::WebFetch::new(true)));
+                agent =
+                    agent.with_external_tools(Arc::new(crate::web_search::WebSearch::new(true)));
+            }
             if let Some(memory) = memory {
                 agent = agent.with_external_tools(Arc::new(memory));
             }

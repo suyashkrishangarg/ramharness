@@ -1,6 +1,6 @@
 // The message box, and under it what the next message runs with: folder, permissions, model.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { native } from '../lib/bridge';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { MAX_FILE_CHARS, type TextFile, isLongPaste, isText, keptAt, withFiles, withNotes } from '../lib/attach';
@@ -165,8 +165,8 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
   const at = /(?:^|\s)@([^\s@]*)$/.exec(before);
   const files = store.files.get(chat.project) ?? [];
   const suggestions = useMemo(() => {
-    if (slash) return rank(cmds, slash[1], (c) => c.name).map((c) => ({ key: `/${c.name}`, label: `/${c.name}`, desc: c.desc }));
-    if (at) return rank(files, at[1], (f) => f.path).map((f) => ({ key: f.path, label: f.path + (f.dir ? '/' : ''), desc: '' }));
+    if (slash) return rank(cmds, slash[1], (c) => c.name, 200).map((c) => ({ key: `/${c.name}`, label: `/${c.name}`, desc: c.desc, group: slash[1] ? '' : c.group }));
+    if (at) return rank(files, at[1], (f) => f.path).map((f) => ({ key: f.path, label: f.path + (f.dir ? '/' : ''), desc: '', group: '' }));
     return [];
   }, [slash?.[1], at?.[1], cmds, files]);
   useEffect(() => setSel(0), [suggestions.length, slash?.[1], at?.[1]]);
@@ -436,8 +436,9 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
         {suggestions.length > 0 && !menu && (
           <div className="suggest" role="listbox" aria-label={slash ? 'Commands' : 'Files'}>
             {suggestions.map((sug, i) => (
+              <Fragment key={sug.key}>
+              {sug.group && sug.group !== suggestions[i - 1]?.group && <div className="group" role="presentation">{sug.group}</div>}
               <button
-                key={sug.key}
                 role="option"
                 aria-selected={i === sel}
                 className={`opt ${i === sel ? 'sel' : ''}`}
@@ -452,6 +453,7 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
                 <span className={slash ? 'cmd' : 'path'}>{sug.label}</span>
                 {sug.desc && <span className="d">{sug.desc}</span>}
               </button>
+              </Fragment>
             ))}
           </div>
         )}

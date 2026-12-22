@@ -7,9 +7,11 @@ export interface Command {
   desc: string;
   /** Handled by the app; the rest are sent to the engine. */
   local?: boolean;
+  /** The heading it is listed under. */
+  group: 'Tasks' | 'Skills' | 'This chat';
 }
 
-const OWN: Command[] = [
+const OWN: Command[] = ([
   { name: 'clear', desc: 'Start a new chat' },
   { name: 'model', desc: 'Switch the model' },
   { name: 'effort', desc: 'How long the model thinks: off, low, medium, high, max or auto' },
@@ -23,8 +25,8 @@ const OWN: Command[] = [
   { name: 'export', desc: 'Save this chat as Markdown' },
   { name: 'settings', desc: 'Open settings' },
   { name: 'help', desc: 'Keyboard shortcuts and help' },
-].map((c) => ({ ...c, local: true }));
-export const BUILT_IN: Command[] = [...OWN, { name: 'compact', desc: 'Summarize the conversation to free context' }];
+] as const).map((c) => ({ ...c, local: true, group: 'This chat' }));
+export const BUILT_IN: Command[] = [...OWN, { name: 'compact', desc: 'Summarize the conversation to free context', group: 'This chat' }];
 
 export const isLocal = (name: string) => OWN.some((c) => c.name === name);
 
@@ -35,14 +37,32 @@ export async function commandsFor(project: string): Promise<Command[]> {
   const cached = known.get(project);
   if (cached) return cached;
   try {
-    const res = await store.cliJson<{ commands: { name: string; description?: string }[] }>(['commands']);
-    const own = new Set(BUILT_IN.map((c) => c.name));
-    const list = [...BUILT_IN, ...res.commands.filter((c) => !own.has(c.name)).map((c) => ({ name: c.name, desc: c.description ?? '' }))];
+    const [tasks, skills] = await Promise.all([
+      store.cliJson<{ commands: Named }>(['commands']).then((r) => r.commands),
+      store.cliJson<{ skills: Named }>(['skills']).then((r) => r.skills, () => []),
+    ]);
+    const list = merge(tasks, skills);
     known.set(project, list);
     return list;
   } catch {
     return BUILT_IN;
   }
+}
+
+type Named = { name: string; description?: string }[];
+
+/** What does work first, then skills, then the app's own commands, which win a clash of names. */
+export function merge(tasks: Named, skills: Named): Command[] {
+  const taken = new Set(BUILT_IN.map((c) => c.name));
+  const from = (items: Named, group: Command['group']) =>
+    items.filter((c) => !taken.has(c.name) && taken.add(c.name)).map((c) => ({ name: c.name, desc: sentence(c.description ?? ''), group }));
+  return [...from(tasks, 'Tasks'), ...from(skills, 'Skills'), ...BUILT_IN];
+}
+
+/** The first sentence, with a capital. */
+function sentence(text: string): string {
+  const first = /^.*?[.!?](?=\s|$)/s.exec(text)?.[0] ?? text;
+  return (first.charAt(0).toUpperCase() + first.slice(1)).replace(/\.$/, '');
 }
 
 /** How well `needle` matches: whole runs first, near the end of a path best; below 0 is no match. */

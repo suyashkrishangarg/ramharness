@@ -1255,6 +1255,9 @@ impl AgentLoop {
                                 .offered(&tools, &loaded)
                                 .into_iter()
                                 .filter(|tool| {
+                                    if guards.thinking {
+                                        return false;
+                                    }
                                     !self.jobs.is_empty() || !crate::jobs::is_job_tool(&tool.name)
                                 })
                                 .collect(),
@@ -1343,7 +1346,13 @@ impl AgentLoop {
                 reply.text.clone(),
                 reply.tool_calls.clone(),
             ));
+            let thought = std::mem::take(&mut guards.thinking);
             if reply.tool_calls.is_empty() {
+                if thought && !reply.text.trim().is_empty() {
+                    let message = "[harness] The tools are back. Do that now.".to_string();
+                    note("harness", message, &mut messages, &events, &cancel).await?;
+                    continue;
+                }
                 // An empty reply is a model hiccup, not an answer: ask once
                 // more before ending the turn on nothing.
                 if reply.text.trim().is_empty() && !guards.empty_nudged {
@@ -1647,6 +1656,10 @@ impl AgentLoop {
                 )
                 .await?;
                 clear_outputs(&mut messages, &forget_ids);
+            }
+            if let Some(message) = guards.repeats.circling() {
+                guards.thinking = true;
+                note("harness", message, &mut messages, &events, &cancel).await?;
             }
             if let Some(message) = guards.repeats.stopped() {
                 return Ok(TurnOutcome {
@@ -2781,6 +2794,9 @@ struct TurnGuards {
     empty_nudged: bool,
     /// Whether the model was told that a reply was a tool call written as text.
     text_call_nudged: bool,
+    /// The next call has no tools: the model went in a circle and is asked
+    /// to say what it knows ([`RepeatGuard::circling`]).
+    thinking: bool,
 }
 
 /// The tool name when `text` is nothing but a call to one of `tools` written

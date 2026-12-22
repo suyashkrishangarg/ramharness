@@ -480,8 +480,8 @@ async fn the_same_failing_call_is_flagged_then_the_turn_stops() {
         ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
             .expect("dispatcher"),
     );
-    // Seven identical calls are scripted; the guard must stop after five.
-    let replies = (1..=7)
+    // After four, one step asks the model to think; the guard stops at seven.
+    let replies = (1..=9)
         .map(|n| {
             tools_reply(vec![call(
                 &format!("m{n}"),
@@ -522,7 +522,7 @@ async fn the_same_failing_call_is_flagged_then_the_turn_stops() {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .len(),
-        5
+        7
     );
     let replay = replay_session(sessions.path().join("repeat"), false).expect("replay");
     let outputs: Vec<String> = replay
@@ -536,10 +536,10 @@ async fn the_same_failing_call_is_flagged_then_the_turn_stops() {
                 .to_string()
         })
         .collect();
-    assert_eq!(outputs.len(), 5);
+    assert_eq!(outputs.len(), 7);
     assert!(!outputs[1].contains("[ramharness] This `read` call"));
     assert!(outputs[2].contains("has now failed 3 times."));
-    assert!(outputs[4].contains("has now failed 5 times."));
+    assert!(outputs[6].contains("has now failed 5 times."));
 }
 
 /// Runs one turn on `replies` and returns every request the model saw, plus
@@ -847,6 +847,37 @@ async fn mentioned_files_come_with_the_prompt_and_replay_identically() {
     assert_eq!(notes[1].content, "[image @pixel.png]");
     assert_eq!(notes[1].images.len(), 1);
     assert_eq!(&rebuilt[..messages.len()], &messages[..]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_that_goes_in_a_circle_gets_one_step_to_think() {
+    let look = |n: u32| {
+        tools_reply(vec![call(
+            &format!("r{n}"),
+            "read",
+            "{\"path\":\"big.txt\"}",
+        )])
+    };
+    let replies = vec![
+        look(1),
+        look(2),
+        look(3),
+        look(4),
+        text_reply("big.txt holds the bug; I will edit it."),
+        look(5),
+        text_reply("done"),
+    ];
+    let (requests, rebuilt, _sessions) = run_and_replay("circle", "fix it", replies, |_| {}).await;
+
+    assert_eq!(requests.len(), 7);
+    let tools: Vec<bool> = requests.iter().map(|r| !r.tools.is_empty()).collect();
+    assert_eq!(tools, [true, true, true, true, false, true, true]);
+    let asked = &requests[4].messages.last().expect("note").content;
+    assert!(asked.contains("going in a circle"), "{asked}");
+    let after = &requests[5].messages.last().expect("note").content;
+    assert!(after.contains("The tools are back"), "{after}");
+    let last = &requests[6].messages;
+    assert_eq!(&rebuilt[..last.len()], &last[..]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

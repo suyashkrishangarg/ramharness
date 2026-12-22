@@ -837,7 +837,12 @@ impl Server {
         let workspace = self.workspace_for(&params.session_id);
         let prompt = match ram_agent::commands::Commands::discover(&workspace, home.as_deref())
             .expansion(&params.prompt)
-        {
+            .or_else(|| {
+                params.prompt.trim_start().starts_with('/').then(|| {
+                    ram_agent::skills::Skills::discover(&workspace, home.as_deref())
+                        .expansion(&params.prompt)
+                })?
+            }) {
             Some(expansion) => {
                 let shell = expansion.shell.clone();
                 let (name, source) = (expansion.name.clone(), expansion.source);

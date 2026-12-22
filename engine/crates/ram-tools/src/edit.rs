@@ -178,7 +178,7 @@ pub fn replace_text(
 
     let old_lines = split_pattern_lines(old);
     if old_lines.is_empty() {
-        return Err(no_match(old));
+        return Err(no_match(text, old, Some(new)));
     }
     for strategy in [
         MatchKind::Whitespace,
@@ -216,7 +216,7 @@ pub fn replace_text(
         return Ok((updated, strategy, first_line, selected.len()));
     }
 
-    Err(no_match(old))
+    Err(no_match(text, old, Some(new)))
 }
 
 /// Applies one patch hunk. `eof` selects the last match instead of rejecting
@@ -267,7 +267,7 @@ pub fn apply_hunk(
         updated.replace_range(span_start..span_end, &replacement);
         return Ok((updated, strategy, first_line));
     }
-    Err(no_match(&old))
+    Err(no_match(text, &old, Some(&new_lines.join("\n"))))
 }
 
 fn exact_matches(text: &str, needle: &str) -> Vec<usize> {
@@ -535,13 +535,86 @@ fn ambiguous(pattern: &str, matches: &[usize], text: &str, kind: MatchKind) -> T
     )
 }
 
-fn no_match(pattern: &str) -> ToolFailure {
+/// Why `pattern` is not in `text`: the change is already made, or the first
+/// line that differs at the closest place. "Not found" alone made a 35B model
+/// send the same text 15 times (2026-12-22).
+fn no_match(text: &str, pattern: &str, replacement: Option<&str>) -> ToolFailure {
     let preview: String = pattern.chars().take(120).collect();
-    ToolFailure::new(
-        ToolErrorCode::NoMatch,
-        format!("could not find `{preview}` in the file"),
-        "Read the current file and copy the exact text. Matching tries exact, trailing-whitespace, indentation and fuzzy strategies; a match must still be unique.",
+    let failure = |detail: String, remedy: &str| {
+        ToolFailure::new(
+            ToolErrorCode::NoMatch,
+            format!("could not find `{preview}` in the file{detail}"),
+            remedy,
+        )
+    };
+    if let Some(new) = replacement.filter(|new| new.trim().len() >= 12)
+        && let Some(at) = text.find(new.trim_end())
+    {
+        return failure(
+            format!(
+                ". Your new text is already there, at line {}: this edit was made before",
+                line_of(text, at)
+            ),
+            "Do not send this edit again. Go on with the next change, or check the result.",
+        );
+    }
+    let wanted = split_pattern_lines(pattern);
+    let lines: Vec<&str> = text.lines().collect();
+    let Some((start, same)) = closest(&lines, &wanted) else {
+        return failure(
+            ": none of its lines are there".to_string(),
+            "Check the path, or grep for a distinctive part of it.",
+        );
+    };
+    let differs = (0..wanted.len())
+        .find(|index| {
+            lines
+                .get(start + index)
+                .is_none_or(|line| line.trim() != wanted[*index].trim())
+        })
+        .unwrap_or(0);
+    let cut = |line: &str| crate::read::truncate_line(line, 200);
+    let mut detail = format!(
+        ". The closest place is line {}, where {same} of its {} lines are the same. The first difference:\n  you sent: {}\n  line {}:   {}\nThe file there now:\n",
+        start + 1,
+        wanted.len(),
+        cut(&wanted[differs]),
+        start + differs + 1,
+        lines
+            .get(start + differs)
+            .map_or_else(|| "(end of file)".to_string(), |line| cut(line)),
+    );
+    let from = start.saturating_sub(2);
+    let to = (start + wanted.len().min(30) + 2).min(lines.len());
+    for (index, line) in lines.iter().enumerate().take(to).skip(from) {
+        detail.push_str(&format!("{:>6}\t{}\n", index + 1, cut(line)));
+    }
+    failure(
+        detail,
+        "Copy old_string from the lines above, without the line numbers.",
     )
+}
+
+/// The start of the window of `lines` that shares the most lines with
+/// `wanted`, and how many. `None` when only blank or trivial lines agree.
+fn closest(lines: &[&str], wanted: &[String]) -> Option<(usize, usize)> {
+    let telling = |line: &str| line.trim().len() >= 4;
+    let mut best: Option<(usize, usize)> = None;
+    for start in 0..lines.len() {
+        let window = lines.iter().skip(start).zip(wanted);
+        let mut same = 0;
+        let mut told = false;
+        for (line, wanted) in window {
+            if line.trim() == wanted.trim() {
+                same += 1;
+                told |= telling(line);
+            }
+        }
+        if told && best.is_none_or(|(_, most)| same > most) {
+            best = Some((start, same));
+        }
+    }
+    best
 }
 
 #[cfg(test)]
@@ -574,6 +647,50 @@ mod tests {
             std::fs::read_to_string(path).expect("read"),
             "alpha\nBETA\ngamma\n"
         );
+    }
+
+    #[test]
+    fn a_miss_shows_the_first_line_that_differs() {
+        let (_dir, path) = temp_file(b"import re\n\npattern = 1\nnames = ('a', 'b')\nend = 2\n");
+        let failure = edit(
+            &request(
+                path,
+                "pattern = 1\nnames = ('beta', 'gamma', 'rho')\nend = 2",
+                "pattern = 1\nend = 2",
+            ),
+            10_000,
+        )
+        .expect_err("miss");
+        assert_eq!(failure.code, ToolErrorCode::NoMatch);
+        let text = format!("{} {}", failure.message, failure.remedy);
+        for part in [
+            "closest place is line 3, where 2 of its 3 lines",
+            "you sent: names = ('beta', 'gamma', 'rho')",
+            "line 4:   names = ('a', 'b')",
+            "     5\tend = 2",
+        ] {
+            assert!(text.contains(part), "{part}\n{text}");
+        }
+    }
+
+    #[test]
+    fn an_edit_that_was_already_made_says_so() {
+        let (_dir, path) = temp_file(b"one\nresult = compute(7)\n");
+        let failure = edit(
+            &request(path, "result = compute(old, 3)", "result = compute(7)"),
+            10_000,
+        )
+        .expect_err("miss");
+        let text = format!("{} {}", failure.message, failure.remedy);
+        assert!(text.contains("already there, at line 2"), "{text}");
+    }
+
+    #[test]
+    fn a_miss_with_nothing_alike_does_not_guess() {
+        let (_dir, path) = temp_file(b"one\n\n}\n");
+        let failure = edit(&request(path, "zebra\n}", "x"), 10_000).expect_err("miss");
+        let text = format!("{} {}", failure.message, failure.remedy);
+        assert!(text.contains("none of its lines are there"), "{text}");
     }
 
     #[test]

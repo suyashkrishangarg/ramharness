@@ -138,7 +138,8 @@ impl Notifier for LineWriter {
 /// Serves the control plane on stdin/stdout until stdin closes.
 pub async fn serve_stdio(server: Arc<Server>) -> Result<(), ServerError> {
     let notifier: Arc<dyn Notifier> = Arc::new(LineWriter::new(tokio::io::stdout()));
-    connection_loop(server, tokio::io::stdin(), notifier).await
+    let lines = request_lines(tokio::io::stdin());
+    run_requests(server, lines, notifier, true).await
 }
 
 /// Serves the control plane on a Unix domain socket until the process exits.
@@ -520,6 +521,13 @@ pub async fn connection_loop<R>(
 where
     R: AsyncRead + Unpin + Send + 'static,
 {
+    run_requests(server, request_lines(reader), notifier, false).await
+}
+
+fn request_lines<R>(reader: R) -> mpsc::UnboundedReceiver<String>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+{
     let (lines_tx, lines_rx) = mpsc::unbounded_channel::<String>();
     tokio::spawn(async move {
         let mut lines = BufReader::new(reader).lines();
@@ -529,13 +537,16 @@ where
             }
         }
     });
-    run_requests(server, lines_rx, notifier).await
+    lines_rx
 }
 
+/// `only_client`: nobody else can connect to `server`, so once `lines` ends
+/// nobody is left to approve anything.
 async fn run_requests(
     server: Arc<Server>,
     mut lines: mpsc::UnboundedReceiver<String>,
     notifier: Arc<dyn Notifier>,
+    only_client: bool,
 ) -> Result<(), ServerError> {
     let mut tasks = JoinSet::new();
     // Broadcasts (approval requests, `ask_user` questions, other clients'
@@ -573,6 +584,11 @@ async fn run_requests(
                 eprintln!("ramharness: could not write a response: {err}");
             }
         });
+    }
+    // Requests already sent still finish. Without this, one that waits for an
+    // approval kept the engine alive for days after its app was gone.
+    if only_client {
+        server.approvals().close();
     }
     while let Some(joined) = tasks.join_next().await {
         if let Err(err) = joined {
@@ -760,7 +776,7 @@ mod platform {
         });
 
         let notifier: Arc<dyn Notifier> = Arc::new(ChannelWriter { tx: out_tx });
-        run_requests(server, lines_rx, notifier).await
+        run_requests(server, lines_rx, notifier, false).await
     }
 
     struct ChannelWriter {
@@ -879,6 +895,42 @@ mod tests {
         .expect("json");
         assert_eq!(message["method"], "approval/request");
         assert_eq!(message["params"]["approval_id"], 7);
+    }
+
+    #[tokio::test]
+    async fn an_approval_does_not_outlive_the_only_client() {
+        let (_temp, server) = test_server().await;
+        let ask = || {
+            ram_policy::ApprovalRequest::new(
+                "a",
+                "bash",
+                "ls",
+                Value::Null,
+                std::time::Duration::from_secs(3600),
+            )
+        };
+        let ended = || {
+            let (_, lines) = mpsc::unbounded_channel();
+            lines
+        };
+        let approvals = server.approvals().clone();
+        let id = approvals.register(ask()).expect("register");
+        let notifier: Arc<dyn Notifier> = Arc::new(NullNotifier);
+
+        // Another client may still answer: the request stays.
+        run_requests(server.clone(), ended(), notifier.clone(), false)
+            .await
+            .expect("loop");
+        assert_eq!(approvals.pending().expect("pending").len(), 1);
+
+        run_requests(server.clone(), ended(), notifier, true)
+            .await
+            .expect("loop");
+        assert_eq!(
+            approvals.wait(id).expect("outcome"),
+            ram_policy::ApprovalOutcome::Cancelled
+        );
+        assert!(approvals.register(ask()).is_err());
     }
 
     #[tokio::test]

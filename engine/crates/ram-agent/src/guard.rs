@@ -76,6 +76,8 @@ pub struct RepeatGuard {
     visible: HashSet<String>,
     /// The look that came back the same most recently, and how often.
     looked: Option<(String, u32)>,
+    /// Whether the model was already asked to stop and think this turn.
+    steered: bool,
 }
 
 /// A call's result, and how often it came back the same.
@@ -184,6 +186,41 @@ impl RepeatGuard {
             ));
         }
         Some(text)
+    }
+
+    /// Repeats of one call after which the model is asked to stop and think.
+    pub const STEER_AT: u32 = 4;
+
+    /// Once a turn, when the model goes round in a circle: what to tell it.
+    /// The caller gives it one step without tools to answer. More of the same
+    /// context makes a loop more likely; words about what is known break it.
+    pub fn circling(&mut self) -> Option<String> {
+        if self.steered {
+            return None;
+        }
+        let over = |last: &Option<(String, u32)>| {
+            last.clone().filter(|(_, count)| *count >= Self::STEER_AT)
+        };
+        let (tool, count, outcome) = if let Some((tool, count)) = over(&self.worst) {
+            (tool, count, "it failed each time")
+        } else if let Some((tool, count)) = over(&self.looked) {
+            (tool, count, "the answer was the same each time")
+        } else {
+            return None;
+        };
+        self.steered = true;
+        // It gets a few more tries, not a full new round.
+        for failures in self.failures.values_mut() {
+            *failures = (*failures).min(2);
+        }
+        for seen in self.results.values_mut() {
+            seen.count = seen.count.min(3);
+        }
+        self.worst = None;
+        self.looked = None;
+        Some(format!(
+            "[harness] You are going in a circle: the same `{tool}` call {count} times, and {outcome}. This step has no tools. Answer in a few sentences: what do you know now about the task, which file and lines have to change, and what exactly will you do next? If something is missing, name a different way to find it."
+        ))
     }
 
     /// Records a call the permission policy refused and returns a note for

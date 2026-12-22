@@ -180,6 +180,30 @@ impl Skills {
     }
 
     /// Answers a `skill` call: the skill's instructions, or one bundled file.
+    /// What `/name words` means when `name` is a skill: use it for the words.
+    /// The model loads it with the skill tool, as if it had chosen it.
+    pub fn expansion(&self, prompt: &str) -> Option<crate::commands::Expansion> {
+        let rest = prompt.trim_start().strip_prefix('/')?;
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let (name, args) = rest.split_at(end);
+        self.skills.iter().find(|skill| skill.name == name)?;
+        let args = args.trim();
+        let mut prompt =
+            format!("Use the `{name}` skill: load it with the {SKILL_TOOL} tool and follow it.");
+        if !args.is_empty() {
+            prompt.push_str("\n\n");
+            prompt.push_str(args);
+        }
+        Some(crate::commands::Expansion {
+            name: name.to_string(),
+            args: args.to_string(),
+            source: "skill",
+            prompt,
+            shell: Vec::new(),
+            from_workspace: false,
+        })
+    }
+
     pub fn answer(&self, arguments: &serde_json::Value) -> String {
         let Some(name) = arguments.get("name").and_then(serde_json::Value::as_str) else {
             return "invalid_arguments: `name` is required.\nRemedy: pass one of the listed \
@@ -569,6 +593,13 @@ mod tests {
             "no front matter here",
         );
         let skills = Skills::discover(workspace.path(), Some(home.path()));
+        let asked = skills.expansion("/deploy to staging").expect("a skill");
+        assert_eq!(
+            asked.prompt,
+            "Use the `deploy` skill: load it with the skill tool and follow it.\n\nto staging"
+        );
+        assert_eq!(skills.expansion("/usr/bin"), None);
+        assert_eq!(skills.expansion("deploy it"), None);
         let listed: Vec<(&str, &str)> = skills
             .list()
             .iter()
