@@ -160,7 +160,9 @@ function Chats() {
         continue;
       }
       const key = group === 'date' ? relativeDay(r.updated_at_ms) : (s.projectAt(meta.project)?.name ?? (meta.project === s.looseFolder ? 'No folder' : 'Other folders'));
-      groups.set(key, [...(groups.get(key) ?? []), r]);
+      const list = groups.get(key);
+      if (list) list.push(r);
+      else groups.set(key, [r]);
     }
     return { pinned, groups: [...groups.entries()], loose };
   }, [s.sessions, s.meta, s.activeProject, s.projects, scope, group, archived]);

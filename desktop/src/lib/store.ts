@@ -1356,7 +1356,6 @@ export class Store {
       .catch((e) => this.toast(String(e.message ?? e), 'error'));
   }
 
-  /** Whether a model takes images, when its provider's list says so. */
   /** What the engine cannot find out by itself about a model. */
   private aboutModel(route: string): { vision?: boolean; context_window?: number } {
     const info = this.modelInfo(route);

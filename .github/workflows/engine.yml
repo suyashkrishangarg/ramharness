@@ -13,6 +13,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   RUST_MIN_STACK: "33554432"
+  CARGO_NET_RETRY: 10
 
 jobs:
   engine:
@@ -45,6 +46,10 @@ jobs:
       - name: Red team adversarial suite
         run: cargo test --workspace --locked --test red_team --test shell_corpus
 
+      # Here, because it reads the program the tests built.
+      - name: Branding audit
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\branding-audit.ps1
+
   # Beside the tests, so neither waits for the other.
   checks:
     name: checks (windows x64)
@@ -73,9 +78,6 @@ jobs:
 
       - name: Clippy the ramharness crates
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      - name: Branding audit
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\branding-audit.ps1
 
       - name: Event log throughput floor
         run: cargo test -p ram-events --release --locked throughput_meets_the_c1_2_floor -- --nocapture

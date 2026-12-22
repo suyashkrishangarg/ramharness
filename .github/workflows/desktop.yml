@@ -33,6 +33,9 @@ concurrency:
   group: desktop-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_NET_RETRY: 10
+
 jobs:
   macos:
     name: mac app (${{ matrix.label }})

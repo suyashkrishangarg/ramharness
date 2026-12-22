@@ -165,11 +165,13 @@ pub fn sees_images(model: &str) -> bool {
     tokens
         .iter()
         .any(|token| matches!(*token, "vl" | "vision" | "omni" | "multimodal"))
-        || [
-            "gemini", "gpt-4o", "gpt-4.1", "gpt-5", "claude", "llava", "pixtral",
-        ]
-        .iter()
-        .any(|family| name.starts_with(family))
+        || ["gemini", "gpt-4o", "gpt-4.1", "claude", "llava", "pixtral"]
+            .iter()
+            .any(|family| name.starts_with(family))
+        || name.strip_prefix("gpt-").is_some_and(|rest| {
+            let digits = rest.split(|c: char| !c.is_ascii_digit()).next();
+            digits.is_some_and(|major| major.parse::<u32>().is_ok_and(|major| major >= 5))
+        })
 }
 
 #[cfg(test)]
@@ -222,6 +224,8 @@ mod tests {
             "qwen/qwen2.5-vl-7b-instruct",
             "gemini-3.5-flash-lite",
             "openai/gpt-4o-mini",
+            "gpt-5-mini",
+            "openai/gpt-6.2-sol",
             "meta/llama-3.2-11b-vision-instruct",
         ] {
             assert!(sees_images(model), "{model}");
@@ -230,6 +234,7 @@ mod tests {
             "nvidia/nemotron-3.5-bolt-e4b",
             "qwen/qwen4-35b-a3b",
             "deepseek-v4",
+            "openai/gpt-oss-120b",
             "devlin-7b",
         ] {
             assert!(!sees_images(model), "{model}");

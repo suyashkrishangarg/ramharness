@@ -13,7 +13,7 @@ page, the grouped search and the notification switches. v0.4.4 adds kinds and ke
 "Pick up" on a new chat, shortcuts that can be changed, a rule editor, tidying old chats, starting
 with the computer, several keys for one provider, and a pass over every page with an accessibility
 checker. **Still open:** pictures of the artifacts and a place for code in the Library, the plan's
-usage beside the account, a Pinned section that folds, a drawing in the empty chat list, a code
+usage beside the account, a drawing in the empty chat list, a code
 theme and font.
 
 **Order of work:** 1 = first, 2 = next, 3 = later. "No" = we will not copy it, with the reason.

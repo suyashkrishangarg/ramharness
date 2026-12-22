@@ -55,7 +55,9 @@ export function groupBy(rows: UsageRow[], key: (r: UsageRow) => string): { key: 
   const groups = new Map<string, UsageRow[]>();
   for (const r of rows) {
     const k = key(r);
-    groups.set(k, [...(groups.get(k) ?? []), r]);
+    const list = groups.get(k);
+    if (list) list.push(r);
+    else groups.set(k, [r]);
   }
   return [...groups]
     .map(([k, list]) => ({ key: k, sum: sum(list) }))
