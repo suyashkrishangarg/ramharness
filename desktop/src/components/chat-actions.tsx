@@ -15,10 +15,20 @@ export async function pickProject(): Promise<void> {
 }
 
 /** The folders to work in, with one more to open. */
+/** The end of a path, which says the most: "…\\projects\\shop". */
+export function shortPath(path: string, most = 38): string {
+  if (path.length <= most) return path;
+  const sep = path.includes('\\') ? '\\' : '/';
+  const parts = path.split(sep);
+  let end = parts.pop()!;
+  while (parts.length && end.length + parts[parts.length - 1].length + 3 <= most) end = `${parts.pop()}${sep}${end}`;
+  return `…${sep}${end}`;
+}
+
 export function projectEntries(chat: Chat): MenuEntry[] {
   const list = store.projects.map((p) => ({
     label: p.name,
-    desc: p.path,
+    desc: shortPath(p.path),
     icon: Icon.Folder,
     on: store.activeProject === p.path,
     run: () => store.selectProject(p.path),

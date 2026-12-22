@@ -21,7 +21,6 @@ function when(ms: number): string {
 function Editor({ start, onDone }: { start: Schedule; onDone: () => void }) {
   const s = useStore();
   const [v, setV] = useState(start);
-  const [models, setModels] = useState(false);
   const set = (patch: Partial<Schedule>) => setV({ ...v, ...patch });
   const ready = v.name.trim() && v.prompt.trim() && v.project;
   return (
@@ -84,12 +83,9 @@ function Editor({ start, onDone }: { start: Schedule; onDone: () => void }) {
         </label>
         <div className="field">
           <span>Model</span>
-          <span style={{ position: 'relative' }}>
-            <button type="button" className="btn" onClick={() => setModels(!models)}>
-              {v.model ? modelName(v.model) : 'Default'} <Icon.ChevronDown size={13} />
-            </button>
-            {models && <ModelPicker current={v.model || s.defaultRoute} onPick={(model) => set({ model })} onClose={() => setModels(false)} />}
-          </span>
+          <ModelPicker current={v.model || s.defaultRoute} onPick={(model) => set({ model })}>
+            {v.model ? modelName(v.model) : 'Default'} <Icon.ChevronDown size={13} />
+          </ModelPicker>
         </div>
       </div>
       <div className="save-bar">

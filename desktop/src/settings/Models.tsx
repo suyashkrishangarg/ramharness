@@ -1,5 +1,4 @@
 // The default model and how it answers.
-import { useState } from 'react';
 import { joinPath } from '../lib/bridge';
 import { useStore } from '../lib/store';
 import { Row } from '../components/common';
@@ -12,35 +11,25 @@ import { JsonFile } from './Files';
 
 function DefaultModel() {
   const s = useStore();
-  const [open, setOpen] = useState(false);
   const route = s.newChatRoute;
   return (
-    <div style={{ position: 'relative' }}>
-      <button className="btn" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {modelName(route)} <span className="d">{providerName(route)}</span>
-        <Icon.ChevronDown size={13} />
-      </button>
-      {open && <ModelPicker up={false} current={route} onPick={(r) => s.update({ defaultModel: r, lastModel: '' })} onClose={() => setOpen(false)} />}
-    </div>
+    <ModelPicker align="end" current={route} onPick={(r) => s.update({ defaultModel: r, lastModel: '' })}>
+      {modelName(route)} <span className="d">{providerName(route)}</span>
+      <Icon.ChevronDown size={13} />
+    </ModelPicker>
   );
 }
 
 export function Models() {
   const s = useStore();
   const v = s.settings;
+  const route = s.newChatRoute;
   const styles = useCli<{ selected: string; styles: { name: string; description: string; source: string }[] }>(['output-styles']);
   return (
     <Page title="Models" lead="Which model new chats use, and how the agent works with it.">
       <Section title="Default">
         <Row title="Model for new chats" desc="Follows the model you pick in a chat.">
           <DefaultModel />
-        </Row>
-        <Row stack title="How it answers" desc="What new chats start with. Each chat can change it from the model button in the message box.">
-          <ModelTuning
-            route={s.newChatRoute}
-            settings={v.modelSettings}
-            onChange={(patch) => s.update({ modelSettings: patched(v.modelSettings, patch) })}
-          />
         </Row>
         <Row title="Agent profile" desc="Standard has file tools; minimal has one shell tool; chat has no tools.">
           <select className="select" value={v.profile} onChange={(e) => s.update({ profile: e.target.value as typeof v.profile })}>
@@ -60,6 +49,9 @@ export function Models() {
             ))}
           </select>
         </Row>
+      </Section>
+      <Section title={`How ${modelName(route)} answers`} lead="Each model keeps its own settings. A chat can change them from the model button in the message box.">
+        <ModelTuning route={route} settings={v.tuning[route] ?? {}} onChange={(patch) => s.update({ tuning: { ...v.tuning, [route]: patched(v.tuning[route] ?? {}, patch) } })} />
       </Section>
       <Section title="Your models" lead="Starred models are in the short model menu. Star more of them in the window with all models.">
         {v.favoriteModels.map((m) => (

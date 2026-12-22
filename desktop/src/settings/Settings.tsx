@@ -1,10 +1,12 @@
 // The settings window: its list of pages, and the page that is open.
+import { useEffect, useRef, useState } from 'react';
 import { type SettingsPage, useStore } from '../lib/store';
 import { useDismiss } from '../components/common';
 import * as Icon from '../components/icons';
 import { About, Shortcuts } from './About';
 import { Addons, isAddon } from './Addons';
 import { Connectors } from './Connectors';
+import { findSettings } from './find';
 import { Engine } from './Engine';
 import { General } from './General';
 import { Memory } from './Memory';
@@ -51,13 +53,44 @@ export function Settings() {
   const s = useStore();
   const page = s.settingsPage;
   const ref = useDismiss<HTMLDivElement>(!!page, () => s.openSettings(null));
+  const [query, setQuery] = useState('');
+  const [target, setTarget] = useState('');
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (!page) setQuery(''); }, [page]);
+  // Shows the row that was searched for, once its page is there.
+  useEffect(() => {
+    if (!target) return;
+    const at = [...(body.current?.querySelectorAll('.lbl b, h4, h3') ?? [])].find((el) => el.textContent?.trim() === target);
+    const row = at?.closest('.row') ?? at;
+    row?.scrollIntoView({ block: 'center' });
+    row?.classList.add('found');
+    const gone = window.setTimeout(() => { row?.classList.remove('found'); setTarget(''); }, 1600);
+    return () => window.clearTimeout(gone);
+  }, [target, page]);
   if (!page) return null;
+  const hits = findSettings(query);
+  const go = (h: (typeof hits)[number]) => {
+    s.openSettings(h.page);
+    setTarget(h.title);
+  };
   return (
     <div className="overlay">
       <div className="modal settings" ref={ref} role="dialog" aria-label="Settings">
         <nav>
           <h2>Settings</h2>
-          {NAV.map((g) => (
+          <input
+            className="input sm"
+            placeholder="Search settings"
+            aria-label="Search settings"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && hits[0]) go(hits[0]); }}
+          />
+          {query.trim() && hits.map((h) => (
+            <button key={h.page + h.title} className="hit" onClick={() => go(h)}><span>{h.title}</span><span className="d">{h.where}</span></button>
+          ))}
+          {query.trim() && !hits.length && <p className="menu-note">Nothing matches.</p>}
+          {!query.trim() && NAV.map((g) => (
             <div key={g.group}>
               <div className="nav-label">{g.group}</div>
               {g.items.map((it) => (
@@ -68,7 +101,7 @@ export function Settings() {
             </div>
           ))}
         </nav>
-        <div className="page">
+        <div className="page" ref={body}>
           <button className="icon-btn close" title="Close (Esc)" onClick={() => s.openSettings(null)}>
             <Icon.X size={17} />
           </button>

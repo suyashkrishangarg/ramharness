@@ -109,7 +109,7 @@ export class Chat {
     s: AppSettings,
   ) {
     this.model = s.lastModel || s.defaultModel;
-    this.modelSettings = s.modelSettings;
+    this.modelSettings = s.tuning[this.model] ?? {};
     this.plan = s.planByDefault;
     this.mode = s.permissionMode;
   }

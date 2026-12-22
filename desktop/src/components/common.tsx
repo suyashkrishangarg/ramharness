@@ -11,7 +11,7 @@ export function useDismiss<T extends HTMLElement>(open: boolean, close: () => vo
   useEffect(() => {
     if (!open) return;
     // A question on top is answered first.
-    const asking = () => !!document.querySelector('dialog[open]');
+    const asking = () => !!document.querySelector('dialog[open], .menu');
     const onDown = (e: MouseEvent) => {
       if (asking()) return;
       if (ref.current && !ref.current.contains(e.target as Node)) close();

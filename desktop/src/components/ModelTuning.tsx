@@ -1,7 +1,7 @@
 // The settings a model takes, drawn from what the engine says about its provider.
 
-import { useEffect, useState } from 'react';
-import { EFFORTS, type ModelSettings, type SettingSpec, providerName, typed } from '../lib/models';
+import { useEffect, useRef, useState } from 'react';
+import { EFFORTS, type ModelSettings, type SettingSpec, modelName, providerName, typed } from '../lib/models';
 import { useStore } from '../lib/store';
 import * as Icon from './icons';
 
@@ -9,19 +9,16 @@ type Change = (patch: ModelSettings) => void;
 
 const SEEDS = 1_000_000;
 
+/** Settings people reach for; the others wait behind "More". */
+const COMMON = ['effort', 'temperature', 'max_tokens', 'thinking_budget'];
+
 function Choice({ spec, value, disabled, set }: { spec: SettingSpec; value: unknown; disabled?: boolean; set: (v: unknown) => void }) {
-  const now = String(value ?? '');
   return (
-    <div className="seg effort" role="radiogroup" aria-label={spec.label}>
-      {['', ...(spec.choices ?? [])].map((c) => {
-        const known = spec.name === 'effort' || !c ? EFFORTS[c] : undefined;
-        return (
-          <button key={c} role="radio" aria-checked={now === c} disabled={disabled} title={known?.desc} className={now === c ? 'on' : ''} onClick={() => set(c || null)}>
-            {known?.label ?? c.charAt(0).toUpperCase() + c.slice(1)}
-          </button>
-        );
-      })}
-    </div>
+    <select className="select" aria-label={spec.label} value={String(value ?? '')} disabled={disabled} onChange={(e) => set(e.target.value || null)}>
+      {['', ...(spec.choices ?? [])].map((c) => (
+        <option key={c} value={c}>{(spec.name === 'effort' || !c ? EFFORTS[c]?.label : undefined) ?? c.charAt(0).toUpperCase() + c.slice(1)}</option>
+      ))}
+    </select>
   );
 }
 
@@ -75,7 +72,7 @@ function Field({ spec, value, set }: { spec: SettingSpec; value: unknown; set: (
       <input
         className="input"
         inputMode={whole ? 'numeric' : undefined}
-        placeholder={whole ? 'Auto' : 'None. Separate them with commas'}
+        placeholder={whole ? 'Auto' : 'None'}
         aria-label={spec.label}
         value={text}
         onChange={(e) => setText(whole ? e.target.value.replace(/\D/g, '') : e.target.value)}
@@ -89,17 +86,19 @@ function Field({ spec, value, set }: { spec: SettingSpec; value: unknown; set: (
 
 function SettingRow({ spec, value, ignored, off, onChange }: { spec: SettingSpec; value: unknown; ignored: boolean; off?: string; onChange: Change }) {
   const set = (v: unknown) => onChange({ [spec.name]: v });
-  const said = spec.name === 'effort' ? EFFORTS[String(value ?? '')]?.desc : spec.help;
+  const said = off ?? (ignored ? 'This model does not take it' : `${spec.help}${spec.kind === 'texts' ? '. Separate them with commas' : ''}`);
   return (
-    <div className="tune">
-      <div className="tune-row">
-        <span className="tune-label">{spec.label}</span>
-        <span className={`d ${ignored ? 'refused' : ''}`}>{off ?? (ignored ? 'This model does not take it' : said)}</span>
+    <div className="row tune">
+      <div className="lbl">
+        <b>{spec.label}</b>
+        <span className={ignored ? 'refused' : ''}>{said}</span>
       </div>
-      {spec.kind === 'choice' ? <Choice spec={spec} value={value} disabled={!!off} set={set} />
-        : spec.kind === 'switch' ? <Choice spec={{ ...spec, choices: ['on', 'off'] }} value={value === undefined ? '' : value ? 'on' : 'off'} set={(v) => set(v === null ? null : v === 'on')} />
-        : spec.kind === 'number' ? <Slider spec={spec} value={value} set={set} />
-        : <Field spec={spec} value={value} set={set} />}
+      <div className="ctl">
+        {spec.kind === 'choice' ? <Choice spec={spec} value={value} disabled={!!off} set={set} />
+          : spec.kind === 'switch' ? <Choice spec={{ ...spec, choices: ['on', 'off'] }} value={value === undefined ? '' : value ? 'on' : 'off'} set={(v) => set(v === null ? null : v === 'on')} />
+          : spec.kind === 'number' ? <Slider spec={spec} value={value} set={set} />
+          : <Field spec={spec} value={value} set={set} />}
+      </div>
     </div>
   );
 }
@@ -116,16 +115,16 @@ function OwnSettings({ known, settings, ignored, onChange }: { known: SettingSpe
     setValue('');
   };
   return (
-    <div className="tune">
-      <div className="tune-row">
-        <span className="tune-label">Anything else</span>
-        <span className="d">Sent to the provider as you type it</span>
+    <div className="row stack tune">
+      <div className="lbl">
+        <b>Anything else</b>
+        <span>A setting that is not listed, by the provider's own name. It is sent as you type it.</span>
       </div>
       {extra.map(([key, v]) => (
         <div key={key} className="tune-own">
           <code>{key}</code>
           <code>{JSON.stringify(v)}</code>
-          {ignored.includes(key) && <span className="d refused">not taken</span>}
+          {ignored.includes(key) && <span className="refused">not taken</span>}
           <button className="icon-btn sm" title={`Remove ${key}`} onClick={() => onChange({ [key]: null })}><Icon.X size={12} /></button>
         </div>
       ))}
@@ -142,24 +141,57 @@ export function ModelTuning({ route, settings, ignored = [], onChange }: { route
   const s = useStore();
   const specs = s.settingsFor(route);
   const thinks = s.modelInfo(route)?.reasoning !== false;
+  const rare = specs.filter((x) => !COMMON.includes(x.name));
+  const set = Object.keys(settings);
+  const known = (k: string) => COMMON.includes(k) && specs.some((x) => x.name === k);
+  const row = (spec: SettingSpec) => (
+    <SettingRow
+      key={spec.name}
+      spec={spec}
+      value={settings[spec.name]}
+      ignored={ignored.includes(spec.name)}
+      off={spec.name === 'effort' && !thinks ? 'This model does not think first' : undefined}
+      onChange={onChange}
+    />
+  );
+  const changed = set.filter((k) => !known(k)).length;
   return (
     <div className="tuning">
-      {specs.map((spec) => (
-        <SettingRow
-          key={spec.name}
-          spec={spec}
-          value={settings[spec.name]}
-          ignored={ignored.includes(spec.name)}
-          off={spec.name === 'effort' && !thinks ? 'This model does not think first' : undefined}
-          onChange={onChange}
-        />
-      ))}
-      <OwnSettings known={specs} settings={settings} ignored={ignored} onChange={onChange} />
-      {Object.keys(settings).length > 0 && (
-        <button className="picker-more" onClick={() => onChange(Object.fromEntries(Object.keys(settings).map((k) => [k, null])))}>
-          Set everything back to {providerName(route)}'s defaults
+      {specs.filter((x) => COMMON.includes(x.name)).map(row)}
+      <details className="more" open={changed > 0 || undefined}>
+        <summary><Icon.Chevron size={14} className="chev" /> More settings {changed > 0 && <span className="d">{changed} changed</span>}</summary>
+        {rare.map(row)}
+        <OwnSettings known={specs} settings={settings} ignored={ignored} onChange={onChange} />
+      </details>
+      {set.length > 0 && (
+        <button className="btn sm" onClick={() => onChange(Object.fromEntries(set.map((k) => [k, null])))}>
+          Back to {providerName(route)}'s defaults
         </button>
       )}
     </div>
+  );
+}
+
+/** The same, in a window over a chat. */
+export function TuningWindow({ onClose, ...p }: Parameters<typeof ModelTuning>[0] & { onClose: () => void }) {
+  const box = useRef<HTMLDialogElement>(null);
+  useEffect(() => box.current?.showModal(), []);
+  return (
+    <dialog
+      ref={box}
+      className="modal tune-window"
+      aria-label={`Settings for ${modelName(p.route)}`}
+      onCancel={(e) => { e.preventDefault(); onClose(); }}
+      onMouseDown={(e) => { e.stopPropagation(); if (e.target === box.current) onClose(); }}
+    >
+      <header>
+        <div>
+          <h4>{modelName(p.route)}</h4>
+          <span className="d">Settings for this model. Auto leaves it to {providerName(p.route)}.</span>
+        </div>
+        <button className="icon-btn" title="Close (Esc)" onClick={onClose}><Icon.X size={17} /></button>
+      </header>
+      <div className="tune-in"><ModelTuning {...p} /></div>
+    </dialog>
   );
 }

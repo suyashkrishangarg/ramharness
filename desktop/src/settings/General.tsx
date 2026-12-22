@@ -22,13 +22,9 @@ export function General() {
           </div>
         </Row>
         <Row title="Text size">
-          <div className="seg">
-            {[13, 14, 15, 16, 17].map((n) => (
-              <button key={n} className={v.fontSize === n ? 'on' : ''} onClick={() => s.update({ fontSize: n })} style={{ fontSize: n - 1 }}>
-                Aa
-              </button>
-            ))}
-          </div>
+          <select className="select" value={v.fontSize} onChange={(e) => s.update({ fontSize: Number(e.target.value) })}>
+            {[[13, 'Smallest'], [14, 'Small'], [15, 'Normal'], [16, 'Large'], [17, 'Largest']].map(([n, name]) => <option key={n} value={n}>{name}</option>)}
+          </select>
         </Row>
         <Row title="Conversation width">
           <div className="seg">
@@ -53,8 +49,12 @@ export function General() {
         <Row title="Generative UI" desc="Let the agent answer with charts, tables, choices and forms where they help.">
           <Switch on={v.generativeUi} onChange={(x) => s.update({ generativeUi: x })} />
         </Row>
-        <Row title="Show tool details" desc="Expand every tool call instead of summarizing it.">
-          <Switch on={v.expandTools} onChange={(x) => s.update({ expandTools: x })} />
+        <Row title="Steps in a chat" desc="What you see of the agent's work once it is done. While it works you see the last steps.">
+          <select className="select" value={v.steps} onChange={(e) => s.update({ steps: e.target.value as typeof v.steps })}>
+            <option value="summary">One line</option>
+            <option value="list">Every step</option>
+            <option value="details">Every step, with its output</option>
+          </select>
         </Row>
         <Row title="Show time and tokens" desc="Under each answer.">
           <Switch on={v.showTurnStats} onChange={(x) => s.update({ showTurnStats: x })} />

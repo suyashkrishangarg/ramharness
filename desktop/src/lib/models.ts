@@ -181,16 +181,25 @@ export function byInterest(a: ModelInfo, b: ModelInfo): number {
   return x === y ? b.id.localeCompare(a.id, undefined, { numeric: true }) : y - x;
 }
 
-/** What was changed, in a few words for the model button. */
-/** `ignored` are settings the model turned out not to take. */
-export function settingsLabel(settings: ModelSettings, ignored: string[] = []): string {
-  const { effort, temperature, ...rest } = Object.fromEntries(Object.entries(settings).filter(([name]) => !ignored.includes(name)));
-  const parts: string[] = [];
-  if (effort) parts.push(effort === 'off' ? 'No thinking' : (EFFORTS[String(effort)]?.label ?? String(effort)));
-  if (temperature !== undefined) parts.push(`${temperature}°`);
-  const more = Object.keys(rest).length;
-  if (more) parts.push(`+${more}`);
-  return parts.join(' · ');
+/** The effort in a word, for the model button; empty: the model's own. */
+export function effortLabel(settings: ModelSettings): string {
+  const effort = String(settings.effort ?? '');
+  return !effort ? '' : effort === 'off' ? 'No thinking' : (EFFORTS[effort]?.label ?? effort);
+}
+
+/** How `route` answers when it is picked: as it was left, else with the effort of the model before
+ * it when it takes that. Other settings suit one model, so they stay behind. */
+export function settingsOn(route: string, tuning: Record<string, ModelSettings>, before: ModelSettings, levels: string[] | undefined): ModelSettings {
+  if (tuning[route]) return tuning[route];
+  return before.effort && levels?.includes(String(before.effort)) ? { effort: before.effort } : {};
+}
+
+/** The models the short menu shows: the starred ones, then the last used, up to `most`. The current
+ * one is always among them, and picking one does not move the starred ones. */
+export function shortList(current: string, starred: string[], recent: string[], usable: (route: string) => boolean, most: number): string[] {
+  const all = [...new Set([...starred, ...recent])].filter((r) => r === current || usable(r));
+  const top = all.slice(0, most);
+  return !current || top.includes(current) ? top : [current, ...top.slice(0, most - 1)];
 }
 
 /** Merges a fresh list over the last one. A provider that could not be asked keeps its models, and

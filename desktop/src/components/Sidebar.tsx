@@ -10,7 +10,7 @@ import { chatEntries } from './chat-actions';
 import { confirmAction, relativeDay } from './common';
 import * as Icon from './icons';
 
-const RELEASES = 'https://github.com/suyashkrishangarg/ramharness/releases';
+const REPO = 'https://github.com/suyashkrishangarg/ramharness';
 const PAGE = 40;
 
 /** A title that turns into a field to rename the chat in. */
@@ -253,13 +253,16 @@ function AppMenu() {
       items={() => [
         { label: 'Settings', icon: Icon.Gear, kbd: 'Ctrl ,', run: () => s.openSettings('general') },
         { label: 'Keyboard shortcuts', icon: Icon.Keyboard, run: () => s.openSettings('shortcuts') },
+        {
+          label: 'Theme',
+          icon: s.dark ? Icon.Moon : Icon.Sun,
+          value: { light: 'Light', dark: 'Dark', system: 'System' }[s.settings.theme],
+          sub: () => [theme('light', 'Light', Icon.Sun), theme('dark', 'Dark', Icon.Moon), theme('system', 'Same as the system', Icon.Window)],
+        },
         'line',
-        { heading: 'Theme' },
-        theme('light', 'Light', Icon.Sun),
-        theme('dark', 'Dark', Icon.Moon),
-        theme('system', 'Same as the system', Icon.Window),
-        'line',
-        { label: "What's new", icon: Icon.Spark, run: () => void openUrl(RELEASES) },
+        { label: 'Guide', icon: Icon.Book, run: () => void openUrl(`${REPO}/blob/main/docs/guide.md`) },
+        { label: 'Report a problem', icon: Icon.Comment, run: () => void openUrl(`${REPO}/issues/new`) },
+        { label: "What's new", icon: Icon.Spark, run: () => void openUrl(`${REPO}/releases`) },
         { label: 'About and updates', icon: Icon.Info, run: () => s.openSettings('about') },
         { label: ENGINE[engine], icon: Icon.Cpu, run: () => s.openSettings('engine') },
       ]}

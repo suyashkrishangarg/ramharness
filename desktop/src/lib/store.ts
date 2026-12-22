@@ -29,7 +29,7 @@ import { type Schedule, nextRun } from './schedules';
 import { splitFiles } from './attach';
 import { branchAt, family, isListed, root } from './branches';
 import { Updater } from './updater';
-import { type ModelSettings, type ProviderInfo, merged, modelIdOf, modelName, nameProviders, patched, providerOf, settingsFor } from './models';
+import { type ModelSettings, type ProviderInfo, merged, modelIdOf, modelName, nameProviders, patched, providerOf, settingsFor, settingsOn } from './models';
 
 export * from './chat';
 
@@ -1012,7 +1012,7 @@ export class Store {
     if (!this.files.has(project)) void this.loadFiles(project);
     const chat = new Chat(sessionId, project, this.settings);
     chat.sessionId = sessionId;
-    chat.modelSettings = this.meta[sessionId]?.modelSettings ?? this.settings.modelSettings;
+    chat.modelSettings = this.meta[sessionId]?.modelSettings ?? {};
     chat.loading = true;
     this.chats.set(sessionId, chat);
     this.show(chat);
@@ -1319,13 +1319,17 @@ export class Store {
 
   async setModel(chat: Chat, route: string): Promise<void> {
     chat.model = route;
+    chat.modelSettings = settingsOn(route, this.settings.tuning, chat.modelSettings, this.settingsFor(route).find((x) => x.name === 'effort')?.choices);
+    chat.transcript.ignored = [];
     this.settings = { ...this.settings, lastModel: route };
     saveSettings(this.settings);
+    if (chat.sessionId) this.setMeta(chat.sessionId, { modelSettings: chat.modelSettings });
     this.emit();
     if (chat.live && chat.sessionId) {
       const engine = this.engines.get(chat.project);
       try {
         await engine?.request('session/model', { session_id: chat.sessionId, model: route, confirm: true, ...this.seesImages(route) });
+        await this.sendModelSettings(chat, engine);
         this.toast(chat.busy ? `${modelName(route)} answers from the next turn.` : `Now using ${modelName(route)}.`, 'ok');
       } catch (e) {
         this.toast(`Could not switch model: ${(e as Error).message}`, 'error');
@@ -1343,8 +1347,8 @@ export class Store {
   async setModelSettings(chat: Chat, patch: ModelSettings): Promise<void> {
     chat.modelSettings = patched(chat.modelSettings, patch);
     chat.transcript.ignored = [];
-    // New chats start where this one was left, as they do with the model.
-    this.settings = { ...this.settings, modelSettings: chat.modelSettings };
+    // The model keeps them: new chats with it start where this one was left.
+    this.settings = { ...this.settings, tuning: { ...this.settings.tuning, [chat.model || this.defaultRoute]: chat.modelSettings } };
     saveSettings(this.settings);
     if (chat.sessionId) this.setMeta(chat.sessionId, { modelSettings: chat.modelSettings });
     this.emit();

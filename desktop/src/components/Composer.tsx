@@ -6,7 +6,7 @@ import { native } from '../lib/bridge';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { MAX_FILE_CHARS, type TextFile, isLongPaste, isText, keptAt, withFiles, withNotes } from '../lib/attach';
 import { commandsFor, knownCommands, isLocal, rank } from '../lib/commands';
-import { EFFORTS, modelName, settingsLabel, typed } from '../lib/models';
+import { EFFORTS, effortLabel, modelName, typed } from '../lib/models';
 import type { PermissionMode } from '../lib/settings';
 import { type Attachment, type Chat, store } from '../lib/store';
 import { Menu, type MenuEntry } from './Menu';
@@ -16,10 +16,10 @@ import { formatTokens } from './common';
 import * as Icon from './icons';
 
 export const MODES: { id: PermissionMode; label: string; desc: string; icon: typeof Icon.Eye }[] = [
-  { id: 'read-only', label: 'Read only', desc: 'Looks and answers; changes nothing', icon: Icon.Eye },
-  { id: 'workspace-write', label: 'Edit project', desc: 'Changes files here; asks for the rest', icon: Icon.Pencil },
-  { id: 'danger-full-access', label: 'Full access', desc: 'Anything on this computer, without asking; no sandbox', icon: Icon.Zap },
-  { id: 'default', label: 'Sandbox only', desc: 'Never asks; the sandbox keeps it in this folder', icon: Icon.Shield },
+  { id: 'read-only', label: 'Read only', desc: 'Looks around and answers. Changes nothing.', icon: Icon.Eye },
+  { id: 'workspace-write', label: 'Edit project', desc: 'Changes files in this folder, and asks before commands.', icon: Icon.Pencil },
+  { id: 'danger-full-access', label: 'Full access', desc: 'Anything on this computer, without asking. No sandbox.', icon: Icon.Zap },
+  { id: 'default', label: 'Sandbox only', desc: 'Never asks. The sandbox keeps it in this folder.', icon: Icon.Shield },
 ];
 
 /** The engine's own output styles; a folder's or a plugin's are chosen in Settings. */
@@ -34,7 +34,7 @@ function modeEntries(chat: Chat): MenuEntry[] {
     { heading: 'What the agent may do' },
     ...MODES.map((m) => ({ label: m.label, desc: m.desc, icon: m.icon, on: !chat.plan && chat.mode === m.id, run: () => void store.setMode(chat, { mode: m.id, plan: false }) })),
     'line',
-    { label: 'Plan first', desc: 'Proposes a plan and changes nothing', icon: Icon.Plan, kbd: 'Shift Tab', on: chat.plan, run: () => void store.setMode(chat, { plan: !chat.plan }) },
+    { label: 'Plan first', desc: 'Proposes a plan and waits for your yes.', icon: Icon.Plan, kbd: 'Shift Tab', on: chat.plan, run: () => void store.setMode(chat, { plan: !chat.plan }) },
   ];
 }
 
@@ -297,6 +297,11 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
         return;
       }
     }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'u') {
+      e.preventDefault();
+      fileInput.current?.click();
+      return;
+    }
     if (e.key === 'Tab' && e.shiftKey) {
       e.preventDefault();
       void store.setMode(chat, { plan: !chat.plan });
@@ -388,10 +393,9 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
   };
 
   const addEntries = (): (MenuEntry | false)[] => [
-    { label: 'Add files or images', desc: 'Or drop or paste them here', icon: Icon.Paperclip, run: () => fileInput.current?.click() },
+    { label: 'Add files or images', icon: Icon.Paperclip, kbd: 'Ctrl U', run: () => fileInput.current?.click() },
     !!navigator.mediaDevices?.getDisplayMedia && {
       label: 'Take a screenshot',
-      desc: 'Of a window or a whole screen',
       icon: Icon.Camera,
       run: () => void takeScreenshot().then(
         (shot) => setImages((prev) => [...prev, shot].slice(0, 20)),
@@ -399,26 +403,28 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
       ),
     },
     { label: 'Mention a file', icon: Icon.At, kbd: '@', run: () => insert('@') },
-    { label: 'Research', desc: 'A report from many pages', icon: Icon.Search, run: () => { if (!s.allowNetwork) store.update({ allowNetwork: true }); setText((t) => `/research ${t}`); ta.current?.focus(); } },
-    { label: 'Use a command or skill', icon: Icon.Slash, kbd: '/', run: () => insert('/') },
+    { label: 'Commands and skills', icon: Icon.Slash, kbd: '/', run: () => insert('/') },
     'line',
-    { label: 'Let it use another folder…', icon: Icon.Folder, run: () => void addFolder() },
-    { label: 'Instructions for this folder', desc: 'AGENTS.md, read in every chat', icon: Icon.Book, run: () => store.openSettings('memory') },
-    { label: 'Connectors', icon: Icon.Plug, run: () => store.openSettings('connectors') },
-    'line',
-    { label: 'Web access', desc: 'For commands and tools', icon: Icon.Globe, on: s.allowNetwork, run: () => store.update({ allowNetwork: !s.allowNetwork }) },
+    { label: 'Research a topic', icon: Icon.Search, run: () => { if (!s.allowNetwork) store.update({ allowNetwork: true }); setText((t) => `/research ${t}`); ta.current?.focus(); } },
+    { label: 'Web access', icon: Icon.Globe, on: s.allowNetwork, run: () => store.update({ allowNetwork: !s.allowNetwork }) },
     {
-      label: 'Reply style',
-      icon: Icon.Pencil,
-      value: STYLES.find(([id]) => id === (s.outputStyle || 'default'))?.[1],
-      sub: () => STYLES.map(([id, label, desc]) => ({ label, desc, on: (s.outputStyle || 'default') === id, run: () => store.update({ outputStyle: id === 'default' ? '' : id }) })),
+      label: 'More',
+      icon: Icon.Dots,
+      sub: () => [
+        { label: 'Let it use another folder…', icon: Icon.Folder, run: () => void addFolder() },
+        { label: 'Instructions for this folder', icon: Icon.Book, run: () => store.openSettings('memory') },
+        { label: 'Connectors', icon: Icon.Plug, run: () => store.openSettings('connectors') },
+        'line',
+        { heading: 'Reply style' },
+        ...STYLES.map(([id, label, desc]) => ({ label, desc, on: (s.outputStyle || 'default') === id, run: () => store.update({ outputStyle: id === 'default' ? '' : id }) })),
+      ],
     },
   ];
 
   const mode = MODES.find((m) => m.id === chat.mode) ?? MODES[1];
   const ModeIcon = chat.plan ? Icon.Plan : mode.icon;
   const route = chat.model || store.defaultRoute;
-  const tuned = settingsLabel(chat.modelSettings, chat.transcript.ignored);
+  const effort = store.modelInfo(route)?.reasoning === false || chat.transcript.ignored.includes('effort') ? '' : effortLabel(chat.modelSettings);
   const canSend = !!text.trim() || images.length > 0 || attached.length > 0 || chat.notes.length > 0;
   const project = store.projects.find((p) => p.path === chat.project);
   const placeholder = chat.busy ? 'Add to what it is doing…' : chat.plan ? 'Describe what to plan…' : chat.temporary && hero ? 'Ask something you do not want to keep' : hero ? 'What should we work on?' : 'Reply…';
@@ -506,7 +512,7 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
         />
         <div className="composer-bar">
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => { void addFiles(e.target.files).then(() => { if (fileInput.current) fileInput.current.value = ''; }); }} />
-          <Menu title="Add files, folders and more" side="up" width={290} items={addEntries}><Icon.Plus size={18} /></Menu>
+          <Menu title="Add files, folders and more" side={hero ? 'down' : 'up'} width={250} items={addEntries}><Icon.Plus size={18} /></Menu>
           <span className="grow" />
           {WINDOWS && (
             <button
@@ -529,27 +535,24 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
       </div>
       <div className="under">
         {hero && (
-          <Menu className="chip-btn" title="The folder to work in" width={320} items={() => projectEntries(chat)}>
+          <Menu className="chip-btn" title="The folder to work in" width={320} search={store.projects.length > 6 ? 'Find a folder' : undefined} items={() => projectEntries(chat)}>
             <Icon.Folder size={15} />
             <span>{project?.name ?? 'No folder'}{chat.worktree && ', new worktree'}</span>
             <Icon.ChevronDown size={13} />
           </Menu>
         )}
-        <Menu className={`chip-btn ${chat.plan ? 'on' : ''}`} title="What the agent may do" side="up" width={300} items={() => modeEntries(chat)} open={menu === 'mode'} onOpen={(open) => setMenu(open ? 'mode' : null)}>
+        <Menu className={`chip-btn ${chat.plan ? 'on' : ''}`} title="What the agent may do" side={hero ? 'down' : 'up'} width={370} items={() => modeEntries(chat)} open={menu === 'mode'} onOpen={(open) => setMenu(open ? 'mode' : null)}>
           <ModeIcon size={15} />
           <span>{chat.plan ? 'Plan first' : mode.label}</span>
           <Icon.ChevronDown size={13} />
         </Menu>
         <span className="grow" />
         <ContextRing chat={chat} max={store.contextWindow(route)} />
-        <div className="anchor">
-          <button className="chip-btn" onMouseDown={(e) => menu === 'model' && e.stopPropagation()} onClick={() => setMenu(menu === 'model' ? null : 'model')} title={`${route}: model, effort and temperature`} aria-haspopup="dialog" aria-expanded={menu === 'model'}>
-            <span className="name">{modelName(route)}</span>
-            {tuned && <span className="tuned">{tuned}</span>}
-            <Icon.ChevronDown size={13} />
-          </button>
-          {menu === 'model' && <ModelPicker chat={chat} current={route} onPick={(r) => void store.setModel(chat, r)} onClose={() => setMenu(null)} />}
-        </div>
+        <ModelPicker className="chip-btn" chat={chat} current={route} side={hero ? 'down' : 'up'} align="end" onPick={(r) => void store.setModel(chat, r)} open={menu === 'model'} onOpen={(open) => setMenu(open ? 'model' : null)}>
+          <span className="name">{modelName(route)}</span>
+          {effort && <span className="tuned">{effort}</span>}
+          <Icon.ChevronDown size={13} />
+        </ModelPicker>
       </div>
     </div>
   );

@@ -2,7 +2,7 @@
 // the CLI also reads (permissions, routing, MCP) live in the engine's own
 // files and are edited there, so the terminal and the app agree.
 
-import type { ModelSettings } from './models';
+import { type ModelSettings, patched } from './models';
 
 export type Theme = 'system' | 'light' | 'dark';
 export type PermissionMode = 'default' | 'read-only' | 'workspace-write' | 'danger-full-access';
@@ -12,7 +12,8 @@ export interface AppSettings {
   fontSize: number;
   chatWidth: 'narrow' | 'normal' | 'wide';
   sendKey: 'enter' | 'ctrl-enter';
-  expandTools: boolean;
+  /** How much of the work a chat shows. */
+  steps: 'summary' | 'list' | 'details';
   showTurnStats: boolean;
   notifyOnDone: boolean;
   /** Ask the model for a short name for a new chat. */
@@ -31,8 +32,8 @@ export interface AppSettings {
   favoriteModels: string[];
   /** The last models picked, newest first. */
   recentModels: string[];
-  /** What new chats start with (effort, temperature and the rest); empty: the model's own. */
-  modelSettings: ModelSettings;
+  /** How each model answers (effort, temperature and the rest), by route; absent: its own way. */
+  tuning: Record<string, ModelSettings>;
   permissionMode: PermissionMode;
   planByDefault: boolean;
   allowNetwork: boolean;
@@ -68,7 +69,7 @@ export const DEFAULTS: AppSettings = {
   fontSize: 15,
   chatWidth: 'normal',
   sendKey: 'enter',
-  expandTools: false,
+  steps: 'summary',
   showTurnStats: true,
   notifyOnDone: true,
   nameChats: true,
@@ -80,7 +81,7 @@ export const DEFAULTS: AppSettings = {
   lastModel: '',
   favoriteModels: DEFAULT_MODELS,
   recentModels: [],
-  modelSettings: {},
+  tuning: {},
   permissionMode: 'workspace-write',
   planByDefault: false,
   allowNetwork: false,
@@ -106,7 +107,14 @@ export function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
-      const kept = { ...DEFAULTS, ...(JSON.parse(raw) as Partial<AppSettings>) };
+      const { modelSettings, expandTools, ...saved } = JSON.parse(raw) as Partial<AppSettings> & { modelSettings?: ModelSettings; expandTools?: boolean };
+      const kept = { ...DEFAULTS, ...saved };
+      // Before 0.4.3 one set of settings went with every model, and steps were open or shut.
+      const last = kept.lastModel || kept.defaultModel;
+      if (!saved.tuning && last && modelSettings && Object.keys(modelSettings).length)
+        // What was set for an open model means nothing to a ChatGPT plan.
+        kept.tuning = { [last]: last.startsWith('chatgpt:') ? patched({}, { effort: modelSettings.effort }) : modelSettings };
+      if (!saved.steps && expandTools) kept.steps = 'details';
       // Versions before 0.4 offered an offline test provider as a model.
       const real = (route: string) => route !== 'echo';
       return { ...kept, favoriteModels: kept.favoriteModels.filter(real), defaultModel: real(kept.defaultModel) ? kept.defaultModel : '', lastModel: real(kept.lastModel) ? kept.lastModel : '' };

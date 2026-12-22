@@ -1,113 +1,112 @@
-// Picks a model, and how it answers. A short menu holds the models people use and the effort;
-// every other model is in the browser that "All models" opens.
+// The button that says which model answers and how hard it thinks, and the short menu behind it.
+// Every model is in the window "All models" opens; the rest of its settings have a window too.
 
-import { type KeyboardEvent, type ReactNode, useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { EFFORTS, MANAGE_USAGE, modelName, providerName, providerOf } from '../lib/models';
+import { EFFORTS, MANAGE_USAGE, byInterest, modelIdOf, modelName, otherJob, providerName, providerOf, shortList } from '../lib/models';
 import { type Chat, useStore } from '../lib/store';
+import { Menu, type MenuEntry } from './Menu';
 import { ModelBrowser } from './ModelBrowser';
-import { ModelTuning } from './ModelTuning';
-import { useDismiss } from './common';
+import { TuningWindow } from './ModelTuning';
 import * as Icon from './icons';
 
-/** The menu shows the current model, the starred ones and the last used, up to this many. */
-const SHORT = 7;
+/** Models in the menu, and in the list beside it. */
+const SHORT = 5;
+const MORE = 9;
+const STALE = 5 * 60_000;
 
-/** Up and Down move through a menu's rows. */
-function walk(e: KeyboardEvent<HTMLElement>) {
-  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-  e.preventDefault();
-  const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)')];
-  const at = rows.indexOf(document.activeElement as HTMLElement);
-  rows[(at + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length]?.focus();
-}
+/** What the ends of the effort list mean; the levels between speak for themselves. */
+const EFFORT_TAGS: Record<string, string> = { '': "The model's choice", off: 'Fastest', max: 'Slowest' };
 
-function Item({ name, side, on, more, focus, title, onClick }: { name: ReactNode; side?: ReactNode; on?: boolean; more?: boolean; focus?: boolean; title?: string; onClick: () => void }) {
-  return (
-    <button className="pick-item" autoFocus={focus} aria-current={on || undefined} title={title} onClick={onClick}>
-      <span className="n">{name}</span>
-      {side && <span className="d">{side}</span>}
-      {on && <Icon.Check size={15} className="tick" />}
-      {more && <Icon.Chevron size={13} className="tick more" />}
-    </button>
-  );
-}
-
-export function ModelPicker({ current, onPick, onClose, chat, up = true }: {
+export function ModelPicker({ current, onPick, chat, children, className = 'btn', side = 'down', align = 'start', ...control }: {
   current: string;
   onPick: (route: string) => void;
-  onClose: () => void;
   /** With a chat, its effort and settings can be changed here too. */
   chat?: Chat;
-  up?: boolean;
+  children: ReactNode;
+  className?: string;
+  side?: 'up' | 'down';
+  align?: 'start' | 'end';
+  /** For the commands that open it. */
+  open?: boolean;
+  onOpen?: (open: boolean) => void;
 }) {
   const s = useStore();
-  const mine = [...new Set([...s.settings.favoriteModels, ...s.settings.recentModels])].filter((r) => r !== current && s.readiness(r) !== 'missing');
-  const [view, setView] = useState<'menu' | 'effort' | 'settings' | 'all'>(current || mine.length ? 'menu' : 'all');
-  const ref = useDismiss<HTMLDivElement>(true, onClose);
+  const [own, setOwn] = useState(false);
+  const [over, setOver] = useState<'models' | 'settings' | null>(null);
+  const provider = s.catalog.find((p) => p.name === providerOf(current));
+
+  const usable = (route: string) => {
+    if (s.readiness(route) === 'missing') return false;
+    const p = s.catalog.find((x) => x.name === providerOf(route));
+    const id = modelIdOf(route);
+    return !p || (p.models.length ? id === p.default_model || p.models.some((m) => m.id === id) : !p.error);
+  };
+  const short = shortList(current, s.settings.favoriteModels, s.settings.recentModels, usable, SHORT);
 
   const pick = (route: string) => {
     onPick(route);
     s.usedModel(route);
-    onClose();
+    setOver(null);
   };
-  if (view === 'all') return <ModelBrowser current={current} onPick={pick} onClose={onClose} />;
+  const row = (route: string, tag?: string): MenuEntry => ({ label: modelName(route), tag, numbered: true, on: route === current, title: route, run: () => pick(route) });
 
-  const box = (label: string, inside: ReactNode) => (
-    <div className={`pop picker ${up ? 'up' : 'down'}`} ref={ref} role="dialog" aria-label={label} onKeyDown={view === 'settings' ? undefined : walk}>{inside}</div>
-  );
-  const back = (title: string) => (
-    <button autoFocus className="pick-back" onClick={() => setView('menu')}>
-      <Icon.Chevron size={13} style={{ transform: 'rotate(180deg)' }} />
-      <span>{title}</span>
-    </button>
-  );
-  const effort = s.settingsFor(current).find((x) => x.name === 'effort');
-  const now = String(chat?.modelSettings.effort ?? '');
+  const more = (): MenuEntry => {
+    const all: MenuEntry = { label: 'All models…', icon: Icon.Search, run: () => setOver('models') };
+    const others = (provider?.models ?? []).filter((m) => !otherJob(m.id) && !short.includes(`${provider!.name}:${m.id}`));
+    if (!others.length) return all;
+    // A ChatGPT plan's list comes in OpenAI's own order.
+    if (provider!.name !== 'chatgpt') others.sort(byInterest);
+    return {
+      label: 'More models',
+      sub: () => [{ heading: providerName(current) }, ...others.slice(0, MORE).map((m) => row(`${provider!.name}:${m.id}`)), 'line', all],
+    };
+  };
 
-  if (chat && view === 'effort' && effort)
-    return box('Effort', (
-      <>
-        {back('Effort')}
-        {['', ...(effort.choices ?? [])].map((level) => (
-          <button key={level} className="pick-item tall" aria-current={now === level || undefined} onClick={() => { void s.setModelSettings(chat, { effort: level || null }); setView('menu'); }}>
-            <span className="n">{EFFORTS[level]?.label ?? level}<span className="d">{EFFORTS[level]?.desc}</span></span>
-            {now === level && <Icon.Check size={15} className="tick" />}
-          </button>
-        ))}
-      </>
-    ));
-  if (chat && view === 'settings')
-    return box('Model settings', (
-      <>
-        {back(`${modelName(current)} settings`)}
-        <div className="tune-list">
-          <ModelTuning route={current} settings={chat.modelSettings} ignored={chat.transcript.ignored} onChange={(patch) => void s.setModelSettings(chat, patch)} />
-        </div>
-      </>
-    ));
+  const effort = s.modelInfo(current)?.reasoning === false ? undefined : s.settingsFor(current).find((x) => x.name === 'effort');
+  const level = String(chat?.modelSettings.effort ?? '');
+  const changed = chat ? Object.keys(chat.modelSettings).filter((k) => k !== 'effort' && !chat.transcript.ignored.includes(k)).length : 0;
 
-  const changed = chat ? Object.keys(chat.modelSettings).filter((k) => k !== 'effort').length : 0;
-  const thinks = s.modelInfo(current)?.reasoning !== false;
-  return box('Choose a model', (
+  const items = () => [
+    { heading: 'Model' },
+    ...short.map((r) => row(r, providerName(r))),
+    more(),
+    ...(chat && current
+      ? [
+          'line' as const,
+          effort && {
+            label: 'Effort',
+            value: EFFORTS[level]?.label ?? level,
+            sub: (): MenuEntry[] => [
+              { note: 'More effort gives more careful answers. It takes longer and uses more tokens.' },
+              ...['', ...(effort.choices ?? [])].map((l) => ({
+                label: EFFORTS[l]?.label ?? l,
+                tag: EFFORT_TAGS[l],
+                numbered: true,
+                on: level === l,
+                run: () => void s.setModelSettings(chat, { effort: l || null }),
+              })),
+            ],
+          },
+          { label: 'Model settings…', tag: changed ? `${changed} changed` : undefined, run: () => setOver('settings') },
+        ]
+      : []),
+    ...(providerOf(current) === 'chatgpt' ? ['line' as const, { label: 'Using ChatGPT plan', icon: Icon.ChatGpt, tag: 'Manage usage', run: () => void openUrl(MANAGE_USAGE) }] : []),
+  ];
+
+  const setOpen = (open: boolean) => {
+    if (open) void s.loadCatalog(STALE);
+    // With nothing to choose from yet, the window with every provider says what to do.
+    if (open && !short.length) setOver('models');
+    else (control.onOpen ?? setOwn)(open);
+  };
+  return (
     <>
-      {(current ? [current, ...mine] : mine).slice(0, SHORT).map((r, i) => (
-        <Item key={r} focus={i === 0} name={modelName(r)} side={providerName(r)} on={r === current} title={r} onClick={() => pick(r)} />
-      ))}
-      <Item name="All models" more onClick={() => setView('all')} />
-      {chat && current && (
-        <>
-          <hr />
-          {effort && thinks && <Item name="Effort" side={EFFORTS[now]?.label ?? now} more onClick={() => setView('effort')} />}
-          <Item name="Model settings" side={changed ? `${changed} changed` : undefined} more onClick={() => setView('settings')} />
-        </>
-      )}
-      {providerOf(current) === 'chatgpt' && (
-        <>
-          <hr />
-          <Item name={<><Icon.ChatGpt size={14} /> Using ChatGPT plan</>} side="Manage usage" onClick={() => void openUrl(MANAGE_USAGE)} />
-        </>
-      )}
+      <Menu className={className} title={current ? `${current}. Change the model or its effort` : 'Choose a model'} width={300} align={align} side={side} items={items} open={control.open ?? own} onOpen={setOpen}>
+        {children}
+      </Menu>
+      {over === 'models' && <ModelBrowser current={current} onPick={pick} onClose={() => setOver(null)} />}
+      {over === 'settings' && chat && <TuningWindow route={current} settings={chat.modelSettings} ignored={chat.transcript.ignored} onChange={(patch) => void s.setModelSettings(chat, patch)} onClose={() => setOver(null)} />}
     </>
-  ));
+  );
 }

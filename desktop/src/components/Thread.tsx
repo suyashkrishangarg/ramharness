@@ -40,18 +40,20 @@ function AssistantBody({ text, streaming, chat }: { text: string; streaming: boo
 }
 
 type ToolItem = Extract<Item, { kind: 'tool' }>;
-type Block = { kind: 'item'; item: Item } | { kind: 'steps'; tools: ToolItem[]; key: string };
+type Work = Extract<Item, { kind: 'tool' | 'thinking' }>;
+type Block = { kind: 'item'; item: Item } | { kind: 'steps'; work: Work[]; key: string };
 
+/** Thoughts and tool calls that follow each other are one piece of work. */
 function blocks(items: Item[]): Block[] {
   const out: Block[] = [];
   for (const item of items) {
     const last = out[out.length - 1];
-    if (item.kind === 'tool') {
+    if (item.kind === 'tool' || item.kind === 'thinking') {
       // A question being asked shows as its own card below the thread.
-      if (item.tool === 'ask_user' && item.status === 'running') continue;
-      if (last && last.kind === 'steps') last.tools.push(item);
-      else out.push({ kind: 'steps', tools: [item], key: item.id });
-    } else out.push({ kind: 'item', item });
+      if (item.kind === 'tool' && item.tool === 'ask_user' && item.status === 'running') continue;
+      if (last && last.kind === 'steps') last.work.push(item);
+      else out.push({ kind: 'steps', work: [item], key: item.id });
+    } else if (item.kind !== 'assistant' || item.text || item.streaming) out.push({ kind: 'item', item });
   }
   return out;
 }
@@ -65,6 +67,7 @@ const VERBS: [RegExp, string, string, string, string][] = [
   [/^web_fetch/, 'Fetched', 'page', 'Fetching', 'Fetch'],
   [/^web_search/, 'Searched the web', '', 'Searching the web', 'Search the web'],
   [/^todo/, 'Updated the plan', '', 'Updating the plan', 'Update the plan'],
+  [/^skill/, 'Used', 'skill', 'Using', 'Use'],
   [/^exit_plan_mode/, 'Planned', '', 'Showing the plan', 'Show the plan'],
   [/^ask_user/, 'Asked you', '', 'Asking you', 'Ask you'],
   [/^(agent|subagent|spawn)/, 'Delegated', 'task', 'Delegating', 'Delegate'],
@@ -107,7 +110,8 @@ function ToolRow({ t, root, defaultOpen }: { t: ToolItem; root: string; defaultO
   const [open, setOpen] = useState(defaultOpen);
   const I = Icon.toolIcon(t.tool);
   const stats = t.change ? diffStats(t.change) : null;
-  const dur = t.startedAt && t.endedAt ? formatDuration(t.endedAt - t.startedAt) : '';
+  // Under a second says nothing worth reading.
+  const dur = t.startedAt && t.endedAt && t.endedAt - t.startedAt >= 1000 ? formatDuration(t.endedAt - t.startedAt) : '';
   const argText = t.args && !t.change ? JSON.stringify(t.args, null, 2) : '';
   return (
     <div className="tool">
@@ -182,37 +186,34 @@ function Thinking({ item, live }: { item: Extract<Item, { kind: 'thinking' }>; l
   );
 }
 
-function Steps({ tools, root, live }: { tools: ToolItem[]; root: string; live: boolean }) {
-  const expand = store.settings.expandTools;
-  const running = tools.some((t) => t.status === 'running');
+/** Rows shown while it works; the rest are a click away. */
+const LIVE_ROWS = 4;
+
+function Steps({ work, root, live, busy }: { work: Work[]; root: string; live: boolean; busy: boolean }) {
+  const mode = store.settings.steps;
   const [open, setOpen] = useState<boolean | null>(null);
-  const isOpen = open ?? (expand || running || live || tools.length <= 2);
+  const row = (w: Work) =>
+    w.kind === 'tool' ? <ToolRow key={w.id} t={w} root={root} defaultOpen={mode === 'details'} /> : <Thinking key={w.id} item={w} live={w.streaming && busy} />;
   // One step is one line; a heading above it would say the same thing twice.
-  if (tools.length === 1) {
-    return (
-      <div className="steps single">
-        <ToolRow t={tools[0]} root={root} defaultOpen={expand} />
-      </div>
-    );
-  }
-  const denied = tools.filter((t) => t.status === 'denied').length;
-  const failed = tools.filter((t) => t.status === 'failed').length;
-  const current = tools.find((t) => t.status === 'running');
+  if (work.length === 1) return <div className="steps single">{row(work[0])}</div>;
+  const tools = work.filter((w): w is ToolItem => w.kind === 'tool');
+  const isOpen = open ?? (mode !== 'summary' || live);
+  const count = (status: ToolItem['status']) => tools.filter((t) => t.status === status).length;
+  const changed = tools.reduce((n, t) => {
+    const d = t.change && t.status === 'done' ? diffStats(t.change) : { add: 0, del: 0 };
+    return { add: n.add + d.add, del: n.del + d.del };
+  }, { add: 0, del: 0 });
+  const rows = open === null && live && mode === 'summary' ? work.slice(-LIVE_ROWS) : work;
   return (
     <div className="steps">
-      <button className={`steps-head ${isOpen ? 'open' : ''}`} onClick={() => setOpen(!isOpen)}>
+      <button className={`steps-head ${isOpen ? 'open' : ''}`} onClick={() => setOpen(!isOpen)} aria-expanded={isOpen}>
         <Icon.Chevron size={14} className="chev" />
-        <span>{running && current ? `${toolLabel(current.tool, 'doing')}…` : describe(tools)}</span>
-        {denied > 0 && <span className="step-bad">· {denied} denied</span>}
-        {failed > 0 && <span className="step-bad">· {failed} failed</span>}
+        <span>{tools.length ? describe(tools) : 'Thought it through'}</span>
+        {changed.add + changed.del > 0 && <span><span className="stat-add">+{changed.add}</span> <span className="stat-del">−{changed.del}</span></span>}
+        {count('denied') > 0 && <span className="step-bad">{count('denied')} denied</span>}
+        {count('failed') > 0 && <span className="d">{count('failed')} failed</span>}
       </button>
-      {isOpen && (
-        <div className="steps-body">
-          {tools.map((t) => (
-            <ToolRow key={t.id} t={t} root={root} defaultOpen={expand} />
-          ))}
-        </div>
-      )}
+      {isOpen && <div className="steps-body">{rows.map(row)}</div>}
     </div>
   );
 }
@@ -324,8 +325,8 @@ export function Thread({ chat }: { chat: Chat }) {
         if (b.kind === 'steps') {
           return (
             <div key={b.key}>
-              <Steps tools={b.tools} root={chat.project} live={chat.busy && i === lastIndex} />
-              {made.filter((a) => b.tools.some((x) => x.id === a.madeBy)).map((a) => (
+              <Steps work={b.work} root={chat.project} live={chat.busy && i === lastIndex} busy={chat.busy} />
+              {made.filter((a) => b.work.some((x) => x.id === a.madeBy)).map((a) => (
                 <ArtifactCard key={a.id} chat={chat} id={a.id} title={a.title} kind={a.kind} live={chat.busy} />
               ))}
             </div>
@@ -338,15 +339,12 @@ export function Thread({ chat }: { chat: Chat }) {
             lastAnswer = '';
             return <UserMessage key={it.id} chat={chat} item={it} />;
           case 'assistant':
-            if (!it.text && !it.streaming) return null;
             lastAnswer = it.text;
             return (
               <div key={it.id} className="msg-ai">
                 <AssistantBody text={it.text} streaming={it.streaming && chat.busy} chat={chat} />
               </div>
             );
-          case 'thinking':
-            return <Thinking key={it.id} item={it} live={it.streaming && chat.busy} />;
           case 'note':
             return (
               <div key={it.id} className="note">{it.source}: {it.text}</div>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type ProviderInfo, byInterest, makerOf, matches, nameProviders, otherJob, providerName, merged, modelName, patched, settingsFor, settingsLabel } from './models';
+import { type ProviderInfo, byInterest, effortLabel, makerOf, matches, nameProviders, otherJob, providerName, merged, modelName, patched, settingsFor, settingsOn, shortList } from './models';
 
 describe('modelName', () => {
   it.each([
@@ -40,10 +40,27 @@ it('offers the effort levels a model lists', () => {
   expect(settingsFor('x:b', provider)[0].choices).toEqual(['off', 'low', 'high', 'xhigh', 'max']);
 });
 
-it('says only what was changed', () => {
-  expect(settingsLabel({})).toBe('');
-  expect(settingsLabel({ effort: 'low', temperature: 0.3, top_p: 0.9, seed: 1 })).toBe('Low · 0.3° · +2');
-  expect(settingsLabel({ effort: 'low', temperature: 0.3, seed: 1 }, ['temperature'])).toBe('Low · +1');
+it('says the effort in a word', () => {
+  expect(effortLabel({})).toBe('');
+  expect(effortLabel({ effort: 'max', temperature: 0.3 })).toBe('Max');
+  expect(effortLabel({ effort: 'off' })).toBe('No thinking');
+});
+
+it('keeps settings with the model they were made for', () => {
+  const tuning = { 'nim:a': { temperature: 1.5, seed: 7 } };
+  expect(settingsOn('nim:a', tuning, { effort: 'high' }, ['low', 'high'])).toEqual({ temperature: 1.5, seed: 7 });
+  expect(settingsOn('chatgpt:b', tuning, { effort: 'high', temperature: 1.5, seed: 7 }, ['low', 'high'])).toEqual({ effort: 'high' });
+  expect(settingsOn('chatgpt:b', tuning, { effort: 'max' }, ['low', 'high'])).toEqual({});
+  expect(settingsOn('x:c', {}, { effort: 'high' }, undefined)).toEqual({});
+});
+
+it('keeps the short menu steady, with the current model in it', () => {
+  const yes = () => true;
+  expect(shortList('x:b', ['x:a', 'x:b'], ['x:c'], yes, 5)).toEqual(['x:a', 'x:b', 'x:c']);
+  expect(shortList('x:z', ['x:a', 'x:b', 'x:c'], [], yes, 2)).toEqual(['x:z', 'x:a']);
+  expect(shortList('', ['x:a', 'x:b'], [], (r) => r === 'x:b', 5)).toEqual(['x:b']);
+  // The current one stays even when its provider cannot be asked.
+  expect(shortList('x:a', ['x:a', 'x:b'], [], () => false, 5)).toEqual(['x:a']);
 });
 
 it('unsets a setting with null', () => {
