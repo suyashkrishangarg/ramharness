@@ -31,7 +31,7 @@ export function General() {
         <Row title="Theme" desc="Follow the system, or choose.">
           <div className="seg">
             {(['system', 'light', 'dark'] as const).map((t) => (
-              <button key={t} className={v.theme === t ? 'on' : ''} onClick={() => s.update({ theme: t })}>
+              <button key={t} className={v.theme === t ? 'on' : ''} aria-pressed={v.theme === t} onClick={() => s.update({ theme: t })}>
                 {t === 'system' ? 'System' : t === 'light' ? <><Icon.Sun size={14} /> Light</> : <><Icon.Moon size={14} /> Dark</>}
               </button>
             ))}
@@ -45,7 +45,7 @@ export function General() {
         <Row title="Conversation width">
           <div className="seg">
             {(['narrow', 'normal', 'wide'] as const).map((w) => (
-              <button key={w} className={v.chatWidth === w ? 'on' : ''} onClick={() => s.update({ chatWidth: w })}>
+              <button key={w} className={v.chatWidth === w ? 'on' : ''} aria-pressed={v.chatWidth === w} onClick={() => s.update({ chatWidth: w })}>
                 {w[0].toUpperCase() + w.slice(1)}
               </button>
             ))}
@@ -58,8 +58,8 @@ export function General() {
       <Section title="Chat">
         <Row title="Send with" desc="The other combination adds a new line.">
           <div className="seg">
-            <button className={v.sendKey === 'enter' ? 'on' : ''} onClick={() => s.update({ sendKey: 'enter' })}>Enter</button>
-            <button className={v.sendKey === 'ctrl-enter' ? 'on' : ''} onClick={() => s.update({ sendKey: 'ctrl-enter' })}>{keys('Ctrl+Enter')}</button>
+            <button className={v.sendKey === 'enter' ? 'on' : ''} aria-pressed={v.sendKey === 'enter'} onClick={() => s.update({ sendKey: 'enter' })}>Enter</button>
+            <button className={v.sendKey === 'ctrl-enter' ? 'on' : ''} aria-pressed={v.sendKey === 'ctrl-enter'} onClick={() => s.update({ sendKey: 'ctrl-enter' })}>{keys('Ctrl+Enter')}</button>
           </div>
         </Row>
         <Row title="Generative UI" desc="Let the agent answer with charts, tables, choices and forms where they help.">
@@ -103,7 +103,7 @@ export function General() {
             <Switch on={v.stayInTray} onChange={(x) => s.update({ stayInTray: x })} />
           </Row>
         )}
-        <Row title="Quick question" desc={keys('Ctrl+Alt+Space opens a small box from any app. What you ask starts a chat.')}>
+        <Row title="Quick question" desc={`${keys(v.quickKeys || DEFAULTS.quickKeys)} opens a small box from any app. What you ask starts a chat.`}>
           <Switch on={!!v.quickKeys} onChange={(x) => s.update({ quickKeys: x ? DEFAULTS.quickKeys : '' })} />
         </Row>
       </Section>

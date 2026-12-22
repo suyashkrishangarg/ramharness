@@ -44,28 +44,47 @@ export function keyVariable(name: string): string {
 /** What went wrong, to follow "it". */
 const why = (error: string) => (error === 'not running' ? 'is not running' : error);
 
-function KeyRow({ k, stored, inEnv, onChange }: { k: BuiltIn; stored: boolean; inEnv: boolean; onChange: () => void }) {
+/** The saved keys of one provider: add, see and remove. With several, the engine moves to the next
+ * when one is at its limit. */
+function Keys({ name, provider, onChange }: { name: string; provider: string; onChange: () => void }) {
+  const [saved, setSaved] = useState<string[]>([]);
   const [val, setVal] = useState('');
-  const save = async (value: string) => {
-    try {
-      await native.secretSet(k.name, value);
-      setVal('');
-      onChange();
-      void store.refreshKeys().then(() => store.loadCatalog());
-      store.toast(value ? `${k.provider} key saved` : `${k.provider} key removed`, 'ok');
-      void store.renewEngines();
-    } catch (e) {
-      store.toast(String(e), 'error');
-    }
+  const load = useCallback(() => void native.secretList(name).then(setSaved, () => setSaved([])), [name]);
+  useEffect(load, [load]);
+  const after = (said: string) => {
+    load();
+    onChange();
+    void store.refreshKeys().then(() => store.loadCatalog());
+    void store.renewEngines();
+    store.toast(said, 'ok');
   };
+  const run = (work: Promise<void>, said: string) => work.then(() => after(said), (e) => store.toast(String(e), 'error'));
+  const add = () => {
+    if (!val.trim()) return;
+    void run(native.secretAdd(name, val), saved.length ? `Another ${provider} key added` : `${provider} key saved`);
+    setVal('');
+  };
+  return (
+    <div className="keys">
+      {saved.map((end, i) => (
+        <span key={i} className="key-chip">
+          <code>••••{end}</code>
+          <button className="icon-btn sm" title={`Remove ${saved.length > 1 ? 'this key' : `the ${provider} key`}`} onClick={() => void run(native.secretDrop(name, i), `${provider} key removed`)}><Icon.X size={12} /></button>
+        </span>
+      ))}
+      <input className="input" type="password" autoComplete="off" aria-label={`${provider} key`} placeholder={saved.length ? 'Add another key' : 'Paste key'} value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+      <button className={`btn sm ${val ? 'primary' : ''}`} disabled={!val.trim()} onClick={add}>{saved.length ? 'Add' : 'Save'}</button>
+    </div>
+  );
+}
+
+function KeyRow({ k, stored, inEnv, onChange }: { k: BuiltIn; stored: boolean; inEnv: boolean; onChange: () => void }) {
   return (
     <Row
       title={<span>{k.provider} {stored ? <span className="tag ok">Saved</span> : inEnv ? <span className="tag">From environment</span> : null}</span>}
       desc={k.url ? <a href="#" onClick={(e) => { e.preventDefault(); void openUrl(k.url!); }}>Get a key</a> : <code>{k.name}</code>}
     >
-      <input className="input" type="password" autoComplete="off" aria-label={`${k.provider} key`} placeholder={stored ? '••••••••  (replace)' : 'Paste key'} value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && val && void save(val)} style={{ width: 200 }} />
-      <button className={`btn sm ${val ? 'primary' : ''}`} disabled={!val} onClick={() => void save(val)}>Save</button>
-      {stored && <button className="btn sm danger" onClick={() => void save('')}>Remove</button>}
+      <Keys name={k.name} provider={k.provider} onChange={onChange} />
     </Row>
   );
 }
@@ -87,7 +106,7 @@ function ServerForm({ of, onDone }: { of?: ProviderInfo; onDone: () => void }) {
       const own = models.split(/[\s,]+/).filter(Boolean);
       const out = await store.cli(['providers', 'add', name, '--url', url.trim(), '--title', title.trim(), ...own.flatMap((m) => ['--model', m])]);
       if (out.code !== 0) return setSaid(failure(out));
-      if (key.trim()) await native.secretSet(keyVariable(name), key.trim());
+      if (key.trim()) await native.secretAdd(keyVariable(name), key.trim());
       const [found] = (await store.cliJson<{ providers: ProviderInfo[] }>(['models', name], true)).providers;
       void store.renewEngines();
       await store.loadCatalog();
@@ -111,7 +130,7 @@ function ServerForm({ of, onDone }: { of?: ProviderInfo; onDone: () => void }) {
       )}
       <label><span>Name</span><input className="input" autoFocus placeholder="My server" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
       <label><span>Address</span><input className="input" placeholder="https://api.example.com/v1" value={url} onChange={(e) => setUrl(e.target.value)} /></label>
-      <label><span>Key</span><input className="input" type="password" autoComplete="off" placeholder={of ? 'Leave empty to keep the saved one' : 'Not needed for most local servers'} value={key} onChange={(e) => setKey(e.target.value)} /></label>
+      <label><span>{of ? 'New key' : 'Key'}</span><input className="input" type="password" autoComplete="off" placeholder={of ? 'Added to the saved ones' : 'Not needed for most local servers'} value={key} onChange={(e) => setKey(e.target.value)} /></label>
       <label><span>Models</span><input className="input" placeholder="Only if the server does not list them" value={models} onChange={(e) => setModels(e.target.value)} /></label>
       {said && <p className="server-said" role="alert">{said}</p>}
       <div className="save-bar">
@@ -156,13 +175,14 @@ export function Providers() {
         {form === '' && <ServerForm onDone={() => setForm(null)} />}
         {servers.map((p) => form === p.name ? <ServerForm key={p.name} of={p} onDone={() => setForm(null)} /> : (
           <Row key={p.name} title={<span>{p.title} {p.error ? <span className="tag warn">Not answering</span> : <span className="tag ok">{p.models.length} models</span>}</span>} desc={<><code>{p.base_url}</code>{p.error && ` It ${why(p.error)}.`}</>}>
+            <Keys name={keyVariable(p.name)} provider={p.title!} onChange={load} />
             <button className="btn sm" onClick={() => setForm(p.name)}>Change</button>
             <button className="btn sm danger" onClick={() => void remove(p)}>Remove</button>
           </Row>
         ))}
         {!servers.length && form === null && <Row title="None yet" desc="Groq, DeepSeek, Mistral, LM Studio, your company's gateway and others." />}
       </Section>
-      <Section title="Built in" lead="raminfer and Ollama need no key: start them, and their models show up.">
+      <Section title="Built in" lead="With more than one key for a provider, the next one takes over when a key reaches its limit. raminfer and Ollama need no key.">
         {builtIn.map((k) => <KeyRow key={k.name} k={k} stored={!!stored[k.name]} inEnv={!!env[k.name]} onChange={load} />)}
       </Section>
       <button className="btn sm ghost" onClick={() => setAdvanced(!advanced)}>

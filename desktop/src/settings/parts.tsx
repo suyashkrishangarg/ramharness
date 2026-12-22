@@ -10,7 +10,7 @@ export function Page({ title, lead, children }: { title: string; lead?: ReactNod
   const titled = useContext(Titled);
   return (
     <>
-      {!titled && <h3>{title}</h3>}
+      {!titled && <h1>{title}</h1>}
       {lead && <p className="lead">{lead}</p>}
       {children}
     </>
@@ -22,7 +22,7 @@ export function Section({ title, children, action, lead }: { title?: string; chi
     <div className="section">
       {(title || action) && (
         <div style={{ display: 'flex', alignItems: 'center', marginBottom: lead ? 2 : 8 }}>
-          {title && <h4 style={{ flex: 1, margin: 0 }}>{title}</h4>}
+          {title && <h2 style={{ flex: 1, margin: 0 }}>{title}</h2>}
           {action}
         </div>
       )}

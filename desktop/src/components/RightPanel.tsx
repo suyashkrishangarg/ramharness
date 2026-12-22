@@ -1,6 +1,5 @@
 import { Suspense, lazy, useMemo, useState } from 'react';
 import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener';
-import { keys } from '../lib/platform';
 import type { LineNote } from '../lib/attach';
 import { joinPath, native } from '../lib/bridge';
 import { highlight, languageOf } from '../lib/markdown';
@@ -243,11 +242,11 @@ function Info() {
 }
 
 const VIEWS = {
-  side: { label: 'Side chat', icon: Icon.Comment, kbd: 'Ctrl ;' },
-  changes: { label: 'Changes', icon: Icon.Diff, kbd: 'Ctrl Shift E' },
-  terminal: { label: 'Terminal', icon: Icon.Terminal, kbd: 'Ctrl `' },
+  side: { label: 'Side chat', icon: Icon.Comment, kbd: 'side' },
+  changes: { label: 'Changes', icon: Icon.Diff, kbd: 'changes' },
+  terminal: { label: 'Terminal', icon: Icon.Terminal, kbd: 'terminal' },
   preview: { label: 'Preview', icon: Icon.Globe, kbd: undefined },
-  files: { label: 'Files', icon: Icon.Folder, kbd: 'Ctrl Shift F' },
+  files: { label: 'Files', icon: Icon.Folder, kbd: 'files' },
   artifacts: { label: 'Artifacts', icon: Icon.Shapes, kbd: undefined },
   tasks: { label: 'Tasks', icon: Icon.Tasks, kbd: undefined },
   info: { label: 'Details', icon: Icon.Info, kbd: undefined },
@@ -309,7 +308,7 @@ export function RightPanel() {
             (Object.keys(VIEWS) as (keyof typeof VIEWS)[]).map((k) => ({
               label: counts[k] ? `${VIEWS[k].label} (${counts[k]})` : VIEWS[k].label,
               icon: VIEWS[k].icon,
-              kbd: VIEWS[k].kbd,
+              kbd: VIEWS[k].kbd && s.keysFor(VIEWS[k].kbd),
               on: s.rightPanel === k,
               run: () => s.showPanel(k),
             }))
@@ -324,7 +323,7 @@ export function RightPanel() {
             <Icon.Retry size={15} />
           </button>
         )}
-        <button className="icon-btn on" title={keys('Close this panel (Ctrl+J)')} onClick={() => s.togglePanel()}>
+        <button className="icon-btn on" title={s.tip('Close this panel', 'panel')} onClick={() => s.togglePanel()}>
           <Icon.PanelRight size={17} />
         </button>
       </header>

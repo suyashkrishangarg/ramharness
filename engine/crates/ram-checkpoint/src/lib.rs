@@ -26,11 +26,13 @@
 //!    are outside the checkpoint (ignored files, caller-reported side effects)
 //!    and `apply` refuses a plan with unacknowledged warnings.
 //!
-//! Snapshot content is hashed with `git hash-object` without a `--path`, so
+//! Snapshot content reaches git as plain bytes, without a path, so
 //! clean/smudge filters, `.gitattributes` and line-ending conversion never
 //! rewrite the bytes. Restore writes exactly those bytes back.
 
 mod error;
+mod import;
+mod known;
 pub mod manifest;
 mod repo;
 mod store;

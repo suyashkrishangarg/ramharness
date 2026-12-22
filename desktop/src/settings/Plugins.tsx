@@ -294,7 +294,7 @@ export function Plugins() {
         title={PLACES.some((x) => x.from === from) ? 'From Anthropic' : `From ${from}`}
         action={
           <div className="seg small">
-            {PLACES.map((x) => <button key={x.from} className={from === x.from ? 'on' : ''} onClick={() => void look(x.from)}>{x.label}</button>)}
+            {PLACES.map((x) => <button key={x.from} className={from === x.from ? 'on' : ''} aria-pressed={from === x.from} onClick={() => void look(x.from)}>{x.label}</button>)}
           </div>
         }
       >

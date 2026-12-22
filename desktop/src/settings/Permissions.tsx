@@ -1,5 +1,7 @@
 // What the agent may do, and the settings files behind it.
+import { useState } from 'react';
 import { joinPath } from '../lib/bridge';
+import { RULE_TOOLS, listsOf, ruleLabel, rulesOf } from '../lib/rules';
 import { type PermissionMode } from '../lib/settings';
 import { useStore } from '../lib/store';
 import { Row, Switch } from '../components/common';
@@ -7,6 +9,43 @@ import { MODES } from '../components/Composer';
 import * as Icon from '../components/icons';
 import { Loading, Page, Section, useCli } from './parts';
 import { JsonFile } from './Files';
+
+/** What the agent may always or never do, as rows. */
+function ToolRules() {
+  const s = useStore();
+  const [allow, setAllow] = useState(true);
+  const [tool, setTool] = useState<string>(RULE_TOOLS[0].name);
+  const [pattern, setPattern] = useState('');
+  const rules = rulesOf(s.settings.allowedTools, s.settings.disallowedTools);
+  const picked = RULE_TOOLS.find((t) => t.name === tool);
+  const hint = picked && 'hint' in picked ? picked.hint : '';
+  const add = () => {
+    const about = hint ? pattern.trim() : '';
+    s.update(listsOf([...rules, { allow, text: about ? `${tool}(${about})` : tool }]));
+    setPattern('');
+  };
+  return (
+    <Section title="Tool rules for this app" lead="Never wins over Always. A star stands for anything.">
+      {rules.map((rule, i) => (
+        <div className="list-item" key={`${rule.allow}${rule.text}`}>
+          <div className="lbl"><b><span className={`tag ${rule.allow ? 'ok' : 'bad'}`}>{rule.allow ? 'Always' : 'Never'}</span> {ruleLabel(rule.text)}</b></div>
+          <button className="icon-btn sm" title={`Remove the rule ${rule.text}`} onClick={() => s.update(listsOf(rules.filter((_, j) => j !== i)))}><Icon.X size={13} /></button>
+        </div>
+      ))}
+      <form className="rule-new" onSubmit={(e) => { e.preventDefault(); add(); }}>
+        <select className="select" aria-label="Always or never" value={allow ? 'allow' : 'deny'} onChange={(e) => setAllow(e.target.value === 'allow')}>
+          <option value="allow">Always allow</option>
+          <option value="deny">Never allow</option>
+        </select>
+        <select className="select" aria-label="What the rule is about" value={tool} onChange={(e) => setTool(e.target.value)}>
+          {RULE_TOOLS.map((t) => <option key={t.name} value={t.name}>{t.label}</option>)}
+        </select>
+        {hint && <input className="input" aria-label="Only for" placeholder={`All, or only ${hint}`} value={pattern} onChange={(e) => setPattern(e.target.value)} />}
+        <button className="btn sm" type="submit">Add</button>
+      </form>
+    </Section>
+  );
+}
 
 export function Permissions() {
   const s = useStore();
@@ -45,15 +84,8 @@ export function Permissions() {
           <Switch on={v.checkpoints} onChange={(x) => s.update({ checkpoints: x })} />
         </Row>
       </Section>
-      <Section title="Tool rules for this app">
-        <Row title="Always allow" desc={<>Claude Code's form, separated by commas: <code>Bash(git log:*), Read</code></>}>
-          <input className="input" defaultValue={v.allowedTools} onBlur={(e) => s.update({ allowedTools: e.target.value })} />
-        </Row>
-        <Row title="Never allow" desc={<>A bare name removes the tool: <code>web_fetch, Bash(rm:*)</code></>}>
-          <input className="input" defaultValue={v.disallowedTools} onBlur={(e) => s.update({ disallowedTools: e.target.value })} />
-        </Row>
-      </Section>
-      <Section title="Rules from settings files" action={<button className="btn sm ghost" onClick={rules.reload}><Icon.Retry size={13} /></button>}>
+      <ToolRules />
+      <Section title="Rules from settings files" action={<button className="icon-btn sm" title="Read again" onClick={rules.reload}><Icon.Retry size={13} /></button>}>
         {!rules.data ? <Loading error={rules.error} /> : rules.data.rules.length === 0 ? (
           <Row title="No rules" desc="Add allow, ask and deny lists under permissions in settings.json below." />
         ) : (

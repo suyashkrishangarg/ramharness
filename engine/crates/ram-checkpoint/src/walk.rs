@@ -30,6 +30,42 @@ pub(crate) struct WalkedFile {
     pub mode: FileMode,
     pub size: u64,
     pub absolute: PathBuf,
+    pub stamp: Stamp,
+}
+
+/// What tells that a file was not touched since it was last looked at.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Stamp {
+    pub size: u64,
+    /// Nanoseconds since 1970; 0 when the file system does not say.
+    pub modified: u128,
+    /// When the file's data or attributes changed (Unix), or when it was
+    /// created (Windows): it catches a copy that keeps the old time.
+    pub changed: u128,
+}
+
+impl Stamp {
+    fn of(metadata: &fs::Metadata) -> Self {
+        let nanos = |time: std::io::Result<std::time::SystemTime>| {
+            time.ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map_or(0, |time| time.as_nanos())
+        };
+        #[cfg(unix)]
+        let changed = {
+            use std::os::unix::fs::MetadataExt;
+            let seconds = u128::try_from(metadata.ctime()).unwrap_or(0);
+            let rest = u128::try_from(metadata.ctime_nsec()).unwrap_or(0);
+            seconds * 1_000_000_000 + rest
+        };
+        #[cfg(not(unix))]
+        let changed = nanos(metadata.created());
+        Self {
+            size: metadata.len(),
+            modified: nanos(metadata.modified()),
+            changed,
+        }
+    }
 }
 
 /// The snapshot set of one workspace.
@@ -90,6 +126,7 @@ pub(crate) fn snapshot_set(
                 },
                 size: metadata.len(),
                 absolute: entry.path().to_path_buf(),
+                stamp: Stamp::of(&metadata),
             });
         } else if file_type.is_dir() && is_empty_dir(entry.path()) {
             walked.empty_dirs.push(relative);
@@ -217,6 +254,7 @@ fn symlink_file(path: &Path, relative: String) -> Result<WalkedFile, CheckpointE
         mode: FileMode::Symlink,
         size: target.len() as u64,
         absolute: path.to_path_buf(),
+        stamp: Stamp::default(),
     })
 }
 

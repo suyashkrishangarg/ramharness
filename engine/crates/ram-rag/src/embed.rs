@@ -303,6 +303,12 @@ impl NimConfig {
             .map_err(|_| {
                 RagError::embedding(NIM_PROVIDER, "NIM_API_KEY or NVIDIA_API_KEY is not set")
             })?;
+        // The variable can hold several keys; embedding uses the first.
+        let api_key = api_key
+            .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+            .find(|key| !key.is_empty())
+            .unwrap_or_default()
+            .to_string();
         let base_url = std::env::var("NIM_BASE_URL")
             .unwrap_or_else(|_| "https://integrate.api.nvidia.com/v1".to_string());
         let model = std::env::var("NIM_EMBED_MODEL").unwrap_or_else(|_| NIM_MODEL.to_string());

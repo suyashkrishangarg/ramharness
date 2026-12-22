@@ -376,7 +376,7 @@ async fn session_start_pre_compact_and_notification_hooks_run() {
     assert!(
         post["compact_summary"]
             .as_str()
-            .is_some_and(|summary| summary.starts_with("SUMMARY: read a.txt.")),
+            .is_some_and(|summary| summary.ends_with("SUMMARY: read a.txt.")),
         "{post}"
     );
     let end = std::fs::read_to_string(workspace.path().join("end.json")).expect("end.json");

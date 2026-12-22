@@ -1,7 +1,8 @@
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import type { LineNote } from '../lib/attach';
-import { renderMarkdown } from '../lib/markdown';
+import { renderBlocks } from '../lib/markdown';
+import { mathVersion, onMath } from '../lib/math';
 import { diffLines, type ToolChange } from '../lib/transcript';
 import * as Icon from './icons';
 
@@ -51,9 +52,10 @@ export async function copyText(text: string): Promise<void> {
   await navigator.clipboard.writeText(text);
 }
 
-export function Markdown({ text, streaming }: { text: string; streaming?: boolean }) {
+export const Markdown = memo(function Markdown({ text, streaming }: { text: string; streaming?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
-  const html = renderMarkdown(text);
+  const math = useSyncExternalStore(onMath, mathVersion);
+  const blocks = useMemo(() => renderBlocks(text, streaming), [text, streaming, math]);
   const onClick = (e: React.MouseEvent) => {
     const el = e.target as HTMLElement;
     const copy = el.closest('[data-copy]');
@@ -73,11 +75,13 @@ export function Markdown({ text, streaming }: { text: string; streaming?: boolea
   };
   return (
     <div className="prose" ref={ref} onClick={onClick}>
-      <div dangerouslySetInnerHTML={{ __html: html }} />
+      <div>
+        {blocks.map((html, i) => <div key={i} className="md-block" dangerouslySetInnerHTML={{ __html: html }} />)}
+      </div>
       {streaming && <span className="cursor" />}
     </div>
   );
-}
+});
 
 export function CopyButton({ text, title = 'Copy' }: { text: string; title?: string }) {
   const [done, setDone] = useState(false);

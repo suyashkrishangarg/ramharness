@@ -107,7 +107,7 @@ export function Scheduled() {
     <div className="page-view">
       <div className="page-inner page">
         <div className="page-title">
-          <h3>Scheduled</h3>
+          <h1>Scheduled</h1>
           {!editing && (
             <button className="btn primary" onClick={() => setEditing(blank())}><Icon.Plus size={15} /> New task</button>
           )}

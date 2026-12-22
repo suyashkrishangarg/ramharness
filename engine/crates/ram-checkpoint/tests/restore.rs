@@ -341,9 +341,12 @@ fn run_case(seed: u64) {
 
 #[test]
 fn one_hundred_restore_cases_are_byte_identical() {
-    for seed in 0..100 {
-        run_case(seed);
-    }
+    // Each case is its own folder and store, and mostly waits for git.
+    std::thread::scope(|scope| {
+        for worker in 0..8 {
+            scope.spawn(move || (worker..100).step_by(8).for_each(run_case));
+        }
+    });
 }
 
 #[test]

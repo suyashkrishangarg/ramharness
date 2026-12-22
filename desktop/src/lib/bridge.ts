@@ -50,6 +50,10 @@ export const native = {
   deleteSession: (root: string, sessionId: string) => invoke<void>('delete_session', { root, sessionId }),
   secretStatus: () => invoke<Record<string, boolean>>('secret_status'),
   secretSet: (name: string, value: string) => invoke<void>('secret_set', { name, value }),
+  /** A provider's saved keys, each by its last four characters. */
+  secretList: (name: string) => invoke<string[]>('secret_list', { name }),
+  secretAdd: (name: string, value: string) => invoke<void>('secret_add', { name, value }),
+  secretDrop: (name: string, at: number) => invoke<void>('secret_drop', { name, at }),
   /** Keeps a page the model made; returns the address its sandboxed frame loads. */
   artifactPut: (key: string, html: string, folder: string | null, network: boolean) =>
     invoke<string>('artifact_put', { key, html, folder, network }),

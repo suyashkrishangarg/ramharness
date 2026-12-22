@@ -1729,6 +1729,10 @@ impl AgentLoop {
                 forget_ids.extend(ids);
             }
             guards.repeats.set_visible(whole_outputs(&messages));
+            if !guards.warmed {
+                guards.warmed = true;
+                self.warm_checkpoint();
+            }
             let results = self
                 .run_tools(
                     &reply.tool_calls,
@@ -2140,6 +2144,15 @@ impl AgentLoop {
         })
     }
 
+    /// Stores the workspace's files while the model still looks around, so
+    /// the snapshot before the first change does not keep it waiting.
+    fn warm_checkpoint(&self) {
+        if let Some(store) = self.checkpoints.clone() {
+            // A failure shows when the snapshot itself is taken.
+            tokio::task::spawn_blocking(move || store.warm());
+        }
+    }
+
     /// Snapshots the workspace once per turn, before its first change. A
     /// failed snapshot is reported and does not stop the turn.
     async fn checkpoint(
@@ -2178,7 +2191,7 @@ impl AgentLoop {
     }
 
     /// Summarizes older context (see [`crate::compact`]). Returns false when
-    /// there was nothing to summarize or the summary came back empty.
+    /// there was nothing to summarize.
     async fn compact(
         &self,
         messages: &mut Vec<ChatMessage>,
@@ -2215,43 +2228,55 @@ impl AgentLoop {
             .unwrap_or(usize::MAX / 4)
             .saturating_mul(2);
         let input = compact::render(messages, &plan, budget);
-        // The summarizing call streams into a sink: it is not a reply to the
-        // user.
-        let (sink, mut drain) = tokio::sync::mpsc::channel(64);
-        let drainer = tokio::spawn(async move { while drain.recv().await.is_some() {} });
-        let reply = self
-            .summarizer
-            .as_ref()
-            .unwrap_or(&self.client)
-            .complete(
-                ModelRequest {
-                    messages: vec![
-                        ChatMessage::system(match focus {
-                            Some(focus) => format!(
-                                "{}\n\nThe user asked the summary to focus on: {focus}",
-                                compact::SUMMARY_PROMPT
-                            ),
-                            None => compact::SUMMARY_PROMPT.to_string(),
-                        }),
-                        ChatMessage::user(input),
-                    ],
-                    tools: Vec::new(),
-                    sampling: Default::default(),
-                },
-                StreamTarget {
-                    events: sink,
-                    item_id: "summary".to_string(),
-                },
-                cancel.clone(),
-            )
-            .await;
-        drainer.abort();
-        let reply = reply?;
-        total.add(reply.usage);
-        let mut summary = reply.text.trim().to_string();
-        if summary.is_empty() {
-            return Ok(false);
+        let system = match focus {
+            Some(focus) => format!(
+                "{}\n\nThe user asked the summary to focus on: {focus}",
+                compact::SUMMARY_PROMPT
+            ),
+            None => compact::SUMMARY_PROMPT.to_string(),
+        };
+        let mut usage = TokenUsage::default();
+        let mut summary = String::new();
+        // One more try when the model carries on with the conversation or
+        // says nothing; then a plain list of what was done.
+        for _ in 0..2 {
+            // The summarizing call streams into a sink: it is not a reply to
+            // the user.
+            let (sink, mut drain) = tokio::sync::mpsc::channel(64);
+            let drainer = tokio::spawn(async move { while drain.recv().await.is_some() {} });
+            let reply = self
+                .summarizer
+                .as_ref()
+                .unwrap_or(&self.client)
+                .complete(
+                    ModelRequest {
+                        messages: vec![
+                            ChatMessage::system(system.clone()),
+                            ChatMessage::user(input.clone()),
+                        ],
+                        tools: Vec::new(),
+                        sampling: Default::default(),
+                    },
+                    StreamTarget {
+                        events: sink,
+                        item_id: "summary".to_string(),
+                    },
+                    cancel.clone(),
+                )
+                .await;
+            drainer.abort();
+            let reply = reply?;
+            usage.add(reply.usage);
+            if compact::is_summary(&reply.text) {
+                summary = reply.text.trim().to_string();
+                break;
+            }
         }
+        total.add(usage);
+        if summary.is_empty() {
+            summary = compact::plain_summary(messages, &plan);
+        }
+        let mut summary = compact::with_said(messages, &plan, &summary);
         // The todo list lives in tool-call arguments the summary replaces;
         // carry it in the logged summary so replay rebuilds the same text.
         // A list in the kept steps is still visible and is not repeated.
@@ -2270,7 +2295,7 @@ impl AgentLoop {
                 trigger: trigger.name().to_string(),
                 input_tokens,
                 window_tokens: self.window(),
-                usage: reply.usage,
+                usage,
             }),
         )
         .await?;
@@ -2954,6 +2979,8 @@ fn pace(step: u32, budget: u32, changed: &BTreeSet<String>) -> Option<String> {
 struct TurnGuards {
     repeats: RepeatGuard,
     checkpointed: bool,
+    /// Whether the files are being stored ahead of the snapshot.
+    warmed: bool,
     /// Files the edit tools changed this turn, for [`pace`].
     changed: BTreeSet<String>,
     /// Tool calls in the turn that did not complete (escalation signal).

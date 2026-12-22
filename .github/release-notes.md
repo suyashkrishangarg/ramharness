@@ -1,14 +1,33 @@
-## What's new in v0.4.3
+## What's new in v0.4.4
 
-- **A model button you can read.** It says the model and its effort in words. Effort opens beside the menu, from Off to Max. Number keys pick a model, and models you cannot use now stay out of the menu.
-- **Each model keeps its own settings.** Temperature, seed and the rest no longer follow you from one model to another. They have a roomy window, with the rare ones folded away.
-- **Finished work folds into one line**: "Read 2 files, edited 2 files, ran 1 command, +16 −1". Click it for every step. You can choose to always see every step.
-- **Plugins has its own page**, with a catalogue you can search, and connectors, skills, commands, subagents and hooks beside it. You still see what is inside before anything is added.
-- **Search in settings**, and settings in Ctrl K.
-- **Shorter menus** whose descriptions are no longer cut off, a search field for long folder lists, and links to the guide and to report a problem.
-- **Fixed:** tables broke words in narrow columns, and a chat opened again forgot its effort.
+**Faster**
 
-The plan behind this, a comparison with Claude desktop, is in [docs/claude-desktop-comparison.md](https://github.com/suyashkrishangarg/ramharness/blob/main/docs/claude-desktop-comparison.md).
+- The first edit of a turn no longer waits while the whole project is read again. Only files that changed are, and the first look happens while the model is still reading.
+- Search reads files side by side and skips what `.gitignore` leaves out.
+- Long chats stay quick in the app: a growing reply only draws its last part.
+- A cloud provider that goes silent behind a proxy is asked again after 90 seconds, not after five minutes.
+
+**Longer chats for less**
+
+- When a chat is summarized, what you said is kept word for word.
+- Old tool outputs are cleared in batches, so the provider's prompt cache keeps working. Output that repeats itself is written once.
+- The window of the model you switch to is the one that counts.
+
+**New**
+
+- **Several API keys for one provider.** When one reaches its limit, the next takes over in the same turn. Settings → Providers, or commas in the key variable.
+- **A backup model** that answers when the first one cannot.
+- **Shortcuts you can change**, kinds in Search, and old chats that tidy themselves away if you want.
+- The app can start with the computer and keep it awake during a reply.
+
+**Fixed**
+
+- In Windows PowerShell, `head`, `tail`, `grep`, `wc`, `/dev/null` and here-documents now work when a model writes them out of habit.
+- A model that called a tool named `finish` was refused again and again. Now that ends its turn.
+- Headings, labels and contrast were checked on every page of the app with an accessibility checker.
+- Five security updates in the libraries underneath.
+
+The download is smaller too: unused code from the project ramharness grew out of is gone.
 
 ## Install (Windows 10/11, x64)
 

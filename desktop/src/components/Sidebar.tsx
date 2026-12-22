@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { keys } from '../lib/platform';
+import type { ShortcutId } from '../lib/shortcuts';
 import { type SessionRow, useStore } from '../lib/store';
 import { Nav } from './Chrome';
 import { Menu, type MenuEntry } from './Menu';
@@ -251,7 +251,7 @@ function AppMenu() {
       width={252}
       title={s.engineError ?? undefined}
       items={() => [
-        { label: 'Settings', icon: Icon.Gear, kbd: 'Ctrl ,', run: () => s.openSettings('general') },
+        { label: 'Settings', icon: Icon.Gear, kbd: s.keysFor('settings'), run: () => s.openSettings('general') },
         { label: 'Keyboard shortcuts', icon: Icon.Keyboard, run: () => s.openSettings('shortcuts') },
         {
           label: 'Theme',
@@ -278,11 +278,11 @@ function AppMenu() {
 
 export function Sidebar() {
   const s = useStore();
-  const item = (label: string, icon: typeof Icon.Plus, run: () => void, on = false, kbd?: string) => {
+  const item = (label: string, icon: typeof Icon.Plus, run: () => void, on = false, kbd?: ShortcutId) => {
     const I = icon;
     return (
       <button className={`side-item ${on ? 'on' : ''}`} aria-current={on || undefined} onClick={run}>
-        <I size={17} /> {label} {kbd && <span className="kbd">{keys(kbd)}</span>}
+        <I size={17} /> {label} {kbd && <span className="kbd">{s.keysFor(kbd)}</span>}
       </button>
     );
   };
@@ -290,9 +290,9 @@ export function Sidebar() {
   return (
     <aside className={`sidebar ${s.sidebar ? '' : 'closed'}`} aria-label="Chats" {...(s.sidebar ? {} : { inert: '' })}>
       <div className="side-top" data-tauri-drag-region><Nav /></div>
-      <nav className="side-actions">
-        {item('New chat', Icon.Plus, () => s.newChat(), fresh, 'Ctrl N')}
-        {item('Search', Icon.Search, () => s.setPalette(true), false, 'Ctrl K')}
+      <nav className="side-actions" aria-label="Pages">
+        {item('New chat', Icon.Plus, () => s.newChat(), fresh, 'new')}
+        {item('Search', Icon.Search, () => s.setPalette(true), false, 'search')}
         {item('Library', Icon.Library, () => s.setView('library'), s.view === 'library')}
         {item('Scheduled', Icon.Clock, () => s.setView('scheduled'), s.view === 'scheduled')}
         {item('Plugins', Icon.Plug, () => s.openSettings('plugins'), s.view === 'plugins')}

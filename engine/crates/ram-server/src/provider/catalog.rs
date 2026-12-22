@@ -234,7 +234,8 @@ async fn list(spec: &ProviderSpec) -> Result<Vec<ModelInfo>, String> {
         let home = super::user_home().ok_or("there is no home folder")?;
         Some(chatgpt::token(&home).await?)
     } else {
-        spec.key().map_err(|err| err.to_string())?
+        let keys = spec.key().map_err(|err| err.to_string())?;
+        ram_agent::keys::Keys::new(keys.as_deref()).pick()
     };
     let local = base.contains("127.0.0.1") || base.contains("localhost");
     let client = reqwest::Client::builder()

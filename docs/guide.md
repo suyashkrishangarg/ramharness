@@ -139,7 +139,8 @@ $env:GEMINI_API_KEY = "..."
 ramharness chat --provider gemini --model gemini-3.5-flash-lite
 ```
 
-Keys are read from the environment only. They are never written to a session log.
+Keys are read from the environment only. They are never written to a session log. A key variable may
+hold several keys separated by commas. When one hits its limit or is refused, the next takes over.
 
 **Your ChatGPT plan** (Plus or Pro). Sign in once, and ChatGPT's models use the plan you already pay for:
 

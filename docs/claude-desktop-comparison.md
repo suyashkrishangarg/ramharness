@@ -9,7 +9,9 @@ The older [parity audit](parity-audit.md) asks "does the feature exist?". This o
 to find and pleasant to use?", and that is where most of the gap is.
 
 **Done since:** everything marked 1, the Plugins page, the grouped search and the two notification
-switches are in v0.4.3. The rest is open.
+switches are in v0.4.3. Added after it: kinds in Search, shortcuts that can be changed, tidying old
+chats, starting with the computer, several keys for one provider, and a pass over every page with an
+accessibility checker. The rest is open.
 
 **Order of work:** 1 = first, 2 = next, 3 = later. "No" = we will not copy it, with the reason.
 

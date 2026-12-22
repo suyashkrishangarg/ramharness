@@ -11,7 +11,8 @@
 //! - runs from the workspace so `hash-object --stdin-paths` resolves relative
 //!   paths.
 //!
-//! Content is written with `hash-object -w` without `--path`, so no
+//! Content is written with `hash-object -w` without `--path`, or with
+//! `fast-import` (`import.rs`), so no
 //! clean/smudge filter, `.gitattributes` rule or line-ending conversion can
 //! rewrite a byte. `cat-file --batch` streams the bytes back unchanged.
 
@@ -121,7 +122,7 @@ impl ShadowRepo {
         command
     }
 
-    fn command(&self) -> Command {
+    pub(crate) fn command(&self) -> Command {
         let mut command = self.base_command();
         command.arg("--git-dir").arg(&self.git_dir);
         command.env("GIT_DIR", &self.git_dir);
@@ -202,38 +203,9 @@ impl ShadowRepo {
         Ok(hash)
     }
 
-    /// Writes a commit whose tree holds the manifest blob.
-    pub(crate) fn write_commit(
-        &self,
-        manifest_blob: &str,
-        label: &str,
-        parent: Option<&str>,
-    ) -> Result<String, CheckpointError> {
-        let tree_input = format!("100644 blob {manifest_blob}\tmanifest\n");
-        let tree = self.run(&["mktree"], Some(tree_input.as_bytes()))?;
-        let tree = String::from_utf8(tree)
-            .map_err(|_| CheckpointError::Corrupt("mktree returned non-UTF-8".to_string()))?;
-        let tree = tree.trim().to_string();
-        let mut args = vec!["commit-tree", tree.as_str(), "-m", label];
-        if let Some(parent) = parent {
-            args.push("-p");
-            args.push(parent);
-        }
-        let commit = self.run(&args, None)?;
-        let commit = String::from_utf8(commit)
-            .map_err(|_| CheckpointError::Corrupt("commit-tree returned non-UTF-8".to_string()))?;
-        let commit = commit.trim().to_string();
-        if !is_oid(&commit) {
-            return Err(CheckpointError::Corrupt(format!(
-                "commit-tree returned `{commit}`"
-            )));
-        }
-        Ok(commit)
-    }
-
-    pub(crate) fn update_ref(&self, name: &str, commit: &str) -> Result<(), CheckpointError> {
-        self.run(&["update-ref", name, commit], None)?;
-        Ok(())
+    /// Who a checkpoint commit is by, and when, as `fast-import` takes it.
+    pub(crate) fn signature(seconds: i64) -> String {
+        format!("{AUTHOR_NAME} <{AUTHOR_EMAIL}> {seconds} +0000")
     }
 
     /// Resolves a ref to a commit, or `None` when it does not exist.
@@ -308,35 +280,6 @@ impl ShadowRepo {
         };
         let bytes = self.run(&["cat-file", "blob", &blob], None)?;
         Manifest::decode(&bytes)
-    }
-
-    /// The newest checkpoint commit, used as the parent of the next one.
-    pub(crate) fn latest_commit(&self) -> Result<Option<String>, CheckpointError> {
-        Ok(self.list_refs()?.last().map(|info| info.commit.clone()))
-    }
-
-    /// The commit time in milliseconds. Git records seconds, so this is the
-    /// same value `for-each-ref` reports.
-    pub(crate) fn commit_time_ms(&self, commit: &str) -> Result<i64, CheckpointError> {
-        let stdout = self.run(&["show", "-s", "--format=%ct", commit], None)?;
-        let text = String::from_utf8(stdout)
-            .map_err(|_| CheckpointError::Corrupt("git show returned non-UTF-8".to_string()))?;
-        let seconds: i64 = text
-            .trim()
-            .parse()
-            .map_err(|_| CheckpointError::Corrupt(format!("bad commit time `{}`", text.trim())))?;
-        Ok(seconds.saturating_mul(1000))
-    }
-
-    /// The next free checkpoint id.
-    pub(crate) fn next_id(&self) -> Result<u64, CheckpointError> {
-        match self.list_refs()?.last() {
-            Some(info) => info
-                .id
-                .checked_add(1)
-                .ok_or_else(|| CheckpointError::Corrupt("checkpoint id overflow".to_string())),
-            None => Ok(1),
-        }
     }
 
     /// Opens a long-lived `cat-file --batch` process for streaming restores.
@@ -429,7 +372,7 @@ impl Drop for CatFileBatch {
     }
 }
 
-fn spawn_error(error: std::io::Error) -> CheckpointError {
+pub(crate) fn spawn_error(error: std::io::Error) -> CheckpointError {
     if error.kind() == std::io::ErrorKind::NotFound {
         CheckpointError::GitUnavailable(error.to_string())
     } else {
@@ -487,22 +430,23 @@ mod tests {
             Vec::new(),
         )
         .expect("manifest");
-        let blob = repo.hash_bytes(&manifest.encode()).expect("manifest blob");
+        let encoded = manifest.encode();
         let commit = repo
-            .write_commit(&blob, "before edit", None)
+            .commit_manifest(&encoded, "before edit", 1_700_000_000, 1, None)
             .expect("commit");
-
         assert_eq!(repo.read_manifest(&commit).expect("read"), manifest);
-        assert_eq!(repo.commit_time_ms(&commit).expect("time") % 1000, 0);
-
-        repo.update_ref("refs/checkpoints/1", &commit)
-            .expect("update ref");
-        assert_eq!(repo.latest_commit().expect("latest"), Some(commit));
         let refs = repo.list_refs().expect("refs");
         assert_eq!(refs.len(), 1);
         assert_eq!(refs[0].id, 1);
+        assert_eq!(refs[0].commit, commit);
         assert_eq!(refs[0].label, "before edit");
-        assert_eq!(repo.next_id().expect("next"), 2);
+        assert_eq!(refs[0].created_at_ms, 1_700_000_000_000);
+
+        let second = repo
+            .commit_manifest(&encoded, "next", 1_700_000_001, 2, Some(&commit))
+            .expect("commit");
+        assert_eq!(repo.read_manifest(&second).expect("read"), manifest);
+        assert_eq!(repo.list_refs().expect("refs").len(), 2);
     }
 
     #[test]

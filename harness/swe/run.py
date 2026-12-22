@@ -250,10 +250,27 @@ def npm_exe(name: str, *inside: str) -> str:
     return str(exe) if Path(found).suffix.lower() in (".cmd", ".bat", "") and exe.exists() else found
 
 
+ADD_ONS = (".trail", ".ramharness", ".opencode", ".claude")
+
+
+def bare(home: Path, workspace: Path, env: dict) -> None:
+    """Each harness runs as it ships. Whatever this computer's user added to one of them (skills,
+    plugins, hooks, memory, settings) stays out, or the numbers would be about the add-on."""
+    for name in list(env):
+        if name.startswith(("RAMHARNESS_", "OPENCODE", "CLAUDE")):
+            del env[name]
+    if any(home.iterdir()):
+        raise RuntimeError(f"{home} is not empty")
+    found = [name for name in ADD_ONS if (workspace / name).exists()]
+    if found:
+        raise RuntimeError(f"the project brings add-ons: {', '.join(found)}")
+
+
 def command_for(args, harness: str, workspace: Path, url: str, prompt: str, env: dict) -> list[str]:
     named = args.exe.get(harness)
     home = workspace.parent / "home"
     home.mkdir(exist_ok=True)
+    bare(home, workspace, env)
     if harness == "ramharness":
         env.update(RAMHARNESS_USER_HOME=str(home), RAMHARNESS_NIM_BASE_URL=f"{url}/v1", NVIDIA_API_KEY="bench")
         return [named or "ramharness", "run", "--provider", "nim", "--model", args.model, "--workspace", str(workspace),

@@ -25,7 +25,9 @@ import type { EngineEvent } from './transcript';
 import { artifactBlocks } from './genui';
 import { GENUI_PLUGIN, GENUI_STUB } from './genui-skill';
 import { ARTIFACTS_PROMPT, type Artifact, type ArtifactKind, collect } from './artifacts';
+import { keys } from './platform';
 import { type Schedule, nextRun } from './schedules';
+import { type ShortcutId, keysOf } from './shortcuts';
 import { cleanTitle } from './attach';
 import { branchAt, family, isListed, root } from './branches';
 import { Updater } from './updater';
@@ -230,15 +232,12 @@ export class Store {
     this.home = (await native.homeDir()) ?? '';
     this.looseFolder = this.home ? joinPath(this.home, 'ramharness') : '';
     this.sessionRoot = this.home ? joinPath(this.home, '.ramharness', 'ram-events') : '';
-    await this.locateEngine();
-    await this.refreshKeys();
+    const [, , launched] = await Promise.all([this.locateEngine(), this.refreshKeys(), native.launchFolder().catch(() => null)]);
     nameProviders(this.listed.providers);
     this.chooseFirstDefault();
-    void this.loadCatalog(60 * 60_000);
     // Providers add models all the time: ask at the start, and again when the user comes back.
     void this.loadCatalog(5 * 60_000);
     window.addEventListener('focus', () => void this.loadCatalog(30 * 60_000));
-    const launched = await native.launchFolder().catch(() => null);
     if (launched) {
       if (!this.projects.some((p) => p.path === launched)) {
         this.projects = [...this.projects, { path: launched, name: baseName(launched) }];
@@ -315,6 +314,16 @@ export class Store {
 
   toggleTheme(): void {
     this.update({ theme: this.dark ? 'light' : 'dark' });
+  }
+
+  /** The keys of an action the way this computer writes them; '' when it has none. */
+  keysFor(id: ShortcutId): string {
+    return keys(keysOf(id, this.settings.shortcuts));
+  }
+  /** A tooltip with the action's keys behind it. */
+  tip(text: string, id: ShortcutId): string {
+    const k = this.keysFor(id);
+    return k ? `${text} (${k})` : text;
   }
 
   // ---- views ----------------------------------------------------------------

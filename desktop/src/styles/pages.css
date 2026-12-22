@@ -1,8 +1,8 @@
 /* Settings, search, the library, scheduled tasks, and artifacts. */
 
-.settings { width: min(980px, calc(100vw - 48px)); height: min(720px, calc(100vh - 48px)); display: flex; }
+.settings { width: min(980px, calc(100vw - 48px)); height: min(720px, calc(100vh - 48px)); display: flex; position: relative; }
 .settings nav { width: 212px; flex: none; background: var(--side); padding: 16px 8px; overflow-y: auto; border-right: 1px solid var(--line); }
-.settings nav h2 { font: 600 19px var(--pixel); margin: 0 9px 8px; }
+.settings nav .settings-name { display: block; font: 600 19px var(--pixel); margin: 0 9px 8px; }
 .settings nav .nav-label { font-size: 12px; color: var(--muted); padding: 12px 9px 4px; }
 .settings nav button { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 9px; border-radius: var(--r-sm); font-size: var(--t-m); text-align: left; }
 .settings nav button svg { color: var(--muted); }
@@ -15,11 +15,11 @@
 .settings nav button.on { background: var(--press); }
 .settings .page { flex: 1; overflow-y: auto; padding: 24px 32px 40px; position: relative; user-select: text; }
 .settings .page code { overflow-wrap: anywhere; }
-.settings .close { position: absolute; top: 12px; right: 12px; }
-.page h3 { font: 600 24px/1.2 var(--pixel); margin: 0 0 4px; }
+.settings .close { position: absolute; z-index: 1; top: 10px; right: 14px; background: var(--bg); }
+.page h1 { font: 600 24px/1.2 var(--pixel); margin: 0 0 4px; }
 .page .lead { color: var(--muted); margin: 0 0 20px; font-size: 14px; max-width: 620px; }
 .section { margin: 0 0 26px; }
-.section > h4, .section h4 { font-size: var(--t-m); font-weight: 600; margin: 0 0 4px; }
+.section h2, .section h4 { font-size: var(--t-m); font-weight: 600; margin: 0 0 4px; }
 .section-lead { color: var(--muted); font-size: 13px; margin: 0 0 8px; line-height: 1.5; }
 
 /* Rows sit on the page, parted by lines; a card is for something on its own. */
@@ -35,6 +35,14 @@
 .row .lbl code.path { word-break: break-all; }
 .row .ctl { flex: none; display: flex; align-items: center; gap: 8px; }
 .row .ctl .input, .row .ctl .select { width: 250px; }
+.keys { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; max-width: 420px; }
+.row .ctl .keys .input { width: 170px; }
+.key-chip { display: inline-flex; align-items: center; gap: 2px; padding-left: 8px; background: var(--sunk); border-radius: var(--r-sm); font-size: var(--t-s); }
+.rule-new { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 0; }
+.rule-new .select { width: auto; }
+.rule-new .input { flex: 1; min-width: 180px; }
+.key-btn { min-width: 92px; }
+.key-btn.on { border-color: var(--sea); box-shadow: 0 0 0 3px var(--sea-soft); }
 .row.stack { flex-direction: column; align-items: stretch; gap: 10px; }
 .row.stack .ctl { display: block; }
 .pre-out { font: 12px/1.55 var(--mono); white-space: pre-wrap; background: var(--code-bg); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 12px 14px; max-height: 420px; overflow: auto; margin: 0; }
@@ -73,18 +81,18 @@
 .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin: 0 0 22px; }
 .tiles dt { font-size: var(--t-s); color: var(--muted); }
 .tiles dd { margin: 0; font-size: 26px; font-weight: 600; line-height: 1.25; }
-.tiles span { font-size: var(--t-s); color: var(--muted); }
+.tiles dd span { display: block; font-size: var(--t-s); font-weight: 400; line-height: 1.5; color: var(--muted); }
 .days { margin: 0 0 28px; }
 .days-note { font-size: var(--t-s); color: var(--muted); min-height: 20px; margin-bottom: 14px; }
 .days-note b { color: var(--text); font-weight: 500; margin-right: 6px; }
-.days-plot { position: relative; height: 150px; margin-right: 44px; border-bottom: 1px solid var(--line-strong); }
+.days-plot { position: relative; height: 150px; margin-right: 36px; border-bottom: 1px solid var(--line-strong); }
 .days-plot .grid-line { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); }
 .days-plot .grid-line i { position: absolute; left: calc(100% + 8px); top: -8px; font: 11.5px var(--font); color: var(--muted); }
 .days-cols { position: absolute; inset: 0; display: flex; }
 .days-cols button { flex: 1; min-width: 0; height: 100%; padding: 0 1px; display: flex; align-items: flex-end; justify-content: center; border-radius: 0; }
 .days-cols button span { width: 100%; max-width: 24px; background: var(--accent); border-radius: 4px 4px 0 0; }
 .days-cols button.on { background: var(--hover); }
-.days-ends { display: flex; justify-content: space-between; margin: 6px 44px 0 0; font-size: 11.5px; color: var(--muted); }
+.days-ends { display: flex; justify-content: space-between; margin: 6px 36px 0 0; font-size: 11.5px; color: var(--muted); }
 .usage-table { width: 100%; border-collapse: collapse; font-size: var(--t-m); }
 .usage-table th { font-weight: 400; font-size: var(--t-s); color: var(--muted); padding: 8px 0 8px 16px; text-align: right; }
 .usage-table td { padding: 9px 0 9px 16px; text-align: right; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; white-space: nowrap; }

@@ -48,10 +48,7 @@ pub fn glob(
 
     let mut matches = Vec::new();
     for entry in walk(&request.base, &request.protected) {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
+        let path = &entry.path;
         let relative = relative_path(path, workspace.root());
         let file_name = path
             .file_name()
@@ -61,7 +58,7 @@ pub fn glob(
             continue;
         }
         let modified = entry
-            .metadata()
+            .metadata
             .and_then(|metadata| metadata.modified().ok())
             .unwrap_or(SystemTime::UNIX_EPOCH);
         matches.push(Match { relative, modified });
@@ -80,9 +77,10 @@ pub fn glob(
     if matches.is_empty() {
         return Ok((
             format!(
-                "no files matched `{}` under {}",
+                "no files matched `{}` under {}{}",
                 request.pattern,
-                request.base.display()
+                request.base.display(),
+                ignored_note(&request.base)
             ),
             false,
         ));
@@ -101,28 +99,24 @@ pub fn glob(
     Ok((output, truncated))
 }
 
-/// One walk entry, kept independent of `walkdir` in the public API.
+/// One file a search may look at.
 pub struct Entry {
-    path: PathBuf,
-    metadata: Option<std::fs::Metadata>,
+    pub path: PathBuf,
+    pub metadata: Option<std::fs::Metadata>,
 }
 
-impl Entry {
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    pub fn metadata(&self) -> Option<&std::fs::Metadata> {
-        self.metadata.as_ref()
-    }
-}
-
-/// Walks a directory, skipping build and dependency directories.
-pub fn walk<'a>(base: &Path, protected: &'a ProtectedPaths) -> impl Iterator<Item = Entry> + 'a {
-    let root = base.to_path_buf();
-    walkdir::WalkDir::new(&root)
-        .follow_links(false)
-        .into_iter()
+/// The files below `base` by name, without build and dependency folders,
+/// protected paths and what the project's `.gitignore` files leave out.
+/// `base` itself is always walked, so a search aimed at an ignored folder
+/// finds what is in it.
+pub fn walk(base: &Path, protected: &ProtectedPaths) -> impl Iterator<Item = Entry> + use<> {
+    let protected = protected.clone();
+    ignore::WalkBuilder::new(base)
+        .hidden(false)
+        .parents(false)
+        .require_git(false)
+        .git_global(false)
+        .sort_by_file_name(std::ffi::OsStr::cmp)
         .filter_entry(move |entry| {
             if entry.depth() == 0 {
                 return true;
@@ -136,14 +130,32 @@ pub fn walk<'a>(base: &Path, protected: &'a ProtectedPaths) -> impl Iterator<Ite
             }
             !protected.is_protected(entry.path())
         })
+        .build()
         .filter_map(Result::ok)
-        .map(|entry| {
-            let metadata = entry.metadata().ok();
-            Entry {
+        .filter_map(|entry| {
+            // The walk read this with the folder: no second look at the disk.
+            let kind = entry.file_type()?;
+            let metadata = if kind.is_symlink() {
+                std::fs::metadata(entry.path()).ok()
+            } else {
+                entry.metadata().ok()
+            };
+            let is_file =
+                kind.is_file() || metadata.as_ref().is_some_and(std::fs::Metadata::is_file);
+            is_file.then(|| Entry {
                 path: entry.into_path(),
                 metadata,
-            }
+            })
         })
+}
+
+/// Said when a search of a whole project finds nothing.
+pub fn ignored_note(base: &Path) -> &'static str {
+    if base.join(".gitignore").is_file() {
+        "\nFiles that .gitignore leaves out were not searched. To search one of those folders, give it as `path`."
+    } else {
+        ""
+    }
 }
 
 /// Path relative to the workspace, with forward slashes for model output.

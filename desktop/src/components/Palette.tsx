@@ -1,5 +1,4 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { keys } from '../lib/platform';
 import { type ChatMatch, useStore } from '../lib/store';
 import { KIND_NAMES } from '../lib/artifacts';
 import { describe } from '../lib/schedules';
@@ -64,16 +63,16 @@ export function Palette() {
       fn();
     };
     const actions = ([
-      { key: 'new', label: 'New chat', hint: keys('Ctrl N'), icon: Icon.Plus, run: close(() => s.newChat()) },
-      { key: 'open', label: 'Open project folder…', hint: keys('Ctrl O'), icon: Icon.Folder, run: close(() => void pickProject()) },
-      { key: 'settings', label: 'Settings', hint: keys('Ctrl ,'), icon: Icon.Gear, run: close(() => s.openSettings('general')) },
+      { key: 'new', label: 'New chat', hint: s.keysFor('new'), icon: Icon.Plus, run: close(() => s.newChat()) },
+      { key: 'open', label: 'Open project folder…', hint: s.keysFor('open'), icon: Icon.Folder, run: close(() => void pickProject()) },
+      { key: 'settings', label: 'Settings', hint: s.keysFor('settings'), icon: Icon.Gear, run: close(() => s.openSettings('general')) },
       { key: 'plugins', label: 'Plugins', icon: Icon.Plug, run: close(() => s.openSettings('plugins')) },
       { key: 'models', label: 'Models', icon: Icon.Cpu, run: close(() => s.openSettings('models')) },
       { key: 'usage', label: 'Usage', icon: Icon.Chart, run: close(() => s.openSettings('usage')) },
       { key: 'keys', label: 'Providers and keys', icon: Icon.Key, run: close(() => s.openSettings('keys')) },
       { key: 'connectors', label: 'Connectors (MCP)', icon: Icon.Plug, run: close(() => s.openSettings('connectors')) },
       { key: 'theme', label: 'Toggle light / dark', icon: Icon.Moon, run: close(() => s.toggleTheme()) },
-      { key: 'side', label: 'Toggle sidebar', hint: keys('Ctrl B'), icon: Icon.Sidebar, run: close(() => s.toggleSidebar()) },
+      { key: 'side', label: 'Toggle sidebar', hint: s.keysFor('sidebar'), icon: Icon.Sidebar, run: close(() => s.toggleSidebar()) },
       { key: 'library', label: 'Library', icon: Icon.Library, run: close(() => s.setView('library')) },
       { key: 'scheduled', label: 'Scheduled tasks', icon: Icon.Clock, run: close(() => s.setView('scheduled')) },
       { key: 'files', label: 'Show files', icon: Icon.Folder, run: close(() => s.setRight('files')) },

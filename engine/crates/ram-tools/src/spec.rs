@@ -129,7 +129,7 @@ pub fn catalog() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "grep",
-            description: "Search file contents with a regular expression. Returns path:line:text matches.",
+            description: "Search file contents with a regular expression. Returns path:line:text matches. Skips files .gitignore leaves out, unless `path` names their folder.",
             class: ToolClass::ReadOnly,
             parameters: json!({
                 "type": "object",

@@ -1,7 +1,7 @@
 // Markdown to sanitized HTML, with highlighted code blocks.
 
-import { Marked, type Tokens } from 'marked';
-import { mathExtension } from './math';
+import { Marked, type Token, type Tokens } from 'marked';
+import { mathExtension, mathVersion } from './math';
 import DOMPurify from 'dompurify';
 import hljs from 'highlight.js/lib/common';
 
@@ -12,7 +12,7 @@ function escape(s: string): string {
 export function highlight(code: string, lang?: string): string {
   try {
     if (lang && hljs.getLanguage(lang)) return hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
-    if (code.length < 20000) return hljs.highlightAuto(code).value;
+    if (guess && code.length < 20000) return hljs.highlightAuto(code).value;
   } catch {
     /* plain */
   }
@@ -53,7 +53,41 @@ const marked = new Marked({
 
 marked.use(mathExtension);
 
-export function renderMarkdown(text: string): string {
-  const html = marked.parse(text, { async: false }) as string;
+/** Finished blocks by their source: a reply that grows only renders its last one. */
+const rendered = new Map<string, string>();
+const RENDERED_MAX = 4000;
+
+/** The guess at an unnamed language reads the code dozens of times: not while it still grows. */
+let guess = true;
+
+function draw(tokens: Token[]): string {
+  const html = new marked.Parser(marked.defaults).parse(tokens);
   return DOMPurify.sanitize(html, { ADD_ATTR: ['data-copy', 'data-external'] });
+}
+
+/** The top-level blocks of `text` as safe HTML. With `growing`, the last one is not kept. */
+export function renderBlocks(text: string, growing = false): string[] {
+  const tokens = marked.lexer(text);
+  // An HTML element can open in one block and close in another.
+  const whole = tokens.some((t) => t.type === 'html' || t.type === 'text');
+  const links = Object.keys(tokens.links).length ? JSON.stringify(tokens.links) : '';
+  const blocks = whole ? [tokens as Token[]] : tokens.filter((t) => t.type !== 'space').map((t) => [t]);
+  return blocks.map((block, i) => {
+    if (growing && i === blocks.length - 1) {
+      guess = false;
+      try {
+        return draw(block);
+      } finally {
+        guess = true;
+      }
+    }
+    const key = `${mathVersion()}\n${links}\n${block.map((t) => t.raw).join('')}`;
+    let html = rendered.get(key);
+    if (html === undefined) {
+      html = draw(block);
+      if (rendered.size >= RENDERED_MAX) rendered.delete(rendered.keys().next().value as string);
+      rendered.set(key, html);
+    }
+    return html;
+  });
 }

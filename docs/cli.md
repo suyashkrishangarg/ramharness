@@ -285,6 +285,19 @@ models. `providers remove NAME` forgets one, and `providers [--json]` lists them
 as `NAME:MODEL`. In the desktop app they are under Settings, Providers, where the key goes to the
 computer's credential store.
 
+### Several keys for one provider
+
+A key variable may hold more than one key, separated by commas:
+
+```bash
+export NVIDIA_API_KEY=first-key,second-key
+```
+
+One key is used until the provider refuses it, so its prompt cache keeps working. When the provider
+answers 429 (too many requests), 401, 402 or 403, that key rests and the next one takes over in the
+same turn. The run only waits when every key is resting. Embeddings and the model list use the first
+key. In the desktop app, add keys under Settings, Providers.
+
 ### Plugins and skills from elsewhere (`ramharness plugins`)
 
 `ramharness plugins [--json]` lists the plugins sessions load, with what each adds. These commands
@@ -659,7 +672,7 @@ drift-checked.
 | --- | --- |
 | `RAMHARNESS_SANDBOX_TOOLCHAINS` | `0` hides the developer tools outside the workspace from sandboxed commands |
 | `RAMHARNESS_HOME` | base directory; sessions default to `$RAMHARNESS_HOME/ram-events` |
-| `NVIDIA_API_KEY` | key for `--provider nim`; never written to a session |
+| `NVIDIA_API_KEY` | key for `--provider nim`, or several separated by commas; never written to a session |
 | `RAMHARNESS_NIM_BASE_URL` | overrides the NIM base URL, for a local compatible server |
 | `RAMHARNESS_USER_HOME` | folder user-level skills, MCP servers and hooks are read from, instead of the home folder; the Harness Lab points it at each run's own folder |
 | `RAMHARNESS_AGENT_TEAMS` | `1` turns on agent teams for top-level sessions: `spawn_teammate`, `team_wait`, the shared task list, and `send_message` to teammates (ADR 0046). Claude Code's `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1` works too |

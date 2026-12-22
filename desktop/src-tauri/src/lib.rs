@@ -451,6 +451,51 @@ fn delete_session(root: String, session_id: String) -> Result<(), String> {
     Ok(())
 }
 
+/// The keys in a stored value: several are separated by commas (the
+/// engine splits them the same way, `ram_agent::keys`).
+fn split_keys(value: &str) -> Vec<&str> {
+    let mut keys: Vec<&str> = Vec::new();
+    for key in value.split(|c: char| c == ',' || c == ';' || c.is_whitespace()) {
+        if !key.is_empty() && !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
+/// The saved keys of a provider, each only by its last four characters.
+#[tauri::command]
+fn secret_list(name: String) -> Vec<String> {
+    let value = secret_entry(&name).and_then(|e| e.get_password().map_err(|err| err.to_string()));
+    let value = value.unwrap_or_default();
+    let end = |key: &str| {
+        let count = key.chars().count();
+        // A short key would be half given away by its end.
+        let shown = if count >= 12 { 4 } else { 0 };
+        key.chars().skip(count - shown).collect()
+    };
+    split_keys(&value).into_iter().map(end).collect()
+}
+
+/// Adds a key beside the saved ones.
+#[tauri::command]
+fn secret_add(name: String, value: String) -> Result<(), String> {
+    let kept = secret_entry(&name)?.get_password().unwrap_or_default();
+    let all = format!("{kept},{value}");
+    secret_set(name, split_keys(&all).join(","))
+}
+
+/// Forgets one of the saved keys, by its place in the list.
+#[tauri::command]
+fn secret_drop(name: String, at: usize) -> Result<(), String> {
+    let kept = secret_entry(&name)?.get_password().unwrap_or_default();
+    let mut keys = split_keys(&kept);
+    if at < keys.len() {
+        keys.remove(at);
+    }
+    secret_set(name, keys.join(","))
+}
+
 #[tauri::command]
 fn secret_status() -> HashMap<String, bool> {
     secret_names()
@@ -570,6 +615,9 @@ pub fn run() {
             delete_session,
             secret_status,
             secret_set,
+            secret_list,
+            secret_add,
+            secret_drop,
             env_present,
             launch_folder,
             artifacts::artifact_put,

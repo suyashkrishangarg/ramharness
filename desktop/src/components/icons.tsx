@@ -86,7 +86,6 @@ export const Key = (p: P) => <I {...p}><circle cx="8" cy="15" r="4" /><path d="m
 export const Shield = (p: P) => <I {...p}><path d="M12 3 4.5 6v5.5c0 4.5 3.2 8.3 7.5 9.5 4.3-1.2 7.5-5 7.5-9.5V6z" /></I>;
 export const Cpu = (p: P) => <I {...p}><rect x="6" y="6" width="12" height="12" rx="3" /><path d="M9.5 2.5v3.5M14.5 2.5v3.5M9.5 18v3.5M14.5 18v3.5M2.5 9.5H6M2.5 14.5H6M18 9.5h3.5M18 14.5h3.5" /></I>;
 export const Book = (p: P) => <I {...p}><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5zM5 19.5A1.5 1.5 0 0 0 6.5 21H19" /></I>;
-export const Hook = (p: P) => <I {...p}><path d="M12 3v10a4 4 0 1 1-4-4" /><circle cx="12" cy="3" r="0.6" fill="currentColor" /></I>;
 export const Bot = (p: P) => <I {...p}><rect x="4.5" y="8" width="15" height="11" rx="4" /><path d="M12 4.5V8M9 13h.01M15 13h.01" /></I>;
 export const Slash = (p: P) => <I {...p}><rect x="3.5" y="3.5" width="17" height="17" rx="4.5" /><path d="m14.5 7.5-5 9" /></I>;
 export const Chart = (p: P) => <I {...p}><path d="M4 20h16M7 16.5v-5M12 16.5v-10M17 16.5v-7" /></I>;
@@ -103,7 +102,6 @@ export const Moon = (p: P) => <I {...p}><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.
 export const Undo = (p: P) => <I {...p}><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></I>;
 export const Download = (p: P) => <I {...p}><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14" /></I>;
 export const Spark = (p: P) => <I {...p}><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6" /></I>;
-export const Lock = (p: P) => <I {...p}><rect x="5" y="10.5" width="14" height="10" rx="3" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" /></I>;
 export const Zap = (p: P) => <I {...p}><path d="M13 3 5 13.5h6.5L11 21l8-10.5h-6.5z" /></I>;
 export const Question = (p: P) => <I {...p}><circle cx="12" cy="12" r="8.5" /><path d="M9.6 9.5a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.6M12 17h.01" /></I>;
 export const External = (p: P) => <I {...p}><path d="M14 4h6v6M20 4l-9 9M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10" /></I>;

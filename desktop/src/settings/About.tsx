@@ -3,27 +3,17 @@ import { useEffect, useState } from 'react';
 import { openPath } from '@tauri-apps/plugin-opener';
 import { getVersion } from '@tauri-apps/api/app';
 import { keys } from '../lib/platform';
+import { IDS, SHORTCUTS, type ShortcutId, keysOf, pressed, refusal } from '../lib/shortcuts';
 import { useStore } from '../lib/store';
 import type { UpdateState } from '../lib/updater';
 import { Row } from '../components/common';
 import * as Icon from '../components/icons';
 import { Page, Section } from './parts';
 
-const SHORTCUTS: [string, string][] = [
-  ['Ctrl+N', 'New chat'],
-  ['Ctrl+Shift+I', 'New temporary chat'],
-  ['Ctrl+K', 'Search chats and commands'],
-  ['Ctrl+,', 'Settings'],
-  ['Ctrl+B', 'Show or hide the sidebar'],
-  ['Ctrl+O', 'Open a project folder'],
-  ['Ctrl+J', 'Show or hide the panel'],
-  ['Ctrl+`', 'Terminal'],
-  ['Ctrl+F', 'Find in the chat'],
-  ['Ctrl+Alt+Space', 'Ask something from any app'],
-  ['Ctrl+;', 'Ask on the side'],
-  ['Ctrl+Shift+E', 'Changes panel'],
-  ['Ctrl+Shift+F', 'Files panel'],
+/** Keys that stay as they are. */
+const FIXED: [string, string][] = [
   ['Ctrl+Plus / Ctrl+Minus / Ctrl+0', 'Larger, smaller, or usual size'],
+  ['Alt+Left / Alt+Right', 'Back and forward'],
   ['Ctrl+click on chats', 'Choose several to archive or delete'],
   ['Enter', 'Send (or steer a running turn)'],
   ['Shift+Enter', 'New line'],
@@ -35,12 +25,55 @@ const SHORTCUTS: [string, string][] = [
   ['Alt+Y / Alt+N', 'Allow or deny an approval'],
 ];
 
-export function Shortcuts() {
+/** A button that shows keys, and takes the next ones pressed once it is clicked. */
+function KeyButton({ name, value, onChange, check }: { name: string; value: string; onChange: (combo: string) => void; check: (combo: string) => string }) {
+  const s = useStore();
+  const [on, setOn] = useState(false);
+  const take = (e: React.KeyboardEvent) => {
+    if (!on || e.key === 'Tab') return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') return setOn(false);
+    const combo = e.key === 'Backspace' || e.key === 'Delete' ? '' : pressed(e.nativeEvent);
+    if (combo === null) return;
+    const why = combo && check(combo);
+    if (why) return s.toast(why, 'error');
+    onChange(combo);
+    setOn(false);
+  };
   return (
-    <Page title="Keyboard" lead="Everything has a key.">
-      <Section>
-        {SHORTCUTS.map(([k, d]) => (
-          <Row key={k} title={d}><span className="kbd" style={{ fontSize: 12 }}>{keys(k)}</span></Row>
+    <button className={`btn sm key-btn ${on ? 'on' : ''}`} aria-label={`${name}: ${value ? keys(value) : 'no keys'}. Change`} onClick={() => setOn(!on)} onKeyDown={take} onBlur={() => setOn(false)}>
+      {on ? 'Press the keys…' : value ? keys(value) : 'None'}
+    </button>
+  );
+}
+
+export function Shortcuts() {
+  const s = useStore();
+  const { shortcuts } = s.settings;
+  const set = (id: ShortcutId, combo: string) => s.update({ shortcuts: { ...shortcuts, [id]: combo } });
+  const reset = (id: ShortcutId) => {
+    const { [id]: _, ...rest } = shortcuts;
+    s.update({ shortcuts: rest });
+  };
+  return (
+    <Page title="Keyboard" lead="Click keys to change them. Backspace leaves an action without keys, Esc cancels.">
+      <Section title="Yours to change">
+        {IDS.map((id) => (
+          <Row key={id} title={SHORTCUTS[id].label}>
+            {shortcuts[id] !== undefined && (
+              <button className="icon-btn sm" title={`Back to ${keys(SHORTCUTS[id].keys)}`} onClick={() => reset(id)}><Icon.Undo size={14} /></button>
+            )}
+            <KeyButton name={SHORTCUTS[id].label} value={keysOf(id, shortcuts)} onChange={(c) => set(id, c)} check={(c) => refusal(id, c, shortcuts)} />
+          </Row>
+        ))}
+        <Row title="Quick question, from any app" desc="A small box over whatever you are doing. What you ask starts a chat.">
+          <KeyButton name="Quick question" value={s.settings.quickKeys} onChange={(c) => s.update({ quickKeys: c })} check={(c) => (c.split('+').length < 3 ? 'Use three keys, so they do not get in the way of other apps.' : '')} />
+        </Row>
+      </Section>
+      <Section title="Always the same">
+        {FIXED.map(([k, d]) => (
+          <Row key={k} title={d}><span className="kbd">{keys(k)}</span></Row>
         ))}
       </Section>
     </Page>

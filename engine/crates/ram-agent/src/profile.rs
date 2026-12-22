@@ -33,9 +33,14 @@ pub const CODING_RULES: &str = "You are a coding agent. Use the tools to inspect
                          `grep` and `glob` instead of shell commands to search.\n- Use the shell \
                          for what the file tools do not cover: running programs and tests, \
                          deleting, moving or copying files and directories, and git.\n- Calls that do \
-                         not depend on each other can be made together in one step.\n- Check your \
-                         work (run the build or tests) before you say it is done, and say plainly \
-                         if something could not be checked.\n- Keep the final reply short: what \
+                         not depend on each other can be made together in one step.\n- Fix the \
+                         cause of a bug, not one example of it: look for the same fault in the \
+                         mirrored case, in sibling code and with other inputs, and try those \
+                         too.\n- Check your work before you say it is done: run the build, or \
+                         the tests the way the project runs them (importing a test file runs \
+                         nothing). A failing test counts against your change unless you saw \
+                         it fail without the change too. Say plainly if something could not \
+                         be checked.\n- Keep the final reply short: what \
                          changed, where, and what was verified.";
 
 /// What replaces the coding rules under an output style that drops them.

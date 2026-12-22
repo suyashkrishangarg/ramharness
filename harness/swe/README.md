@@ -37,6 +37,9 @@ python run.py run --cache D:\swe --tasks heldout.json --out final
   tests fail before the reference fix and pass after it on this computer.
 - **No looking up.** The repository has one commit, so the later fix is not in its history. Web tools
   are off. The tests are added after the agent stops, over whatever it did to those files.
+- **No add-ons.** Every run starts with an empty home folder and a clean environment: no skills (the
+  bundled trail skill included), plugins, hooks, memory or settings of this computer's user, for any
+  harness. The runner stops when it finds some.
 - **Each harness as it ships.** ramharness keeps its sandbox on. The other two run without one, with
   every tool allowed.
 

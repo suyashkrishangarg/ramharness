@@ -1,11 +1,17 @@
 //! `grep`: in-process regular-expression search over workspace files.
 
+use std::io::Read;
+use std::path::Path;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 
 use globset::GlobBuilder;
+use regex::Regex;
 use regex::RegexBuilder;
 
 use crate::error::ToolFailure;
+use crate::glob::ignored_note;
 use crate::glob::relative_path;
 use crate::glob::walk;
 use crate::path::ProtectedPaths;
@@ -70,20 +76,17 @@ pub fn grep(
         vec![request.base.clone()]
     } else {
         walk(&request.base, &request.protected)
-            .filter(|entry| entry.path().is_file())
-            .filter(|entry| {
-                let relative = relative_path(entry.path(), workspace.root());
-                let file_name = entry
-                    .path()
+            .map(|entry| entry.path)
+            .filter(|path| {
+                let file_name = path
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 include.as_ref().is_none_or(|matcher| {
-                    matcher.is_match(&relative)
+                    matcher.is_match(relative_path(path, workspace.root()))
                         || (include_anywhere && matcher.is_match(&file_name))
                 })
             })
-            .map(|entry| entry.path().to_path_buf())
             .collect()
     };
 
@@ -94,45 +97,34 @@ pub fn grep(
     let mut skipped_binary = 0usize;
     let mut truncated = false;
 
-    for file in &files {
+    // In batches, so that a search that is full early does not read it all.
+    for batch in files.chunks(BATCH) {
         if matches >= request.max_matches {
             truncated = true;
             break;
         }
-        let metadata = match std::fs::metadata(file) {
-            Ok(metadata) => metadata,
-            Err(_) => continue,
-        };
-        if usize::try_from(metadata.len()).unwrap_or(usize::MAX) > limits.max_file_bytes {
-            skipped_large += 1;
-            continue;
-        }
-        let bytes = match std::fs::read(file) {
-            Ok(bytes) => bytes,
-            Err(_) => continue,
-        };
-        if looks_binary(&bytes) {
-            skipped_binary += 1;
-            continue;
-        }
-        let text = String::from_utf8_lossy(&bytes);
-        let relative = relative_path(file, workspace.root());
-        let mut file_matched = false;
-        for (index, line) in text.lines().enumerate() {
-            if matches >= request.max_matches {
-                truncated = true;
-                break;
+        let found = in_parallel(batch, |file| search(file, &regex, request, limits));
+        for (file, found) in batch.iter().zip(found) {
+            let lines = match found {
+                Found::Lines(lines) => lines,
+                Found::Large => {
+                    skipped_large += 1;
+                    continue;
+                }
+                Found::Binary => {
+                    skipped_binary += 1;
+                    continue;
+                }
+                Found::Unreadable => continue,
+            };
+            let relative = relative_path(file, workspace.root());
+            let room = request.max_matches - matches;
+            truncated |= lines.len() > room;
+            for (number, line) in lines.iter().take(room) {
+                output.push_str(&format!("{relative}:{number}:{line}\n"));
             }
-            if !regex.is_match(line) {
-                continue;
-            }
-            matches += 1;
-            file_matched = true;
-            let line = truncate_line(line, limits.max_line_chars);
-            output.push_str(&format!("{relative}:{}:{line}\n", index + 1));
-        }
-        if file_matched {
-            files_with_matches += 1;
+            matches += lines.len().min(room);
+            files_with_matches += usize::from(room > 0 && !lines.is_empty());
         }
     }
 
@@ -147,6 +139,7 @@ pub fn grep(
                 " ({skipped_binary} binary and {skipped_large} large file(s) skipped)"
             ));
         }
+        message.push_str(ignored_note(&request.base));
         return Ok((message, false));
     }
 
@@ -159,6 +152,83 @@ pub fn grep(
         ));
     }
     Ok((header, truncated))
+}
+
+/// Files read side by side before their matches are written down.
+const BATCH: usize = 256;
+
+/// What a look into one file gave.
+enum Found {
+    /// Line numbers and lines, at most one more than the search may show.
+    Lines(Vec<(usize, String)>),
+    Large,
+    Binary,
+    Unreadable,
+}
+
+fn search(file: &Path, regex: &Regex, request: &GrepRequest, limits: &Limits) -> Found {
+    let Ok(mut opened) = std::fs::File::open(file) else {
+        return Found::Unreadable;
+    };
+    let size = opened.metadata().map_or(0, |metadata| metadata.len());
+    if usize::try_from(size).unwrap_or(usize::MAX) > limits.max_file_bytes {
+        return Found::Large;
+    }
+    let mut bytes = Vec::new();
+    if opened.read_to_end(&mut bytes).is_err() {
+        return Found::Unreadable;
+    }
+    if looks_binary(&bytes) {
+        return Found::Binary;
+    }
+    let lines = String::from_utf8_lossy(&bytes)
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| regex.is_match(line))
+        .take(request.max_matches.saturating_add(1))
+        .map(|(index, line)| (index + 1, truncate_line(line, limits.max_line_chars)))
+        .collect();
+    Found::Lines(lines)
+}
+
+/// `work` on every item, on several threads, with the results in order.
+/// Reading files is mostly waiting for the disk and the virus scanner.
+fn in_parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads = std::thread::available_parallelism()
+        .map_or(4, usize::from)
+        .clamp(2, 8);
+    if items.len() < threads {
+        return items.iter().map(work).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let (next, work) = (&next, &work);
+    let mut results: Vec<(usize, R)> = std::thread::scope(|scope| {
+        // Collected first: a thread starts when it is asked for.
+        #[allow(clippy::needless_collect)]
+        let threads: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(move || {
+                    let mut done = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(index) else {
+                            return done;
+                        };
+                        done.push((index, work(item)));
+                    }
+                })
+            })
+            .collect();
+        threads
+            .into_iter()
+            .flat_map(|thread| match thread.join() {
+                Ok(done) => done,
+                Err(panic) => std::panic::resume_unwind(panic),
+            })
+            .collect()
+    });
+    results.sort_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, result)| result).collect()
 }
 
 fn truncate_line(line: &str, max_chars: usize) -> String {
@@ -236,6 +306,44 @@ mod tests {
         .expect("grep");
         assert!(output.contains("main.rs"));
         assert!(!output.contains(".env"));
+    }
+
+    #[test]
+    fn many_files_come_in_order_and_stop_at_the_limit() {
+        let (temp, workspace) = workspace();
+        for index in 0..600 {
+            let text = "needle\nhay\nneedle\n";
+            std::fs::write(temp.path().join(format!("f{index:03}")), text).expect("write");
+        }
+        let mut request = request(&workspace, "needle");
+        request.max_matches = 5;
+        let (output, truncated) = grep(&request, &workspace, &Limits::default()).expect("grep");
+        assert!(truncated);
+        assert!(
+            output.starts_with(
+                "5 match(es) in 3 file(s)\nf000:1:needle\nf000:3:needle\nf001:1:needle\nf001:3:needle\nf002:1:needle\n..."
+            ),
+            "{output}"
+        );
+        request.max_matches = 1200;
+        let (output, truncated) = grep(&request, &workspace, &Limits::default()).expect("grep");
+        assert!(!truncated);
+        assert!(output.starts_with("1200 match(es) in 600 file(s)"));
+    }
+
+    #[test]
+    fn ignored_folders_are_searched_only_when_named() {
+        let (temp, workspace) = workspace();
+        std::fs::write(temp.path().join(".gitignore"), "/out/\n").expect("write");
+        std::fs::create_dir(temp.path().join("out")).expect("mkdir");
+        std::fs::write(temp.path().join("out").join("made.txt"), "needle").expect("write");
+        let mut request = request(&workspace, "needle");
+        let (output, _) = grep(&request, &workspace, &Limits::default()).expect("grep");
+        assert!(output.contains("no matches"), "{output}");
+        assert!(output.contains(".gitignore"), "{output}");
+        request.base = workspace.root().join("out");
+        let (output, _) = grep(&request, &workspace, &Limits::default()).expect("grep");
+        assert!(output.contains("out/made.txt:1:needle"), "{output}");
     }
 
     #[test]

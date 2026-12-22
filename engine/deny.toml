@@ -215,48 +215,24 @@ deny = [
     # Wrapper crates can optionally be specified to allow the crate when it
     # is a direct dependency of the otherwise banned crate
     #{ crate = "ansi_term@0.11.0", wrappers = ["this-crate-directly-depends-on-ansi_term"] },
-    # Removing async-trait materially improves debug build times:
-    # https://github.com/openai/codex/pull/27304
+    # async-trait slows debug builds:
     { crate = "async-trait", wrappers = [
         "hickory-proto",
-        "opentelemetry-http",
-        "pagable",
         "rmcp",
-        "tonic",
-        "webrtc",
         "zbus",
         # ram-mcp's transport trait predates the rule; it is object-safe only through
         # async-trait today. Remove when it moves to native async methods.
         "ram-mcp",
     ], reason = "first-party traits must use native async trait methods with explicit Send bounds" },
-    # Migration ratchet: `codex-http-client` is the intended reqwest owner. Remove each temporary
-    # wrapper when that crate's direct reqwest dependency is migrated to the shared abstraction.
+    # Few crates talk HTTP, so timeouts, proxies and TLS stay easy to review.
     { crate = "reqwest", wrappers = [
-        # Intended owner.
-        "codex-http-client",
-        # The ramharness crates call model providers, MCP servers and GitHub releases
-        # directly; codex-http-client's abstraction is not used outside the codex-* crates.
         "ram-agent",
         "ram-mcp",
         "ram-rag",
         "ram-server",
         "ramharness-cli",
-        # Intentional exception: gRPC uses reqwest directly as tonic's HTTP/2 transport.
-        "codex-code-mode",
-        # Intentional exception: this standalone, privileged Responses API proxy owns its blocking
-        # upstream HTTP transport independently of Codex.
-        "codex-responses-api-proxy",
-        # Temporary migration exceptions.
-        "codex-otel",
-        # Third-party crates that own their reqwest integration. These are not part of the
-        # first-party migration count above.
-        "oauth2",
-        "opentelemetry-http",
-        "opentelemetry-otlp",
         "rmcp",
-        "sentry",
-        "webrtc-sys-build",
-    ], reason = "new direct reqwest dependencies must use codex-http-client; temporary wrappers track migration debt" },
+    ], reason = "HTTP lives in a few crates; add yours here on purpose" },
 ]
 
 # List of features to allow/deny

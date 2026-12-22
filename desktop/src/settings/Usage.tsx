@@ -77,7 +77,7 @@ export function Usage() {
     <Page title="Usage" lead="Tokens your chats sent and received, read from the session logs on this computer. Your provider's own page has the bill.">
       <div className="seg usage-range">
         {RANGES.map((n) => (
-          <button key={n} className={days === n ? 'on' : ''} onClick={() => setDays(n)}>{n} days</button>
+          <button key={n} className={days === n ? 'on' : ''} aria-pressed={days === n} onClick={() => setDays(n)}>{n} days</button>
         ))}
       </div>
       {!data ? (
@@ -87,9 +87,9 @@ export function Usage() {
       ) : (
         <>
           <dl className="tiles">
-            <div><dt>Sent</dt><dd>{formatTokens(sums.input)}</dd><span>{Math.round((sums.cached / Math.max(1, sums.input)) * 100)}% from cache</span></div>
-            <div><dt>Received</dt><dd>{formatTokens(sums.output)}</dd><span>tokens</span></div>
-            <div><dt>Model calls</dt><dd>{sums.calls.toLocaleString()}</dd><span>in {new Set(rows.map((r) => chatOf(r.session_id))).size} chats</span></div>
+            <div><dt>Sent</dt><dd>{formatTokens(sums.input)}<span>{Math.round((sums.cached / Math.max(1, sums.input)) * 100)}% from cache</span></dd></div>
+            <div><dt>Received</dt><dd>{formatTokens(sums.output)}<span>tokens</span></dd></div>
+            <div><dt>Model calls</dt><dd>{sums.calls.toLocaleString()}<span>in {new Set(rows.map((r) => chatOf(r.session_id))).size} chats</span></dd></div>
           </dl>
           <Days rows={rows} days={days} />
           <Section
@@ -97,7 +97,7 @@ export function Usage() {
             action={
               <div className="seg">
                 {(Object.keys(GROUPS) as (keyof typeof GROUPS)[]).map((g) => (
-                  <button key={g} className={group === g ? 'on' : ''} onClick={() => { setGroup(g); setAll(false); }}>{GROUPS[g]}</button>
+                  <button key={g} className={group === g ? 'on' : ''} aria-pressed={group === g} onClick={() => { setGroup(g); setAll(false); }}>{GROUPS[g]}</button>
                 ))}
               </div>
             }

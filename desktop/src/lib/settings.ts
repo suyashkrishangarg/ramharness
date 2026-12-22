@@ -3,6 +3,7 @@
 // files and are edited there, so the terminal and the app agree.
 
 import { type ModelSettings, patched } from './models';
+import type { Overrides } from './shortcuts';
 
 export type Theme = 'system' | 'light' | 'dark';
 export type PermissionMode = 'default' | 'read-only' | 'workspace-write' | 'danger-full-access';
@@ -28,6 +29,8 @@ export interface AppSettings {
   keepAwake: boolean;
   /** Keys that open the quick question box from anywhere; empty: off. */
   quickKeys: string;
+  /** Keys the user changed, by action. */
+  shortcuts: Overrides;
 
   enginePath: string;
   /** Route `provider:model` new chats use; empty = the engine's routing default. */
@@ -86,6 +89,7 @@ export const DEFAULTS: AppSettings = {
   stayInTray: false,
   keepAwake: false,
   quickKeys: 'Ctrl+Alt+Space',
+  shortcuts: {},
   enginePath: '',
   defaultModel: '',
   backupModel: '',

@@ -7,11 +7,14 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
 
 use sha2::Digest;
 use sha2::Sha256;
 
 use crate::error::CheckpointError;
+use crate::known::Known;
 use crate::manifest::FileEntry;
 use crate::manifest::FileMode;
 use crate::manifest::Manifest;
@@ -21,6 +24,13 @@ use crate::walk;
 
 /// How many ignored files a plan lists before it summarizes the rest.
 const WARNING_CAP: usize = 200;
+/// From this many files to store, one pack is faster than one object each.
+const PACK_FROM: usize = 48;
+/// Larger files are not held in memory for a pack.
+const PACK_MAX_BYTES: u64 = 8 << 20;
+/// The largest workspace that is stored before anything changes.
+const WARM_MAX_FILES: usize = 30_000;
+const WARM_MAX_BYTES: u64 = 512 << 20;
 
 /// The identity of one checkpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -265,8 +275,9 @@ impl CheckpointStore {
     pub fn create(&self, label: &str) -> Result<Checkpoint, CheckpointError> {
         let label = sanitize_label(label)?;
         let _guard = self.lock()?;
+        let walked_at = SystemTime::now();
         let walked = walk::snapshot_set(&self.workspace, &self.excluded)?;
-        let hashes = self.hash_files(&walked.files)?;
+        let hashes = self.store_files(&walked, walked_at)?;
         let mut entries = Vec::with_capacity(walked.files.len());
         for (file, blob) in walked.files.iter().zip(hashes) {
             entries.push(FileEntry {
@@ -277,15 +288,28 @@ impl CheckpointStore {
             });
         }
         let manifest = Manifest::new(entries, walked.empty_dirs)?;
-        let manifest_blob = self.repo.hash_bytes(&manifest.encode())?;
-        let parent = self.repo.latest_commit()?;
-        let commit = self
-            .repo
-            .write_commit(&manifest_blob, &label, parent.as_deref())?;
-        let created_at_ms = self.repo.commit_time_ms(&commit)?;
-        let id = self.repo.next_id()?;
-        self.repo
-            .update_ref(&format!("refs/checkpoints/{id}"), &commit)?;
+        let last = self.repo.list_refs()?.pop();
+        let id = match &last {
+            Some(last) => last
+                .id
+                .checked_add(1)
+                .ok_or_else(|| CheckpointError::Corrupt("checkpoint id overflow".to_string()))?,
+            None => 1,
+        };
+        // Git keeps whole seconds; the list reads them back.
+        let seconds = walked_at
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|time| i64::try_from(time.as_secs()).ok())
+            .unwrap_or(0);
+        let commit = self.repo.commit_manifest(
+            &manifest.encode(),
+            &label,
+            seconds,
+            id,
+            last.as_ref().map(|last| last.commit.as_str()),
+        )?;
+        let created_at_ms = seconds.saturating_mul(1000);
         Ok(Checkpoint {
             id: CheckpointId(id),
             label,
@@ -553,42 +577,106 @@ impl CheckpointStore {
             .map_err(|_| CheckpointError::Corrupt("checkpoint lock is poisoned".to_string()))
     }
 
-    /// Hashes every file in walk order. Symlinks and paths containing a
-    /// newline bypass the batch path.
-    fn hash_files(&self, files: &[walk::WalkedFile]) -> Result<Vec<String>, CheckpointError> {
-        let batchable: Vec<String> = files
+    /// Stores the workspace's files ahead of [`Self::create`], which is then
+    /// quick. For a caller that expects a change and has time now. Leaves
+    /// very large folders alone: there may never be a change to pay for.
+    pub fn warm(&self) -> Result<(), CheckpointError> {
+        let _guard = self.lock()?;
+        let walked_at = SystemTime::now();
+        let walked = walk::snapshot_set(&self.workspace, &self.excluded)?;
+        let bytes: u64 = walked.files.iter().map(|file| file.size).sum();
+        if walked.files.len() <= WARM_MAX_FILES && bytes <= WARM_MAX_BYTES {
+            self.store_files(&walked, walked_at)?;
+        }
+        Ok(())
+    }
+
+    /// The blob of every walked file, and a note of them for the next time.
+    fn store_files(
+        &self,
+        walked: &walk::Walked,
+        walked_at: SystemTime,
+    ) -> Result<Vec<String>, CheckpointError> {
+        let hashes = self.hash_files(&walked.files, &Known::load(self.git_dir()))?;
+        Known::save(
+            self.git_dir(),
+            walked_at,
+            walked
+                .files
+                .iter()
+                .zip(&hashes)
+                .filter(|(file, _)| !by_itself(file))
+                .map(|(file, blob)| (file.path.as_str(), file.stamp, blob.as_str())),
+        );
+        Ok(hashes)
+    }
+
+    /// The blob of every file in walk order, storing what is not `known`.
+    fn hash_files(
+        &self,
+        files: &[walk::WalkedFile],
+        known: &Known,
+    ) -> Result<Vec<String>, CheckpointError> {
+        let mut hashes: Vec<Option<String>> = files
             .iter()
-            .filter(|file| !file.mode.is_symlink() && !has_newline(&file.path))
-            .map(|file| file.path.clone())
+            .map(|file| known.blob(&file.path, &file.stamp).map(str::to_string))
             .collect();
-        let mut batch = self.repo.hash_paths(&batchable)?.into_iter();
-        let mut hashes = Vec::with_capacity(files.len());
-        for file in files {
-            if file.mode.is_symlink() {
-                let target = std::fs::read_link(&file.absolute)
-                    .map_err(|error| CheckpointError::io(&file.absolute, error))?;
-                let target = target
-                    .to_str()
-                    .ok_or_else(|| CheckpointError::UnsupportedPath {
-                        path: file.absolute.clone(),
-                    })?;
-                hashes.push(self.repo.hash_bytes(target.as_bytes())?);
-            } else if has_newline(&file.path) {
-                let bytes = std::fs::read(&file.absolute)
-                    .map_err(|error| CheckpointError::io(&file.absolute, error))?;
-                hashes.push(self.repo.hash_bytes(&bytes)?);
-            } else {
-                hashes.push(batch.next().ok_or_else(|| {
-                    CheckpointError::Corrupt("hash-object returned too few ids".to_string())
-                })?);
+        let missing: Vec<usize> = (0..files.len())
+            .filter(|&index| hashes[index].is_none() && !by_itself(&files[index]))
+            .collect();
+        // A pack is for many small files. A few, or large ones, go to
+        // `hash-object`, which does not hold them in memory.
+        let many = missing.len() >= PACK_FROM;
+        let (packed, listed): (Vec<usize>, Vec<usize>) = missing
+            .into_iter()
+            .partition(|&index| many && files[index].size <= PACK_MAX_BYTES);
+        if !packed.is_empty() {
+            let paths: Vec<PathBuf> = packed
+                .iter()
+                .map(|&index| files[index].absolute.clone())
+                .collect();
+            for (index, blob) in packed.into_iter().zip(self.repo.pack_files(&paths)?) {
+                hashes[index] = Some(blob);
             }
         }
-        Ok(hashes)
+        let paths: Vec<String> = listed
+            .iter()
+            .map(|&index| files[index].path.clone())
+            .collect();
+        for (index, blob) in listed.into_iter().zip(self.repo.hash_paths(&paths)?) {
+            hashes[index] = Some(blob);
+        }
+        files
+            .iter()
+            .zip(hashes)
+            .map(|(file, blob)| match blob {
+                Some(blob) => Ok(blob),
+                None => self.hash_one(file),
+            })
+            .collect()
+    }
+
+    /// A symlink's target, or a file whose name `hash-object` cannot take.
+    fn hash_one(&self, file: &walk::WalkedFile) -> Result<String, CheckpointError> {
+        let fail = |error| CheckpointError::io(&file.absolute, error);
+        if !file.mode.is_symlink() {
+            return self
+                .repo
+                .hash_bytes(&std::fs::read(&file.absolute).map_err(fail)?);
+        }
+        let target = std::fs::read_link(&file.absolute).map_err(fail)?;
+        let target = target
+            .to_str()
+            .ok_or_else(|| CheckpointError::UnsupportedPath {
+                path: file.absolute.clone(),
+            })?;
+        self.repo.hash_bytes(target.as_bytes())
     }
 
     fn current_state(&self) -> Result<CurrentState, CheckpointError> {
         let walked = walk::snapshot_set(&self.workspace, &self.excluded)?;
-        let hashes = self.hash_files(&walked.files)?;
+        // A rewind overwrites files, so it reads every one again.
+        let hashes = self.hash_files(&walked.files, &Known::default())?;
         let mut state = CurrentState {
             files: BTreeMap::new(),
             empty_dirs: walked.empty_dirs,
@@ -771,6 +859,11 @@ fn sanitize_label(label: &str) -> Result<String, CheckpointError> {
         ));
     }
     Ok(label.to_string())
+}
+
+/// Stored one by one: symlinks, and names with a newline.
+fn by_itself(file: &walk::WalkedFile) -> bool {
+    file.mode.is_symlink() || has_newline(&file.path)
 }
 
 fn has_newline(path: &str) -> bool {
@@ -1028,6 +1121,78 @@ mod tests {
 
         assert_eq!(manifest.len(), 1);
         assert_eq!(manifest.files()[0].path, "a.txt");
+    }
+
+    #[test]
+    fn many_files_are_packed_and_restored_byte_for_byte() {
+        let (workspace, _root, store) = store();
+        let bytes = |index: usize| {
+            let mut bytes = format!("file {index}\r\nblob\ndone\n\0").into_bytes();
+            bytes.extend(vec![(index % 251) as u8; index * 37]);
+            bytes
+        };
+        write(workspace.path(), ".gitattributes", b"* text=auto eol=lf\n");
+        write(workspace.path(), "empty", b"");
+        for index in 0..120 {
+            write(
+                workspace.path(),
+                &format!("d{}/f{index}", index % 7),
+                &bytes(index),
+            );
+        }
+        store.warm().expect("warm");
+        let first = store.create("many").expect("create");
+        let second = store.create("again").expect("create");
+        assert_eq!((first.files, second.files), (122, 122));
+        assert_eq!(
+            store.load(first.id).expect("load").1,
+            store.load(second.id).expect("load").1
+        );
+        for index in 0..120 {
+            write(
+                workspace.path(),
+                &format!("d{}/f{index}", index % 7),
+                b"gone",
+            );
+        }
+        store.rewind(second.id, &[], true).expect("rewind");
+        for index in 0..120 {
+            let path = workspace.path().join(format!("d{}/f{index}", index % 7));
+            assert_eq!(std::fs::read(path).expect("read"), bytes(index));
+        }
+    }
+
+    #[test]
+    fn a_known_file_is_read_again_once_it_changes() {
+        let (workspace, _root, store) = store();
+        write(workspace.path(), "a", b"one");
+        write(workspace.path(), "b", b"same");
+        let old = SystemTime::now() - std::time::Duration::from_secs(600);
+        let date = |name: &str, time| {
+            std::fs::File::options()
+                .write(true)
+                .open(workspace.path().join(name))
+                .expect("open")
+                .set_modified(time)
+                .expect("time");
+        };
+        date("a", old);
+        date("b", old);
+        let blob = |checkpoint: &Checkpoint, name: &str| {
+            let (_, manifest) = store.load(checkpoint.id).expect("load");
+            let entry = manifest.files().iter().find(|file| file.path == name);
+            entry.expect("entry").blob.clone()
+        };
+        let first = store.create("first").expect("create");
+        // Same length: only the time tells.
+        write(workspace.path(), "a", b"two");
+        let second = store.create("second").expect("create");
+        // Changed twice within the settling time, back to the same stamp or not.
+        write(workspace.path(), "a", b"six");
+        let third = store.create("third").expect("create");
+        let ids: BTreeSet<_> = [&first, &second, &third].map(|c| blob(c, "a")).into();
+        assert_eq!(ids.len(), 3);
+        assert_eq!(blob(&first, "b"), blob(&third, "b"));
     }
 
     #[test]

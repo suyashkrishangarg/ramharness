@@ -49,7 +49,7 @@ export function projectEntries(chat: Chat): MenuEntry[] {
           },
         }]
       : []),
-    { label: 'Open a folder…', icon: Icon.Plus, kbd: 'Ctrl O', run: () => void pickProject() },
+    { label: 'Open a folder…', icon: Icon.Plus, kbd: store.keysFor('open'), run: () => void pickProject() },
   ];
 }
 

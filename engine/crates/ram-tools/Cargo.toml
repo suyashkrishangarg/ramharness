@@ -12,6 +12,7 @@ dirs = { workspace = true }
 dunce = { workspace = true }
 encoding_rs = { workspace = true }
 globset = { workspace = true }
+ignore = { workspace = true }
 pdf-extract = { workspace = true }
 quick-xml = { workspace = true }
 regex = { workspace = true }

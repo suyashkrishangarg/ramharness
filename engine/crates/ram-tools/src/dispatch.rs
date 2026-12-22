@@ -730,6 +730,14 @@ impl ToolDispatcher {
         } else {
             Resource::shell("workspace", cwd.clone(), ResourceAccess::Execute)
         };
+        let mut args = args;
+        if cfg!(windows)
+            && shell.kind == crate::shell::ShellKind::PowerShell
+            && let Some(command) =
+                crate::bashisms::rewrite(&args.command, shell.is_windows_powershell())
+        {
+            args.command = command;
+        }
         let script = match shell.is_windows_powershell() {
             true => {
                 // Both outputs are captured anyway, and Windows PowerShell

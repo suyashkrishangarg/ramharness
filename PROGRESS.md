@@ -2661,3 +2661,23 @@ At every checkpoint:
   - older tool outputs are cleared in batches from 12,000 stale tokens, not at 60% of the window.
 - Switching models: the new model's window counts, a window named in an overflow error is remembered,
   and one provider's private fields are not sent to another.
+- Summaries keep what the user said word for word, survive a small window, and fall back to a plain
+  list when no model can write one. A live test asks eight questions after a summary: all right.
+- A provider can have several keys. One is used until it is refused (429, 401 to 403), then the next
+  takes over in the same turn. The app adds and removes them one by one.
+- `/dev/null`, here-documents and `\"` inside `python -c "..."` work in Windows PowerShell.
+- The app: kinds in Search, a backup model, shortcuts that can be changed, old chats tidied away.
+- tokio and zstd updated for five security advisories that the fork had pinned in place.
+- Where the time went, from the benchmark's own logs (a 120B model on this PC): in one task 59 of 332
+  seconds were the model's. The rest was ours, and most of it was the virus scanner looking at files
+  one after another:
+  - a search opened files one at a time (up to 81 s for one `grep`): now eight at once, without a
+    second look at each file's size, and without what `.gitignore` leaves out;
+  - every turn's first change hashed the whole project (3 to 20 s): now only files whose size or time
+    changed, 0.9 s for 7,108 files. The first snapshot goes into one git pack, and starts while the
+    model is still reading;
+  - a hosted provider behind a local proxy was taken for a slow local model and waited for 300 s.
+- The app rendered every message of the open chat again on each update. Finished blocks are kept.
+  KaTeX (a quarter of the first load) comes when a formula does.
+- CI: one set of features in every step, so nothing is built twice; lint beside the tests. The restore
+  tests run their 100 cases on eight threads: 12 s instead of 88 s.

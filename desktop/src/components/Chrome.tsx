@@ -27,7 +27,7 @@ export function Nav() {
   const s = useStore();
   return (
     <div className="nav">
-      <button className="icon-btn" title={keys(`${s.sidebar ? 'Hide' : 'Show'} sidebar (Ctrl+B)`)} onClick={() => s.toggleSidebar()}>
+      <button className="icon-btn" title={s.tip(`${s.sidebar ? 'Hide' : 'Show'} sidebar`, 'sidebar')} onClick={() => s.toggleSidebar()}>
         <Icon.Sidebar size={17} />
       </button>
       <button className="icon-btn" title={keys('Back (Alt+Left)')} disabled={!s.canGo(-1)} onClick={() => s.go(-1)}>
@@ -37,7 +37,7 @@ export function Nav() {
         <Icon.Chevron size={17} />
       </button>
       {!s.sidebar && (
-        <button className="icon-btn" title={keys('New chat (Ctrl+N)')} onClick={() => s.newChat()}>
+        <button className="icon-btn" title={s.tip('New chat', 'new')} onClick={() => s.newChat()}>
           <Icon.Plus size={17} />
         </button>
       )}

@@ -34,6 +34,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::guard::REPETITION_MARK;
 use crate::guard::repetition_start;
+use crate::keys::Keys;
 use crate::model::ChatMessage;
 use crate::model::ChatRole;
 use crate::model::ModelClient;
@@ -58,7 +59,7 @@ pub struct OpenAiChatClient {
     name: String,
     base_url: String,
     model: String,
-    api_key: Option<String>,
+    keys: Arc<Keys>,
     client: reqwest::Client,
     idle_timeout: Duration,
     max_attempts: u32,
@@ -97,12 +98,13 @@ impl std::fmt::Debug for OpenAiChatClient {
             .field("name", &self.name)
             .field("base_url", &self.base_url)
             .field("model", &self.model)
-            .field("api_key", &self.api_key.as_ref().map(|_| "<set>"))
+            .field("keys", &self.keys.len())
             .finish_non_exhaustive()
     }
 }
 
 impl OpenAiChatClient {
+    /// `api_key` can hold several keys ([`crate::keys`]).
     pub fn new(
         name: impl Into<String>,
         base_url: impl Into<String>,
@@ -112,12 +114,12 @@ impl OpenAiChatClient {
         let (name, model) = (name.into(), model.into());
         let base_url = base_url.into().trim_end_matches('/').to_string();
         Self {
-            idle_timeout: default_idle_timeout(&base_url),
+            idle_timeout: default_idle_timeout(&name, &base_url),
             cache_breakpoints: needs_cache_breakpoints(&name, &model),
             name,
             base_url,
             model,
-            api_key: api_key.filter(|key| !key.trim().is_empty()),
+            keys: Arc::new(Keys::new(api_key.as_deref())),
             client: reqwest::Client::new(),
             max_attempts: 3,
             rate_limit_attempts: RATE_LIMIT_ATTEMPTS,
@@ -146,7 +148,6 @@ impl OpenAiChatClient {
         self
     }
 
-    /// Adds a body field sent with every request.
     /// Attempts for a rate-limited call (default six). A client with a
     /// fallback behind it should give up early and let the fallback answer.
     pub fn with_rate_limit_attempts(mut self, attempts: u32) -> Self {
@@ -264,7 +265,7 @@ impl OpenAiChatClient {
     /// The key or token to send. `refused` is one that was just refused.
     async fn bearer(&self, refused: Option<String>) -> Result<Option<String>, Attempt> {
         let Some(plan) = &self.plan else {
-            return Ok(self.api_key.clone());
+            return Ok(self.keys.pick());
         };
         match plan.tokens.token(refused).await {
             Ok(token) => Ok(Some(token)),
@@ -295,7 +296,7 @@ impl OpenAiChatClient {
         let sent = self.accepted(&request.sampling);
         let body = self.body(request);
         let mut refused = None;
-        let response = loop {
+        let (response, used) = loop {
             let bearer = tokio::select! {
                 _ = cancel.cancelled() => return Err(Attempt::Fatal(CoreError::Cancelled)),
                 bearer = self.bearer(refused.clone()) => bearer?,
@@ -303,7 +304,7 @@ impl OpenAiChatClient {
             let response = self.post(&body, bearer.as_deref(), cancel).await?;
             // A plan's token can be withdrawn before its time: renew it once.
             if self.plan.is_none() || response.status() != 401 || refused.is_some() {
-                break response;
+                break (response, bearer);
             }
             refused = bearer;
         };
@@ -323,6 +324,16 @@ impl OpenAiChatClient {
                 .map(|id| format!(" (request {id})"))
                 .unwrap_or_default();
             let body = response.text().await.unwrap_or_default();
+            if self.plan.is_none()
+                && let Some(key) = used
+                && self.keys.failed(
+                    &key,
+                    status.as_u16(),
+                    header_wait.or_else(|| retry_delay_in_body(&body)),
+                )
+            {
+                return Err(Attempt::OtherKey(status.as_u16()));
+            }
             let message = format!("HTTP {}: {}{request_id}", status.as_u16(), truncate(&body));
             let said = serde_json::from_str(&body).unwrap_or_default();
             if let Some(attempt) = self.plan_trouble(status.as_u16(), &said, false) {
@@ -593,10 +604,25 @@ impl ModelClient for OpenAiChatClient {
                         request.sampling = left.clone();
                         dropped = Some(left);
                     }
+                    // Each key is tried once before any waiting.
+                    Err(Attempt::OtherKey(status)) => {
+                        ram_events::notice!(
+                            "{}: {}; going on with another key",
+                            client.name,
+                            match status {
+                                429 => "this key is at its limit",
+                                _ => "a key was refused",
+                            }
+                        );
+                    }
                     Err(Attempt::RateLimited(reason, wait))
                         if attempt < client.rate_limit_attempts =>
                     {
                         let delay = wait.unwrap_or_else(|| rate_limit_backoff(attempt));
+                        let delay = match client.keys.rest() {
+                            Some(rest) if client.keys.len() > 1 => delay.min(rest),
+                            _ => delay,
+                        };
                         attempt += 1;
                         ram_events::notice!(
                             "{} asks to wait (too many requests); trying again in {} s",
@@ -954,6 +980,8 @@ enum Attempt {
     /// them for another try.
     Refused(String, Sampling),
     Retryable(String),
+    /// The key is at its limit or refused, and another one is ready.
+    OtherKey(u16),
     /// HTTP 429, with the wait the provider asked for when it said.
     RateLimited(String, Option<Duration>),
     Fatal(CoreError),
@@ -961,12 +989,20 @@ enum Attempt {
 
 /// Attempts allowed for rate limits, which free tiers hit often.
 const RATE_LIMIT_ATTEMPTS: u32 = 6;
-/// A longer requested wait means a quota, not a burst limit.
+const LOCAL_IDLE: Duration = Duration::from_secs(300);
+const CLOUD_IDLE: Duration = Duration::from_secs(90);
+/// Providers that are never on this computer, also when a proxy on it stands
+/// in between.
+const HOSTED: [&str; 5] = ["nim", "openai", "gemini", "openrouter", "chatgpt"];
+
 /// How long to wait for the response headers, and then for each chunk.
 /// A local model on a laptop can think for minutes before its first token,
 /// so loopback and private-network endpoints get 300 s. A cloud endpoint that is silent for
 /// 90 s has stalled or queued the request, and a retry does better.
-fn default_idle_timeout(base_url: &str) -> Duration {
+fn default_idle_timeout(name: &str, base_url: &str) -> Duration {
+    if HOSTED.contains(&name) {
+        return CLOUD_IDLE;
+    }
     let host = base_url
         .split("://")
         .nth(1)
@@ -989,9 +1025,10 @@ fn default_idle_timeout(base_url: &str) -> Duration {
             }
             std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
         });
-    Duration::from_secs(if local { 300 } else { 90 })
+    if local { LOCAL_IDLE } else { CLOUD_IDLE }
 }
 
+/// A longer requested wait means a quota, not a burst limit.
 const MAX_RATE_LIMIT_WAIT: Duration = Duration::from_secs(120);
 
 /// 1, 2, 4, 8, 16, then 30 seconds.
@@ -1113,7 +1150,9 @@ fn truncate(body: &str) -> String {
 mod tests {
     #[test]
     fn local_endpoints_wait_longer_than_cloud_ones() {
-        use super::default_idle_timeout as idle;
+        let idle = |url| super::default_idle_timeout("compatible", url);
+        let proxied = super::default_idle_timeout("nim", "http://127.0.0.1:4000/v1");
+        assert_eq!(proxied, Duration::from_secs(90));
         for local in [
             "http://localhost:8080/v1",
             "http://127.0.0.1:11434/v1",

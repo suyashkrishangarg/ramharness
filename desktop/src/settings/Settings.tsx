@@ -51,7 +51,7 @@ export function Settings() {
   // Shows the row that was searched for, once its page is there.
   useEffect(() => {
     if (!target) return;
-    const at = [...(body.current?.querySelectorAll('.lbl b, h4, h3') ?? [])].find((el) => el.textContent?.trim() === target);
+    const at = [...(body.current?.querySelectorAll('.lbl b, h2, h1') ?? [])].find((el) => el.textContent?.trim() === target);
     const row = at?.closest('.row') ?? at;
     row?.scrollIntoView({ block: 'center' });
     row?.classList.add('found');
@@ -68,7 +68,7 @@ export function Settings() {
     <div className="overlay">
       <div className="modal settings" ref={ref} role="dialog" aria-label="Settings">
         <nav>
-          <h2>Settings</h2>
+          <b className="settings-name">Settings</b>
           <input
             className="input sm"
             placeholder="Search settings"
@@ -85,17 +85,17 @@ export function Settings() {
             <div key={g.group}>
               <div className="nav-label">{g.group}</div>
               {g.items.map((it) => (
-                <button key={it.id} className={page === it.id ? 'on' : ''} onClick={() => s.openSettings(it.id)}>
+                <button key={it.id} className={page === it.id ? 'on' : ''} aria-current={page === it.id ? 'page' : undefined} onClick={() => s.openSettings(it.id)}>
                   <it.icon size={16} /> {it.label}
                 </button>
               ))}
             </div>
           ))}
         </nav>
+        <button className="icon-btn close" title="Close (Esc)" onClick={() => s.openSettings(null)}>
+          <Icon.X size={17} />
+        </button>
         <div className="page" ref={body}>
-          <button className="icon-btn close" title="Close (Esc)" onClick={() => s.openSettings(null)}>
-            <Icon.X size={17} />
-          </button>
           {page === 'general' && <General />}
           {page === 'models' && <Models />}
           {page === 'keys' && <Providers />}

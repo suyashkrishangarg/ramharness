@@ -252,14 +252,14 @@ export function Library() {
   return (
     <div className="page-view">
       <div className="page-inner page">
-        <h3>Library</h3>
+        <h1>Library</h1>
         <p className="lead">Pages, drawings, diagrams and documents your chats made. Opening one opens its chat beside it.</p>
         <div className="page-tools">
           <input className="input" placeholder="Search the library" value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="seg small">
-            <button className={!kind ? 'on' : ''} onClick={() => setKind('')}>All</button>
+            <button className={!kind ? 'on' : ''} aria-pressed={!kind} onClick={() => setKind('')}>All</button>
             {(Object.keys(KIND_NAMES) as ArtifactKind[]).map((k) => (
-              <button key={k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>{KIND_NAMES[k]}s</button>
+              <button key={k} className={kind === k ? 'on' : ''} aria-pressed={kind === k} onClick={() => setKind(k)}>{KIND_NAMES[k]}s</button>
             ))}
           </div>
         </div>

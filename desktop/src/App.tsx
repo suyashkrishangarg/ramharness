@@ -6,11 +6,27 @@ import { Topbar, WindowButtons } from './components/Chrome';
 import { pickProject } from './components/chat-actions';
 import { Sidebar } from './components/Sidebar';
 import { isMod, MAC } from './lib/platform';
-import { useStore } from './lib/store';
+import { type ShortcutId, actionFor, pressed } from './lib/shortcuts';
+import { type Store, useStore } from './lib/store';
 import { Library } from './components/Artifacts';
 import { Scheduled } from './components/Scheduled';
 import { Addons } from './settings/Addons';
 import { Settings } from './settings/Settings';
+
+const RUN: Record<ShortcutId, (s: Store) => void> = {
+  new: (s) => s.newChat(),
+  temporary: (s) => s.newChat(true),
+  search: (s) => s.setPalette(!s.paletteOpen),
+  settings: (s) => s.openSettings(s.settingsPage ? null : 'general'),
+  sidebar: (s) => s.toggleSidebar(),
+  open: () => void pickProject(),
+  panel: (s) => s.togglePanel(),
+  terminal: (s) => s.setRight('terminal'),
+  side: (s) => s.setRight('side'),
+  changes: (s) => s.setRight('changes'),
+  files: (s) => s.setRight('files'),
+  find: (s) => { if (s.view === 'chat') s.setFind(true); },
+};
 
 export function App() {
   const s = useStore();
@@ -25,24 +41,14 @@ export function App() {
       // On a Mac, Option with an arrow moves by a word; back and forward are ⌘[ and ⌘].
       const [back, on] = MAC ? ['[', ']'] : ['ArrowLeft', 'ArrowRight'];
       if ((MAC ? e.metaKey : e.altKey) && (e.key === back || e.key === on)) { e.preventDefault(); s.go(e.key === back ? -1 : 1); return; }
-      const mod = isMod(e);
-      if (!mod) return;
-      const k = e.key.toLowerCase();
-      if (k === 'n' && !e.shiftKey) { e.preventDefault(); s.newChat(); }
-      else if (k === 'k') { e.preventDefault(); s.setPalette(!s.paletteOpen); }
-      else if (k === ',') { e.preventDefault(); s.openSettings(s.settingsPage ? null : 'general'); }
-      else if (k === 'b') { e.preventDefault(); s.toggleSidebar(); }
-      else if (k === 'o') { e.preventDefault(); void pickProject(); }
-      else if (k === ';') { e.preventDefault(); s.setRight('side'); }
-      else if (k === '`') { e.preventDefault(); s.setRight('terminal'); }
-      else if (k === 'f' && !e.shiftKey) { e.preventDefault(); if (s.view === 'chat') s.setFind(true); }
-      else if (k === '=' || k === '+') { e.preventDefault(); s.setZoom(s.zoom + 0.1); }
-      else if (k === '-') { e.preventDefault(); s.setZoom(s.zoom - 0.1); }
-      else if (k === '0') { e.preventDefault(); s.setZoom(1); }
-      else if (k === 'i' && e.shiftKey) { e.preventDefault(); s.newChat(true); }
-      else if (k === 'j') { e.preventDefault(); s.togglePanel(); }
-      else if (k === 'e' && e.shiftKey) { e.preventDefault(); s.setRight('changes'); }
-      else if (k === 'f' && e.shiftKey) { e.preventDefault(); s.setRight('files'); }
+      if (isMod(e)) {
+        const step = { '=': 0.1, '+': 0.1, '-': -0.1 }[e.key];
+        if (step || e.key === '0') { e.preventDefault(); s.setZoom(step ? s.zoom + step : 1); return; }
+      }
+      const id = actionFor(pressed(e) ?? '', s.settings.shortcuts);
+      if (!id) return;
+      e.preventDefault();
+      RUN[id](s);
     };
     window.addEventListener('keydown', onKey);
     // Keep links and the context menu native-feeling: no browser reload keys.

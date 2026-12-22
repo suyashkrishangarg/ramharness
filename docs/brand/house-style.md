@@ -78,7 +78,7 @@ worlds on a canvas at `CELL = 4`, with `image-rendering: pixelated`:
 - **DayScene**: an afternoon of sky, hills and drifting clouds. Light theme.
 - **DuskScene**: the sunset, with a house and fireflies that gather towards the pointer. Dark
   theme and the website's closing band. People love this one; keep it.
-- **LeafField**: leaves that drift, and can morph into a shape (`SHAPES`).
+- **LeafField** (website only): leaves that drift, and can morph into a shape (`SHAPES`).
 
 Use a scene for an empty or welcome state, or one framed panel on a page. Never behind text
 people read, and never more than one per view. A scene draws a still frame when reduced motion is

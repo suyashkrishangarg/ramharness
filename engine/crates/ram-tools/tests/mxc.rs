@@ -152,6 +152,25 @@ fn pwsh_runs_through_mxc() {
     assert!(result.ok, "{}", result.output);
     assert!(result.output.contains("two"), "{}", result.output);
     assert!(!result.output.contains("three"), "{}", result.output);
+    // Bash habits that stopped the whole command before.
+    let result = tools.run(&ToolCall::new(
+        "c3",
+        "pwsh",
+        json!({ "command": "cat > note.txt <<'EOF'\nfirst \"é\" $x\nsecond\nEOF\ncd . && Get-Content -Encoding UTF8 note.txt 2>/dev/null | head -1" }),
+    ));
+    assert!(result.ok, "{}", result.output);
+    assert!(
+        result.output.contains("first \"é\" $x"),
+        "{}",
+        result.output
+    );
+    let result = tools.run(&ToolCall::new(
+        "c4",
+        "pwsh",
+        json!({ "command": "cd . && findstr two <<EOF\none\ntwo here\nEOF" }),
+    ));
+    assert!(result.output.contains("two here"), "{}", result.output);
+    assert!(!result.output.contains("one"), "{}", result.output);
 }
 
 #[test]

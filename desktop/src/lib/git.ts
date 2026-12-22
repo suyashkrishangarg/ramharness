@@ -138,11 +138,6 @@ export async function push(folder: string, branch: Branch): Promise<void> {
   await run('git', folder, branch.upstream ? ['push'] : ['push', '-u', 'origin', branch.name]);
 }
 
-/** Starts a branch from here; what is not committed comes along. */
-export async function startBranch(folder: string, name: string): Promise<void> {
-  await run('git', folder, ['switch', '-c', name]);
-}
-
 /** Puts one file back to how the last commit had it; a file it did not have is deleted. */
 export async function discard(folder: string, file: FileChange): Promise<void> {
   const top = (await run('git', folder, ['rev-parse', '--show-toplevel'])).trim();

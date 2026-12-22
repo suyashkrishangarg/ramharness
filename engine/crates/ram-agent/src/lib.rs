@@ -29,6 +29,7 @@ pub mod guard;
 pub mod hooks;
 pub mod image;
 pub mod jobs;
+pub mod keys;
 pub mod lsp;
 pub mod mention;
 pub mod mode;

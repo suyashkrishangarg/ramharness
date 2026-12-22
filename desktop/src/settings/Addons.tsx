@@ -22,7 +22,7 @@ function AddonTabs({ page }: { page: SettingsPage }) {
   return (
     <div className="seg addon-tabs">
       {ADDONS.map((a) => (
-        <button key={a.id} className={page === a.id ? 'on' : ''} onClick={() => store.openSettings(a.id)}>
+        <button key={a.id} className={page === a.id ? 'on' : ''} aria-current={page === a.id ? 'page' : undefined} onClick={() => store.openSettings(a.id)}>
           {a.label}
         </button>
       ))}
@@ -49,7 +49,7 @@ function ListPage<T extends Record<string, unknown>>({ title, lead, cmd, field, 
             {all.length > 6 && <input className="input sm" placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} style={{ width: 200 }} />}
             <span style={{ flex: 1 }} />
             {folder && s.home && <button className="btn sm" onClick={() => void openPath(joinPath(s.home, '.ramharness', folder)).catch(() => store.toast(`~/.ramharness/${folder} does not exist yet`))}><Icon.Folder size={13} /> Open folder</button>}
-            <button className="btn sm ghost" onClick={q.reload}><Icon.Retry size={13} /></button>
+            <button className="icon-btn sm" title="Read again" onClick={q.reload}><Icon.Retry size={13} /></button>
           </div>
         }
       >
@@ -71,7 +71,7 @@ export function Addons() {
   return (
     <div className="page-view">
       <div className="page-inner page">
-        <h3>Plugins</h3>
+        <h1>Plugins</h1>
         <AddonTabs page={page} />
         <Titled.Provider value>
           {page === 'skills' && (

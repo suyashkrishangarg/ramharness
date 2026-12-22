@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { keys } from '../lib/platform';
 import { type Chat, store, useStore } from '../lib/store';
 import { Topbar } from './Chrome';
 import { Composer } from './Composer';
@@ -45,6 +44,7 @@ function ChatBar({ chat }: { chat: Chat }) {
       {id && title ? (
         <>
           {project && <span className="crumb">{project.name}{project.path !== chat.project && ' (worktree)'}<span className="slash">/</span></span>}
+          <h1 className="sr-only">{title}</h1>
           {editing ? (
             <span className="title editing"><ChatTitle id={id} title={title} editing onDone={() => setEditing(false)} /></span>
           ) : (
@@ -73,7 +73,7 @@ function ChatBar({ chat }: { chat: Chat }) {
         </button>
       )}
       {chat.project && !s.rightPanel && (
-        <button className="icon-btn" title={keys('Files, changes and artifacts (Ctrl+J)')} onClick={() => s.togglePanel()}>
+        <button className="icon-btn" title={s.tip('Files, changes and artifacts', 'panel')} onClick={() => s.togglePanel()}>
           <Icon.PanelRight size={17} />
         </button>
       )}

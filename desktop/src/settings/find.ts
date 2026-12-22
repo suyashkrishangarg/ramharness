@@ -25,7 +25,7 @@ export const INDEX: { page: SettingsPage; where: string; file: string; titles: s
     page: 'permissions', where: 'Permissions', file: 'Permissions',
     titles: [
       'Trusted folders', 'Mode|full access sandbox approval ask', 'Plan first', 'Network|web internet', 'Computer use|mouse screen', 'Images for every model|vision',
-      'Checkpoints|undo rewind', 'Always allow|tools rules', 'Never allow|tools deny block',
+      'Checkpoints|undo rewind', 'Tool rules for this app|always never allow deny block tools',
     ],
   },
   { page: 'memory', where: 'Memory', file: 'Memory', titles: ['Let the agent keep notes|remember', 'Added to the system prompt|instructions personal agents.md'] },
@@ -40,7 +40,7 @@ export const INDEX: { page: SettingsPage; where: string; file: string; titles: s
     page: 'engine', where: 'Engine', file: 'Engine',
     titles: ['ramharness executable|path location', 'Restart engines', 'Step budget|max steps limit', 'Agent teams', 'Extra variables for the engine|environment proxy', 'Sandbox, shell and provider checks|doctor diagnostics'],
   },
-  { page: 'shortcuts', where: 'Keyboard', file: 'About', titles: ['Keyboard|shortcuts keys hotkeys'] },
+  { page: 'shortcuts', where: 'Keyboard', file: 'About', titles: ['Keyboard|shortcuts keys hotkeys', 'Yours to change|shortcuts rebind'] },
   { page: 'about', where: 'About', file: 'About', titles: ['Updates|version', 'Chats are stored in|folder data', 'Open source|licence license'] },
 ];
 
