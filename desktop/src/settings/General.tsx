@@ -59,11 +59,16 @@ export function General() {
         <Row title="Show time and tokens" desc="Under each answer.">
           <Switch on={v.showTurnStats} onChange={(x) => s.update({ showTurnStats: x })} />
         </Row>
-        <Row title="Notifications" desc="When the app is in the background and the agent finishes or needs you.">
-          <Switch on={v.notifyOnDone} onChange={(x) => s.update({ notifyOnDone: x })} />
-        </Row>
         <Row title="Name chats for me" desc="Asks the model for a short name after the first reply.">
           <Switch on={v.nameChats} onChange={(x) => s.update({ nameChats: x })} />
+        </Row>
+      </Section>
+      <Section title="Notifications" lead="While another app is in front.">
+        <Row title="When it finishes">
+          <Switch on={v.notifyOnDone} label="Notify when it finishes" onChange={(x) => s.update({ notifyOnDone: x })} />
+        </Row>
+        <Row title="When it needs you" desc="A permission to give, or a question to answer.">
+          <Switch on={v.notifyOnAsk} label="Notify when it needs you" onChange={(x) => s.update({ notifyOnAsk: x })} />
         </Row>
       </Section>
       <Section title="In the background">

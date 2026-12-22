@@ -4,8 +4,6 @@ import { type SettingsPage, useStore } from '../lib/store';
 import { useDismiss } from '../components/common';
 import * as Icon from '../components/icons';
 import { About, Shortcuts } from './About';
-import { Addons, isAddon } from './Addons';
-import { Connectors } from './Connectors';
 import { findSettings } from './find';
 import { Engine } from './Engine';
 import { General } from './General';
@@ -30,13 +28,6 @@ const NAV: { group: string; items: { id: SettingsPage; label: string; icon: type
       { id: 'permissions', label: 'Permissions', icon: Icon.Shield },
       { id: 'memory', label: 'Memory', icon: Icon.Brain },
       { id: 'usage', label: 'Usage', icon: Icon.Chart },
-    ],
-  },
-  {
-    group: 'Extensions',
-    items: [
-      { id: 'connectors', label: 'Connectors', icon: Icon.Plug },
-      { id: 'skills', label: 'Add-ons', icon: Icon.Wand },
     ],
   },
   {
@@ -94,7 +85,7 @@ export function Settings() {
             <div key={g.group}>
               <div className="nav-label">{g.group}</div>
               {g.items.map((it) => (
-                <button key={it.id} className={page === it.id || (it.id === 'skills' && isAddon(page)) ? 'on' : ''} onClick={() => s.openSettings(it.id)}>
+                <button key={it.id} className={page === it.id ? 'on' : ''} onClick={() => s.openSettings(it.id)}>
                   <it.icon size={16} /> {it.label}
                 </button>
               ))}
@@ -109,13 +100,11 @@ export function Settings() {
           {page === 'models' && <Models />}
           {page === 'keys' && <Providers />}
           {page === 'permissions' && <Permissions />}
-          {page === 'connectors' && <Connectors />}
           {page === 'memory' && <Memory />}
           {page === 'usage' && <Usage />}
           {page === 'engine' && <Engine />}
           {page === 'shortcuts' && <Shortcuts />}
           {page === 'about' && <About />}
-          {isAddon(page) && <Addons page={page} />}
         </div>
       </div>
     </div>

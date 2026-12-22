@@ -8,6 +8,9 @@ task was sent in Claude desktop, so the parts about a running chat are about ram
 The older [parity audit](parity-audit.md) asks "does the feature exist?". This one asks "is it easy
 to find and pleasant to use?", and that is where most of the gap is.
 
+**Done since:** everything marked 1, the Plugins page, the grouped search and the two notification
+switches are in v0.4.3. The rest is open.
+
 **Order of work:** 1 = first, 2 = next, 3 = later. "No" = we will not copy it, with the reason.
 
 ## What Claude desktop does that we mostly do not
@@ -79,7 +82,7 @@ to find and pleasant to use?", and that is where most of the gap is.
 |---|---|---|---|
 | Plugins | A page of its own: search, all, connectors, skills, one Add button | A tab inside the Settings window; connectors are somewhere else | 2 |
 | Library | Recents, artifacts, code, scheduled on one page with search | Artifacts only; a preview can show raw text | 2 |
-| Scheduled | Templates and "create with Claude" | An empty form | 1 |
+| Scheduled | Templates and "create with Claude" | Three ideas to start from | 3 |
 
 ## Settings
 

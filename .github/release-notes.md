@@ -1,7 +1,14 @@
-## What's new in v0.4.2
+## What's new in v0.4.3
 
-- **Use your ChatGPT plan.** With ChatGPT Plus or Pro, sign in once and its models need no API key: **Continue with ChatGPT** under Settings → Providers, or `ramharness chatgpt login`. Chats then use the plan's included usage, which you can see and limit in [ChatGPT's settings](https://chatgpt.com/settings/usage). The sign-in stays on your computer, you can have several accounts, and signing out ends it at OpenAI too. This is a preview at OpenAI and may change.
-- **Retry notices and model settings work in chats without tools too.**
+- **A model button you can read.** It says the model and its effort in words. Effort opens beside the menu, from Off to Max. Number keys pick a model, and models you cannot use now stay out of the menu.
+- **Each model keeps its own settings.** Temperature, seed and the rest no longer follow you from one model to another. They have a roomy window, with the rare ones folded away.
+- **Finished work folds into one line**: "Read 2 files, edited 2 files, ran 1 command, +16 −1". Click it for every step. You can choose to always see every step.
+- **Plugins has its own page**, with a catalogue you can search, and connectors, skills, commands, subagents and hooks beside it. You still see what is inside before anything is added.
+- **Search in settings**, and settings in Ctrl K.
+- **Shorter menus** whose descriptions are no longer cut off, a search field for long folder lists, and links to the guide and to report a problem.
+- **Fixed:** tables broke words in narrow columns, and a chat opened again forgot its effort.
+
+The plan behind this, a comparison with Claude desktop, is in [docs/claude-desktop-comparison.md](https://github.com/suyashkrishangarg/ramharness/blob/main/docs/claude-desktop-comparison.md).
 
 ## Install (Windows 10/11, x64)
 

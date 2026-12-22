@@ -1,12 +1,16 @@
 // What every settings page is made of.
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { store } from '../lib/store';
 
+/** Set where a page is shown under a title of its own. */
+export const Titled = createContext(false);
+
 export function Page({ title, lead, children }: { title: string; lead?: ReactNode; children: ReactNode }) {
+  const titled = useContext(Titled);
   return (
     <>
-      <h3>{title}</h3>
+      {!titled && <h3>{title}</h3>}
       {lead && <p className="lead">{lead}</p>}
       {children}
     </>

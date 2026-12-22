@@ -1,11 +1,12 @@
-// Plugins: what is added, and adding more after a look at what is inside.
+// Plugins: what is added, and a catalogue to add from. A look inside comes before every add.
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { openPath } from '@tauri-apps/plugin-opener';
 import { store } from '../lib/store';
 import { Row, Switch, confirmAction } from '../components/common';
 import * as Icon from '../components/icons';
+import { Menu } from '../components/Menu';
 import { Loading, Page, Section, useCli } from './parts';
 
 interface Added {
@@ -41,11 +42,27 @@ interface Offer {
   seen: string | null;
 }
 
-/** Public collections to start from. */
-const PLACES = ['anthropics/claude-plugins-official', 'anthropics/skills'];
+/** Public collections to start from, both published by Anthropic on GitHub. */
+const PLACES = [
+  { from: 'anthropics/claude-plugins-official', label: 'Plugins' },
+  { from: 'anthropics/skills', label: 'Skills' },
+];
 
-/** How many offers show before a filter is needed. */
-const SHOWN = 40;
+/** How many offers show before "Show all". */
+const SHOWN = 12;
+
+/** What each place offered, without what is inside: a list to show at once while it asks again. */
+const LISTS = 'ramharness.plugin-lists.v1';
+function savedLists(): Record<string, Offer[]> {
+  try {
+    return JSON.parse(localStorage.getItem(LISTS) ?? '{}');
+  } catch {
+    return {};
+  }
+}
+const looked = new Map(Object.entries(savedLists()));
+/** Places asked since the app started. */
+const fresh = new Set<string>();
 
 /** An engine error without its "error:" label. */
 const plain = (e: unknown) => String((e as Error)?.message ?? e).replace(/^error:\s*/i, '');
@@ -95,15 +112,44 @@ function Inside({ contents: c }: { contents: Contents }) {
   );
 }
 
+/** What a plugin brings, over the page, with the button that adds it. */
+function OfferWindow({ offer, from, busy, onAdd, onClose }: { offer: Offer; from: string; busy: boolean; onAdd: () => void; onClose: () => void }) {
+  const box = useRef<HTMLDialogElement>(null);
+  useEffect(() => box.current?.showModal(), []);
+  return (
+    <dialog ref={box} className="modal tune-window" aria-label={offer.name} onCancel={(e) => { e.preventDefault(); onClose(); }} onMouseDown={(e) => { e.stopPropagation(); if (e.target === box.current) onClose(); }}>
+      <header>
+        <div>
+          <h4>{offer.name}</h4>
+          <span className="d">From {from}</span>
+        </div>
+        <button className="icon-btn" title="Close (Esc)" onClick={onClose}><Icon.X size={17} /></button>
+      </header>
+      <div className="tune-in">
+        <p>{offer.description}</p>
+        {offer.contents ? <Inside contents={offer.contents} /> : <p className="d loading"><span className="spin" /> Looking inside…</p>}
+        <div className="save-bar">
+          {offer.installed
+            ? <span className="tag ok">added</span>
+            : <button className="btn primary" disabled={busy || !offer.contents} onClick={onAdd}>{busy && offer.contents ? 'Adding…' : 'Add'}</button>}
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
 export function Plugins() {
   const added = useCli<{ plugins: Added[]; skipped: string[] }>(['plugins']);
   const [busy, setBusy] = useState('');
   const [source, setSource] = useState('');
-  const [from, setFrom] = useState('');
-  const [offers, setOffers] = useState<Offer[] | null>(null);
+  const [own, setOwn] = useState(false);
+  const [from, setFrom] = useState(PLACES[0].from);
+  const [offers, setOffers] = useState<Offer[] | null>(looked.get(from) ?? null);
   const [filter, setFilter] = useState('');
+  const [all, setAll] = useState(false);
   const [open, setOpen] = useState('');
   const [error, setError] = useState('');
+  const asked = useRef('');
 
   /** Runs a command that changes something, and reloads the list. */
   const run = async (key: string, args: string[]): Promise<boolean> => {
@@ -123,44 +169,51 @@ export function Plugins() {
     }
   };
 
-  const look = async (place: string) => {
-    const where = place.trim();
-    if (!where || busy) return;
-    setSource(where);
-    setBusy('look');
-    setError('');
-    setOffers(null);
-    setFilter('');
-    try {
-      const found = await store.cliJson<{ plugins: Offer[] }>(['plugins', 'look', where], true);
-      setFrom(where);
-      setOffers(found.plugins);
-      setOpen(found.plugins.length === 1 ? found.plugins[0].name : '');
-    } catch (e) {
-      setError(plain(e));
-    } finally {
-      setBusy('');
-    }
+  const keep = (place: string, change: (list: Offer[]) => Offer[]) => {
+    looked.set(place, change(looked.get(place) ?? []));
+    const lists = PLACES.map((x) => [x.from, looked.get(x.from)?.map((o) => ({ ...o, contents: null, seen: null }))]);
+    localStorage.setItem(LISTS, JSON.stringify(Object.fromEntries(lists)));
+    if (asked.current === place) setOffers(looked.get(place)!);
   };
 
-  const expand = async (offer: Offer) => {
-    if (open === offer.name) return setOpen('');
+  const look = async (place: string, again = false) => {
+    const where = place.trim();
+    if (!where) return;
+    asked.current = where;
+    setFrom(where);
+    setError('');
+    setAll(false);
+    const known = again ? undefined : looked.get(where);
+    setOffers(known ?? null);
+    if (known && fresh.has(where)) return;
+    try {
+      const found = await store.cliJson<{ plugins: Offer[] }>(['plugins', 'look', where], true);
+      fresh.add(where);
+      keep(where, () => found.plugins);
+      if (found.plugins.length === 1 && asked.current === where) setOpen(found.plugins[0].name);
+    } catch (e) {
+      if (asked.current === where && !known) setError(plain(e));
+    }
+  };
+  useEffect(() => {
+    void look(from);
+    return () => { asked.current = ''; };
+  }, []);
+
+  const inside = async (offer: Offer) => {
     setOpen(offer.name);
     if (offer.contents) return;
-    setBusy(`open ${offer.name}`);
     try {
       const found = await store.cliJson<{ plugins: Offer[] }>(['plugins', 'look', from, '--name', offer.name], true);
-      setOffers((all) => all?.map((o) => (o.name === offer.name ? { ...o, ...found.plugins[0] } : o)) ?? null);
+      keep(from, (list) => list.map((o) => (o.name === offer.name ? { ...o, ...found.plugins[0] } : o)));
     } catch (e) {
       setOpen('');
       store.toast(plain(e), 'error');
-    } finally {
-      setBusy('');
     }
   };
 
   const mark = (name: string, installed: boolean) =>
-    setOffers((all) => all?.map((o) => (o.name === name ? { ...o, installed } : o)) ?? null);
+    keep(from, (list) => list.map((o) => (o.name === name ? { ...o, installed } : o)));
 
   const add = async (offer: Offer) => {
     const args = ['plugins', 'add', from, ...(offers!.length > 1 ? ['--name', offer.name] : []), ...(offer.seen ? ['--seen', offer.seen] : [])];
@@ -181,83 +234,91 @@ export function Plugins() {
   };
 
   const needle = filter.trim().toLowerCase();
-  const matching = (offers ?? []).filter((o) => !needle || `${o.name} ${o.description}`.toLowerCase().includes(needle));
+  const has = (o: { name: string; description: string }) => !needle || `${o.name} ${o.description}`.toLowerCase().includes(needle);
+  const matching = (offers ?? []).filter(has);
+  const shown = all || needle ? matching.slice(0, 200) : matching.slice(0, SHOWN);
+  const chosen = offers?.find((o) => o.name === open);
+  const mineList = (added.data?.plugins ?? []).filter(has);
 
   return (
     <Page title="Plugins" lead="Bundles of skills, commands, subagents, hooks and servers in Claude Code's plugin format. They work in the terminal too.">
-      <Section title="Added">
-        {!added.data ? <Loading error={added.error} /> : added.data.plugins.length === 0 ? (
-          <Row title="No plugins yet" desc="Look at a collection below, or add one from a folder." />
-        ) : added.data.plugins.map((p) => {
+      <div className="page-tools">
+        <input className="input" aria-label="Search plugins" placeholder="Search plugins" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <button className="btn" aria-expanded={own} onClick={() => setOwn(!own)}><Icon.Plus size={14} /> Add your own</button>
+      </div>
+      {own && (
+        <form className="source" onSubmit={(e) => { e.preventDefault(); void look(source, true); }}>
+          <input autoFocus className="input" aria-label="Where to look" placeholder="owner/repo on GitHub, or a Git address" value={source} onChange={(e) => setSource(e.target.value)} />
+          <button type="button" className="btn" onClick={async () => { const dir = (await openDialog({ directory: true, title: 'A plugin or skill folder' })) as string | null; if (dir) { setSource(dir); void look(dir, true); } }}><Icon.Folder size={14} /> Folder</button>
+          <button type="submit" className="btn primary" disabled={!source.trim()}>Look inside</button>
+        </form>
+      )}
+      <Section title="Your plugins">
+        {!added.data ? <Loading error={added.error} /> : !mineList.length ? (
+          <Row title={needle ? 'None of yours match' : 'No plugins yet'} desc={needle ? undefined : 'Pick one below. You see what is inside before it is added.'} />
+        ) : mineList.map((p) => {
           // Only what this app put in place can be changed here.
           const mine = p.id.endsWith('@local');
           return (
             <div className="list-item" key={p.id}>
+              <Icon.Plug size={18} />
               <div className="lbl">
-                <b>{p.name} {p.version && <span className="tag">{p.version}</span>} {!p.on && <span className="tag">off</span>}</b>
+                <b>{p.name} {!p.on && <span className="tag">off</span>}</b>
                 <span>{p.description}</span>
-                <span>{[p.on ? summary(p) : '', p.source ? `from ${p.source}` : ''].filter(Boolean).join(' · ')}</span>
+                <span>{[p.on ? summary(p) : '', p.version ? `version ${p.version}` : ''].filter(Boolean).join(' · ')}</span>
               </div>
-              <button className="icon-btn sm" title="Open folder" aria-label={`Open the folder of ${p.name}`} onClick={() => void openPath(p.root).catch((e) => store.toast(String(e), 'error'))}><Icon.Folder size={14} /></button>
-              {mine && (
-                <>
-                  {p.source && <button className="btn sm" disabled={!!busy} onClick={() => void update(p)}>{busy === p.id ? 'Updating…' : 'Update'}</button>}
-                  <button className="btn sm danger" disabled={!!busy} onClick={() => void remove(p)}>Remove</button>
-                  <Switch on={p.on} label={`Use ${p.name}`} onChange={(on) => { if (!busy) void run(`switch ${p.id}`, ['plugins', on ? 'on' : 'off', p.name]); }} />
-                </>
-              )}
+              {mine && <Switch on={p.on} label={`Use ${p.name}`} onChange={(on) => { if (!busy) void run(`switch ${p.id}`, ['plugins', on ? 'on' : 'off', p.name]); }} />}
+              <Menu
+                title={`More for ${p.name}`}
+                className="icon-btn sm"
+                align="end"
+                disabled={!!busy}
+                items={() => [
+                  { label: 'Open its folder', icon: Icon.Folder, run: () => void openPath(p.root).catch((e) => store.toast(String(e), 'error')) },
+                  mine && !!p.source && { label: 'Update', icon: Icon.Retry, run: () => void update(p) },
+                  mine && 'line',
+                  mine && { label: 'Remove…', icon: Icon.Trash, danger: true, run: () => void remove(p) },
+                ]}
+              >
+                <Icon.Dots size={16} />
+              </Menu>
             </div>
           );
         })}
-        {added.data?.skipped.map((note, i) => (
+        {!needle && added.data?.skipped.map((note, i) => (
           <div className="list-item" key={i}><div className="lbl"><span>{note}</span></div></div>
         ))}
       </Section>
 
-      <Section title="Add more" lead="A Git address, owner/repo on GitHub, or a folder. You see what is inside before anything is added.">
-        <form className="source" onSubmit={(e) => { e.preventDefault(); void look(source); }}>
-          <input className="input" aria-label="Where to look" placeholder="owner/repo" value={source} onChange={(e) => setSource(e.target.value)} />
-          <button type="button" className="btn" disabled={!!busy} onClick={async () => { const dir = (await openDialog({ directory: true, title: 'A plugin or skill folder' })) as string | null; if (dir) void look(dir); }}><Icon.Folder size={14} /> Folder</button>
-          <button type="submit" className="btn primary" disabled={!!busy || !source.trim()}>Look</button>
-        </form>
-        {!offers && busy !== 'look' && !error && PLACES.map((place) => (
-          <Row key={place} title={place} desc="Published by Anthropic on GitHub."><button className="btn sm" disabled={!!busy} onClick={() => void look(place)}>Look</button></Row>
-        ))}
-        {busy === 'look' && <Row title={`Looking at ${source}…`} />}
-        {error && <Row title="Could not look there" desc={error}><button className="btn sm" onClick={() => setError('')}>Back</button></Row>}
-        {offers && (
+      <Section
+        title={PLACES.some((x) => x.from === from) ? 'From Anthropic' : `From ${from}`}
+        action={
+          <div className="seg small">
+            {PLACES.map((x) => <button key={x.from} className={from === x.from ? 'on' : ''} onClick={() => void look(x.from)}>{x.label}</button>)}
+          </div>
+        }
+      >
+        {error ? (
+          <Row title="Could not look there" desc={error}><button className="btn sm" onClick={() => void look(from, true)}>Try again</button></Row>
+        ) : !offers ? (
+          <p className="d loading"><span className="spin" /> Reading the list…</p>
+        ) : !matching.length ? (
+          <Row title="Nothing matches" />
+        ) : (
           <>
-            <div className="offers-head">
-              <span className="count">{needle ? `${matching.length} of ${offers.length}` : offers.length} in {from}</span>
-              {offers.length > 6 && <input className="input sm" aria-label="Filter plugins" placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} />}
-              <button className="btn sm ghost" onClick={() => { setOffers(null); setSource(''); }}>Back</button>
+            <div className="offers">
+              {shown.map((offer) => (
+                <button key={offer.name} className="offer" title={offer.description} onClick={() => void inside(offer)}>
+                  <span className="main"><b>{offer.name}</b><span className="d">{offer.description}</span></span>
+                  {offer.installed ? <Icon.Check size={16} className="tick" aria-label="Added" /> : <Icon.Plus size={16} />}
+                </button>
+              ))}
             </div>
-            {matching.slice(0, SHOWN).map((offer) => (
-              <div className="offer" key={offer.name}>
-                <div className="list-item">
-                  <div className="lbl">
-                    <b>{offer.name} {offer.installed && <span className="tag ok">added</span>}</b>
-                    <span>{offer.description}</span>
-                  </div>
-                  <button className="btn sm" aria-expanded={open === offer.name} disabled={!!busy} onClick={() => void expand(offer)}>{busy === `open ${offer.name}` ? 'Looking…' : open === offer.name ? 'Close' : 'What’s inside'}</button>
-                </div>
-                {open === offer.name && offer.contents && (
-                  <>
-                    <Inside contents={offer.contents} />
-                    {!offer.installed && (
-                      <div className="save-bar">
-                        <button className="btn sm primary" disabled={!!busy} onClick={() => void add(offer)}>{busy === `add ${offer.name}` ? 'Adding…' : `Add ${offer.name}`}</button>
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            ))}
-            {matching.length > SHOWN && <Row title={`${matching.length - SHOWN} more`} desc="Filter to find them." />}
-            {matching.length === 0 && <Row title="Nothing matches" />}
+            {shown.length < matching.length && <button className="btn sm more-rows" onClick={() => setAll(true)}>{needle || all ? `${matching.length - shown.length} more. Search to find them.` : `Show all ${matching.length}`}</button>}
           </>
         )}
       </Section>
+      {chosen && <OfferWindow offer={chosen} from={from} busy={busy === `add ${chosen.name}`} onAdd={() => void add(chosen)} onClose={() => setOpen('')} />}
     </Page>
   );
 }

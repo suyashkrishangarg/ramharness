@@ -15,7 +15,9 @@ export interface AppSettings {
   /** How much of the work a chat shows. */
   steps: 'summary' | 'list' | 'details';
   showTurnStats: boolean;
+  /** Notifications while the app is in the background. */
   notifyOnDone: boolean;
+  notifyOnAsk: boolean;
   /** Ask the model for a short name for a new chat. */
   nameChats: boolean;
   reduceMotion: boolean;
@@ -72,6 +74,7 @@ export const DEFAULTS: AppSettings = {
   steps: 'summary',
   showTurnStats: true,
   notifyOnDone: true,
+  notifyOnAsk: true,
   nameChats: true,
   reduceMotion: false,
   stayInTray: false,
@@ -114,6 +117,7 @@ export function loadSettings(): AppSettings {
       if (!saved.tuning && last && modelSettings && Object.keys(modelSettings).length)
         // What was set for an open model means nothing to a ChatGPT plan.
         kept.tuning = { [last]: last.startsWith('chatgpt:') ? patched({}, { effort: modelSettings.effort }) : modelSettings };
+      if (saved.notifyOnAsk === undefined) kept.notifyOnAsk = kept.notifyOnDone;
       if (!saved.steps && expandTools) kept.steps = 'details';
       // Versions before 0.4 offered an offline test provider as a model.
       const real = (route: string) => route !== 'echo';

@@ -40,19 +40,24 @@
 .pre-out { font: 12px/1.55 var(--mono); white-space: pre-wrap; background: var(--code-bg); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 12px 14px; max-height: 420px; overflow: auto; margin: 0; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .save-bar { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
-.addon-tabs { margin: 0 0 18px; }
+.addon-tabs { margin: 10px 0 16px; }
 .server-form { display: grid; gap: 10px; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .server-form label { display: grid; grid-template-columns: 84px 1fr; align-items: center; font-size: var(--t-m); }
 .server-form .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
 .server-said { margin: 0 0 0 84px; color: var(--warn); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .source { display: flex; gap: 8px; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .source .input { flex: 1; min-width: 0; }
-.offers-head { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
-.offers-head .count { flex: 1; }
-.offers-head .input { width: 200px; }
-.offer { border-bottom: 1px solid var(--line); }
-.offer .list-item { border-bottom: 0; }
-.offer .save-bar { margin: 0 0 14px; }
+.offers { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 20px; padding: 6px 0; }
+.offer { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 9px 10px; margin: 0 -10px; border-radius: var(--r-sm); text-align: left; }
+.offer:hover, .offer:focus-visible { background: var(--hover); outline: none; }
+.offer .main { flex: 1; min-width: 0; display: grid; line-height: 1.4; }
+.offer b { font-size: 14px; font-weight: 500; }
+.offer .main > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.offer .d { font-size: var(--t-s); }
+.offer > svg { flex: none; color: var(--muted); }
+.offer > .tick { color: var(--accent-text); }
+.loading { display: flex; align-items: center; gap: 10px; padding: 14px 0; margin: 0; font-size: var(--t-m); }
+@media (max-width: 860px) { .offers { grid-template-columns: 1fr; } }
 .inside { padding: 0 0 14px; font-size: 13px; line-height: 1.5; }
 .inside p { margin: 0 0 8px; color: var(--muted); }
 .inside p b { color: var(--text); font-weight: 500; }
@@ -90,7 +95,10 @@
 .palette { width: min(600px, calc(100vw - 40px)); align-self: start; margin-top: 12vh; background: var(--raised); }
 .palette input { width: 100%; border: 0; outline: none; background: transparent; padding: 15px 18px; font-size: 15px; border-bottom: 1px solid var(--line); }
 .palette .list { max-height: 420px; overflow-y: auto; padding: 5px; }
+.palette footer { display: flex; gap: 18px; padding: 8px 14px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.palette kbd { font: 11px var(--font); padding: 1px 5px; border: 1px solid var(--line-strong); border-radius: var(--r-xs); }
 .palette .opt > .d { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette .opt:hover:not(.sel) { background: none; }
 
 /* pages in place of the chat */
 .page-view { flex: 1; overflow-y: auto; }

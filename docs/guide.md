@@ -468,7 +468,7 @@ without changes.
 - **Plugins** bundle skills, commands, agents, hooks, MCP servers, language servers, monitors and
   output styles, with user settings (ADR 0032). `ramharness plugins look SOURCE` shows what a Git
   repository or folder offers and what is inside; `plugins add` adds it. The desktop app does the
-  same under Settings, Add-ons, Plugins.
+  same under Plugins in the sidebar.
 
 ## 12. MCP servers and connectors
 

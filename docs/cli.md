@@ -302,7 +302,7 @@ A source is a folder, an https Git address, or `owner/repo` on GitHub. `/path/in
 of the repository and `#branch-or-commit` a version. Collections in Claude Code's marketplace format
 work: `ramharness plugins look anthropics/skills`. **A plugin's hooks and servers run programs with
 your rights, outside the command sandbox**, so look before you add. The desktop app has the same
-under Settings, Add-ons, Plugins.
+under Plugins in the sidebar.
 
 ### Custom slash commands (`ramharness commands [--workspace DIR] [--json]`)
 

@@ -16,6 +16,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::process::Stdio;
+use std::time::Duration;
 
 use anyhow::Context;
 use anyhow::bail;
@@ -31,6 +32,9 @@ const RECEIPT: &str = ".ramharness-source.json";
 const PARTS: [&str; 3] = ["skills", "commands", "agents"];
 const MAX_FILES: usize = 5_000;
 const MAX_BYTES: u64 = 100 * 1024 * 1024;
+/// How long a repository that was looked at is kept, so that looking inside
+/// one of its plugins and adding it does not get all of it again.
+const KEPT: Duration = Duration::from_secs(60 * 60);
 
 /// Where plugins come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,8 +106,9 @@ impl Source {
         }
     }
 
-    /// Its files, in a folder that lives as long as the result.
-    fn fetch(&self) -> anyhow::Result<Fetched> {
+    /// Its files. With `kept`, a repository comes from that folder when it
+    /// was put there less than [`KEPT`] ago, and stays there for the next look.
+    fn fetch(&self, kept: Option<&Path>) -> anyhow::Result<Fetched> {
         match self {
             Self::Folder(dir) => Ok(Fetched {
                 dir: dir.clone(),
@@ -111,7 +116,25 @@ impl Source {
                 _temp: None,
             }),
             Self::Git { url, path, at } => {
-                let temp = tempfile::tempdir()?;
+                let place = kept.map(|dir| dir.join(cache_key(url, at.as_deref())));
+                if let Some(place) = &place
+                    && is_fresh(place)
+                    && let Ok(commit) = std::fs::read_to_string(place.join("commit"))
+                {
+                    return Ok(Fetched {
+                        dir: inside(&place.join("repo"), path)?,
+                        commit: Some(commit),
+                        _temp: None,
+                    });
+                }
+                let temp = match kept {
+                    Some(dir) => {
+                        std::fs::create_dir_all(dir)?;
+                        forget_old(dir);
+                        tempfile::tempdir_in(dir)?
+                    }
+                    None => tempfile::tempdir()?,
+                };
                 let repo = temp.path().join("repo");
                 git(&[
                     "init",
@@ -137,6 +160,17 @@ impl Source {
                 .with_context(|| format!("could not get {url}"))?;
                 run(&["checkout", "--quiet", "FETCH_HEAD"])?;
                 let commit = run(&["rev-parse", "HEAD"])?.trim().to_string();
+                if let Some(place) = place {
+                    std::fs::write(temp.path().join("commit"), &commit)?;
+                    // Another look may have put it there first; this one's files do then.
+                    if std::fs::rename(temp.path(), &place).is_ok() {
+                        return Ok(Fetched {
+                            dir: inside(&place.join("repo"), path)?,
+                            commit: Some(commit),
+                            _temp: None,
+                        });
+                    }
+                }
                 Ok(Fetched {
                     dir: inside(&repo, path)?,
                     commit: Some(commit),
@@ -151,6 +185,35 @@ struct Fetched {
     dir: PathBuf,
     commit: Option<String>,
     _temp: Option<tempfile::TempDir>,
+}
+
+/// The folder name a repository is kept under.
+fn cache_key(url: &str, at: Option<&str>) -> String {
+    use sha2::Digest;
+    let hash = sha2::Sha256::digest(format!("{url}#{}", at.unwrap_or_default()));
+    hash.iter()
+        .take(12)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn is_fresh(place: &Path) -> bool {
+    std::fs::metadata(place.join("commit"))
+        .and_then(|meta| meta.modified())
+        .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < KEPT))
+}
+
+/// Deletes kept repositories whose time is over, also what a stopped look left.
+fn forget_old(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|at| at.elapsed().is_ok_and(|age| age >= KEPT));
+        if old {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// Runs Git without prompts, links or line-ending changes.
@@ -304,7 +367,12 @@ struct Staged {
     temp: tempfile::TempDir,
 }
 
-fn stage(from: &Fetched, offer: &Offer, into: &Path) -> anyhow::Result<Staged> {
+fn stage(
+    from: &Fetched,
+    offer: &Offer,
+    into: &Path,
+    kept: Option<&Path>,
+) -> anyhow::Result<Staged> {
     std::fs::create_dir_all(into)?;
     let temp = tempfile::tempdir_in(into)?;
     // Without a manifest the folder is the name.
@@ -319,7 +387,7 @@ fn stage(from: &Fetched, offer: &Offer, into: &Path) -> anyhow::Result<Staged> {
             let dir = match entry["source"].as_str() {
                 Some(path) => inside(&from.dir, path)?,
                 None => {
-                    let other = remote(&entry["source"])?.fetch()?;
+                    let other = remote(&entry["source"])?.fetch(kept)?;
                     commit = other.commit;
                     _other = other._temp;
                     other.dir
@@ -530,10 +598,16 @@ fn staging(home: &Path) -> PathBuf {
     home.join(".ramharness").join("plugins-new")
 }
 
+/// Repositories people looked at, for an hour.
+fn cache(home: &Path) -> PathBuf {
+    home.join(".ramharness").join("plugins-cache")
+}
+
 /// What `source` offers; with `name`, or when there is only one, also what
 /// is inside.
 pub fn look(home: &Path, source: &str, name: Option<&str>) -> anyhow::Result<Value> {
-    let from = Source::parse(source)?.fetch()?;
+    let kept = cache(home);
+    let from = Source::parse(source)?.fetch(Some(&kept))?;
     let mut found = offers(&from.dir, source.split('#').next().unwrap_or(source))?;
     if let Some(name) = name {
         found.retain(|offer| offer.name == name);
@@ -542,7 +616,7 @@ pub fn look(home: &Path, source: &str, name: Option<&str>) -> anyhow::Result<Val
         }
     }
     let (inside, seen) = if let [only] = found.as_slice() {
-        let staged = stage(&from, only, &staging(home))?;
+        let staged = stage(&from, only, &staging(home), Some(&kept))?;
         (
             contents(&staged.plugin),
             Some(fingerprint(&staged.plugin.root)?),
@@ -579,7 +653,9 @@ pub fn add(
         Source::Folder(dir) => dir.display().to_string(),
         Source::Git { .. } => source.to_string(),
     };
-    let from = parsed.fetch()?;
+    // What was looked at is what is added; without a look it is the newest.
+    let kept = seen.map(|_| cache(home));
+    let from = parsed.fetch(kept.as_deref())?;
     let mut found = offers(&from.dir, source.split('#').next().unwrap_or(&source))?;
     if let Some(name) = name {
         found.retain(|offer| offer.name == name);
@@ -596,7 +672,7 @@ pub fn add(
             )
         }
     };
-    let staged = stage(&from, offer, &staging(home))?;
+    let staged = stage(&from, offer, &staging(home), kept.as_deref())?;
     let name = staged.plugin.name.clone();
     if seen.is_some_and(|seen| fingerprint(&staged.plugin.root).ok().as_deref() != Some(seen)) {
         bail!("{name} changed since you looked at it; look again");
@@ -803,6 +879,37 @@ mod tests {
             0,
             "nothing is left behind"
         );
+    }
+
+    #[test]
+    fn a_repository_that_was_looked_at_is_kept_for_a_while() {
+        let home = tempfile::tempdir().unwrap();
+        let kept = cache(home.path());
+        let url = "https://example.invalid/a/b.git";
+        let source = git_source(url, "", None);
+        let place = kept.join(cache_key(url, None));
+        write(
+            &place,
+            "repo/SKILL.md",
+            "---\nname: s\ndescription: d\n---\n",
+        );
+        write(&place, "commit", "abc");
+        // The address does not exist, so the files can only be the kept ones.
+        let found = source.fetch(Some(&kept)).unwrap();
+        assert_eq!(found.commit.as_deref(), Some("abc"));
+        assert!(found.dir.join("SKILL.md").is_file());
+        // Without the kept files, or for another branch, it asks again.
+        assert!(source.fetch(None).is_err());
+        assert!(git_source(url, "", Some("v2")).fetch(Some(&kept)).is_err());
+        // Over time.
+        let old = std::time::SystemTime::now() - KEPT * 2;
+        let file = std::fs::File::options()
+            .write(true)
+            .open(place.join("commit"))
+            .unwrap();
+        file.set_modified(old).unwrap();
+        drop(file);
+        assert!(!is_fresh(&place));
     }
 
     #[test]

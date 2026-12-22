@@ -34,7 +34,7 @@ import { type ModelSettings, type ProviderInfo, merged, modelIdOf, modelName, na
 export * from './chat';
 
 /** What the middle of the window shows. */
-export type View = 'chat' | 'library' | 'scheduled';
+export type View = 'chat' | 'library' | 'scheduled' | 'plugins';
 
 /** A stop in the back and forward history: a page, or a chat by its key. */
 interface Place {
@@ -59,17 +59,16 @@ export interface LibraryEntry {
 }
 
 export type RightPanel = null | 'side' | 'terminal' | 'preview' | 'artifacts' | 'changes' | 'files' | 'tasks' | 'info';
+/** The tabs of the Plugins page. The rest are pages of the settings window. */
+export const ADDON_TABS = ['plugins', 'connectors', 'skills', 'commands', 'agents', 'hooks'] as const;
+export type AddonTab = (typeof ADDON_TABS)[number];
+
 export type SettingsPage =
   | 'general'
   | 'models'
   | 'keys'
   | 'permissions'
-  | 'connectors'
-  | 'skills'
-  | 'plugins'
-  | 'hooks'
-  | 'agents'
-  | 'commands'
+  | AddonTab
   | 'memory'
   | 'usage'
   | 'engine'
@@ -163,6 +162,7 @@ export class Store {
   zoom = ui.zoom ?? 1;
   list: ListOptions = { scope: 'all', group: 'date', archived: false, ...ui.list };
   view: View = 'chat';
+  addon: AddonTab = 'plugins';
   /** The resolved theme, set before anything renders with it. */
   dark = applyTheme(this.settings.theme);
   artifactId: string | null = null;
@@ -833,7 +833,7 @@ export class Store {
           tool: String(params.tool ?? 'tool'),
           summary: String(params.summary ?? ''),
         });
-        this.attention(chat, `Needs approval: ${params.tool}`);
+        if (this.settings.notifyOnAsk) void this.attention(chat, `Needs approval: ${params.tool}`);
         this.emit();
         return;
       }
@@ -841,7 +841,7 @@ export class Store {
         const chat = this.openChat(params.session_id);
         if (!chat) return;
         chat.questions.push({ id: Number(params.question_id), questions: (params.questions as Question['questions']) ?? [] });
-        this.attention(chat, 'The agent has a question');
+        if (this.settings.notifyOnAsk) void this.attention(chat, 'The agent has a question');
         this.emit();
         return;
       }
@@ -884,7 +884,7 @@ export class Store {
   }
 
   private async attention(chat: Chat, text: string): Promise<void> {
-    if (!this.settings.notifyOnDone || document.hasFocus()) return;
+    if (document.hasFocus()) return;
     try {
       let ok = await isPermissionGranted();
       if (!ok) ok = (await requestPermission()) === 'granted';
@@ -1078,7 +1078,11 @@ export class Store {
         this.toast(`Model: ${e.message}`, 'error'),
       );
     }
-    if (Object.keys(chat.modelSettings).length) await this.sendModelSettings(chat, engine);
+    if (Object.keys(chat.modelSettings).length) {
+      // Kept with the chat, so opened again it answers as it did.
+      if (chat.sessionId) this.setMeta(chat.sessionId, { modelSettings: chat.modelSettings });
+      await this.sendModelSettings(chat, engine);
+    }
     await engine.request('session/mode', modeParams(chat)).catch((e) => {
       chat.mode = this.settings.permissionMode;
       this.emit();
@@ -1137,7 +1141,7 @@ export class Store {
       this.emit();
       void this.refreshSessions();
       void this.nameChat(chat);
-      if (!document.hasFocus() && this.settings.notifyOnDone) void this.attention(chat, 'Finished');
+      if (this.settings.notifyOnDone) void this.attention(chat, 'Finished');
     }
     const next = chat.queue.shift();
     if (next) await this.send(chat, next.text, next.images);
@@ -1496,6 +1500,13 @@ export class Store {
     this.emit();
   }
   openSettings(page: SettingsPage | null): void {
+    const tab = ADDON_TABS.find((t) => t === page);
+    if (tab) {
+      this.addon = tab;
+      this.settingsPage = null;
+      this.setView('plugins');
+      return;
+    }
     this.settingsPage = page;
     this.paletteOpen = false;
     this.emit();

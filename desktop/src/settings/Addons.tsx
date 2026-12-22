@@ -1,19 +1,21 @@
-// Skills, commands, subagents and hooks: one page with a tab each.
+// The Plugins page: everything that adds to what the agent can do, one tab each.
 import { useState, type ReactNode } from 'react';
 import { openPath } from '@tauri-apps/plugin-opener';
 import { joinPath } from '../lib/bridge';
 import { type SettingsPage, store, useStore } from '../lib/store';
 import { Row } from '../components/common';
 import * as Icon from '../components/icons';
-import { Loading, Page, Section, useCli } from './parts';
+import { Connectors } from './Connectors';
+import { Loading, Page, Section, Titled, useCli } from './parts';
 import { Plugins } from './Plugins';
 
 const ADDONS: { id: SettingsPage; label: string }[] = [
+  { id: 'plugins', label: 'Plugins' },
+  { id: 'connectors', label: 'Connectors' },
   { id: 'skills', label: 'Skills' },
   { id: 'commands', label: 'Commands' },
   { id: 'agents', label: 'Subagents' },
   { id: 'hooks', label: 'Hooks' },
-  { id: 'plugins', label: 'Plugins' },
 ];
 
 function AddonTabs({ page }: { page: SettingsPage }) {
@@ -64,33 +66,38 @@ function ListPage<T extends Record<string, unknown>>({ title, lead, cmd, field, 
   );
 }
 
-export const isAddon = (page: SettingsPage): boolean => ADDONS.some((a) => a.id === page);
-
-export function Addons({ page }: { page: SettingsPage }) {
+export function Addons() {
+  const page = useStore().addon;
   return (
-    <>
-      <AddonTabs page={page} />
-      {page === 'skills' && (
-        <ListPage<{ name: string; description: string; dir: string }> title="Skills" cmd="skills" field="skills" folder="skills"
-          lead="Instructions and scripts the agent loads when a task calls for them. Claude Code skills work unchanged."
-          render={(k) => <div className="lbl"><b>{k.name}</b><span>{k.description}</span><code>{k.dir}</code></div>} />
-      )}
-      {page === 'commands' && (
-        <ListPage<{ name: string; description: string; file: string | null }> title="Commands" cmd="commands" field="commands" folder="commands"
-          lead="Slash commands: prompts you run with /name. Type / in the message box to use one."
-          render={(k) => <div className="lbl"><b>/{k.name}</b><span>{k.description}</span>{k.file && <code>{k.file}</code>}</div>} />
-      )}
-      {page === 'agents' && (
-        <ListPage<Record<string, unknown>> title="Subagents" cmd="agents" field="agents" folder="agents"
-          lead="Specialist agents the main agent can hand work to (.claude/agents and ~/.ramharness/agents)."
-          render={(k) => <div className="lbl"><b>{String(k.name)}</b><span>{String(k.description ?? '')}</span>{k.file ? <code>{String(k.file)}</code> : null}</div>} />
-      )}
-      {page === 'hooks' && (
-        <ListPage<Record<string, unknown>> title="Hooks" cmd="hooks" field="hooks"
-          lead="Commands that run on agent events, set in settings.json (Permissions page). 34 of Claude Code's events are supported."
-          render={(k) => <div className="lbl"><b>{String(k.event ?? '')} {k.matcher ? <span className="tag">{String(k.matcher)}</span> : null}</b><code>{String(k.command ?? k.url ?? JSON.stringify(k))}</code></div>} />
-      )}
-      {page === 'plugins' && <Plugins />}
-    </>
+    <div className="page-view">
+      <div className="page-inner page">
+        <h3>Plugins</h3>
+        <AddonTabs page={page} />
+        <Titled.Provider value>
+          {page === 'skills' && (
+            <ListPage<{ name: string; description: string; dir: string }> title="Skills" cmd="skills" field="skills" folder="skills"
+              lead="Instructions and scripts the agent loads when a task calls for them. Claude Code skills work unchanged."
+              render={(k) => <div className="lbl"><b>{k.name}</b><span>{k.description}</span><code>{k.dir}</code></div>} />
+          )}
+          {page === 'commands' && (
+            <ListPage<{ name: string; description: string; file: string | null }> title="Commands" cmd="commands" field="commands" folder="commands"
+              lead="Slash commands: prompts you run with /name. Type / in the message box to use one."
+              render={(k) => <div className="lbl"><b>/{k.name}</b><span>{k.description}</span>{k.file && <code>{k.file}</code>}</div>} />
+          )}
+          {page === 'agents' && (
+            <ListPage<Record<string, unknown>> title="Subagents" cmd="agents" field="agents" folder="agents"
+              lead="Specialist agents the main agent can hand work to (.claude/agents and ~/.ramharness/agents)."
+              render={(k) => <div className="lbl"><b>{String(k.name)}</b><span>{String(k.description ?? '')}</span>{k.file ? <code>{String(k.file)}</code> : null}</div>} />
+          )}
+          {page === 'hooks' && (
+            <ListPage<Record<string, unknown>> title="Hooks" cmd="hooks" field="hooks"
+              lead="Commands that run on agent events, set in settings.json (Permissions page). 34 of Claude Code's events are supported."
+              render={(k) => <div className="lbl"><b>{String(k.event ?? '')} {k.matcher ? <span className="tag">{String(k.matcher)}</span> : null}</b><code>{String(k.command ?? k.url ?? JSON.stringify(k))}</code></div>} />
+          )}
+          {page === 'plugins' && <Plugins />}
+          {page === 'connectors' && <Connectors />}
+        </Titled.Provider>
+      </div>
+    </div>
   );
 }

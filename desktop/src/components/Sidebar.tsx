@@ -295,7 +295,7 @@ export function Sidebar() {
         {item('Search', Icon.Search, () => s.setPalette(true), false, 'Ctrl K')}
         {item('Library', Icon.Library, () => s.setView('library'), s.view === 'library')}
         {item('Scheduled', Icon.Clock, () => s.setView('scheduled'), s.view === 'scheduled')}
-        {item('Plugins', Icon.Plug, () => s.openSettings('plugins'))}
+        {item('Plugins', Icon.Plug, () => s.openSettings('plugins'), s.view === 'plugins')}
       </nav>
       <Chats />
       <PickBar />

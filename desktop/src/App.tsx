@@ -9,6 +9,7 @@ import { isMod, MAC } from './lib/platform';
 import { useStore } from './lib/store';
 import { Library } from './components/Artifacts';
 import { Scheduled } from './components/Scheduled';
+import { Addons } from './settings/Addons';
 import { Settings } from './settings/Settings';
 
 export function App() {
@@ -67,7 +68,7 @@ export function App() {
             ) : (
               <div className="chat">
                 <Topbar />
-                {s.view === 'library' ? <Library /> : <Scheduled />}
+                {s.view === 'library' ? <Library /> : s.view === 'plugins' ? <Addons /> : <Scheduled />}
               </div>
             )}
           </main>
