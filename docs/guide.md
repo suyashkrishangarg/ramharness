@@ -53,15 +53,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\install.ps1"   # 
 gh release download --repo suyashkrishangarg/ramharness --pattern install.sh && bash install.sh   # --version v0.3.2, --dir
 ```
 
-On Linux the sandbox needs Bubblewrap (`sudo apt install bubblewrap slirp4netns`). There is no
-desktop app for Linux yet.
+On Linux the sandbox needs Bubblewrap (`sudo apt install bubblewrap slirp4netns`).
 
-**The desktop app on a Mac (macOS 13 or newer, from v0.4.1).** `bash install.sh --app` puts
-ramharness into Applications beside the command. You can also download `ramharness-macos-arm64.dmg`
-(Apple silicon) or `ramharness-macos-x64.dmg` (Intel) from the release and drag the app into
-Applications. Apple has not checked the app, so macOS stops a copy downloaded with a browser the
-first time: open it once, then choose **Open Anyway** in System Settings → Privacy & Security.
-Closing the window leaves the app in the Dock; ⌘Q ends it.
+**The desktop app on a Mac (macOS 13 or newer, from v0.4.1).** Open `ramharness-macos-arm64.pkg`
+(Apple silicon) or `ramharness-macos-x64.pkg` (Intel) from the release. It puts the app in
+Applications and `ramharness` in `/usr/local/bin`, then sets up trail (when Node.js is there) and ego
+lite in the background (`~/Library/Logs/ramharness-setup.log`). Apple has not checked it, so macOS
+stops a copy downloaded with a browser the first time: open it once, then choose **Open Anyway** in
+System Settings → Privacy & Security. Closing the window leaves the app in the Dock; ⌘Q ends it.
+
+**The desktop app on Linux (x64 and arm64, from v0.4.1).** Use the `.deb` on Ubuntu 22.04, Debian 12
+or newer, the `.rpm` on Fedora, or the AppImage elsewhere. The packages bring the app, the command
+and Bubblewrap; the AppImage is the app alone. API keys go to the desktop's keyring (GNOME Keyring or
+KWallet). The tray icon needs a desktop that shows tray icons, and the quick question's keys work on
+X11 only.
+
+**Both, from a terminal:** `bash install.sh --app` picks the right files, checks them and installs.
 
 **Updating.** From v0.3.3 each part keeps itself current (ADR 0055):
 

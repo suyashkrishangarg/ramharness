@@ -43,8 +43,11 @@ The workflow builds:
   (twice: versioned, and as `ramharness-setup-x64.exe`), the installer's updater signature
   (`.sig`), `latest.json`, the `.vsix`, and `install.ps1`.
 - On Linux and macOS, x64 and arm64 (`scripts/package-release.sh`): a CLI tarball each.
-- On macOS, arm64 and x64 (`scripts/package-desktop-macos.sh`): the desktop app as a `.dmg`, and as
-  an `.app.tar.gz` with its updater signature, which is added to `latest.json`.
+- On macOS, arm64 and x64 (`scripts/package-desktop-macos.sh`): the desktop app as an
+  installer (`.pkg`, from `scripts/macos-pkg/`: the app and the command), as a `.dmg`, and as an
+  `.app.tar.gz` with its updater signature, which is added to `latest.json`.
+- On Linux, x64 and arm64 (`scripts/package-desktop-linux.sh`): the desktop app as a `.deb`, an `.rpm`
+  and an AppImage, each with its updater signature.
 - Then `SHA256SUMS.txt` over everything, with `install.sh` added. It publishes these as the latest
   release.
 

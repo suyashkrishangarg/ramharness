@@ -2531,6 +2531,9 @@ Released as v0.3.3.
 - **Desktop app on macOS 13+**, Apple silicon and Intel: native window buttons, menu bar, ⌘ keys, the
   login shell's PATH, Dock behaviour, a DMG and updates. The `desktop` workflow builds it, opens it
   on a GitHub Mac and keeps pictures. It is ad-hoc signed; notarizing needs a paid Apple account.
+- **Desktop app on Linux**, x64 and arm64: `.deb`, `.rpm` and AppImage, with updates and keys in the
+  desktop's keyring. **Mac installer** (`.pkg`): the app and the command, like the Windows one. The
+  `desktop` workflow installs and opens each and keeps pictures.
 - **Ready to be signed.** Both Windows programs carry product details, the installer names the other
   programs it adds, the repository has its licence in the root and a code signing policy, and
   `install.ps1 -App` installs without a browser. The Microsoft Store was considered; the owner does

@@ -46,7 +46,7 @@ It is written in Rust and runs on Windows, Linux and macOS.
 - **In VS Code and Desktop.** A sidebar chat extension ([ide/vscode](ide/vscode/README.md)) with
   active-file/selection context, a diff view and undo for each turn, plus a desktop app
   ([desktop](desktop/README.md), Tauri 2, with approvals, plan mode, undo, generative UI and full
-  settings, for Windows and macOS; the Windows installer also puts the `ramharness` CLI on PATH;
+  settings, for Windows, macOS and Linux; its installers also put the `ramharness` CLI on PATH;
   [ADR 0053](docs/adr/0053-tauri-desktop-and-installer.md)).
 - **Embeddable.** A JSON-RPC server (stdio, pipe, TCP, HTTP+SSE, WebSocket) with Python and
   TypeScript SDKs.
@@ -60,18 +60,26 @@ gives you the desktop app and the `ramharness` command (added to your PATH), wit
 administrator rights. It also sets up Node.js, trail and the ego lite browser (ego lite asks for
 administrator approval once). It is not code-signed yet, so SmartScreen may ask: **More info → Run anyway**.
 
-**Install on macOS 13 or newer:** this gives you the desktop app and the `ramharness` command:
+**Install on macOS 13 or newer:** the installer for
+[Apple silicon](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness-macos-arm64.pkg) or
+[Intel](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness-macos-x64.pkg) brings the desktop
+app and the `ramharness` command. Apple has not checked it, so the first time you need System
+Settings → Privacy & Security → **Open Anyway**.
+
+**Install on Linux (x64 and arm64):** a `.deb`
+([x64](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness-linux-x64.deb),
+[arm64](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness-linux-arm64.deb)), an `.rpm`
+([x64](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness-linux-x64.rpm),
+[arm64](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness-linux-arm64.rpm)) or an
+AppImage from the [latest release](https://github.com/suyashkrishangarg/ramharness/releases/latest).
+The packages bring the app, the command and Bubblewrap for the sandbox.
+
+**Or from a terminal, on a Mac or Linux:** this picks the right files and checks them; without
+`--app` it installs the command only.
 
 ```sh
 gh release download --repo suyashkrishangarg/ramharness --pattern install.sh && bash install.sh --app
 ```
-
-Or download the app for [Apple silicon](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness-macos-arm64.dmg)
-or [Intel](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness-macos-x64.dmg).
-Apple has not checked it, so the first time you need System Settings → Privacy & Security → **Open Anyway**.
-
-**Linux (x64 and arm64):** the CLI, with the same `install.sh` without `--app`
-(see the [guide](docs/guide.md#1-install)).
 
 **CLI only** (servers, CI): the script checks the download's SHA-256, puts `ramharness.exe` in
 `%LOCALAPPDATA%\ramharness` and adds it to your PATH:
