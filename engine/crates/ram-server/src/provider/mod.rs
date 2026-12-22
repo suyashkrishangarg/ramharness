@@ -322,6 +322,35 @@ impl ProviderSpec {
         Ok(Arc::new(self.client()?))
     }
 
+    /// This model, then `fallbacks` in order when it fails. A fallback that
+    /// is this same model, or that is not set up, is left out.
+    pub fn client_with_fallbacks(
+        &self,
+        fallbacks: &[Self],
+    ) -> Result<Arc<dyn ram_agent::ModelClient>, ProviderError> {
+        let primary = self.client()?;
+        let mut others: Vec<Arc<dyn ram_agent::ModelClient>> = Vec::new();
+        for spec in fallbacks {
+            if spec.route_key() == self.route_key() {
+                continue;
+            }
+            match spec.chat_client() {
+                Ok(client) => others.push(client),
+                Err(err) => {
+                    ram_events::notice!("fallback model {} is left out: {err}", spec.route_key())
+                }
+            }
+        }
+        if others.is_empty() {
+            return Ok(Arc::new(primary));
+        }
+        // Give up on a rate limit after one retry: the fallback answers.
+        let mut chain: Vec<Arc<dyn ram_agent::ModelClient>> =
+            vec![Arc::new(primary.with_rate_limit_attempts(2))];
+        chain.extend(others);
+        Ok(Arc::new(ram_agent::route::FallbackClient::new(chain)))
+    }
+
     fn client(&self) -> Result<OpenAiChatClient, ProviderError> {
         let Self::Chat {
             name,
@@ -393,18 +422,7 @@ impl ProviderSpec {
             provider: name.to_string(),
             reason: format!("unknown profile {profile:?}; use minimal, standard or chat"),
         })?;
-        let primary = self.client()?;
-        let client: Arc<dyn ram_agent::ModelClient> = if options.routing.fallbacks.is_empty() {
-            Arc::new(primary)
-        } else {
-            // Give up on a rate limit after one retry: the fallback answers.
-            let mut chain: Vec<Arc<dyn ram_agent::ModelClient>> =
-                vec![Arc::new(primary.with_rate_limit_attempts(2))];
-            for spec in &options.routing.fallbacks {
-                chain.push(spec.chat_client()?);
-            }
-            Arc::new(ram_agent::route::FallbackClient::new(chain))
-        };
+        let client = self.client_with_fallbacks(&options.routing.fallbacks)?;
         let (dispatcher, shells) = agent_dispatcher(
             workspace,
             options.allow_network,

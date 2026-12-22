@@ -5,7 +5,55 @@
 //! silent.
 
 /// Byte budget for one tool result.
-pub const MAX_OUTPUT_BYTES: usize = 1_000_000;
+pub const MAX_OUTPUT_BYTES: usize = 50_000;
+
+/// Byte budget for what one command printed. Every later step of a turn sends
+/// it again.
+pub const MAX_COMMAND_BYTES: usize = 30_000;
+
+/// The longest run of lines looked for as a repeating block.
+const LONGEST_BLOCK: usize = 60;
+
+/// Writes a block of lines that repeats, such as the frames of an endless
+/// recursion or a warning printed in a loop, once with how often it came.
+pub fn fold_repeats(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut output = String::new();
+    let mut at = 0;
+    let mut folded = false;
+    while at < lines.len() {
+        // How often the block of `size` lines at `at` comes in a row.
+        let times = |size: usize| {
+            let block = &lines[at..at + size];
+            1 + lines[at + size..]
+                .chunks_exact(size)
+                .take_while(|next| *next == block)
+                .count()
+        };
+        let repeat = (1..=LONGEST_BLOCK.min((lines.len() - at) / 3))
+            .filter(|size| lines[at] == lines[at + size])
+            .map(|size| (size, times(size)))
+            .find(|(size, times)| *times >= 3 && size * (times - 1) >= 6);
+        let (size, times) = repeat.unwrap_or((1, 1));
+        for line in &lines[at..at + size] {
+            output.push_str(line);
+            output.push('\n');
+        }
+        if times > 1 {
+            folded = true;
+            let what = match size {
+                1 => "line above repeats".to_string(),
+                _ => format!("{size} lines above repeat"),
+            };
+            output.push_str(&format!("[the {what} {} more times]\n", times - 1));
+        }
+        at += size * times;
+    }
+    match folded {
+        true => output,
+        false => text.to_string(),
+    }
+}
 
 /// Keeps at most `max_lines` lines, appending a marker when it cuts.
 pub fn cap_lines(text: &str, max_lines: usize) -> (String, bool) {
@@ -35,9 +83,12 @@ pub fn cap_bytes(text: &str, max_bytes: usize) -> (String, bool) {
     if text.len() <= max_bytes {
         return (text.to_string(), false);
     }
-    let marker = format!("\n... [truncated: {max_bytes} byte budget] ...\n");
+    let marker = format!(
+        "\n... [{} bytes cut; use a narrower command to see them] ...\n",
+        text.len() - max_bytes
+    );
     let available = max_bytes.saturating_sub(marker.len());
-    let head_bytes = available.saturating_mul(7) / 10;
+    let head_bytes = available.saturating_mul(2) / 5;
     let tail_bytes = available.saturating_sub(head_bytes);
     let mut head_end = head_bytes.min(text.len());
     while head_end > 0 && !text.is_char_boundary(head_end) {
@@ -78,7 +129,24 @@ mod tests {
         let (capped, truncated) = cap_bytes(&text, 100);
         assert!(truncated);
         assert!(capped.len() <= 100);
-        assert!(capped.contains("truncated"));
+        assert!(capped.contains("900 bytes cut"));
+    }
+
+    #[test]
+    fn repeated_lines_are_written_once() {
+        let frames = "a\n  b\nc\n  d\n";
+        let text = format!("start\n{}end\n", frames.repeat(50));
+        assert_eq!(
+            fold_repeats(&text),
+            format!("start\n{frames}[the 4 lines above repeat 49 more times]\nend\n")
+        );
+        assert_eq!(
+            fold_repeats(&"x\n".repeat(20)),
+            "x\n[the line above repeats 19 more times]\n"
+        );
+        for same in ["a\na\na\nb", "1\n2\n3\n1\n2\n4\n", ""] {
+            assert_eq!(fold_repeats(same), same);
+        }
     }
 
     #[test]

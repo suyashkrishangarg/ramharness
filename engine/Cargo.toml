@@ -1,87 +1,14 @@
 [workspace]
-members = [
-    "crates/ram-agent",
-    "crates/ram-cli",
-    "crates/ram-checkpoint",
-    "crates/ram-computer",
-    "crates/ram-context",
-    "crates/ram-core",
-    "crates/ram-events",
-    "crates/ram-mcp",
-    "crates/ram-policy",
-    "crates/ram-protocol",
-    "crates/ram-rag",
-    "crates/ram-runtime",
-    "crates/ram-sandbox",
-    "crates/ram-seams",
-    "crates/ram-server",
-    "crates/ram-tools",
-    "build-info",
-    "async-utils",
-    "apply-patch",
-    "arg0",
-    "features",
-    "install-context",
-    "config",
-    "shell-command",
-    "skills",
-    "core-plugin-common",
-    "http-client",
-    "file-system",
-    "exec-server-protocol",
-    "exec-server",
-    "exec-server/tests/support",
-    "execpolicy",
-    "ext/items",
-    "file-watcher",
-    "linux-sandbox",
-    "model-provider-info",
-    "mxc-sandbox",
-    "network-proxy",
-    "process-hardening",
-    "protocol",
-    "sandboxing",
-    "otel",
-    "websocket-auth",
-    "websocket-client",
-    "windows-sandbox-rs/tests/support",
-    "utils/absolute-path",
-    "utils/path-uri",
-    "utils/cargo-bin",
-    "git-utils",
-    "utils/cache",
-    "utils/image",
-    "utils/home-dir",
-    "utils/process",
-    "utils/pty",
-    "utils/redacted-string",
-    "utils/rustls-provider",
-    "utils/string",
-    "utils/path-utils",
-    "utils/stream-parser",
-    "codex-client",
-    "codex-api",
-    "test-binary-support",
-    "uds",
-]
+members = ["crates/*"]
 resolver = "2"
-
-# The engine builds the headless `ramharness` binary and its dependency closure.
-# Other workspace crates remain for reference and later checkpoints; they are
-# not built by a bare `cargo build`.
 default-members = ["crates/ram-cli"]
 
 [workspace.package]
 version = "0.4.3"
-# Track the edition for all workspace crates in one place. Individual
-# crates can still override this value, but keeping it here means new
-# crates created with `cargo new -w ...` automatically inherit the 2024
-# edition.
 edition = "2024"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-# Internal
 ram-agent = { path = "crates/ram-agent" }
 ram-checkpoint = { path = "crates/ram-checkpoint" }
 ram-computer = { path = "crates/ram-computer" }
@@ -97,215 +24,46 @@ ram-sandbox = { path = "crates/ram-sandbox" }
 ram-seams = { path = "crates/ram-seams" }
 ram-server = { path = "crates/ram-server" }
 ram-tools = { path = "crates/ram-tools" }
-codex-api = { path = "codex-api" }
-codex-apply-patch = { path = "apply-patch" }
-codex-arg0 = { path = "arg0" }
-codex-async-utils = { path = "async-utils" }
-codex-build-info = { path = "build-info" }
-codex-client = { path = "codex-client" }
-codex-http-client = { path = "http-client" }
-codex-websocket-auth = { path = "websocket-auth" }
-codex-websocket-client = { path = "websocket-client" }
-codex-config = { path = "config" }
-codex-core-plugin-common = { path = "core-plugin-common" }
-codex-file-system = { path = "file-system" }
-codex-exec-server-protocol = { path = "exec-server-protocol" }
-codex-exec-server = { path = "exec-server" }
-codex-exec-server-test-support = { path = "exec-server/tests/support" }
-codex-execpolicy = { path = "execpolicy" }
-codex-extension-items = { path = "ext/items" }
-codex-features = { path = "features" }
-codex-install-context = { path = "install-context" }
-codex-file-watcher = { path = "file-watcher" }
-codex-git-utils = { path = "git-utils" }
-codex-linux-sandbox = { path = "linux-sandbox" }
-codex-model-provider-info = { path = "model-provider-info" }
-codex-mxc-sandbox = { path = "mxc-sandbox" }
-codex-network-proxy = { path = "network-proxy" }
-codex-otel = { path = "otel" }
-codex-process-hardening = { path = "process-hardening" }
-codex-protocol = { path = "protocol" }
-codex-sandboxing = { path = "sandboxing" }
-codex-shell-command = { path = "shell-command" }
-codex-skills = { path = "skills" }
-codex-test-binary-support = { path = "test-binary-support" }
-codex-uds = { path = "uds" }
-codex-utils-absolute-path = { path = "utils/absolute-path" }
-codex-utils-cache = { path = "utils/cache" }
-codex-utils-cargo-bin = { path = "utils/cargo-bin" }
-codex-utils-home-dir = { path = "utils/home-dir" }
-codex-utils-image = { path = "utils/image" }
-codex-utils-path = { path = "utils/path-utils" }
-codex-utils-path-uri = { path = "utils/path-uri" }
-codex-utils-process = { path = "utils/process" }
-codex-utils-pty = { path = "utils/pty" }
-codex-utils-redacted-string = { path = "utils/redacted-string" }
-codex-utils-rustls-provider = { path = "utils/rustls-provider" }
-codex-utils-stream-parser = { path = "utils/stream-parser" }
-codex-utils-string = { path = "utils/string" }
-codex-windows-sandbox = { path = "windows-sandbox-rs" }
-codex-windows-sandbox-test-support = { path = "windows-sandbox-rs/tests/support" }
+
 crossterm = { version = "0.29", features = ["bracketed-paste"] }
 
-# External
-age = "0.12.1"
-ansi-to-tui = "8.0.1"
 anyhow = "1"
-arboard = { version = "3", features = ["wayland-data-control"] }
-arc-swap = "1.9.0"
 assert_cmd = "2"
-assert_matches = "1.5.0"
-async-channel = "2.3.1"
-async-io = "2.6.0"
-async-stream = "0.3.6"
-aws-config = "1"
-aws-credential-types = "1"
-aws-sigv4 = "1"
-aws-smithy-runtime-api = { version = "1", features = ["client", "http-1x"] }
-aws-smithy-types = { version = "1", features = ["http-body-1-x"] }
-aws-types = "1"
 axum = { version = "0.8", default-features = false }
 base64 = "0.22.1"
-bitflags = "2.13.1"
 blake3 = "1.8.2"
-bm25 = "2.3.2"
-bytes = "1.10.1"
-caseless = "0.2.2"
-chardetng = "0.1.17"
 chrono = "0.4.43"
 clap = "4"
-clap_complete = "4"
-clatter = { version = "2.2.0", default-features = false, features = [
-    "alloc",
-    "getrandom",
-    "use-25519",
-    "use-aes-gcm",
-    "use-rust-crypto-ml-kem",
-    "use-sha",
-] }
-color-eyre = "0.6.3"
-constant_time_eq = "0.3.1"
-crossbeam-channel = "0.5.15"
-crypto_box = { version = "0.9.1", features = ["seal"] }
-ctor = "0.6.3"
-deno_core_icudata = "0.78.0"
-derive_more = "2"
-diffy = "0.4.2"
 dirs = "6"
-divan = "0.1.21"
-dns-lookup = "3.0.1"
 dotenvy = "0.15.7"
 dunce = "1.0.4"
 ed25519-dalek = { version = "2.2.0", features = ["pkcs8"] }
 encoding_rs = "0.8.35"
 eventsource-stream = "0.2.3"
-file-id = "0.2.3"
-flatbuffers = "25"
-flate2 = "1.1.8"
 futures = { version = "0.3", default-features = false }
-gethostname = "1.1.0"
-gix = { version = "0.89.0", default-features = false, features = ["sha1"] }
-gix-url = "0.40.0"
-glob = "0.3"
 globset = "0.4"
-hmac = "0.12.1"
 http = "1.3.1"
-httpdate = "1.0.3"
-hyper-util = { version = "0.1.20", features = ["tokio"] }
-iana-time-zone = "0.1.64"
-icu_decimal = "2.1"
-icu_locale_core = "2.1"
-icu_provider = { version = "2.1", features = ["sync"] }
 ignore = "0.4.23"
 image = { version = "^0.25.9", default-features = false }
-include_dir = "0.7.4"
-indexmap = "2.12.0"
-insta = "1.46.3"
-inventory = "0.3.19"
-itertools = "0.14.0"
-jsonptr = { version = "0.7.1", default-features = false }
 jsonwebtoken = "9.3.1"
-keyring = { version = "3.6", default-features = false }
-landlock = "0.4.4"
-lazy_static = "1"
 libc = "0.2.182"
-# Keep SQLx's bundled SQLite on a version containing the WAL-reset corruption fix:
-# https://www.sqlite.org/wal.html#the_wal_reset_bug
-libsqlite3-sys = { version = "0.37", default-features = false }
-linkify = "0.11"
-log = "0.4"
-lru = "0.18.2"
-maplit = "1.0.2"
-memchr = "2.7.6"
-mime_guess = "2.0.5"
-multimap = "0.10.0"
 mxc-sdk = { git = "https://github.com/microsoft/mxc", rev = "b21120168d70befe12356411423266bfef168446" }
-notify = "8.2.0"
-nucleo = { git = "https://github.com/helix-editor/nucleo.git", rev = "4253de9faabb4e5c6d81d946a5e35a90f87347ee" }
-once_cell = "1.20.2"
 openssl-sys = "*"
-opentelemetry = "0.31.0"
-opentelemetry-appender-tracing = "0.31.0"
-opentelemetry-otlp = "0.31.0"
-opentelemetry-semantic-conventions = "0.31.0"
-opentelemetry_sdk = "0.31.0"
-os_info = "3.12.0"
-owo-colors = "4.3.0"
-pathdiff = "0.2"
-portable-pty = "0.9.0"
-predicates = "3"
 pretty_assertions = "1.4.1"
 proptest = { version = "1.9.0", default-features = false, features = ["std", "bit-set"] }
-pulldown-cmark = { version = "0.10", default-features = false }
 quick-xml = "0.41.0"
 pdf-extract = "0.12.1"
-rand = "0.9"
-rand_regex = "0.18.1"
-rcgen = { version = "0.14.7", default-features = false, features = [
-    "aws_lc_rs",
-    "pem",
-] }
 regex = "1.12.3"
-regex-automata = { version = "0.4.13", default-features = false, features = ["std", "syntax", "unicode", "nfa-pikevm"] }
 regex-lite = "0.1.8"
-regex-syntax = "0.8.8"
 reqwest = { version = "0.12", features = ["cookies"] }
 rmcp = { git = "https://github.com/modelcontextprotocol/rust-sdk", rev = "98a54789b80110ad210495c4ad845c89e1980471", version = "=3.5.1", default-features = false }
-runfiles = { git = "https://github.com/dzbarsky/rules_rust", rev = "b56cbaa8465e74127f1ea216f813cd377295ad81" }
 rusqlite = { version = "=0.41.1", features = ["bundled"] }
-rustix = { version = "1.1.4", features = ["net"] }
-rustls = { version = "0.23.46", default-features = false, features = [
-    "aws_lc_rs",
-    "std",
-] }
-rustls-native-certs = "0.8.3"
-rustls-pki-types = "1.14.0"
 schemars = "0.8.22"
-seccompiler = "0.5.0"
 semver = "1.0"
-sentry = "0.46.0"
 serde = { version = "1", features = ["rc"] }
-serde_ignored = "0.1.14"
 serde_json = "1"
-serde_path_to_error = "0.1.20"
-serde_with = "3.17"
-serde_yaml = "0.9"
-serial_test = "3.2.0"
-sha1 = "0.10.6"
-scopeguard = "1.2.0"
 sha2 = "0.10"
 sqlite-vec = "=0.1.9"
-shlex = "1.3.0"
-signal-hook = "0.3.18"
-similar = "2.7.0"
-symphonia = { version = "0.6.0", default-features = false, features = [
-    "isomp4",
-    "mkv",
-    "mp3",
-    "ogg",
-    "wav",
-] }
-# Keep SQLx versions in sync; when bumping, audit the SQLite constructor deny list in clippy.toml.
 sqlx = { version = "=0.9.1", default-features = false, features = [
     "chrono",
     "json",
@@ -316,42 +74,13 @@ sqlx = { version = "=0.9.1", default-features = false, features = [
     "time",
     "uuid",
 ] }
-# Derives and migration embedding do not need query macros or a host SQLite driver.
-sqlx-macros = { version = "=0.9.1", default-features = false, features = ["derive", "migrate"] }
-# Preserve the target driver's query-description support without building it on the host.
-sqlx-sqlite = { version = "=0.9.1", default-features = false, features = ["offline"] }
-starlark = { version = "0.14.2", default-features = false }
-strum = "0.27.2"
-strum_macros = "0.28.0"
-supports-color = "3.0.2"
-sys-locale = "0.3.2"
-system-configuration = "0.7"
-tar = { version = "=0.4.45", default-features = false }
 tempfile = "3.23.0"
-test-log = "0.2.19"
-textwrap = "0.16.2"
 thiserror = "2.0.17"
-tikv-jemallocator = "=0.7.0"
-time = "0.3.47"
 tiny_http = "0.12"
 tokio = "1"
-tokio-rustls = "0.26.4"
 tokio-stream = "0.1.18"
-tokio-test = "0.4"
-tokio-tungstenite = { version = "0.28.0", features = [
-    "proxy",
-    "rustls-tls-native-roots",
-] }
+tokio-tungstenite = "0.28.0"
 tokio-util = "0.7.18"
-toml = "0.9.5"
-toml_edit = "0.24.0"
-tracing = "0.1.44"
-tracing-appender = "0.2.3"
-tracing-opentelemetry = "0.32.0"
-tracing-subscriber = "0.3.22"
-tracing-test = "0.2.5"
-tonic = { version = "0.14.3", default-features = false, features = ["channel", "codegen"] }
-tonic-prost = "0.14.3"
 tree-sitter = "0.25.10"
 tree-sitter-bash = "0.25"
 tree-sitter-javascript = "=0.25.0"
@@ -361,40 +90,14 @@ tree-sitter-powershell = "=0.26.4"
 tree-sitter-python = "=0.25.0"
 tree-sitter-rust = "=0.24.2"
 tree-sitter-typescript = "=0.23.2"
-ts-rs = "11"
-tungstenite = { version = "0.27.0", features = ["deflate", "proxy"] }
 uds_windows = "1.1.0"
-unicode-segmentation = "1.12.0"
 unicode-width = "0.2"
 url = "2"
-urlencoding = "2.1"
 uuid = "1"
-v8 = "=152.2.0"
-vt100 = "0.16.2"
 walkdir = "2.5.0"
 webbrowser = "1.2.2"
-which = "8"
-whoami = "1.6.1"
-wildmatch = "2.6.1"
-winapi-util = "0.1.11"
 windows-sys = "0.61.2"
-winreg = "0.55.0"
-# Keep the zip 2.x feature set. In zip 9, `bzip2-rs` selects the bzip2-sys
-# backend we already build; the default selects libbz2-rs-sys instead.
-zip = { version = "9.0.0", default-features = false, features = [
-    "aes-crypto",
-    "bzip2-rs",
-    "deflate",
-    "deflate64",
-    "lzma",
-    "time",
-    "xz",
-    "zstd",
-] }
 zstd = "0.13"
-
-wiremock = "0.6"
-zeroize = "1.8.2"
 
 [workspace.lints]
 rust = {}
@@ -402,7 +105,6 @@ rust = {}
 [workspace.lints.clippy]
 await_holding_invalid_type = "deny"
 await_holding_lock = "deny"
-disallowed_methods = "deny"
 expect_used = "deny"
 identity_op = "deny"
 manual_clamp = "deny"
@@ -437,14 +139,6 @@ unnecessary_sort_by = "deny"
 unnecessary_to_owned = "deny"
 unwrap_used = "deny"
 
-# cargo-shear cannot see the platform-specific openssl-sys usage, so we
-# silence the false positive here instead of deleting a real dependency.
-[workspace.metadata.cargo-shear]
-ignored = [
-    "icu_provider",
-    "openssl-sys",
-]
-
 [profile.dev]
 # The test profile inherits dev. Keep source locations in ordinary builds;
 # use CARGO_PROFILE_DEV_DEBUG=full (or CARGO_PROFILE_TEST_DEBUG=full) for locals.
@@ -477,15 +171,3 @@ strip = false
 # Reduce binary size to reduce disk pressure.
 inherits = "test"
 opt-level = 0
-
-[patch.crates-io]
-# Uncomment to debug local changes.
-# ratatui = { path = "../../ratatui" }
-tokio-tungstenite = { git = "https://github.com/openai-oss-forks/tokio-tungstenite", rev = "0e5b2d73aa18dd9f0a50ee9ff199d5aef7594186" }
-tungstenite = { git = "https://github.com/openai-oss-forks/tungstenite-rs", rev = "4fffad30fe373adbdcffab9545e9e9bf4f2fc19f" }
-
-# Uncomment to debug local changes.
-# rmcp = { path = "../../rust-sdk/crates/rmcp" }
-
-[patch."ssh://git@github.com/openai-oss-forks/tungstenite-rs.git"]
-tungstenite = { git = "https://github.com/openai-oss-forks/tungstenite-rs", rev = "4fffad30fe373adbdcffab9545e9e9bf4f2fc19f" }

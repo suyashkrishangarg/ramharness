@@ -81,6 +81,12 @@ pub struct Profile {
     /// Clear older tool outputs once a call's input passes this share of the
     /// window. `None` leaves the context alone (Freehand style).
     pub clear_tool_outputs_at: Option<f64>,
+    /// Clear older tool outputs, whatever the window, once this many tokens
+    /// of them lie behind the newest [`Self::keep_output_tokens`]. Each step
+    /// sends them again, so a long task pays for them many times over.
+    pub clear_stale_tokens: Option<u64>,
+    /// The newest tool outputs that stay when stale ones are cleared.
+    pub keep_output_tokens: u64,
     /// Tool outputs of this many most recent steps are never cleared.
     pub keep_recent_steps: usize,
     /// Summarize older context once the estimated input passes this share of
@@ -227,6 +233,11 @@ impl Profile {
                 ProfileKind::Minimal => None,
                 ProfileKind::Standard => Some(0.6),
             },
+            clear_stale_tokens: match kind {
+                ProfileKind::Minimal => None,
+                ProfileKind::Standard => Some(12_000),
+            },
+            keep_output_tokens: 10_000,
             keep_recent_steps: 3,
             compact_at: match kind {
                 ProfileKind::Minimal => None,

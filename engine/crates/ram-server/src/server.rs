@@ -820,7 +820,8 @@ impl Server {
         if history.is_empty() {
             return Err(ServerError::SessionNotFound(params.session_id));
         }
-        let client = ProviderSpec::parse_route(&params.model)?.chat_client()?;
+        let client = ProviderSpec::parse_route(&params.model)?
+            .client_with_fallbacks(&self.config.routing.fallbacks)?;
         let title = crate::title::name(client, &history.messages).await;
         Ok(json!({"session_id": params.session_id, "title": title}))
     }
@@ -1092,13 +1093,14 @@ impl Server {
                     params.session_id
                 ))
             })?;
-        let client = ProviderSpec::parse_route(&params.model)?.chat_client()?;
+        let client = ProviderSpec::parse_route(&params.model)?
+            .client_with_fallbacks(&self.config.routing.fallbacks)?;
         let from = switch.current();
         let to = switch
             .switch(client, &params.model, params.confirm)
             .await
             .map_err(ServerError::InvalidParams)?;
-        switch.set_vision(params.vision);
+        switch.describe(params.vision, params.context_window);
         let result = json!({"session_id": params.session_id, "from_model": from, "model": to});
         self.broadcaster
             .broadcast(&params.session_id, "session/model", result.clone());

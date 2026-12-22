@@ -670,6 +670,46 @@ async fn a_context_overflow_is_summarized_retried_and_replayed_identically() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn stale_outputs_go_in_one_batch_long_before_the_window_is_full() {
+    // Each call differs: a repeat would get a pointer, not the file.
+    let read = |n: u32| {
+        let arguments = format!("{{\"path\":\"big.txt\",\"limit\":{}}}", 100 + n);
+        tools_reply(vec![call(&format!("r{n}"), "read", &arguments)])
+    };
+    let mut replies: Vec<ModelReply> = (0..20).map(read).collect();
+    replies.push(text_reply("done"));
+    let (requests, rebuilt, _sessions) =
+        run_and_replay("stale", "read big.txt", replies, |profile| {
+            profile.context_window = 128_000;
+            profile.keep_output_tokens = 1_000;
+            profile.clear_stale_tokens = Some(1_000);
+        })
+        .await;
+    let cleared: Vec<usize> = requests
+        .iter()
+        .map(|request| {
+            let messages = request.messages.iter();
+            messages
+                .filter(|m| m.content.starts_with("[output cleared"))
+                .count()
+        })
+        .collect();
+    assert_eq!(cleared[3], 0, "{cleared:?}");
+    let batches: Vec<usize> = cleared
+        .windows(2)
+        .map(|pair| pair[1] - pair[0])
+        .filter(|more| *more > 0)
+        .collect();
+    assert!(!batches.is_empty(), "nothing was cleared: {cleared:?}");
+    assert!(
+        batches.iter().all(|more| *more >= 3),
+        "whole batches, not one output each step: {cleared:?}"
+    );
+    let last = &requests.last().expect("request").messages;
+    assert_eq!(&rebuilt[..last.len()], &last[..]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_todo_list_survives_a_summary_and_replays_identically() {
     let todos = r#"{"todos":[{"content":"read big.txt","status":"completed"},{"content":"count lines","status":"in_progress"}]}"#;
     let overflow = ModelReply {

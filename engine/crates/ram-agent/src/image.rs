@@ -19,11 +19,18 @@ pub const IMAGE_TOOL: &str = "view_image";
 /// Provider limits start at about 5 MB for one image; stay under it.
 pub const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 
+/// The largest file that is read to make a smaller picture from.
+const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
+
+/// The longest side sent. Providers shrink larger pictures themselves, so
+/// more pixels only cost time and tokens.
+const MAX_SIDE: u32 = 2048;
+
 pub fn schema() -> ToolSchema {
     ToolSchema {
         name: IMAGE_TOOL.to_string(),
-        description: "Look at an image file in the workspace (PNG, JPEG, GIF or WebP, up to \
-5 MB): a screenshot, a diagram, a rendered page. The picture is shown to you right after the \
+        description: "Look at an image file in the workspace (PNG, JPEG, GIF or WebP): \
+a screenshot, a diagram, a rendered page. The picture is shown to you right after the \
 result."
             .to_string(),
         parameters: serde_json::json!({
@@ -60,13 +67,15 @@ pub fn load(path: &Path) -> Result<LoadedImage, String> {
     let size = std::fs::metadata(path)
         .map_err(|err| format!("not_found: {}: {err}", path.display()))?
         .len();
-    if size > MAX_IMAGE_BYTES {
-        return Err(format!(
-            "too_large: {} is {} KB; images up to {} KB can be shown. Make a smaller copy first.",
+    let too_large = || {
+        format!(
+            "too_large: {} is {} KB. Make a smaller copy first.",
             path.display(),
-            size / 1024,
-            MAX_IMAGE_BYTES / 1024
-        ));
+            size / 1024
+        )
+    };
+    if size > MAX_FILE_BYTES {
+        return Err(too_large());
     }
     let bytes = std::fs::read(path).map_err(|err| format!("io: {}: {err}", path.display()))?;
     let mime = mime_of(&bytes).ok_or_else(|| {
@@ -75,6 +84,10 @@ pub fn load(path: &Path) -> Result<LoadedImage, String> {
             path.display()
         )
     })?;
+    let (mime, bytes) = smaller(&bytes).unwrap_or((mime, bytes));
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return Err(too_large());
+    }
     let data_url = format!(
         "data:{mime};base64,{}",
         base64::engine::general_purpose::STANDARD.encode(&bytes)
@@ -85,6 +98,45 @@ pub fn load(path: &Path) -> Result<LoadedImage, String> {
         bytes: bytes.len(),
         data_url,
     })
+}
+
+/// A copy that fits [`MAX_SIDE`] and [`MAX_IMAGE_BYTES`], or `None` when the
+/// picture already does or cannot be decoded.
+fn smaller(bytes: &[u8]) -> Option<(&'static str, Vec<u8>)> {
+    let reader = || {
+        image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format()
+            .ok()
+    };
+    let (width, height) = reader()?.into_dimensions().ok()?;
+    let heavy = bytes.len() as u64 > MAX_IMAGE_BYTES;
+    if width.max(height) <= MAX_SIDE && !heavy {
+        return None;
+    }
+    let mut decoder = reader()?.into_decoder().ok()?;
+    let turned = image::ImageDecoder::orientation(&mut decoder).ok();
+    let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
+    if let Some(turned) = turned {
+        picture.apply_orientation(turned);
+    }
+    if width.max(height) > MAX_SIDE {
+        picture = picture.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Triangle);
+    }
+    let encode = |picture: &image::DynamicImage, format| {
+        let mut out = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut out, format).ok()?;
+        Some(out.into_inner())
+    };
+    // PNG keeps small text sharp; a photo that stays too big becomes a JPEG.
+    let photo = mime_of(bytes) == Some("image/jpeg");
+    if !photo
+        && let Some(png) = encode(&picture, image::ImageFormat::Png)
+        && png.len() as u64 <= MAX_IMAGE_BYTES
+    {
+        return Some(("image/png", png));
+    }
+    let picture = image::DynamicImage::ImageRgb8(picture.into_rgb8());
+    Some(("image/jpeg", encode(&picture, image::ImageFormat::Jpeg)?))
 }
 
 /// The type the bytes say they are; the extension is not trusted.
@@ -143,6 +195,23 @@ mod tests {
         let text = dir.path().join("notes.png");
         std::fs::write(&text, "not an image").expect("text");
         assert!(load(&text).expect_err("text").starts_with("unsupported:"));
+    }
+
+    #[test]
+    fn a_large_picture_is_sent_smaller() {
+        let dir = tempfile::tempdir().expect("dir");
+        for (name, mime) in [("a.png", "image/png"), ("a.jpg", "image/jpeg")] {
+            let path = dir.path().join(name);
+            image::RgbImage::new(4096, 1024).save(&path).expect("save");
+            let shown = load(&path).expect("load");
+            assert_eq!(shown.mime, mime);
+            let data = shown.data_url.split_once(',').expect("data").1;
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(data)
+                .expect("base64");
+            let picture = image::load_from_memory(&bytes).expect("picture");
+            assert_eq!((picture.width(), picture.height()), (2048, 512), "{name}");
+        }
     }
 
     #[test]

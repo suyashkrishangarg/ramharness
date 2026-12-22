@@ -1,6 +1,6 @@
 //! The tool loop, as a [`TurnProvider`].
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -137,6 +137,8 @@ pub struct AgentLoop {
     mode: Option<Arc<crate::mode::ModeSwitch>>,
     /// A user-requested model (`session/model`), read as each turn starts.
     model_switch: Option<Arc<crate::model_switch::ModelSwitch>>,
+    /// Smaller windows that models turned out to have, by `provider:model`.
+    windows: Arc<std::sync::Mutex<HashMap<String, u64>>>,
     /// Images go to every model, whatever its name says (`--vision`).
     vision_always: bool,
     /// Reasoning effort and temperature, read at every model call.
@@ -221,6 +223,7 @@ impl AgentLoop {
             model_state: Arc::default(),
             mode: None,
             model_switch: None,
+            windows: Arc::default(),
             vision_always: false,
             open_dispatcher: None,
             confined: None,
@@ -764,6 +767,31 @@ impl AgentLoop {
         self
     }
 
+    /// The context window to work within: the profile's, or less when the
+    /// model said it takes less.
+    fn window(&self) -> u64 {
+        let label = crate::route::label(self.client.as_ref());
+        let windows = self
+            .windows
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        windows
+            .get(&label)
+            .map_or(self.profile.context_window, |window| {
+                self.profile.context_window.min(*window)
+            })
+    }
+
+    /// Notes the window a refused call named.
+    fn learn_window(&self, error: &str) {
+        if let Some(window) = compact::window_in(error) {
+            self.windows
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(crate::route::label(self.client.as_ref()), window);
+        }
+    }
+
     pub fn profile(&self) -> &Profile {
         &self.profile
     }
@@ -774,11 +802,7 @@ impl AgentLoop {
         if self.profile.kind != crate::profile::ProfileKind::Standard {
             return crate::deferred::Deferral::default();
         }
-        crate::deferred::Deferral::new(
-            tools,
-            crate::deferred::Mode::from_env(),
-            self.profile.context_window,
-        )
+        crate::deferred::Deferral::new(tools, crate::deferred::Mode::from_env(), self.window())
     }
 
     /// The messages a turn starts from: the profile prompt, the history and
@@ -1221,7 +1245,7 @@ impl AgentLoop {
                 let grown = compacted_at_bytes.is_none_or(|at| bytes > at + at / 4);
                 if grown
                     && compactions < self.profile.max_compactions_per_turn
-                    && estimate > (self.profile.context_window as f64 * share) as u64
+                    && estimate > (self.window() as f64 * share) as u64
                 {
                     if self
                         .compact(
@@ -1353,7 +1377,8 @@ impl AgentLoop {
                         if !overflow_retried && compact::is_context_overflow(&error) =>
                     {
                         overflow_retried = true;
-                        let input = last_input.max(self.profile.context_window);
+                        self.learn_window(&error);
+                        let input = last_input.max(self.window());
                         if !self
                             .compact(
                                 &mut messages,
@@ -1373,6 +1398,7 @@ impl AgentLoop {
                 }
             };
             crate::written::take_calls(&mut reply, &tools, step);
+            crate::written::take_ending(&mut reply, &tools, &last_text);
             last_input = reply.usage.input_tokens;
             total.add(reply.usage);
             let answered = reply
@@ -1735,7 +1761,7 @@ impl AgentLoop {
                     TurnEvent::ContextReduced(ContextChange::ToolOutputsCleared {
                         call_ids: forget_ids.clone(),
                         input_tokens: reply.usage.input_tokens,
-                        window_tokens: self.profile.context_window,
+                        window_tokens: self.window(),
                     }),
                 )
                 .await?;
@@ -1800,16 +1826,32 @@ impl AgentLoop {
             .take_while(|message| message.role == ChatRole::Tool)
             .map(|message| message.content.len() as u64 / 4)
             .sum();
-        let threshold = (self.profile.context_window as f64 * share) as u64;
+        let threshold = (self.window() as f64 * share) as u64;
+        let mut ids = clearable_tool_outputs(messages, self.profile.keep_recent_steps);
         if input_tokens + pending <= threshold {
-            return Ok(());
-        }
-        let ids = clearable_tool_outputs(messages, self.profile.keep_recent_steps);
-        // Clearing rewrites earlier messages, so the provider's prompt cache
-        // misses from there on. Clear only when it frees a real share of the
-        // window, not one more output each step (Anthropic's
-        // `clear_at_least`); compaction remains the backstop.
-        if !worth_clearing(messages, &ids, self.profile.context_window) {
+            let Some(enough) = self.profile.clear_stale_tokens else {
+                return Ok(());
+            };
+            let sizes = output_sizes(messages);
+            let mut newer = 0;
+            let stale: HashSet<String> = sizes
+                .into_iter()
+                .rev()
+                .filter(|(_, tokens)| {
+                    newer += tokens;
+                    newer > self.profile.keep_output_tokens
+                })
+                .map(|(id, _)| id)
+                .collect();
+            ids.retain(|id| stale.contains(id));
+            if tokens_of(messages, &ids) < enough {
+                return Ok(());
+            }
+        } else if !worth_clearing(messages, &ids, self.window()) {
+            // Clearing rewrites earlier messages, so the provider's prompt
+            // cache misses from there on. Clear only when it frees a real
+            // share of the window, not one more output each step (Anthropic's
+            // `clear_at_least`); compaction remains the backstop.
             return Ok(());
         }
         emit(
@@ -1818,7 +1860,7 @@ impl AgentLoop {
             TurnEvent::ContextReduced(ContextChange::ToolOutputsCleared {
                 call_ids: ids.clone(),
                 input_tokens: input_tokens + pending,
-                window_tokens: self.profile.context_window,
+                window_tokens: self.window(),
             }),
         )
         .await?;
@@ -2169,7 +2211,7 @@ impl AgentLoop {
                 .await;
         }
         // About half the window, at roughly four bytes a token.
-        let budget = usize::try_from(self.profile.context_window)
+        let budget = usize::try_from(self.window())
             .unwrap_or(usize::MAX / 4)
             .saturating_mul(2);
         let input = compact::render(messages, &plan, budget);
@@ -2227,7 +2269,7 @@ impl AgentLoop {
                 keep_from_call: plan.keep_from_call.clone(),
                 trigger: trigger.name().to_string(),
                 input_tokens,
-                window_tokens: self.profile.context_window,
+                window_tokens: self.window(),
                 usage: reply.usage,
             }),
         )
@@ -2417,7 +2459,7 @@ impl AgentLoop {
                     .map(|tool| tool.name.as_str())
                     .collect();
                 let text = format!(
-                    "unknown_tool: `{}` is not available in this session.\nRemedy: use one of: {}.",
+                    "unknown_tool: `{}` is not available in this session.\nRemedy: use one of: {}. To end, reply without a tool call.",
                     call.name,
                     known.join(", ")
                 );
@@ -2782,6 +2824,10 @@ impl TurnProvider for AgentLoop {
             if sees != this.profile.sees_images {
                 this.profile = this.profile.with_vision(sees);
             }
+            if let Some(window) = self.model_switch.as_ref().and_then(|s| s.window()) {
+                let window = window.min(this.profile.context_window);
+                this.profile = this.profile.with_context_window(window);
+            }
             this.client = client;
         }
         let mut started = None;
@@ -3064,20 +3110,30 @@ pub fn close_open_calls(messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
 pub const CLEAR_AT_LEAST_SHARE: f64 = 0.05;
 
 /// Whether clearing `ids` frees at least [`CLEAR_AT_LEAST_SHARE`] of the
-/// window (about four bytes a token).
+/// window.
 pub fn worth_clearing(messages: &[ChatMessage], ids: &[String], window: u64) -> bool {
-    let freed: u64 = messages
+    !ids.is_empty() && tokens_of(messages, ids) >= (window as f64 * CLEAR_AT_LEAST_SHARE) as u64
+}
+
+/// The tool outputs in the conversation, oldest first, with about how many
+/// tokens each takes (four bytes a token).
+fn output_sizes(messages: &[ChatMessage]) -> Vec<(String, u64)> {
+    messages
         .iter()
-        .filter(|message| {
-            message.role == ChatRole::Tool
-                && message
-                    .tool_call_id
-                    .as_ref()
-                    .is_some_and(|id| ids.contains(id))
+        .filter(|message| message.role == ChatRole::Tool)
+        .filter_map(|message| {
+            let id = message.tool_call_id.clone()?;
+            Some((id, message.content.len() as u64 / 4))
         })
-        .map(|message| message.content.len() as u64 / 4)
-        .sum();
-    !ids.is_empty() && freed >= (window as f64 * CLEAR_AT_LEAST_SHARE) as u64
+        .collect()
+}
+
+fn tokens_of(messages: &[ChatMessage], ids: &[String]) -> u64 {
+    output_sizes(messages)
+        .iter()
+        .filter(|(id, _)| ids.contains(id))
+        .map(|(_, tokens)| tokens)
+        .sum()
 }
 
 /// Tool results worth clearing: older than the last `keep_recent` assistant

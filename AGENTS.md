@@ -57,8 +57,9 @@ Current program:
   convergence, then providers, profiles, ecosystem, orchestration, self-improving Lab, TUI.
 - Test every harness approach with a local model (raminfer, docs/providers/raminfer.md) and a
   cloud model before adopting it.
-- Base: pinned Codex CLI fork at f970f4be6783428af0d39527102917a5305c71d7.
-- Restore the Chat Completions wire path; do not add a NIM gateway to the engine path.
+- The engine is our own code (ADR 0064). Do not add a NIM gateway to the engine path.
+- Prompts and tool descriptions stay general (ADR 0063) and every token counts: a step sends the
+  whole conversation again.
 - MXC is the primary sandbox; Windows 10 uses AppContainer.
 - NIM is for testing and development only.
 - Solo human + AI lead agent.

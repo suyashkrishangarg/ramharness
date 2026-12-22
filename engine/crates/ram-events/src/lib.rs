@@ -16,19 +16,10 @@
 //! `agent_id` and `blobs` with serde defaults, so logs written by the C1.1
 //! envelope still replay (see `testdata/c1.1/`).
 
-pub mod audit;
 pub mod blob;
-pub mod encryption;
 pub mod index;
 pub mod notice;
-pub mod retention;
 pub mod segment;
-
-pub use audit::{AuditChain, AuditEntry, AuditError, AuditExportBundle, SignedAuditHead};
-pub use encryption::{
-    EncryptedBlobStore, EncryptionError, EncryptionKey, decrypt_at_rest, encrypt_at_rest,
-};
-pub use retention::{SessionPurgeReport, purge_session};
 
 use ram_protocol::SchemaVersion;
 use serde::Deserialize;

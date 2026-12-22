@@ -11,13 +11,13 @@ export const INDEX: { page: SettingsPage; where: string; file: string; titles: s
     titles: [
       'Theme|dark light appearance colour color', 'Text size|font zoom bigger', 'Conversation width|transcript', 'Reduce motion|animation',
       'Send with|enter key', 'Generative UI|charts forms', 'Steps in a chat|tool details thinking verbose', 'Show time and tokens|cost',
-      'When it finishes|notification alert', 'When it needs you|notification alert approval', 'Name chats for me|title rename', 'Start with the computer|login sign in autostart boot', 'Keep the computer awake|sleep', 'Keep running in the tray|background close', 'Quick question|shortcut hotkey',
+      'When it finishes|notification alert', 'When it needs you|notification alert approval', 'Name chats for me|title rename', 'Archive old chats|tidy clean delete', 'Start with the computer|login sign in autostart boot', 'Keep the computer awake|sleep', 'Keep running in the tray|background close', 'Quick question|shortcut hotkey',
       'Restore default settings|reset',
     ],
   },
   {
     page: 'models', where: 'Models', file: 'Models',
-    titles: ['Model for new chats|default effort temperature thinking top p seed', 'Agent profile|tools minimal', 'Context window|tokens compact', 'Output style|reply tone', 'Your models|starred favorite'],
+    titles: ['Model for new chats|default effort temperature thinking top p seed', 'Backup model|fallback rate limit second', 'Agent profile|tools minimal', 'Context window|tokens compact', 'Output style|reply tone', 'Your models|starred favorite'],
   },
   { page: 'keys', where: 'Providers', file: 'Providers', titles: ['Your own|custom provider server address', 'Built in|api key openai nvidia gemini openrouter ollama'] },
   { page: 'keys', where: 'Providers', file: 'ChatGpt', titles: ['Your ChatGPT plan|sign in account subscription openai'] },

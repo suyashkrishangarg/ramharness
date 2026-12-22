@@ -20,6 +20,8 @@ export interface AppSettings {
   notifyOnAsk: boolean;
   /** Ask the model for a short name for a new chat. */
   nameChats: boolean;
+  /** Days without a message after which a chat goes to the archive; 0: never. */
+  archiveAfter: number;
   reduceMotion: boolean;
   /** Closing the window leaves the app in the tray, so scheduled tasks still run. */
   stayInTray: boolean;
@@ -30,6 +32,8 @@ export interface AppSettings {
   enginePath: string;
   /** Route `provider:model` new chats use; empty = the engine's routing default. */
   defaultModel: string;
+  /** Route that answers when the chat's model fails or is at its limit; empty: none. */
+  backupModel: string;
   /** The model picked last in a chat: new chats start with it. */
   lastModel: string;
   favoriteModels: string[];
@@ -77,12 +81,14 @@ export const DEFAULTS: AppSettings = {
   notifyOnDone: true,
   notifyOnAsk: true,
   nameChats: true,
+  archiveAfter: 0,
   reduceMotion: false,
   stayInTray: false,
   keepAwake: false,
   quickKeys: 'Ctrl+Alt+Space',
   enginePath: '',
   defaultModel: '',
+  backupModel: '',
   lastModel: '',
   favoriteModels: DEFAULT_MODELS,
   recentModels: [],
@@ -140,7 +146,7 @@ export function engineSignature(s: AppSettings): string {
   return JSON.stringify([
     s.enginePath, s.permissionMode, s.allowNetwork, s.computerUse, s.vision, s.checkpoints, s.profile,
     s.contextWindow, s.maxSteps, s.outputStyle, s.appendSystemPrompt, s.allowedTools, s.disallowedTools,
-    s.agentTeams, s.autoMemory, s.env, s.generativeUi,
+    s.agentTeams, s.autoMemory, s.env, s.generativeUi, s.backupModel,
   ]);
 }
 
@@ -156,6 +162,7 @@ export function serveArgs(s: AppSettings): string[] {
     if (provider) args.push('--provider', provider);
     if (model) args.push('--model', model);
   }
+  if (s.backupModel) args.push('--fallback', s.backupModel);
   if (s.permissionMode !== 'default') args.push('--permission-mode', s.permissionMode);
   // The mode above is where a chat starts, not the most it may have.
   args.push('--any-permission-mode');

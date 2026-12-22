@@ -3,14 +3,10 @@ name = "ram-context"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Cache-stable context, token ledger and safe compaction for the ramharness"
+description = "Project memory files for the ramharness"
 publish = false
 
 [dependencies]
-ram-events = { workspace = true }
-serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true }
-sha2 = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

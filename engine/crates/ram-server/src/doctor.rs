@@ -7,7 +7,6 @@
 //! whether the key is present, not what it is.
 
 use std::path::Path;
-use std::path::PathBuf;
 
 use ram_protocol::CURRENT_SCHEMA_VERSION;
 use ram_protocol::PROTOCOL_NAME;
@@ -162,21 +161,6 @@ fn count_sessions(root: &Path) -> usize {
         .count()
 }
 
-/// Default session root under the user's home directory.
-pub fn default_root() -> PathBuf {
-    if let Some(root) = std::env::var_os("RAMHARNESS_HOME") {
-        return PathBuf::from(root).join("ram-events");
-    }
-    home_directory().join(".ramharness").join("ram-events")
-}
-
-fn home_directory() -> PathBuf {
-    std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,11 +179,5 @@ mod tests {
         assert!(report["sandbox"]["backends"].is_array());
         let text = serde_json::to_string(&report).expect("serialize");
         assert!(!text.contains("api_key"), "{text}");
-    }
-
-    #[test]
-    fn the_default_root_is_stable() {
-        let root = default_root();
-        assert!(root.ends_with("ram-events"));
     }
 }

@@ -195,6 +195,9 @@ impl Variant {
         }
         if let Some(share) = self.clear_tool_outputs_at {
             profile.clear_tool_outputs_at = (share > 0.0).then_some(share);
+            if share <= 0.0 {
+                profile.clear_stale_tokens = None;
+            }
         }
         if let Some(share) = self.compact_at {
             profile.compact_at = (share > 0.0).then_some(share);

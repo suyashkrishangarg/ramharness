@@ -78,6 +78,11 @@ export function General() {
         <Row title="Name chats for me" desc="Asks the model for a short name after the first reply.">
           <Switch on={v.nameChats} onChange={(x) => s.update({ nameChats: x })} />
         </Row>
+        <Row title="Archive old chats" desc="Moves a chat out of the list when nobody has written in it for this long. Pinned chats stay.">
+          <select className="select" value={v.archiveAfter} onChange={(e) => { s.update({ archiveAfter: Number(e.target.value) }); void s.refreshSessions(); }}>
+            {[[0, 'Never'], [7, 'After 7 days'], [30, 'After 30 days'], [90, 'After 90 days']].map(([n, name]) => <option key={n} value={n}>{name}</option>)}
+          </select>
+        </Row>
       </Section>
       <Section title="Notifications" lead="While another app is in front.">
         <Row title="When it finishes">

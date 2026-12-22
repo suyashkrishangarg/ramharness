@@ -731,7 +731,13 @@ impl ToolDispatcher {
             Resource::shell("workspace", cwd.clone(), ResourceAccess::Execute)
         };
         let script = match shell.is_windows_powershell() {
-            true => crate::chain::and_chains(&args.command).unwrap_or(args.command),
+            true => {
+                // Both outputs are captured anyway, and Windows PowerShell
+                // wraps every line it moves in an error report.
+                let command = args.command.trim_end();
+                let command = command.strip_suffix("2>&1").unwrap_or(command);
+                crate::chain::and_chains(command).unwrap_or_else(|| command.to_string())
+            }
             false => args.command,
         };
         Ok(ToolPlan {
@@ -1091,13 +1097,13 @@ fn shell_result(
     };
     let duration = u64::try_from(outcome.duration.as_millis()).unwrap_or(u64::MAX);
     let mut output = format!("{exit} duration={duration}ms backend={}\n", outcome.backend);
-    output.push_str(&outcome.stdout_lossy());
+    output.push_str(&crate::reduce::fold_repeats(&outcome.stdout_lossy()));
     if !outcome.stderr.is_empty() {
         if !output.ends_with('\n') {
             output.push('\n');
         }
         output.push_str("stderr:\n");
-        output.push_str(&outcome.stderr_lossy());
+        output.push_str(&crate::reduce::fold_repeats(&outcome.stderr_lossy()));
     }
 
     let explanations: Vec<_> = outcome
@@ -1118,7 +1124,7 @@ fn shell_result(
         }
     }
 
-    let (mut output, truncated) = cap_bytes(&output, limits.max_output_bytes);
+    let (mut output, truncated) = cap_bytes(&output, limits.max_command_bytes);
     let failure = if !outcome.success() {
         if outcome.outcome == ExitOutcome::Killed && cancel.is_some_and(CancelToken::is_cancelled) {
             Some(ToolFailure::new(
@@ -1145,7 +1151,16 @@ fn shell_result(
                     "`{tool}` exited with code {}",
                     outcome.outcome.code().unwrap_or(-1)
                 ),
-                "Inspect stderr, fix the command, then retry.",
+                if cfg!(windows)
+                    && tool == "pwsh"
+                    && outcome.stdout.is_empty()
+                    && outcome.stderr.is_empty()
+                {
+                    "It printed nothing. The Unix programs that come with Git (sed, awk, find and \
+                     others) cannot run here; use PowerShell or the file tools."
+                } else {
+                    "Inspect stderr, fix the command, then retry."
+                },
             ))
         }
     } else {

@@ -14,7 +14,7 @@
 | --- | --- |
 | Product | ramharness, seam-first model-agnostic agent harness |
 | Base | OpenAI Codex CLI fork, pinned at f970f4be6783428af0d39527102917a5305c71d7; copied to `engine/` at C1.1 with the C0.3/C0.4 patches applied; all fork edits now happen in `engine/` |
-| Engine workspace | `engine/`: 64 packages (16 `ram-*` + 44 fork runtime/build deps of `codex-arg0`/`codex-utils-home-dir` + 4 test helpers; 87 unreachable fork packages pruned 20 Dec 2026), Cargo-only, binary `ramharness` 0.3.2; allowlist in `engine/ENGINE_ALLOWLIST.md` |
+| Engine workspace | `engine/`: 16 `ram-*` crates, binary `ramharness`; no fork packages (ADR 0064) |
 | Development model | NIM; Nemotron 3.5 Super health-probed and answering, Lightning fallback |
 | Sandbox | MXC production on Windows 11 x64 and Linux x64 (verified live); macOS ARM via CI; Windows 10 AppContainer backend (`AppContainerBackend`, `ram-appcontainer-helper`, token SID isolation, WindowStation/Desktop participant rights, Job Object limits and tree kill, zero-cap network denial, doctor integration, 8/8 tests pass). Git Bash cannot start inside ProcessContainer (ADR 0007) |
 | Toolchain | Visual Studio BuildTools 17.14, MSVC 14.44, Windows SDK 10.0.26100, Rust 1.99.1 |
@@ -2643,3 +2643,21 @@ At every checkpoint:
 - Thoughts and tool calls that follow each other are one block; it folds when the work is done.
 - Plugins, connectors, skills, commands, subagents and hooks moved from Settings to a page. The engine keeps a repository people looked at for an hour (`~/.ramharness/plugins-cache`): a second look takes 0.06 s instead of 13 s.
 - Checked in the real app, light and dark, by keyboard alone, with a ChatGPT plan (GPT-6 Luna) and NVIDIA (Nemotron 3.5 Super VL).
+
+### After v0.4.3 (next version)
+
+- A chat says why commands are off in a folder that is not trusted, with "Trust and continue".
+- Trust, keys, connectors and plugins that change while a reply runs apply when it ends; before, the old engine stayed.
+- "Worked for" leaves out the time the user took to answer. A new chat gets a short name at once.
+- Start with the computer, keep it awake during a reply, and one copy of the app at a time.
+- The unused context prototype is gone, and prompts stay general (ADR 0063).
+- The last of the Codex fork is gone: 333,000 lines and 48 packages (ADR 0064).
+- Found by reading benchmark logs of a small model, all general:
+  - a call to a tool such as `finish` ends the turn. It was refused, up to 38 times in one task;
+  - repeated blocks of output (an endless recursion) are written once; one command shows at most 30 KB
+    and one read 50 KB, on whole lines;
+  - `head`, `tail`, `grep` and `wc` work in PowerShell. Git's own cannot start in the sandbox and
+    failed without a word; `2>&1` no longer turns a passing command into a failed one;
+  - older tool outputs are cleared in batches from 12,000 stale tokens, not at 60% of the window.
+- Switching models: the new model's window counts, a window named in an overflow error is remembered,
+  and one provider's private fields are not sent to another.

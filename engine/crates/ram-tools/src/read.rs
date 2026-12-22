@@ -62,18 +62,23 @@ pub fn read(request: &ReadRequest, limits: &Limits) -> Result<(String, bool), To
     }
 
     let start = request.offset.saturating_sub(1).min(total);
-    let end = start.saturating_add(request.limit).min(total);
-    let mut output = String::new();
-    output.push_str(&format!(
-        "{} (lines {}-{} of {total})\n",
-        request.path.display(),
-        start + 1,
-        end
-    ));
+    let mut end = start.saturating_add(request.limit).min(total);
+    let mut body = String::new();
+    // Stop on a whole line, so the next read can go on from there.
+    let budget = limits.max_output_bytes.saturating_sub(1024);
     for (index, line) in lines.iter().enumerate().take(end).skip(start) {
         let line = truncate_line(line, limits.max_line_chars);
-        output.push_str(&format!("{:>6}\t{line}\n", index + 1));
+        if !body.is_empty() && body.len() + line.len() > budget {
+            end = index;
+            break;
+        }
+        body.push_str(&format!("{}\t{line}\n", index + 1));
     }
+    let mut output = format!(
+        "{} (lines {}-{end} of {total})\n{body}",
+        request.path.display(),
+        start + 1,
+    );
     let truncated = end < total || start > 0;
     if end < total {
         output.push_str(&format!(
@@ -116,9 +121,27 @@ mod tests {
         let (output, truncated) = read(&request, &limits()).expect("read");
         assert!(truncated);
         assert!(output.contains("lines 2-3 of 4"));
-        assert!(output.contains("     2\ttwo"));
-        assert!(output.contains("     3\tthree"));
+        assert!(output.contains("\n2\ttwo"));
+        assert!(output.contains("\n3\tthree"));
         assert!(!output.contains("four"));
+    }
+
+    #[test]
+    fn a_long_read_stops_on_a_whole_line() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("long.txt");
+        std::fs::write(&path, format!("{}\n", "x".repeat(99)).repeat(1000)).expect("write");
+        let request = ReadRequest {
+            path,
+            offset: 1,
+            limit: 2000,
+        };
+        let (output, truncated) = read(&request, &limits()).expect("read");
+        assert!(truncated);
+        assert!(output.len() < limits().max_output_bytes);
+        let next = output.rsplit("offset=").next().expect("hint");
+        assert!(output.contains("of 1000)"), "{next}");
+        assert!(!output.contains("[line truncated]"));
     }
 
     #[test]

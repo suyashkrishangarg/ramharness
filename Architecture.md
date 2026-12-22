@@ -11,7 +11,7 @@
 
 A headless Rust agent engine that runs natively on Windows 10/11 x64/ARM64, macOS Intel/Apple Silicon, and Linux x64/ARM64. It exposes a seam for every replaceable capability, sandboxes every tool, and records everything the model sees in an append-only event log.
 
-The codebase starts as a pinned OpenAI Codex CLI fork. We keep its platform, protocol and tool leverage, then refactor its model, context, policy and plugin layers into the ramharness seam kernel.
+The codebase started as a pinned OpenAI Codex CLI fork. Every layer has since been replaced, and the last fork package went in December 2026 (ADR 0064).
 
 ## 2. System context
 
@@ -99,47 +99,13 @@ Everything else is a seam. "Everything is a plugin" is the ambition, but the sec
 
 Profiles and bundles are TOML validated by JSON Schema. No executable config, no JavaScript eval tag, no arbitrary code at boot. Providers are selected by name.
 
-## 5. Codex fork strategy
+## 5. The Codex fork (history)
 
-### 5.1 What we keep
-
-- MXC sandbox integration,
-- Windows AppContainer/WFP sandbox,
-- Linux sandbox,
-- macOS Seatbelt path,
-- app-server and protocol shapes,
-- tool registry and tools,
-- PTY and process supervision,
-- MCP client,
-- code mode runtime,
-- subagent runtime.
-
-### 5.2 What we replace
-
-- model provider layer and Chat wire path,
-- prompt/context layer,
-- session-log semantics,
-- policy engine,
-- plugin/seam layer,
-- branding, config paths and cloud assumptions.
-
-### 5.3 Fork rules
-
-- Pin a commit. Stop tracking upstream.
-- Cherry-pick security fixes only.
-- Preserve Apache-2.0, NOTICE and attribution.
-- Rebrand binary, config and protocol names.
-- Phase 0 fork gate decides keep-and-refactor vs fallback to a new kernel plus vendored sandbox/protocol crates.
-
-### 5.4 Codex Chat Completions constraint
-
-Current Codex only supports the OpenAI Responses wire API. Chat Completions was removed. NIM is Chat Completions.
-
-Decision: restore a Chat Completions wire path in the fork. This is a first-class fork task, not a gateway workaround. A compatibility gateway is still used in the Harness Lab to run Claude Code against NIM.
-
-### 5.5 Wiring convergence
-
-During Phase 1–3, `ramharness exec` retains the fork loop with the `EventTap` and restored Chat Completions wire path, while `ramharness run` and `ramharness serve` execute through `ram-core`. Before Phase 4 entry, `ram-core` converges as the single unified execution engine driving `ram-tools::scheduler`, `ram-policy`, and `ram-checkpoint` natively across all execution paths. Status (16 December 2026): `exec` runs on the actor; the fork loop remains only behind `exec --legacy` (ADR 0016).
+The engine started from OpenAI's Codex CLI at `f970f4be6783428af0d39527102917a5305c71d7` and replaced
+it layer by layer behind seams: the model wire, prompts and context, the session log, policy,
+plugins, tools and the sandbox glue. By v0.4.3 the program used two small functions of the fork,
+which brought 43 packages with them. ADR 0064 took those over and removed the rest. Attribution
+stays in `engine/NOTICE`.
 
 ## 6. Platform sandbox
 
@@ -333,7 +299,6 @@ coding/
     cargo.ps1
     load-env.ps1
     check-ready.ps1
-  vendor/codex/        (evaluation clone, ignored)
 ~~~
 
 Target after the fork:
@@ -361,7 +326,6 @@ coding/
       ram-cli/
       ram-harness/
   scripts/
-  vendor/codex/
 ~~~
 
 Exact fork layout is decided by the Phase 0 fork gate.

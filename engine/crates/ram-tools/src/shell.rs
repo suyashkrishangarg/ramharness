@@ -67,7 +67,10 @@ impl Shell {
         argv.push(self.program.to_string_lossy().into_owned());
         argv.extend(flags.iter().map(|flag| (*flag).to_string()));
         argv.push(if self.kind == ShellKind::PowerShell {
-            format!("{POWERSHELL_LOCATION}{script}")
+            match cfg!(windows) {
+                true => format!("{POWERSHELL_FILTERS}{POWERSHELL_LOCATION}{script}"),
+                false => format!("{POWERSHELL_LOCATION}{script}"),
+            }
         } else {
             script.to_string()
         });
@@ -136,6 +139,13 @@ pub const POWERSHELL_LOCATION: &str = concat!(
     "catch { [Console]::Error.WriteLine('ramharness: PowerShell could not open ' + $d + ', so relative paths start at ' + $PWD.Path + '. Use full paths.') } }; "
 );
 
+/// `head`, `tail`, `grep` and `wc` for Windows, as much of them as is used on
+/// the output of another command.
+///
+/// Models write them by habit. Windows has none of them, and the ones that
+/// come with Git cannot start in the sandbox and fail without a word.
+pub const POWERSHELL_FILTERS: &str = include_str!("filters.ps1");
+
 /// What PowerShell runs when its script comes on stdin.
 ///
 /// It behaves like `-Command <script>`: the script runs in the global scope,
@@ -157,7 +167,9 @@ pub const POWERSHELL_STDIN_BOOTSTRAP: &str = concat!(
     "if ($e.Count -gt 0) { ",
     "[Console]::Error.Write(((New-Object Management.Automation.ParseException (,$e)).ErrorRecord | Out-String)); ",
     "exit 1 }; ",
-    "[ScriptBlock]::Create($s + \"`n\" + 'if (-not $?) { exit 1 }') }; ",
+    // Text on stderr that `2>&1` caught counts as a failure in Windows
+    // PowerShell, even when the program says it succeeded.
+    "[ScriptBlock]::Create($s + \"`n\" + 'if (-not $?) { if ($LASTEXITCODE -eq 0 -and $Error[0].FullyQualifiedErrorId -like ''NativeCommandError*'') { exit 0 }; exit 1 }') }; ",
     ". $__ramh"
 );
 

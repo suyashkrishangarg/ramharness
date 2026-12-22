@@ -143,6 +143,15 @@ fn pwsh_runs_through_mxc() {
     assert!(result.output.contains("mxc-ok"), "{}", result.output);
     assert_eq!(result.metadata.backend.as_deref(), Some("mxc"));
     assert_eq!(result.metadata.exit_code, Some(0));
+    // Git's own `head` cannot start in the Windows sandbox.
+    let result = tools.run(&ToolCall::new(
+        "c2",
+        "pwsh",
+        json!({ "command": "Write-Output one two three | head -2 2>&1" }),
+    ));
+    assert!(result.ok, "{}", result.output);
+    assert!(result.output.contains("two"), "{}", result.output);
+    assert!(!result.output.contains("three"), "{}", result.output);
 }
 
 #[test]
@@ -185,11 +194,7 @@ fn read_works_under_the_mxc_policy() {
     };
     let result = tools.run(&ToolCall::new("c1", "read", json!({ "path": "notes.txt" })));
     assert!(result.ok, "{}", result.output);
-    assert!(
-        result.output.contains("     2\tsecond"),
-        "{}",
-        result.output
-    );
+    assert!(result.output.contains("2\tsecond"), "{}", result.output);
 }
 
 #[test]

@@ -1,3 +1,0 @@
-# Fork patches must round-trip byte-for-byte: line-ending conversion would
-# corrupt diff context and break `git apply`.
-patches/*.patch -text

@@ -109,6 +109,44 @@ fn parameters(mut body: &str, tool: &ToolSchema) -> Option<Map<String, Value>> {
     }
 }
 
+/// Names agents give a tool that ends the task. Models trained with one call
+/// it here too, where a turn ends with a plain reply.
+const ENDINGS: &[&str] = &[
+    "finish",
+    "done",
+    "submit",
+    "end_turn",
+    "final_answer",
+    "complete_task",
+    "task_complete",
+    "attempt_completion",
+];
+
+/// Reads a call to an ending tool that is not offered as what it means: the
+/// final reply. Its text is the call's own text, else what the model wrote
+/// beside the call or, with neither, the last thing it said.
+pub fn take_ending(reply: &mut ModelReply, tools: &[ToolSchema], said: &str) {
+    let [call] = reply.tool_calls.as_slice() else {
+        return;
+    };
+    if !ENDINGS.contains(&call.name.as_str()) || tools.iter().any(|tool| tool.name == call.name) {
+        return;
+    }
+    let text = serde_json::from_str::<serde_json::Value>(&call.arguments)
+        .ok()
+        .and_then(|arguments| {
+            let texts = arguments.as_object()?.values().filter_map(|v| v.as_str());
+            texts.max_by_key(|text| text.len()).map(str::to_string)
+        })
+        .filter(|text| !text.trim().is_empty());
+    if let Some(text) = text {
+        reply.text = text;
+    } else if reply.text.trim().is_empty() {
+        reply.text = said.to_string();
+    }
+    reply.tool_calls.clear();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,5 +209,31 @@ mod tests {
         ] {
             assert_eq!(taken(text), (text.to_string(), vec![]), "{text}");
         }
+    }
+
+    #[test]
+    fn a_call_to_end_is_the_reply() {
+        let ending = |name: &str, arguments: &str, text: &str| {
+            let mut reply = ModelReply {
+                text: text.to_string(),
+                tool_calls: vec![ModelToolCall {
+                    id: "1".to_string(),
+                    name: name.to_string(),
+                    arguments: arguments.to_string(),
+                    extra: None,
+                }],
+                ..Default::default()
+            };
+            take_ending(&mut reply, &[], "Fixed it.");
+            (reply.text, reply.tool_calls.len())
+        };
+        let plain = |text: &str| (text.to_string(), 0);
+        assert_eq!(
+            ending("finish", r#"{"message":"All done."}"#, ""),
+            plain("All done.")
+        );
+        assert_eq!(ending("finish", "{}", "Written."), plain("Written."));
+        assert_eq!(ending("submit", "{}", ""), plain("Fixed it."));
+        assert_eq!(ending("read", "{}", "x"), ("x".to_string(), 1));
     }
 }

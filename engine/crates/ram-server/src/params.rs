@@ -165,6 +165,9 @@ pub struct ModelParams {
     /// list says so for some providers); else its name decides.
     #[serde(default)]
     pub vision: Option<bool>,
+    /// The model's context window in tokens, when the client knows it.
+    #[serde(default)]
+    pub context_window: Option<u64>,
 }
 
 /// `session/settings`: how the model answers, from its next call. The values

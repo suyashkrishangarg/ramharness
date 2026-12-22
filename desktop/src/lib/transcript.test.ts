@@ -172,6 +172,14 @@ describe('splitParts', () => {
 });
 
 describe('context notes', () => {
+  it('says when the earlier part was summarized, not when old outputs were cleared', () => {
+    const t = new Transcript();
+    t.apply({ seq: 0, kind: 'context.reduced', payload: { reduction: 'tool_outputs_cleared' } });
+    expect(t.items).toEqual([]);
+    t.apply({ seq: 1, kind: 'context.reduced', payload: { reduction: 'summary' } });
+    expect(t.items[0]).toMatchObject({ kind: 'status', tone: 'info' });
+  });
+
   it('hides the harness talking to the model but keeps teammates', () => {
     const t = new Transcript();
     t.apply({ seq: 0, kind: 'context.note', payload: { source: 'mode', message: 'mode: plan off' } });

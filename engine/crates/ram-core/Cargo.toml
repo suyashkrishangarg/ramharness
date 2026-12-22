@@ -8,7 +8,6 @@ publish = false
 
 [dependencies]
 ram-checkpoint = { workspace = true }
-ram-context = { workspace = true }
 ram-events = { workspace = true }
 ram-policy = { workspace = true }
 ram-rag = { workspace = true }
@@ -22,7 +21,6 @@ uuid = { workspace = true, features = ["v7"] }
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }
-ram-context = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 

@@ -21,6 +21,10 @@ fn model_server() -> String {
             }
             let asked: Value = serde_json::from_str(&body).unwrap_or_default();
             let model = asked["model"].as_str().unwrap_or("?").to_string();
+            if model == "gone" {
+                let _ = request.respond(tiny_http::Response::empty(404));
+                continue;
+            }
             let reply = format!(
                 "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
                 json!({"choices":[{"delta":{"content": format!("answered by {model}")}}]}),
@@ -84,6 +88,10 @@ async fn pre_model_switch_hooks_refuse_or_ask_and_an_allowed_switch_answers_next
     let server = Server::new(
         ServerConfig::new(temp.path().join("root"), &workspace)
             .with_provider(spec)
+            .with_routing(ram_server::Routing {
+                fallbacks: vec![ProviderSpec::parse_route("compatible:spare").expect("route")],
+                ..Default::default()
+            })
             .with_trust(ram_policy::ProjectTrust::Trusted)
             .with_checkpoints(false),
     )
@@ -138,4 +146,19 @@ async fn pre_model_switch_hooks_refuse_or_ask_and_an_allowed_switch_answers_next
     .await
     .expect("prompt");
     assert_eq!(next["message"], "answered by second");
+
+    // The backup models hold for a model chosen later, too.
+    call(
+        "session/model",
+        json!({"session_id": "s", "model": "compatible:gone"}),
+    )
+    .await
+    .expect("switch");
+    let backup = call(
+        "session/prompt",
+        json!({"session_id": "s", "prompt": "still there?"}),
+    )
+    .await
+    .expect("prompt");
+    assert_eq!(backup["message"], "answered by spare");
 }

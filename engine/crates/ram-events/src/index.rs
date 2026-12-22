@@ -8,9 +8,7 @@
 //!
 //! The database uses WAL with `synchronous=NORMAL`: a crash can lose the most
 //! recent index update, but never the event log, and the index can be rebuilt
-//! from segments. `ram-events` must not depend on fork crates, so it creates
-//! its own SQLite pool instead of going through `codex-state`'s shim; the
-//! crate-local `allow` below is intentional.
+//! from segments.
 
 use crate::EventLogError;
 use crate::unix_time_ms;
@@ -192,10 +190,6 @@ impl SessionIndex {
             .busy_timeout(Duration::from_secs(5))
             .foreign_keys(true);
 
-        // ram-events deliberately owns this pool: depending on codex-state
-        // would invert the seam (fork code may depend on ram crates, not the
-        // other way around).
-        #[allow(clippy::disallowed_methods)]
         let pool = SqlitePoolOptions::new()
             .max_connections(4)
             .connect_with(options)

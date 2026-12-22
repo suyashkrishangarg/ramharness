@@ -31,6 +31,17 @@ export function Models() {
         <Row title="Model for new chats" desc="Follows the model you pick in a chat.">
           <DefaultModel />
         </Row>
+        <Row title="Backup model" desc="Answers when the chat's model fails or has reached its limit.">
+          {v.backupModel && (
+            <button className="icon-btn sm" title="No backup model" onClick={() => s.update({ backupModel: '' })}>
+              <Icon.X size={14} />
+            </button>
+          )}
+          <ModelPicker align="end" current={v.backupModel} onPick={(r) => s.update({ backupModel: r })}>
+            {v.backupModel ? <>{modelName(v.backupModel)} <span className="d">{providerName(v.backupModel)}</span></> : 'None'}
+            <Icon.ChevronDown size={13} />
+          </ModelPicker>
+        </Row>
         <Row title="Agent profile" desc="Standard has file tools; minimal has one shell tool; chat has no tools.">
           <select className="select" value={v.profile} onChange={(e) => s.update({ profile: e.target.value as typeof v.profile })}>
             <option value="standard">Standard</option>

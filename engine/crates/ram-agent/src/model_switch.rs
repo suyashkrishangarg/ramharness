@@ -23,6 +23,8 @@ struct State {
     current: String,
     /// Whether the chosen model takes images, when its provider says.
     vision: Option<bool>,
+    /// The chosen model's context window, when its provider says.
+    window: Option<u64>,
     hooks: Option<Arc<Hooks>>,
 }
 
@@ -66,8 +68,16 @@ impl ModelSwitch {
         self.lock().vision
     }
 
-    pub fn set_vision(&self, vision: Option<bool>) {
-        self.lock().vision = vision;
+    /// The chosen model's context window; `None` when nobody said.
+    pub fn window(&self) -> Option<u64> {
+        self.lock().window
+    }
+
+    /// What the client knows about the chosen model.
+    pub fn describe(&self, vision: Option<bool>, window: Option<u64>) {
+        let mut state = self.lock();
+        state.vision = vision;
+        state.window = window;
     }
 
     /// The session's model, as `provider:model`.

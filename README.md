@@ -197,7 +197,7 @@ with sources and dates, is in [docs/comparison.md](docs/comparison.md).
       ram-tools ── ram-policy (permissions) ── ram-sandbox (MXC, bwrap, Seatbelt)
 ```
 
-The engine is a refactored fork of OpenAI's Codex CLI, rebuilt as a "seam kernel": each
+The engine began as a fork of OpenAI's Codex CLI and is now its own code. It is a "seam kernel": each
 capability is a definition with providers and consumers, so any part can be swapped. See
 [Architecture.md](Architecture.md).
 
@@ -224,5 +224,5 @@ a download: [code signing policy](docs/code-signing-policy.md).
 
 ## License
 
-Apache-2.0 ([LICENSE](LICENSE)). The engine (`engine/`) is derived from OpenAI's Codex CLI and keeps
-its Apache-2.0 license. See [engine/LICENSE](engine/LICENSE) and [engine/NOTICE](engine/NOTICE).
+Apache-2.0 ([LICENSE](LICENSE)). The engine (`engine/`) began as a fork of OpenAI's Codex CLI, also
+Apache-2.0. See [engine/LICENSE](engine/LICENSE) and [engine/NOTICE](engine/NOTICE).

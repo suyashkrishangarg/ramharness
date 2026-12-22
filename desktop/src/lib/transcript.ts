@@ -437,6 +437,11 @@ export class Transcript {
         this.endTurn(turnId, 'completed', at, p.usage as Usage | undefined);
         return true;
       }
+      case 'context.reduced':
+        // Clearing old tool outputs is housekeeping; a summary changes what the model remembers.
+        if (str(p.reduction) !== 'summary') return false;
+        this.items.push({ kind: 'status', id: this.id(), text: 'This chat got long, so the earlier part was summarized for the model. You still see all of it.', tone: 'info' });
+        return true;
       case 'turn.failed': {
         const reason = str(p.error) || str(p.reason) || 'unknown error';
         this.items.push({ kind: 'status', id: this.id(), text: reason, tone: 'error' });

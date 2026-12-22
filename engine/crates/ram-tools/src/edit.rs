@@ -71,14 +71,14 @@ fn place(updated: &str, first_line: usize, new_lines: usize, kind: MatchKind) ->
         shown
             .map(|(index, line)| {
                 let line = crate::read::truncate_line(line, 200);
-                format!("{:>6}\t{line}\n", index + 1)
+                format!("{}\t{line}\n", index + 1)
             })
             .collect()
     };
     let mut shown = show(start.saturating_sub(AROUND), start);
     if kind == MatchKind::Exact && end - start > 3 {
         shown.push_str(&format!(
-            "       lines {}-{end}: your new text, exactly as sent\n",
+            "lines {}-{end}: your new text, exactly as sent\n",
             start + 1
         ));
     } else {
@@ -225,8 +225,21 @@ pub fn apply_hunk(
     text: &str,
     old_lines: &[String],
     new_lines: &[String],
+    under: Option<&str>,
     eof: bool,
 ) -> Result<(String, MatchKind, usize), ToolFailure> {
+    let under = under.and_then(|line| line_like(text, line));
+    if let (Some(line), true) = (under, old_lines.is_empty()) {
+        let (_, end) = block_span(text, line, 1, true);
+        let mut updated = text.to_string();
+        let mut added = new_lines.join("\n");
+        match updated[..end].ends_with('\n') {
+            true => added.push('\n'),
+            false => added.insert(0, '\n'),
+        }
+        updated.insert_str(end, &added);
+        return Ok((updated, MatchKind::Exact, line_of(text, end)));
+    }
     if old_lines.is_empty() {
         let mut updated = text.to_string();
         if !updated.is_empty() && !updated.ends_with('\n') {
@@ -249,6 +262,12 @@ pub fn apply_hunk(
         if matches.is_empty() {
             continue;
         }
+        if matches.len() > 1
+            && !eof
+            && let Some(first) = under.and_then(|line| matches.iter().find(|at| **at >= line))
+        {
+            matches = vec![*first];
+        }
         if matches.len() > 1 && !eof {
             return Err(ambiguous(&old, &matches, text, strategy));
         }
@@ -268,6 +287,13 @@ pub fn apply_hunk(
         return Ok((updated, strategy, first_line));
     }
     Err(no_match(text, &old, Some(&new_lines.join("\n"))))
+}
+
+/// The first line that reads like `wanted`, ignoring the spaces around it.
+fn line_like(text: &str, wanted: &str) -> Option<usize> {
+    let wanted = wanted.trim();
+    text.lines()
+        .position(|line| !wanted.is_empty() && line.trim() == wanted)
 }
 
 fn exact_matches(text: &str, needle: &str) -> Vec<usize> {
@@ -587,7 +613,7 @@ fn no_match(text: &str, pattern: &str, replacement: Option<&str>) -> ToolFailure
     let from = start.saturating_sub(2);
     let to = (start + wanted.len().min(30) + 2).min(lines.len());
     for (index, line) in lines.iter().enumerate().take(to).skip(from) {
-        detail.push_str(&format!("{:>6}\t{}\n", index + 1, cut(line)));
+        detail.push_str(&format!("{}\t{}\n", index + 1, cut(line)));
     }
     failure(
         detail,
@@ -667,7 +693,7 @@ mod tests {
             "closest place is line 3, where 2 of its 3 lines",
             "you sent: names = ('beta', 'gamma', 'rho')",
             "line 4:   names = ('a', 'b')",
-            "     5\tend = 2",
+            "5\tend = 2",
         ] {
             assert!(text.contains(part), "{part}\n{text}");
         }
@@ -858,16 +884,16 @@ mod tests {
         let text = (1..=9).map(|n| format!("line {n}\n")).collect::<String>();
         assert_eq!(
             place(&text, 5, 1, MatchKind::Exact),
-            "     2\tline 2\n     3\tline 3\n     4\tline 4\n     5\tline 5\n     6\tline 6\n     7\tline 7\n     8\tline 8\n"
+            "2\tline 2\n3\tline 3\n4\tline 4\n5\tline 5\n6\tline 6\n7\tline 7\n8\tline 8\n"
         );
         assert_eq!(
             place(&text, 1, 6, MatchKind::Exact),
-            "       lines 1-6: your new text, exactly as sent\n     7\tline 7\n     8\tline 8\n     9\tline 9\n"
+            "lines 1-6: your new text, exactly as sent\n7\tline 7\n8\tline 8\n9\tline 9\n"
         );
         // Text that was moved to another indentation is shown in full.
-        assert!(place(&text, 1, 6, MatchKind::Fuzzy).contains("     5\tline 5\n"));
+        assert!(place(&text, 1, 6, MatchKind::Fuzzy).contains("5\tline 5\n"));
         // At the end of the file, or with nothing left, it must not go out of bounds.
         assert_eq!(place("", 1, 0, MatchKind::Exact), "");
-        assert_eq!(place("a\n", 2, 0, MatchKind::Exact), "     1\ta\n");
+        assert_eq!(place("a\n", 2, 0, MatchKind::Exact), "1\ta\n");
     }
 }

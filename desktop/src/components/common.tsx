@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import type { LineNote } from '../lib/attach';
 import { renderMarkdown } from '../lib/markdown';
@@ -172,14 +172,25 @@ export function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boo
   );
 }
 
+/** A setting: what it is on the left, its control on the right. A control without a name of its
+ * own takes the row's title, so a screen reader says which switch it is on. */
 export function Row({ title, desc, children, stack }: { title: ReactNode; desc?: ReactNode; children?: ReactNode; stack?: boolean }) {
+  const id = useId();
+  const ctl = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    for (const el of ctl.current?.querySelectorAll('.switch, .select, .input, .textarea, .seg') ?? []) {
+      if (el.hasAttribute('aria-label') || el.hasAttribute('aria-labelledby')) continue;
+      el.setAttribute('aria-labelledby', id);
+      if (el.classList.contains('seg')) el.setAttribute('role', 'group');
+    }
+  });
   return (
     <div className={`row ${stack ? 'stack' : ''}`}>
       <div className="lbl">
-        <b>{title}</b>
+        <b id={id}>{title}</b>
         {desc && <span>{desc}</span>}
       </div>
-      {children && <div className="ctl">{children}</div>}
+      {children && <div className="ctl" ref={ctl}>{children}</div>}
     </div>
   );
 }

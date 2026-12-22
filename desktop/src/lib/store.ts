@@ -937,6 +937,7 @@ export class Store {
       this.rows = rows.filter(
         (r) => (r.title || r.event_count > 2) && !/-task-\d+$/.test(r.session_id) && !this.meta[r.session_id]?.deleted,
       );
+      this.archiveOld();
       if (rows[0]?.session_dir) this.sessionRoot = rows[0].session_dir.replace(/[\\/][^\\/]+$/, '');
       this.emit();
     } catch {
@@ -1105,7 +1106,7 @@ export class Store {
     // Always said, not only when it differs from the default: an engine that was busy when the
     // default changed still runs on the old one.
     if (chat.model && splitRoute(chat.model).model) {
-      await engine.request('session/model', { session_id: chat.sessionId, model: chat.model, confirm: true, ...this.seesImages(chat.model) }).catch((e) =>
+      await engine.request('session/model', { session_id: chat.sessionId, model: chat.model, confirm: true, ...this.aboutModel(chat.model) }).catch((e) =>
         this.toast(`Model: ${e.message}`, 'error'),
       );
     }
@@ -1347,10 +1348,13 @@ export class Store {
   }
 
   /** Whether a model takes images, when its provider's list says so. */
-  private seesImages(route: string): { vision?: boolean } {
-    const { provider, model } = splitRoute(route);
-    const vision = this.catalog.find((p) => p.name === provider)?.models.find((m) => m.id === model)?.vision;
-    return vision === undefined || vision === null ? {} : { vision };
+  /** What the engine cannot find out by itself about a model. */
+  private aboutModel(route: string): { vision?: boolean; context_window?: number } {
+    const info = this.modelInfo(route);
+    return {
+      ...(typeof info?.vision === 'boolean' ? { vision: info.vision } : {}),
+      ...(info?.context_window ? { context_window: info.context_window } : {}),
+    };
   }
 
   async setModel(chat: Chat, route: string): Promise<void> {
@@ -1364,7 +1368,7 @@ export class Store {
     if (chat.live && chat.sessionId) {
       const engine = this.engines.get(chat.project);
       try {
-        await engine?.request('session/model', { session_id: chat.sessionId, model: route, confirm: true, ...this.seesImages(route) });
+        await engine?.request('session/model', { session_id: chat.sessionId, model: route, confirm: true, ...this.aboutModel(route) });
         await this.sendModelSettings(chat, engine);
         this.toast(chat.busy ? `${modelName(route)} answers from the next turn.` : `Now using ${modelName(route)}.`, 'ok');
       } catch (e) {
@@ -1458,6 +1462,18 @@ export class Store {
   endPick(): void {
     this.picked = null;
     this.emit();
+  }
+
+  /** Chats nobody wrote in for the days the user chose. One brought back by hand stays. */
+  private archiveOld(): void {
+    const { archiveAfter } = this.settings;
+    if (!archiveAfter) return;
+    const before = Date.now() - archiveAfter * 86_400_000;
+    for (const r of this.rows) {
+      const meta = this.meta[r.session_id];
+      if (!meta?.project || meta.archived !== undefined || meta.pinned || r.updated_at_ms >= before || this.openChat(r.session_id)) continue;
+      this.setMeta(r.session_id, { archived: true });
+    }
   }
 
   archive(sessionId: string, archived: boolean): void {

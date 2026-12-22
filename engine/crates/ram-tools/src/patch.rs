@@ -37,6 +37,8 @@ pub enum ParsedOp {
 /// One update hunk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hunk {
+    /// The line named after `@@`; it picks the place when several fit.
+    pub under: Option<String>,
     pub old_lines: Vec<String>,
     pub new_lines: Vec<String>,
     pub eof: bool,
@@ -78,10 +80,38 @@ pub struct PatchOutcome {
     pub strategies: Vec<MatchKind>,
 }
 
+/// Drops a shell here-document or a code fence around the patch, which some
+/// models add.
+fn unwrapped<'a>(lines: &'a [&'a str]) -> &'a [&'a str] {
+    let (Some(first), Some(last)) = (lines.first(), lines.last()) else {
+        return lines;
+    };
+    let (first, last) = (first.trim(), last.trim());
+    let fenced = first.starts_with("```") && last == "```";
+    let here_document = first
+        .split_once("<<")
+        .is_some_and(|(_, word)| !last.is_empty() && word.trim().trim_matches(['\'', '"']) == last);
+    match fenced || here_document {
+        true if lines.len() > 2 => &lines[1..lines.len() - 1],
+        _ => lines,
+    }
+}
+
+/// The line a hunk header names: `@@ fn main() {`, or what follows the line
+/// numbers in `@@ -1,2 +1,3 @@ fn main() {`.
+fn named_line(header: &str) -> Option<String> {
+    let name = match header.rsplit_once("@@") {
+        Some((_, name)) => name,
+        None => header,
+    };
+    Some(name.trim().to_string()).filter(|name| !name.is_empty())
+}
+
 /// Parses the `*** Begin Patch` format.
 pub fn parse(patch: &str) -> Result<ParsedPatch, ToolFailure> {
     let normalized = crate::text::normalize_newlines(patch);
-    let lines: Vec<&str> = normalized.trim_end().lines().collect();
+    let lines: Vec<&str> = normalized.trim().lines().collect();
+    let lines = unwrapped(&lines);
     if lines.first().map(|line| line.trim()) != Some("*** Begin Patch") {
         return Err(parse_error(
             "the patch must start with `*** Begin Patch`",
@@ -147,8 +177,8 @@ pub fn parse(patch: &str) -> Result<ParsedPatch, ToolFailure> {
                         validate_hunk(&hunk, index + 1)?;
                         hunks.push(hunk);
                     }
-                    let _ = context;
                     current = Some(Hunk {
+                        under: named_line(context),
                         old_lines: Vec::new(),
                         new_lines: Vec::new(),
                         eof: false,
@@ -163,13 +193,19 @@ pub fn parse(patch: &str) -> Result<ParsedPatch, ToolFailure> {
                     index += 1;
                     continue;
                 }
-                let Some(hunk) = current.as_mut() else {
-                    return Err(parse_error(
-                        format!("hunk line {} appears before `@@`", index + 1),
-                        "Start each hunk with `@@`.",
-                    ));
-                };
+                // The first hunk may leave its `@@` out.
+                let hunk = current.get_or_insert_with(|| Hunk {
+                    under: None,
+                    old_lines: Vec::new(),
+                    new_lines: Vec::new(),
+                    eof: false,
+                });
                 match line.chars().next() {
+                    // An empty line is an empty line of context.
+                    None => {
+                        hunk.old_lines.push(String::new());
+                        hunk.new_lines.push(String::new());
+                    }
                     Some(' ') => {
                         let body = line[1..].to_string();
                         hunk.old_lines.push(body.clone());
@@ -316,8 +352,13 @@ pub fn apply(plan: &PatchPlan, max_bytes: usize) -> Result<PatchOutcome, ToolFai
                 let decoded = read_text(path, max_bytes)?;
                 let mut text = decoded.text.clone();
                 for hunk in hunks {
-                    let (next, strategy, _line) =
-                        apply_hunk(&text, &hunk.old_lines, &hunk.new_lines, hunk.eof)?;
+                    let (next, strategy, _line) = apply_hunk(
+                        &text,
+                        &hunk.old_lines,
+                        &hunk.new_lines,
+                        hunk.under.as_deref(),
+                        hunk.eof,
+                    )?;
                     text = next;
                     strategies.push(strategy);
                 }
@@ -573,6 +614,55 @@ mod tests {
         );
     }
 
+    fn updated(before: &str, patch: &str) -> String {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("a.txt");
+        std::fs::write(&path, before).expect("write");
+        let ParsedOp::Update { hunks, .. } = parse(patch).expect("parse").operations.remove(0)
+        else {
+            panic!("not an update");
+        };
+        let plan = PatchPlan {
+            operations: vec![PatchOp::Update {
+                path: path.clone(),
+                move_to: None,
+                hunks,
+            }],
+        };
+        apply(&plan, 1024).expect("apply");
+        std::fs::read_to_string(path).expect("read")
+    }
+
+    #[test]
+    fn the_line_after_the_marker_picks_the_place() {
+        let before = "def a():\n    x = 1\n\ndef b():\n    x = 1\n";
+        let after = "def a():\n    x = 1\n\ndef b():\n    x = 2\n";
+        for header in ["@@ def b():", "@@ -4,2 +4,2 @@ def b():"] {
+            let patch = format!(
+                "*** Begin Patch\n*** Update File: a.txt\n{header}\n-    x = 1\n+    x = 2\n*** End Patch"
+            );
+            assert_eq!(updated(before, &patch), after, "{header}");
+        }
+        let added =
+            "*** Begin Patch\n*** Update File: a.txt\n@@ def a():\n+    y = 0\n*** End Patch";
+        assert_eq!(
+            updated(before, added),
+            "def a():\n    y = 0\n    x = 1\n\ndef b():\n    x = 1\n"
+        );
+    }
+
+    #[test]
+    fn small_slips_in_the_format_are_accepted() {
+        let body = "*** Begin Patch\n*** Update File: a.txt\n one\n\n-two\n+2\n*** End Patch";
+        for patch in [
+            body.to_string(),
+            format!("```\n{body}\n```"),
+            format!("apply_patch <<'EOF'\n{body}\nEOF\n"),
+        ] {
+            assert_eq!(updated("one\n\ntwo\n", &patch), "one\n\n2\n", "{patch}");
+        }
+    }
+
     #[test]
     fn add_file_is_all_or_nothing() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -595,6 +685,7 @@ mod tests {
                     path: first.clone(),
                     move_to: None,
                     hunks: vec![Hunk {
+                        under: None,
                         old_lines: vec!["one".to_string()],
                         new_lines: vec!["ONE".to_string()],
                         eof: false,
@@ -604,6 +695,7 @@ mod tests {
                     path: second.clone(),
                     move_to: None,
                     hunks: vec![Hunk {
+                        under: None,
                         old_lines: vec!["missing".to_string()],
                         new_lines: vec!["TWO".to_string()],
                         eof: false,
@@ -638,6 +730,7 @@ mod tests {
                 path: path.clone(),
                 move_to: None,
                 hunks: vec![Hunk {
+                    under: None,
                     old_lines: vec!["two".to_string()],
                     new_lines: vec!["three".to_string()],
                     eof: false,

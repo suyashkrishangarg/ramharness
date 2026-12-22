@@ -45,6 +45,18 @@ pub fn is_context_overflow(error: &str) -> bool {
     mentions_context || text.contains("prompt is too long") || text.contains("too many tokens")
 }
 
+/// The window a context-overflow error names, such as "maximum context length
+/// is 32768 tokens, but you asked for 40210": the smallest number that can be
+/// one.
+pub fn window_in(error: &str) -> Option<u64> {
+    error
+        .replace(',', "")
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|digits| digits.parse::<u64>().ok())
+        .filter(|number| (1_024..=10_000_000).contains(number))
+        .min()
+}
+
 /// What a compaction keeps.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
@@ -205,6 +217,23 @@ fn cap(text: &str, bytes: usize) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_overflow_error_names_the_window() {
+        for (error, window) in [
+            (
+                "HTTP 400: maximum context length is 32768 tokens. However, you requested 40210",
+                Some(32768),
+            ),
+            (
+                "prompt is too long: 210,000 tokens > 200,000 maximum",
+                Some(200_000),
+            ),
+            ("the context window is full", None),
+        ] {
+            assert_eq!(window_in(error), window, "{error}");
+        }
+    }
     use crate::model::ModelToolCall;
 
     fn step(id: &str) -> [ChatMessage; 2] {

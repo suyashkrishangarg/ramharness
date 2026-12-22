@@ -1,6 +1,9 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { keys } from '../lib/platform';
 import { type ChatMatch, useStore } from '../lib/store';
+import { KIND_NAMES } from '../lib/artifacts';
+import { describe } from '../lib/schedules';
+import { KIND_ICONS } from './Artifacts';
 import { useDismiss } from './common';
 import { findSettings } from '../settings/find';
 import { pickProject, shortPath } from './chat-actions';
@@ -8,7 +11,7 @@ import * as Icon from './icons';
 
 interface Entry {
   key: string;
-  group: 'Chats' | 'Said in chats' | 'Folders' | 'Settings' | 'Go to';
+  group: 'Chats' | 'Said in chats' | 'Folders' | 'Library' | 'Scheduled' | 'Settings' | 'Go to';
   label: string;
   hint?: string;
   /** The words found in a chat. */
@@ -17,10 +20,21 @@ interface Entry {
   run: () => void;
 }
 
+/** What the row of kinds above the results keeps. */
+const KINDS: { label: string; groups?: Entry['group'][] }[] = [
+  { label: 'All' },
+  { label: 'Chats', groups: ['Chats', 'Said in chats'] },
+  { label: 'Folders', groups: ['Folders'] },
+  { label: 'Library', groups: ['Library'] },
+  { label: 'Scheduled', groups: ['Scheduled'] },
+  { label: 'Settings', groups: ['Settings', 'Go to'] },
+];
+
 export function Palette() {
   const s = useStore();
   const [q, setQ] = useState('');
   const [sel, setSel] = useState(0);
+  const [kind, setKind] = useState(0);
   const ref = useDismiss<HTMLDivElement>(s.paletteOpen, () => s.setPalette(false));
 
   const [found, setFound] = useState<ChatMatch[]>([]);
@@ -37,7 +51,14 @@ export function Palette() {
     };
   }, [q]);
 
-  const entries = useMemo<Entry[]>(() => {
+  useEffect(() => {
+    if (s.paletteOpen) return;
+    setQ('');
+    setKind(0);
+    setSel(0);
+  }, [s.paletteOpen]);
+
+  const everything = useMemo<Entry[]>(() => {
     const close = (fn: () => void) => () => {
       s.setPalette(false);
       fn();
@@ -79,7 +100,19 @@ export function Palette() {
         icon: Icon.Comment,
         run: close(() => void s.openSession(r.session_id)),
       }));
-    if (!q) return [...chats.slice(0, 6), ...projects.slice(0, 4), ...actions];
+    const library: Entry[] = s.library.map((e) => ({
+      key: `a:${e.sessionId}/${e.id}`,
+      group: 'Library',
+      label: e.title,
+      hint: KIND_NAMES[e.kind],
+      icon: KIND_ICONS[e.kind],
+      run: close(() => void s.openArtifact(e)),
+    }));
+    const scheduled: Entry[] = s.schedules.map((t) => ({
+      key: `t:${t.id}`, group: 'Scheduled', label: t.name, hint: describe(t), icon: Icon.Clock, run: close(() => s.setView('scheduled')),
+    }));
+    // Before anything is typed, "All" shows a little of each; one kind shows more of itself.
+    if (!q) return kind ? [...chats.slice(0, 40), ...projects, ...library.slice(0, 40), ...scheduled, ...actions] : [...chats.slice(0, 6), ...projects.slice(0, 4), ...actions];
     const n = q.toLowerCase();
     const has = (e: Entry) => e.label.toLowerCase().includes(n) || e.hint?.toLowerCase().includes(n);
     const named = chats.filter(has).slice(0, 20);
@@ -93,16 +126,27 @@ export function Palette() {
         icon: Icon.Comment,
         run: close(() => void s.openSession(m.session_id)),
       }));
-    return [...named, ...projects.filter(has), ...actions.filter(has), ...settings, ...said];
-  }, [q, found, s.version]);
+    return [...named, ...projects.filter(has), ...library.filter(has).slice(0, 12), ...scheduled.filter(has), ...actions.filter(has), ...settings, ...said];
+  }, [q, kind, found, s.version]);
+  const groups = KINDS[kind].groups;
+  const entries = groups ? everything.filter((e) => groups.includes(e.group)) : everything;
 
   if (!s.paletteOpen) return null;
   const pick = (i: number) => entries[i]?.run();
+  const choose = (i: number) => {
+    setKind((i + KINDS.length) % KINDS.length);
+    setSel(0);
+  };
   return (
     <div className="overlay">
       <div className="modal palette" ref={ref} role="dialog" aria-label="Search">
         <input
           autoFocus
+          role="combobox"
+          aria-expanded
+          aria-controls="palette-list"
+          aria-activedescendant={entries.length ? `palette-${sel}` : undefined}
+          aria-label="Search"
           placeholder="Search chats, folders and settings"
           value={q}
           onChange={(e) => {
@@ -113,14 +157,20 @@ export function Palette() {
             if (e.key === 'ArrowDown') { e.preventDefault(); setSel(Math.min(sel + 1, entries.length - 1)); }
             if (e.key === 'ArrowUp') { e.preventDefault(); setSel(Math.max(sel - 1, 0)); }
             if (e.key === 'Enter') { e.preventDefault(); pick(sel); }
+            if (e.key === 'Tab') { e.preventDefault(); choose(kind + (e.shiftKey ? -1 : 1)); }
           }}
         />
-        <div className="list">
-          {entries.length === 0 && <div className="empty-note">Nothing matches.</div>}
+        <div className="kinds" role="tablist" aria-label="Kind">
+          {KINDS.map((k, i) => (
+            <button key={k.label} role="tab" tabIndex={-1} aria-selected={i === kind} className={i === kind ? 'on' : ''} onMouseDown={(e) => e.preventDefault()} onClick={() => choose(i)}>{k.label}</button>
+          ))}
+        </div>
+        <div className="list" id="palette-list" role="listbox" aria-label="Results">
+          {entries.length === 0 && <div className="empty-note">{q ? `Nothing matches${kind ? ` in ${KINDS[kind].label.toLowerCase()}` : ''}.` : 'Nothing here yet.'}</div>}
           {entries.map((e, i) => (
             <Fragment key={e.key}>
-            {e.group !== entries[i - 1]?.group && <div className="menu-head">{e.group}</div>}
-            <button className={`opt ${i === sel ? 'sel' : ''}`} ref={(el) => { if (i === sel) el?.scrollIntoView({ block: 'nearest' }); }} onMouseMove={() => setSel(i)} onClick={() => pick(i)}>
+            {e.group !== entries[i - 1]?.group && <div className="menu-head" role="presentation">{e.group}</div>}
+            <button id={`palette-${i}`} role="option" aria-selected={i === sel} tabIndex={-1} className={`opt ${i === sel ? 'sel' : ''}`} ref={(el) => { if (i === sel) el?.scrollIntoView({ block: 'nearest' }); }} onMouseMove={() => setSel(i)} onClick={() => pick(i)}>
               <e.icon size={15} />
               <span className="main"><span>{e.label}</span>{e.said && <span className="d">{e.said}</span>}</span>
               {e.hint && <span className="d">{e.hint}</span>}
@@ -128,7 +178,7 @@ export function Palette() {
             </Fragment>
           ))}
         </div>
-        <footer><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></footer>
+        <footer><span><kbd>↑</kbd> <kbd>↓</kbd> move</span><span><kbd>Tab</kbd> kind</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span></footer>
       </div>
     </div>
   );

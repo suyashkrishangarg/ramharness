@@ -167,6 +167,13 @@ impl OpenAiChatClient {
         format!("{}/{path}", self.base_url)
     }
 
+    /// Whether the provider reads back the `extra_content` it puts on a tool
+    /// call; others refuse a field they do not know.
+    fn takes_extra_content(&self) -> bool {
+        let google = |text: &str| text.contains("gemini") || text.contains("google");
+        google(&self.name) || google(&self.base_url) || google(&self.model)
+    }
+
     /// The request body. Public for tests and for the Harness Lab's
     /// prefix-stability checks.
     pub fn body(&self, request: &ModelRequest) -> Value {
@@ -176,6 +183,17 @@ impl OpenAiChatClient {
             return responses::body(&self.model, request, &sampling, thoughts);
         }
         let mut messages: Vec<Value> = request.messages.iter().map(message_json).collect();
+        if !self.takes_extra_content() {
+            // Left by the model that answered before a switch.
+            let calls = messages
+                .iter_mut()
+                .filter_map(|message| message.get_mut("tool_calls")?.as_array_mut())
+                .flatten()
+                .filter_map(Value::as_object_mut);
+            calls.for_each(|call| {
+                call.remove("extra_content");
+            });
+        }
         if self.cache_breakpoints {
             // The system prompt (with the tools before it) and the newest
             // message: the next call reads everything up to its previous end.
@@ -1267,6 +1285,31 @@ mod tests {
                 .text
                 .starts_with("filler line for context pressure \n[ramharness stopped")
         );
+    }
+
+    #[test]
+    fn a_thought_signature_goes_only_to_the_provider_that_wrote_it() {
+        let request = ModelRequest {
+            messages: vec![ChatMessage::assistant(
+                "",
+                vec![ModelToolCall {
+                    id: "g1".to_string(),
+                    name: "glob".to_string(),
+                    arguments: "{}".to_string(),
+                    extra: Some(json!({"google": {"thought_signature": "SIG"}})),
+                }],
+            )],
+            tools: Vec::new(),
+            sampling: Sampling::default(),
+        };
+        let sent = |name: &str| {
+            let client = OpenAiChatClient::new(name, "http://x", "m", None);
+            client.body(&request)["messages"][0]["tool_calls"][0]
+                .get("extra_content")
+                .is_some()
+        };
+        assert!(sent("gemini"));
+        assert!(!sent("nim"));
     }
 
     #[test]

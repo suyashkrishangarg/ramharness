@@ -113,7 +113,7 @@ proptest! {
         lines.extend(target.clone());
         lines.extend(after.clone());
         let text = format!("{}\n", lines.join("\n"));
-        let (updated, kind, _) = apply_hunk(&text, &target, &replacement, false).expect("exact hunk");
+        let (updated, kind, _) = apply_hunk(&text, &target, &replacement, None, false).expect("exact hunk");
         prop_assert_eq!(kind, MatchKind::Exact);
 
         let mut expected = before;

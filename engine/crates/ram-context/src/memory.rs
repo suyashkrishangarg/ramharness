@@ -3,16 +3,14 @@
 //! Memory is discovered deterministically: every `AGENTS.md` from the
 //! workspace root down to the current directory, in root-to-cwd order, then the
 //! workspace memory file. A nested file is more specific than its parent, so it
-//! appears later. The chain is part of the static prefix (segment 3), which
-//! means discovery must not depend on the clock, the environment or iteration
-//! order.
+//! appears later. The chain is part of the prompt that providers cache, so
+//! discovery must not depend on the clock, the environment or iteration order.
 //!
 //! A memory file is bounded. A file larger than [`MAX_MEMORY_BYTES`] is read up
 //! to the limit, truncated at a character boundary and marked
 //! [`MemoryFile::truncated`], so one runaway file cannot consume the context.
 
 use std::io::Read;
-use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -131,69 +129,6 @@ impl MemoryChain {
             blocks.push(block);
         }
         blocks.join("\n\n")
-    }
-}
-
-/// Reads and writes the workspace memory file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MemoryStore {
-    root: PathBuf,
-}
-
-impl MemoryStore {
-    /// Opens the store under a workspace root, creating `.ramharness/`.
-    pub fn open(root: impl AsRef<Path>) -> Result<Self, ContextError> {
-        let root = absolute(root.as_ref())?;
-        let directory = root.join(".ramharness");
-        std::fs::create_dir_all(&directory).map_err(|error| ContextError::io(&directory, error))?;
-        Ok(Self { root })
-    }
-
-    pub fn path(&self) -> PathBuf {
-        self.root.join(MEMORY_FILE)
-    }
-
-    pub fn read(&self) -> Result<Option<String>, ContextError> {
-        let path = self.path();
-        if !path.is_file() {
-            return Ok(None);
-        }
-        Ok(Some(
-            read_memory(&self.root, &path, MemorySource::Workspace)?.text,
-        ))
-    }
-
-    /// Replaces the memory file atomically.
-    pub fn write(&self, text: &str) -> Result<(), ContextError> {
-        let path = self.path();
-        if text.len() > MAX_MEMORY_BYTES {
-            return Err(ContextError::MemoryTooLarge {
-                path,
-                bytes: text.len(),
-                limit: MAX_MEMORY_BYTES,
-            });
-        }
-        let directory = path
-            .parent()
-            .ok_or_else(|| ContextError::InvalidLayout("memory file has no parent".to_string()))?;
-        std::fs::create_dir_all(directory).map_err(|error| ContextError::io(directory, error))?;
-
-        let temporary = directory.join(format!(".memory-{}.tmp", std::process::id()));
-        let mut file = std::fs::File::create(&temporary)
-            .map_err(|error| ContextError::io(&temporary, error))?;
-        file.write_all(text.as_bytes())
-            .map_err(|error| ContextError::io(&temporary, error))?;
-        file.sync_all()
-            .map_err(|error| ContextError::io(&temporary, error))?;
-        drop(file);
-        match std::fs::rename(&temporary, &path) {
-            Ok(()) => Ok(()),
-            Err(_) => {
-                // Windows does not replace an existing file with `rename`.
-                let _ = std::fs::remove_file(&path);
-                std::fs::rename(&temporary, &path).map_err(|error| ContextError::io(&path, error))
-            }
-        }
     }
 }
 
@@ -324,27 +259,5 @@ mod tests {
         assert!(file.truncated);
         assert!(file.text.len() <= MAX_MEMORY_BYTES);
         assert!(file.text.is_char_boundary(file.text.len()));
-    }
-
-    #[test]
-    fn the_store_round_trips() {
-        let workspace = tempfile::tempdir().expect("workspace");
-        let store = MemoryStore::open(workspace.path()).expect("store");
-        assert_eq!(store.read().expect("read"), None);
-        store.write("remember this").expect("write");
-        assert_eq!(
-            store.read().expect("read").as_deref(),
-            Some("remember this")
-        );
-    }
-
-    #[test]
-    fn the_store_refuses_an_oversized_write() {
-        let workspace = tempfile::tempdir().expect("workspace");
-        let store = MemoryStore::open(workspace.path()).expect("store");
-        let error = store
-            .write(&"a".repeat(MAX_MEMORY_BYTES + 1))
-            .expect_err("too large");
-        assert!(matches!(error, ContextError::MemoryTooLarge { .. }));
     }
 }

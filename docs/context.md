@@ -1,5 +1,9 @@
 # Context v1 — C2.5
 
+> **Removed on 23 December 2026 ([ADR 0063](adr/0063-one-context-path.md)).** This describes a prototype
+> that no session ever ran. The agent loop does this work (`ram-agent`: `agent_loop.rs`,
+> `compact.rs`). Only the reading of `AGENTS.md` and `CLAUDE.md` (`MemoryChain`) stays in `ram-context`.
+
 - **Status:** done
 - **Date:** 28 October 2026
 - **Checkpoint:** C2.5 — context v1

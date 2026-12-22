@@ -53,8 +53,8 @@ fn read_returns_numbered_lines() {
         json!({ "path": "src/main.rs" }),
     ));
     assert!(result.ok, "{}", result.output);
-    assert!(result.output.contains("     1\tfn main()"));
-    assert!(result.output.contains("     2\t    println!"));
+    assert!(result.output.contains("\n1\tfn main()"));
+    assert!(result.output.contains("2\t    println!"));
     assert!(result.metadata.duration_ms.is_some());
 }
 

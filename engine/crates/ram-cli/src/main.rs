@@ -1,14 +1,11 @@
 //! `ramharness` — the ramharness command-line entry point.
 //!
 //! The engine is headless. `ramharness run`, `ramharness exec`, `ramharness serve`,
-//! `ramharness sessions` and `ramharness log` use the fork-free control plane;
-//! `ramharness exec --legacy` keeps the fork's exec loop for comparison only. Interactive, cloud and TUI entry
-//! points are not part of the engine workspace.
+//! `ramharness sessions` and `ramharness log` all use the same agent loop; `ramharness chat`
+//! is the terminal UI.
 
 use clap::Parser;
 use clap::Subcommand;
-use codex_arg0::Arg0DispatchPaths;
-use codex_arg0::arg0_dispatch_or_else;
 use exec_alias::ExecCli;
 use ram_events::index::SessionIndex;
 use ram_events::segment::replay_session;
@@ -35,6 +32,7 @@ mod chat;
 mod exec_alias;
 mod plugin_store;
 mod recent;
+mod start;
 mod update;
 mod usage;
 
@@ -1009,7 +1007,7 @@ fn main() -> std::process::ExitCode {
         Err(err) => return clap_exit(&err),
     };
     ram_agent::plugins::set_plugin_dirs(top_cli.plugin_dirs.clone());
-    let result = arg0_dispatch_or_else(|_arg0_paths: Arg0DispatchPaths| async move {
+    let result = start::run(|| async move {
         match top_cli.command {
             Command::Run(args) => run(args).await?,
             Command::Chat(args) => chat::chat(args).await?,
@@ -1160,9 +1158,7 @@ fn core_exit_code(err: &ram_core::CoreError) -> u8 {
 }
 
 fn events_root() -> anyhow::Result<PathBuf> {
-    let home = codex_utils_home_dir::find_codex_home()
-        .map_err(|err| anyhow::anyhow!("cannot resolve RAMHARNESS_HOME: {err}"))?;
-    Ok(home.as_path().join("ram-events"))
+    Ok(start::home()?.join("ram-events"))
 }
 
 fn session_root(override_root: Option<PathBuf>) -> anyhow::Result<PathBuf> {
@@ -3449,57 +3445,6 @@ mod tests {
         let long = summarize(&json!({"text": "x".repeat(300)}));
         assert!(long.ends_with("..."));
         assert_eq!(long.chars().count(), 123);
-    }
-
-    /// Risk 1 fence: fork code may depend on ramharness crates, never the reverse.
-    /// `ramharness-cli` is the binary boundary and may call the fork's exec crate.
-    #[test]
-    fn the_engine_crates_keep_the_seam_direction() {
-        let crates_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("engine/crates");
-        for entry in std::fs::read_dir(crates_dir).expect("read engine/crates") {
-            let entry = entry.expect("crate entry");
-            if !entry.file_type().expect("file type").is_dir() {
-                continue;
-            }
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if !name.starts_with("ram-") || name == "ram-cli" {
-                continue;
-            }
-            let manifest =
-                std::fs::read_to_string(entry.path().join("Cargo.toml")).expect("manifest");
-            for line in manifest.lines() {
-                let line = line.trim();
-                assert!(
-                    !line.starts_with("codex-"),
-                    "{name} must not depend on fork crates, found: {line}"
-                );
-            }
-            let mut sources = Vec::new();
-            collect_rust_sources(&entry.path().join("src"), &mut sources);
-            for source in sources {
-                let text = std::fs::read_to_string(&source).expect("source");
-                assert!(
-                    !text.contains("codex_"),
-                    "{} must stay fork-free, found `codex_`",
-                    source.display()
-                );
-            }
-        }
-    }
-
-    fn collect_rust_sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
-        for entry in std::fs::read_dir(dir).expect("read source dir") {
-            let entry = entry.expect("source entry");
-            let path = entry.path();
-            if path.is_dir() {
-                collect_rust_sources(&path, out);
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
-                out.push(path);
-            }
-        }
     }
 
     #[test]
