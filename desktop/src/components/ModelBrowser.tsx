@@ -67,7 +67,8 @@ export function ModelBrowser({ current, onPick, onClose }: { current: string; on
     const rowsOf = (p: ProviderInfo): Row[] => {
       const all = p.models
         .filter((m) => !q || matches(`${p.name}:${m.id}`, m, q))
-        .sort((a, b) => Number(s.isNewModel(`${p.name}:${b.id}`)) - Number(s.isNewModel(`${p.name}:${a.id}`)) || byInterest(a, b));
+        // A ChatGPT plan's list comes in OpenAI's own order.
+        .sort((a, b) => p.name === 'chatgpt' ? 0 : Number(s.isNewModel(`${p.name}:${b.id}`)) - Number(s.isNewModel(`${p.name}:${a.id}`)) || byInterest(a, b));
       // Drawing, speech and other jobs stay out of the way until they are asked for.
       const chat = q || others ? all : all.filter((m) => !otherJob(m.id));
       left += all.length - chat.length;
@@ -141,7 +142,7 @@ export function ModelBrowser({ current, onPick, onClose }: { current: string; on
           <div className="nav-label">Providers</div>
           {ready.map((p) => nav(p.name, providerName(p.name), p.models.length || '!'))}
           {locked.map((p) => (
-            <button key={p.name} className="locked" onClick={toProviders}><span>{providerName(p.name)}</span><span className="d">Add key</span></button>
+            <button key={p.name} className="locked" onClick={toProviders}><span>{providerName(p.name)}</span><span className="d">{p.name === 'chatgpt' ? 'Sign in' : 'Add key'}</span></button>
           ))}
           <button className="add" onClick={toProviders}><Icon.Plus size={14} /><span>Add a provider</span></button>
         </nav>

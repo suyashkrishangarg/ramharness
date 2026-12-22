@@ -126,12 +126,15 @@ jobs:
             os: ubuntu-22.04-arm
           - label: macos arm64
             os: macos-15
+          # Built on Apple silicon, which takes half the time; intel-mac opens it on an Intel Mac.
           - label: macos x64
-            os: macos-15-intel
+            os: macos-15
+            target: x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
       TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      RAM_TARGET: ${{ matrix.target }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -151,6 +154,13 @@ jobs:
           workspaces: |
             engine -> target
             desktop/src-tauri -> target
+
+      # Rosetta runs the finished program, to check its version.
+      - name: Prepare for the other kind of Mac
+        if: matrix.target
+        run: |
+          rustup target add "$RAM_TARGET"
+          arch -x86_64 true 2>/dev/null || softwareupdate --install-rosetta --agree-to-license
 
       - name: Check the tag matches the version
         run: |
@@ -191,7 +201,7 @@ jobs:
       - name: Attach the files to the run
         uses: actions/upload-artifact@v4
         with:
-          name: ramharness-${{ env.TAG }}-${{ matrix.os }}
+          name: ramharness-${{ env.TAG }}-${{ matrix.label }}
           path: |
             dist/*.tar.gz*
             dist/*.dmg
@@ -200,9 +210,27 @@ jobs:
             dist/updater-*.json
           retention-days: 14
 
+  intel-mac:
+    name: open it on an Intel Mac
+    needs: unix
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Get the installer
+        uses: actions/download-artifact@v4
+        with:
+          name: ramharness-${{ github.event.inputs.tag || github.ref_name }}-macos x64
+          path: dist
+
+      - name: Install and open it
+        run: bash scripts/smoke-desktop-macos.sh
+
   publish:
     name: publish
-    needs: [windows-x64, unix]
+    needs: [windows-x64, unix, intel-mac]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:

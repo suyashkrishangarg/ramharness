@@ -7,7 +7,8 @@ import { type ProviderInfo, providerOf } from '../lib/models';
 import { store, useStore } from '../lib/store';
 import { Row, confirmAction } from '../components/common';
 import * as Icon from '../components/icons';
-import { Page, Section } from './parts';
+import { ChatGpt } from './ChatGpt';
+import { Page, Section, failure } from './parts';
 
 interface BuiltIn { name: string; provider: string; url?: string; base?: string }
 const KEYS: BuiltIn[] = [
@@ -42,8 +43,6 @@ export function keyVariable(name: string): string {
 
 /** What went wrong, to follow "it". */
 const why = (error: string) => (error === 'not running' ? 'is not running' : error);
-
-const failure = (out: { stderr: string; stdout: string }) => (out.stderr.trim() || out.stdout.trim()).replace(/^ramharness:\s*/, '') || 'It did not work';
 
 function KeyRow({ k, stored, inEnv, onChange }: { k: BuiltIn; stored: boolean; inEnv: boolean; onChange: () => void }) {
   const [val, setVal] = useState('');
@@ -152,6 +151,7 @@ export function Providers() {
   };
   return (
     <Page title="Providers" lead="Where models come from. Keys are kept in this computer's credential store, never in a file, and handed only to the engine this app starts.">
+      <ChatGpt />
       <Section title="Your own" lead="Any server that speaks the OpenAI Chat Completions API, in the cloud or on this computer." action={form === null && <button className="btn sm" onClick={() => setForm('')}><Icon.Plus size={13} /> Add a provider</button>}>
         {form === '' && <ServerForm onDone={() => setForm(null)} />}
         {servers.map((p) => form === p.name ? <ServerForm key={p.name} of={p} onDone={() => setForm(null)} /> : (

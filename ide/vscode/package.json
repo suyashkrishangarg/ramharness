@@ -43,7 +43,7 @@
         "ramharness.provider": {
           "type": "string",
           "default": "",
-          "description": "Provider: raminfer, ollama, nim, gemini, openai, openrouter or compatible. Empty: the routing file's default."
+          "description": "Provider: raminfer, ollama, nim, gemini, openai, chatgpt (your plan; sign in with `ramharness chatgpt login`), openrouter or compatible. Empty: the routing file's default."
         },
         "ramharness.model": {
           "type": "string",

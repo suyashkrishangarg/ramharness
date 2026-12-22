@@ -86,7 +86,14 @@ export interface ProviderInfo {
   settings?: SettingSpec[];
 }
 
+/** An account of `ramharness chatgpt --json`. */
+export interface PlanAccount { id: string; email: string; signed_in: boolean; plan: boolean; active: boolean }
+
+/** Where people see and limit what apps use of their ChatGPT plan. */
+export const MANAGE_USAGE = 'https://chatgpt.com/settings/usage';
+
 const PROVIDER_NAMES: Record<string, string> = {
+  chatgpt: 'ChatGPT',
   nim: 'NVIDIA', gemini: 'Gemini', openai: 'OpenAI', openrouter: 'OpenRouter', ollama: 'Ollama',
   raminfer: 'raminfer', compatible: 'Compatible server',
 };
@@ -175,8 +182,9 @@ export function byInterest(a: ModelInfo, b: ModelInfo): number {
 }
 
 /** What was changed, in a few words for the model button. */
-export function settingsLabel(settings: ModelSettings): string {
-  const { effort, temperature, ...rest } = settings;
+/** `ignored` are settings the model turned out not to take. */
+export function settingsLabel(settings: ModelSettings, ignored: string[] = []): string {
+  const { effort, temperature, ...rest } = Object.fromEntries(Object.entries(settings).filter(([name]) => !ignored.includes(name)));
   const parts: string[] = [];
   if (effort) parts.push(effort === 'off' ? 'No thinking' : (EFFORTS[String(effort)]?.label ?? String(effort)));
   if (temperature !== undefined) parts.push(`${temperature}°`);

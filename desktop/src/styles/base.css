@@ -116,6 +116,10 @@ input, textarea, [contenteditable] { user-select: text; }
 .mac .settings { height: min(720px, calc(100vh - 78px)); }
 @keyframes fade { from { opacity: 0; } }
 .modal { background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-xl); box-shadow: var(--shadow-pop); overflow: hidden; animation: pop-in 0.14s var(--ease); }
+/* OpenAI allows its sign-in button in black or white only. */
+.btn.chatgpt { background: #000; border-color: #000; color: #fff; }
+[data-theme="dark"] .btn.chatgpt { background: #fff; border-color: #fff; color: #000; }
+.btn.chatgpt:hover { opacity: .85; }
 .ask { width: min(420px, calc(100vw - 40px)); padding: 20px; margin: auto; color: var(--text); }
 .ask::backdrop { background: var(--veil); }
 .ask b { font-weight: 600; font-size: 15px; }

@@ -2574,6 +2574,19 @@ Driven control by control with the stand-in model, on Windows, in the debug buil
 - Evidence: CI at `e67abe0` is green on Windows, macOS (arm64 and x64) and Linux (x64 and arm64),
   with the live computer-use test on all three systems.
 
+## 20.9 Your ChatGPT plan as a provider (22 December 2026)
+
+- **`chatgpt` provider** (ADR 0062): OpenAI's sign-in for open-source programs, several accounts,
+  renewal shared by all sessions, sign-out that revokes, and the Responses API behind the same
+  client. CLI `ramharness chatgpt`, a section in the app's Providers page, "Using ChatGPT plan" in
+  the model menu, and a usage-limit message with the way to change it.
+- **Evidence:** `ram-server/tests/chatgpt.rs` (6 tests) and `ram-agent` `responses` (4 tests) against a
+  stand-in for OpenAI; the terminal and the app driven through sign-in, a turn with a tool, and the
+  limit. **Not yet done against OpenAI itself:** that needs a person with a ChatGPT account.
+- **Claude and Google plans** cannot be a sign-in (their terms). Running a person's own Claude Code
+  or Antigravity as a helper is an owner decision (section 21).
+- **Simpler:** the separate text-only provider is gone; the `chat` profile uses the shared client.
+
 ## 21. Open owner decisions
 
 1. ~~Make GitHub repo public now or after engine alpha?~~ Public.
@@ -2589,6 +2602,8 @@ Driven control by control with the stand-in model, on Windows, in the debug buil
    and binaries are Authenticode-signed and SmartScreen stops warning. The repository meets its
    basic conditions as it is; SignPath reviews each application (docs/release.md).
 9. Apple Developer Program ($99 a year), to end the "Open Anyway" step on a Mac. Optional.
+10. Helpers that run a person's own, unmodified Claude Code or Antigravity on their plan. For Claude
+    Code the owner would accept Anthropic's Commercial Terms first (ADR 0062).
 
 ## 22. How to update this file
 

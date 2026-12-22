@@ -2,7 +2,8 @@
 // every other model is in the browser that "All models" opens.
 
 import { type KeyboardEvent, type ReactNode, useState } from 'react';
-import { EFFORTS, modelName, providerName } from '../lib/models';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { EFFORTS, MANAGE_USAGE, modelName, providerName, providerOf } from '../lib/models';
 import { type Chat, useStore } from '../lib/store';
 import { ModelBrowser } from './ModelBrowser';
 import { ModelTuning } from './ModelTuning';
@@ -99,6 +100,12 @@ export function ModelPicker({ current, onPick, onClose, chat, up = true }: {
           <hr />
           {effort && thinks && <Item name="Effort" side={EFFORTS[now]?.label ?? now} more onClick={() => setView('effort')} />}
           <Item name="Model settings" side={changed ? `${changed} changed` : undefined} more onClick={() => setView('settings')} />
+        </>
+      )}
+      {providerOf(current) === 'chatgpt' && (
+        <>
+          <hr />
+          <Item name={<><Icon.ChatGpt size={14} /> Using ChatGPT plan</>} side="Manage usage" onClick={() => void openUrl(MANAGE_USAGE)} />
         </>
       )}
     </>

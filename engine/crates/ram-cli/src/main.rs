@@ -233,6 +233,38 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+
+    /// Use your ChatGPT plan: sign in once in the browser, and its models are
+    /// `chatgpt:MODEL`. Without an action, show who is signed in.
+    #[command(name = "chatgpt")]
+    ChatGpt {
+        #[command(subcommand)]
+        action: Option<ChatGptAction>,
+        /// Print one JSON object instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, clap::Subcommand)]
+enum ChatGptAction {
+    /// Sign in with ChatGPT. The tokens stay on this computer, in
+    /// ~/.ramharness/secrets.
+    Login {
+        /// Add another account or workspace.
+        #[arg(long)]
+        new: bool,
+        /// Print the address instead of opening a browser.
+        #[arg(long)]
+        no_browser: bool,
+    },
+    /// Sign out, here and at OpenAI.
+    Logout,
+    /// Change to another signed-in account.
+    Use {
+        /// Its email, or the id `ramharness chatgpt` shows.
+        account: String,
+    },
 }
 
 #[derive(Debug, clap::Subcommand)]
@@ -409,7 +441,7 @@ struct RunArgs {
     #[arg(long = "continue", conflicts_with_all = ["session_id", "resume", "worktree"])]
     continue_last: bool,
 
-    /// Provider: echo, raminfer, nim, openai, openrouter, gemini, ollama,
+    /// Provider: echo, raminfer, nim, openai, chatgpt, openrouter, gemini, ollama,
     /// compatible or one you added. Default: the routing file's `default`, else
     /// the first provider with a key.
     #[arg(long)]
@@ -674,7 +706,8 @@ impl RoutingArgs {
             },
             (None, None) if default_provider.is_empty() => anyhow::bail!(
                 "no model is set up. Set a key such as NVIDIA_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY \
-                 or OPENROUTER_API_KEY, add a server with `ramharness providers add`, or use a local \
+                 or OPENROUTER_API_KEY, use your ChatGPT plan with `ramharness chatgpt login`, add a \
+                 server with `ramharness providers add`, or use a local \
                  one with `--provider ollama`"
             ),
             (None, None) => ProviderSpec::parse(default_provider, model),
@@ -758,7 +791,7 @@ struct ServeArgs {
     #[arg(long)]
     uds: Option<PathBuf>,
 
-    /// Provider: echo, raminfer, nim, openai, openrouter, gemini, ollama,
+    /// Provider: echo, raminfer, nim, openai, chatgpt, openrouter, gemini, ollama,
     /// compatible or one you added. Default: the routing file's `default`, else echo.
     #[arg(long)]
     provider: Option<String>,
@@ -1043,6 +1076,7 @@ fn main() -> std::process::ExitCode {
             Command::Models { provider, json } => list_models(provider.as_deref(), json).await?,
             Command::Permissions(args) => list_permissions(&args)?,
             Command::Providers { action, json } => providers(action, json)?,
+            Command::ChatGpt { action, json } => chatgpt(action, json).await?,
         }
         Ok(())
     });
@@ -1564,15 +1598,18 @@ fn http_server(name: &str, args: &ListArgs) -> anyhow::Result<(String, PathBuf)>
     Ok((url, dir))
 }
 
+/// Sends the user to a sign-in page.
+fn send_to(name: &str, address: &str, no_browser: bool) {
+    eprintln!("Sign in to {name} at:\n\n  {address}\n");
+    if !no_browser && webbrowser::open(address).is_err() {
+        eprintln!("(could not open a browser; open the address yourself)");
+    }
+    eprintln!("Waiting for the browser (five minutes)...");
+}
+
 async fn mcp_login(name: &str, no_browser: bool, args: &ListArgs) -> anyhow::Result<()> {
     let (url, dir) = http_server(name, args)?;
-    let open = |address: &str| {
-        eprintln!("Sign in to {name} at:\n\n  {address}\n");
-        if !no_browser && webbrowser::open(address).is_err() {
-            eprintln!("(could not open a browser; open the address yourself)");
-        }
-        eprintln!("Waiting for the browser (five minutes)...");
-    };
+    let open = |address: &str| send_to(name, address, no_browser);
     match ram_mcp::auth::login(&url, &dir, &open)
         .await
         .map_err(|err| anyhow::anyhow!(err))?
@@ -1989,6 +2026,70 @@ fn providers(action: Option<ProviderAction>, json: bool) -> anyhow::Result<()> {
             }
             for (name, own) in &all {
                 println!("{name}  {}  (key: {})", own.base_url, variable(name, own));
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn chatgpt(action: Option<ChatGptAction>, json: bool) -> anyhow::Result<()> {
+    let home = ram_server::provider::user_home()
+        .ok_or_else(|| anyhow::anyhow!("no home folder (set RAMHARNESS_USER_HOME)"))?;
+    let chatgpt = ram_server::provider::chatgpt::ChatGpt::new(&home);
+    let manage = ram_agent::responses::MANAGE_USAGE;
+    match action {
+        Some(ChatGptAction::Login { new, no_browser }) => {
+            let open = |address: &str| send_to("ChatGPT", address, no_browser);
+            let done = chatgpt
+                .login(new, &open)
+                .await
+                .map_err(anyhow::Error::msg)?;
+            println!("Signed in to ChatGPT as {}", done.email);
+            if done.plan {
+                println!(
+                    "ramharness now uses your ChatGPT plan for `chatgpt:` models \
+                     (`ramharness models chatgpt` lists them). See and limit it at {manage}"
+                );
+            } else {
+                println!(
+                    "You did not allow the use of your plan, so its models are off. Run \
+                     `ramharness chatgpt login` again to allow it, or use an API key."
+                );
+            }
+        }
+        Some(ChatGptAction::Logout) => match chatgpt.logout().await.map_err(anyhow::Error::msg)? {
+            None => println!("Signed out of ChatGPT"),
+            Some(warning) => println!("{warning}"),
+        },
+        Some(ChatGptAction::Use { account }) => {
+            let email = chatgpt.choose(&account).await.map_err(anyhow::Error::msg)?;
+            println!("Using the ChatGPT plan of {email}");
+        }
+        None => {
+            let status = chatgpt.status().map_err(anyhow::Error::msg)?;
+            if json {
+                println!("{status}");
+                return Ok(());
+            }
+            let accounts = status["accounts"].as_array().cloned().unwrap_or_default();
+            if accounts.is_empty() {
+                println!("not signed in: ramharness chatgpt login");
+            }
+            for account in &accounts {
+                let state = match (account["signed_in"] == true, account["plan"] == true) {
+                    (false, _) => "signed out",
+                    (true, false) => "signed in, plan not allowed",
+                    (true, true) => "signed in",
+                };
+                println!(
+                    "{} {}  {state}  ({})",
+                    if account["active"] == true { "*" } else { " " },
+                    account["email"].as_str().unwrap_or_default(),
+                    account["id"].as_str().unwrap_or_default(),
+                );
+            }
+            if status["ready"] == true {
+                println!("Manage usage: {manage}");
             }
         }
     }

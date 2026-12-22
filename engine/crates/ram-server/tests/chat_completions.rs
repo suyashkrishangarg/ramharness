@@ -7,10 +7,10 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
+use ram_agent::OpenAiChatClient;
 use ram_core::TurnEvent;
 use ram_core::TurnProvider;
 use ram_core::TurnRequest;
-use ram_server::OpenAiCompatibleProvider;
 use tokio_util::sync::CancellationToken;
 
 /// Serves one HTTP response per entry, in order, and returns the request bodies.
@@ -68,14 +68,14 @@ fn request() -> TurnRequest {
 }
 
 async fn run(
-    provider: OpenAiCompatibleProvider,
+    provider: OpenAiChatClient,
     request: TurnRequest,
 ) -> (
     Result<ram_core::TurnOutcome, ram_core::CoreError>,
     Vec<TurnEvent>,
 ) {
     let (events_tx, mut events_rx) = tokio::sync::mpsc::channel(32);
-    let outcome = provider
+    let outcome = ram_server::provider::TextProvider::new(std::sync::Arc::new(provider))
         .run_turn(request, events_tx, CancellationToken::new())
         .await;
     let mut events = Vec::new();
@@ -97,8 +97,8 @@ async fn a_stream_becomes_item_events_and_a_final_message() {
         "data: [DONE]\n\n",
     );
     let (base, received, server) = sse_server(vec![(200, body.to_string())]);
-    let provider =
-        OpenAiCompatibleProvider::new("nim", base, "test-model", "test-key").with_max_attempts(1);
+    let provider = OpenAiChatClient::new("nim", base, "test-model", Some("test-key".to_string()))
+        .with_max_attempts(1);
     let (outcome, events) = run(provider, request()).await;
     let outcome = outcome.expect("turn");
     assert_eq!(outcome.message, "hello");
@@ -147,12 +147,17 @@ async fn a_server_error_is_retried_when_nothing_was_emitted() {
         (500, "temporarily unavailable".to_string()),
         (200, ok.to_string()),
     ]);
-    let provider = OpenAiCompatibleProvider::new("nim", base, "m", "k").with_max_attempts(2);
+    let provider =
+        OpenAiChatClient::new("nim", base, "m", Some("k".to_string())).with_max_attempts(2);
     let (outcome, events) = run(provider, request()).await;
     assert_eq!(outcome.expect("turn").message, "recovered");
     assert!(matches!(
-        events.first(),
-        Some(TurnEvent::ItemStarted { .. })
+        events.as_slice(),
+        [
+            TurnEvent::ModelRetry { .. },
+            TurnEvent::ItemStarted { .. },
+            ..
+        ]
     ));
     assert!(!received.recv().expect("first request").is_empty());
     assert!(!received.recv().expect("second request").is_empty());
@@ -162,7 +167,8 @@ async fn a_server_error_is_retried_when_nothing_was_emitted() {
 #[tokio::test]
 async fn a_client_error_is_not_retried() {
     let (base, _received, server) = sse_server(vec![(401, "bad key".to_string())]);
-    let provider = OpenAiCompatibleProvider::new("nim", base, "m", "k").with_max_attempts(3);
+    let provider =
+        OpenAiChatClient::new("nim", base, "m", Some("k".to_string())).with_max_attempts(3);
     let (outcome, events) = run(provider, request()).await;
     let err = outcome.expect_err("401 must fail");
     assert!(err.to_string().contains("401"), "{err}");
@@ -173,7 +179,8 @@ async fn a_client_error_is_not_retried() {
 #[tokio::test]
 async fn an_empty_stream_is_a_provider_error() {
     let (base, _received, server) = sse_server(vec![(200, "data: [DONE]\n\n".to_string())]);
-    let provider = OpenAiCompatibleProvider::new("nim", base, "m", "k").with_max_attempts(1);
+    let provider =
+        OpenAiChatClient::new("nim", base, "m", Some("k".to_string())).with_max_attempts(1);
     let (outcome, _events) = run(provider, request()).await;
     assert!(outcome.is_err());
     server.join().expect("server thread");

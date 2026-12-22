@@ -125,7 +125,7 @@ impl CredentialStore for FileStore {
 /// Writes a file only its owner can read: mode 0600 on Unix; on Windows the
 /// user's profile folder already belongs to the user alone, and the secret
 /// part is sealed with DPAPI.
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]

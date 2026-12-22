@@ -99,7 +99,8 @@ are real screenshots of real runs, never invented UI.
 
 **Desktop app (Tauri).** All colour, type and shape come from `desktop/src/styles/tokens.css`; the
 other files there are one per area (`base`, `shell`, `chat`, `composer`, `pages`). Don't hard-code
-colours or radii in components. Pixel type is for the brand word, the greeting and page titles.
+colours or radii in components. The one exception is OpenAI's sign-in button, which may only be black
+or white. Pixel type is for the brand word, the greeting and page titles.
 A new chat shows `<Scene />`. One moss primary action per view.
 
 **VS Code extension.** The webview follows the user's VS Code theme (`--vscode-*` variables) for

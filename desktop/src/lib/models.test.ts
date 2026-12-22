@@ -43,6 +43,7 @@ it('offers the effort levels a model lists', () => {
 it('says only what was changed', () => {
   expect(settingsLabel({})).toBe('');
   expect(settingsLabel({ effort: 'low', temperature: 0.3, top_p: 0.9, seed: 1 })).toBe('Low · 0.3° · +2');
+  expect(settingsLabel({ effort: 'low', temperature: 0.3, seed: 1 }, ['temperature'])).toBe('Low · +1');
 });
 
 it('unsets a setting with null', () => {

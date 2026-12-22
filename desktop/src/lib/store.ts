@@ -559,6 +559,8 @@ export class Store {
   readiness(route: string): Readiness {
     const provider = providerOf(route || this.engineDefault);
     if (LOCAL_PROVIDERS.has(provider)) return 'local';
+    // Signed in rather than given a key; the engine knows.
+    if (provider === 'chatgpt') return this.catalog.find((p) => p.name === provider)?.configured ? 'key' : 'missing';
     const key = PROVIDER_KEYS[provider];
     if (!key) return 'unknown';
     return this.keys[key] ? 'key' : 'missing';

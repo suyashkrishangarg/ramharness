@@ -210,8 +210,9 @@ export function relativeDay(ms: number): string {
   return d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 }
 
-/** Asks before a step that is hard to undo. The question is the title, what follows it the text. */
-export function confirmAction(message: string, okLabel = 'OK', danger = false): Promise<boolean> {
+/** Asks before a step that is hard to undo. The question is the title, what follows it the text.
+ * Null when it was closed without an answer. */
+export function confirmAction(message: string, okLabel = 'OK', danger = false, cancelLabel = 'Cancel'): Promise<boolean | null> {
   const [, question, rest] = /^(.*?[?:])\s+([\s\S]*)$/.exec(message) ?? [null, message, ''];
   const box = document.createElement('dialog');
   box.className = 'modal ask';
@@ -222,18 +223,19 @@ export function confirmAction(message: string, okLabel = 'OK', danger = false): 
     parent.append(el);
     return el;
   };
-  add(box, 'b', '', question);
+  add(box, 'b', '', question.replace(/:$/, ''));
   if (rest) add(box, 'p', '', rest);
   const form = add(box, 'form', 'save-bar', '') as HTMLFormElement;
   form.method = 'dialog';
-  const cancel = add(form, 'button', 'btn', 'Cancel') as HTMLButtonElement;
+  const cancel = add(form, 'button', 'btn', cancelLabel) as HTMLButtonElement;
   const ok = add(form, 'button', danger ? 'btn danger' : 'btn primary', okLabel) as HTMLButtonElement;
   ok.value = 'ok';
+  cancel.value = 'no';
   document.body.append(box);
   return new Promise((resolve) => {
     box.addEventListener('close', () => {
       box.remove();
-      resolve(box.returnValue === 'ok');
+      resolve(box.returnValue ? box.returnValue === 'ok' : null);
     });
     box.showModal();
     (danger ? cancel : ok).focus();

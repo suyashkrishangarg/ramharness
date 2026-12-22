@@ -152,6 +152,7 @@ Then run `ramharness doctor` to check the sandbox, shells and keys.
 | `nim` | `NVIDIA_API_KEY` | `nvidia/nemotron-3.5-super-vl-120b-a12b` |
 | `gemini` | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` |
 | `openai` | `OPENAI_API_KEY` | `gpt-5.5` |
+| `chatgpt` | your ChatGPT plan: `ramharness chatgpt login` | the plan's first model |
 | `openrouter` | `OPENROUTER_API_KEY` | `openrouter/auto` |
 | `compatible` | `RAMHARNESS_COMPATIBLE_API_KEY` | set `RAMHARNESS_COMPATIBLE_BASE_URL` |
 

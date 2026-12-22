@@ -43,6 +43,9 @@ The workflow builds:
   (twice: versioned, and as `ramharness-setup-x64.exe`), the installer's updater signature
   (`.sig`), `latest.json`, the `.vsix`, and `install.ps1`.
 - On Linux and macOS, x64 and arm64 (`scripts/package-release.sh`): a CLI tarball each.
+- The Intel Mac files are built on Apple silicon (`RAM_TARGET=x86_64-apple-darwin`), which takes about
+  half the time. The `intel-mac` job then installs and opens the app on a real Intel Mac; nothing is
+  published if that fails.
 - On macOS, arm64 and x64 (`scripts/package-desktop-macos.sh`): the desktop app as an
   installer (`.pkg`, from `scripts/macos-pkg/`: the app and the command), as a `.dmg`, and as an
   `.app.tar.gz` with its updater signature, which is added to `latest.json`.

@@ -18,6 +18,9 @@
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use eventsource_stream::Eventsource;
@@ -39,7 +42,13 @@ use crate::model::ModelReply;
 use crate::model::ModelRequest;
 use crate::model::ModelToolCall;
 use crate::model::StreamTarget;
+use crate::responses;
+use crate::responses::Step;
+use crate::responses::TokenError;
+use crate::responses::TokenSource;
+use crate::responses::Trouble;
 use crate::sampling::Sampling;
+use crate::sampling::Setting;
 
 const MAX_ERROR_BODY: usize = 600;
 
@@ -62,6 +71,16 @@ pub struct OpenAiChatClient {
     /// Settings this model refused, and `effort=LEVEL` for a level it does
     /// not take; they are not sent again.
     refused: std::sync::Arc<std::sync::Mutex<BTreeSet<String>>>,
+    /// Set for a ChatGPT plan: its account's tokens, and the Responses API
+    /// in place of Chat Completions.
+    plan: Option<Plan>,
+}
+
+#[derive(Clone)]
+struct Plan {
+    tokens: Arc<dyn TokenSource>,
+    /// Whether to send the model's thinking back to it.
+    thoughts: Arc<AtomicBool>,
 }
 
 /// Whether a provider and model cache only at explicit `cache_control`
@@ -104,7 +123,17 @@ impl OpenAiChatClient {
             rate_limit_attempts: RATE_LIMIT_ATTEMPTS,
             extra: serde_json::Map::new(),
             refused: std::sync::Arc::default(),
+            plan: None,
         }
+    }
+
+    /// Pays with the ChatGPT plan of the account `tokens` speaks for.
+    pub fn with_plan(mut self, tokens: Arc<dyn TokenSource>) -> Self {
+        self.plan = Some(Plan {
+            tokens,
+            thoughts: Arc::new(AtomicBool::new(true)),
+        });
+        self
     }
 
     pub fn with_idle_timeout(mut self, timeout: Duration) -> Self {
@@ -131,12 +160,21 @@ impl OpenAiChatClient {
     }
 
     fn endpoint(&self) -> String {
-        format!("{}/chat/completions", self.base_url)
+        let path = match self.plan {
+            Some(_) => "responses",
+            None => "chat/completions",
+        };
+        format!("{}/{path}", self.base_url)
     }
 
     /// The request body. Public for tests and for the Harness Lab's
     /// prefix-stability checks.
     pub fn body(&self, request: &ModelRequest) -> Value {
+        if let Some(plan) = &self.plan {
+            let thoughts = plan.thoughts.load(Ordering::Relaxed);
+            let sampling = self.accepted(&request.sampling);
+            return responses::body(&self.model, request, &sampling, thoughts);
+        }
         let mut messages: Vec<Value> = request.messages.iter().map(message_json).collect();
         if self.cache_breakpoints {
             // The system prompt (with the tools before it) and the newest
@@ -185,6 +223,12 @@ impl OpenAiChatClient {
     fn accepted(&self, sampling: &Sampling) -> Sampling {
         let refused = self.lock_refused();
         let mut left = sampling.without(refused.iter());
+        if self.plan.is_some() {
+            let other = |name: &&String| {
+                !Setting::named(name).is_some_and(|setting| setting.taken_by(&self.name))
+            };
+            left = left.without(left.names().filter(other));
+        }
         while let Some(effort) = left.effort()
             && refused.contains(&format!("effort={effort}"))
         {
@@ -199,6 +243,31 @@ impl OpenAiChatClient {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// The key or token to send. `refused` is one that was just refused.
+    async fn bearer(&self, refused: Option<String>) -> Result<Option<String>, Attempt> {
+        let Some(plan) = &self.plan else {
+            return Ok(self.api_key.clone());
+        };
+        match plan.tokens.token(refused).await {
+            Ok(token) => Ok(Some(token)),
+            Err(TokenError::SignIn(reason)) => Err(Attempt::Fatal(CoreError::Provider(reason))),
+            Err(TokenError::Temporary(reason)) => Err(Attempt::Retryable(reason)),
+        }
+    }
+
+    /// What to do about an error only a ChatGPT plan has.
+    fn plan_trouble(&self, status: u16, body: &Value, emitted: bool) -> Option<Attempt> {
+        let plan = self.plan.as_ref()?;
+        match responses::trouble(status, body) {
+            Trouble::Stop(reason) => Some(Attempt::Fatal(CoreError::Provider(reason))),
+            Trouble::Later(reason) => Some(Attempt::stream(reason, emitted)),
+            Trouble::Thoughts if plan.thoughts.swap(false, Ordering::Relaxed) => Some(
+                Attempt::stream("it could not read its earlier thinking", emitted),
+            ),
+            Trouble::Thoughts | Trouble::Ordinary => None,
+        }
+    }
+
     async fn stream_once(
         &self,
         request: &ModelRequest,
@@ -206,36 +275,20 @@ impl OpenAiChatClient {
         cancel: &CancellationToken,
     ) -> Result<ModelReply, Attempt> {
         let sent = self.accepted(&request.sampling);
-        let mut builder = self
-            .client
-            .post(self.endpoint())
-            .header(reqwest::header::ACCEPT, "text/event-stream")
-            .json(&self.body(request));
-        if let Some(key) = &self.api_key {
-            builder = builder.bearer_auth(key);
-        }
-        let response = tokio::select! {
-            _ = cancel.cancelled() => return Err(Attempt::Fatal(CoreError::Cancelled)),
-            response = tokio::time::timeout(self.idle_timeout, builder.send()) => match response {
-                Ok(response) => response,
-                // A queued request can hold the connection open without
-                // answering; retry rather than wait for ever.
-                Err(_) => {
-                    return Err(Attempt::Retryable(format!(
-                        "{} sent no response in {} s",
-                        self.base_url,
-                        self.idle_timeout.as_secs()
-                    )));
-                }
-            },
-        }
-        .map_err(|err| {
-            if err.is_connect() || err.is_timeout() {
-                Attempt::Retryable(format!("request to {} failed: {err}", self.base_url))
-            } else {
-                Attempt::Fatal(CoreError::Provider(format!("request failed: {err}")))
+        let body = self.body(request);
+        let mut refused = None;
+        let response = loop {
+            let bearer = tokio::select! {
+                _ = cancel.cancelled() => return Err(Attempt::Fatal(CoreError::Cancelled)),
+                bearer = self.bearer(refused.clone()) => bearer?,
+            };
+            let response = self.post(&body, bearer.as_deref(), cancel).await?;
+            // A plan's token can be withdrawn before its time: renew it once.
+            if self.plan.is_none() || response.status() != 401 || refused.is_some() {
+                break response;
             }
-        })?;
+            refused = bearer;
+        };
 
         let status = response.status();
         if !status.is_success() {
@@ -245,8 +298,18 @@ impl OpenAiChatClient {
                 .and_then(|value| value.to_str().ok())
                 .and_then(|value| value.trim().parse::<u64>().ok())
                 .map(Duration::from_secs);
+            let request_id = response
+                .headers()
+                .get("x-request-id")
+                .and_then(|value| value.to_str().ok())
+                .map(|id| format!(" (request {id})"))
+                .unwrap_or_default();
             let body = response.text().await.unwrap_or_default();
-            let message = format!("HTTP {}: {}", status.as_u16(), truncate(&body));
+            let message = format!("HTTP {}: {}{request_id}", status.as_u16(), truncate(&body));
+            let said = serde_json::from_str(&body).unwrap_or_default();
+            if let Some(attempt) = self.plan_trouble(status.as_u16(), &said, false) {
+                return Err(attempt);
+            }
             return Err(Attempt::answered(
                 status.as_u16(),
                 message,
@@ -258,6 +321,11 @@ impl OpenAiChatClient {
 
         let mut events = response.bytes_stream().eventsource();
         let mut acc = Accumulator::default();
+        let mut reader = self
+            .plan
+            .as_ref()
+            .map(|_| responses::Reader::new(&self.model));
+        let mut whole = reader.is_none();
         loop {
             let next = tokio::select! {
                 _ = cancel.cancelled() => return Err(Attempt::Fatal(CoreError::Cancelled)),
@@ -286,11 +354,29 @@ impl OpenAiChatClient {
             if data.is_empty() {
                 continue;
             }
-            let chunk: Value = serde_json::from_str(data).map_err(|err| {
+            let mut chunk: Value = serde_json::from_str(data).map_err(|err| {
                 Attempt::Fatal(CoreError::Provider(format!(
                     "provider sent malformed JSON: {err}"
                 )))
             })?;
+            if let Some(reader) = &mut reader {
+                chunk = match reader.read(&chunk) {
+                    Step::Chunk(chunk) => chunk,
+                    Step::Last(chunk) => {
+                        whole = true;
+                        chunk
+                    }
+                    Step::Nothing => continue,
+                    Step::Failed(error) => {
+                        let attempt = self.plan_trouble(0, &error, acc.emitted);
+                        return Err(attempt.unwrap_or_else(|| {
+                            let reason =
+                                format!("provider error: {}", truncate(&error.to_string()));
+                            Attempt::Fatal(CoreError::Provider(reason))
+                        }));
+                    }
+                };
+            }
             if let Some(error) = chunk.get("error") {
                 let body = error.to_string();
                 let message = format!("provider error: {}", truncate(&body));
@@ -365,8 +451,15 @@ impl OpenAiChatClient {
                     },
                 )
                 .await?;
+                whole = true;
                 break;
             }
+            if whole && reader.is_some() {
+                break;
+            }
+        }
+        if !whole {
+            return Err(Attempt::stream("the answer ended early", acc.emitted));
         }
         if let Some(delta) = acc.take_reasoning(true) {
             send(
@@ -382,6 +475,44 @@ impl OpenAiChatClient {
         let mut reply = acc.finish();
         reply.sampling = sent;
         Ok(reply)
+    }
+
+    async fn post(
+        &self,
+        body: &Value,
+        bearer: Option<&str>,
+        cancel: &CancellationToken,
+    ) -> Result<reqwest::Response, Attempt> {
+        let mut builder = self
+            .client
+            .post(self.endpoint())
+            .header(reqwest::header::ACCEPT, "text/event-stream")
+            .json(body);
+        if let Some(key) = bearer {
+            builder = builder.bearer_auth(key);
+        }
+        tokio::select! {
+            _ = cancel.cancelled() => return Err(Attempt::Fatal(CoreError::Cancelled)),
+            response = tokio::time::timeout(self.idle_timeout, builder.send()) => match response {
+                Ok(response) => response,
+                // A queued request can hold the connection open without
+                // answering; retry rather than wait for ever.
+                Err(_) => {
+                    return Err(Attempt::Retryable(format!(
+                        "{} sent no response in {} s",
+                        self.base_url,
+                        self.idle_timeout.as_secs()
+                    )));
+                }
+            },
+        }
+        .map_err(|err| {
+            if err.is_connect() || err.is_timeout() {
+                Attempt::Retryable(format!("request to {} failed: {err}", self.base_url))
+            } else {
+                Attempt::Fatal(CoreError::Provider(format!("request failed: {err}")))
+            }
+        })
     }
 }
 
@@ -540,7 +671,7 @@ fn message_json(message: &ChatMessage) -> Value {
                         "type": "function",
                         "function": { "name": call.name, "arguments": call.arguments },
                     });
-                    if let Some(extra) = &call.extra {
+                    if let Some(extra) = call.extra.as_ref().filter(|e| !responses::is_ours(e)) {
                         wire["extra_content"] = extra.clone();
                     }
                     wire

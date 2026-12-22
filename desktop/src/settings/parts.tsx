@@ -49,3 +49,6 @@ export function useCli<T>(args: string[], deps: unknown[] = [], anywhere = false
 export function Loading({ error }: { error: string | null }) {
   return <div className="row"><div className="lbl"><span>{error ? `Could not load: ${error}` : 'Loading…'}</span></div></div>;
 }
+
+/** Why an engine command failed. */
+export const failure = (out: { stderr: string; stdout: string }) => (out.stderr.trim() || out.stdout.trim()).replace(/^ramharness:\s*/, '') || 'It did not work';

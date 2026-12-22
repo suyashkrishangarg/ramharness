@@ -1,18 +1,19 @@
 // Copies the ramharness engine into src-tauri/binaries under the name Tauri
 // expects for a bundled sidecar (ramharness-<target triple>[.exe]). The
 // installer then puts it next to the app, where the app looks for it first.
-// Uses engine/target/release when built, else engine/target/debug.
+// Uses engine/target/release when built, else engine/target/debug; with RAM_TARGET, the build for
+// that triple.
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), '..');
-const engine = join(desktop, '..', 'engine', 'target');
+const engine = join(desktop, '..', 'engine', 'target', process.env.RAM_TARGET ?? '');
 const ext = process.platform === 'win32' ? '.exe' : '';
 const wantRelease = process.argv.includes('--release');
 
-const host = execFileSync('rustc', ['-vV'], { encoding: 'utf8' })
+const host = process.env.RAM_TARGET || execFileSync('rustc', ['-vV'], { encoding: 'utf8' })
   .split('\n')
   .find((line) => line.startsWith('host:'))
   ?.slice(5)

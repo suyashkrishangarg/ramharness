@@ -227,6 +227,10 @@ impl Setting {
     /// Whether `provider`'s API takes it. One the user added is a compatible
     /// server.
     pub fn taken_by(&self, provider: &str) -> bool {
+        // A ChatGPT plan's route refuses the rest (`responses`).
+        if provider == "chatgpt" {
+            return matches!(self.name, "effort" | "verbosity" | "parallel_tool_calls");
+        }
         let provider = if ALL.contains(&provider) {
             provider
         } else {

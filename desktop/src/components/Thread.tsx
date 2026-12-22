@@ -1,11 +1,12 @@
 import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { hasParts, splitParts } from '../lib/genui';
 import { type Item } from '../lib/transcript';
 import { diffStats } from '../lib/transcript';
 import { relativeTo } from '../lib/bridge';
 import type { Chat } from '../lib/store';
 import { store } from '../lib/store';
-import { modelName } from '../lib/models';
+import { MANAGE_USAGE, modelName } from '../lib/models';
 import { speech } from '../lib/speech';
 import { ArtifactCard, InlineDiagram } from './Artifacts';
 import { CopyButton, DiffView, Markdown, confirmAction, formatDuration, formatTokens } from './common';
@@ -217,7 +218,9 @@ function Steps({ tools, root, live }: { tools: ToolItem[]; root: string; live: b
 }
 
 /** A plain-words headline for engine and provider errors; the raw text folds away. */
-export function explainError(text: string): { title: string; fix?: 'keys' | 'models' | 'engine' } {
+export function explainError(text: string): { title: string; fix?: 'keys' | 'models' | 'engine' | 'usage' } {
+  if (/subscription_sharing_usage_limit_exceeded/.test(text)) return { title: 'Usage limit reached. Check your ChatGPT plan, or the limit for this app, in ChatGPT.', fix: 'usage' };
+  if (/continue with chatgpt|subscription_sharing_/i.test(text)) return { title: text.replace(/^provider error:\s*/i, '').split('\n')[0], fix: 'keys' };
   const start = /^The engine (could not start|stopped)\.?\s+(?:(?:error|ramharness): )?(.+)/.exec(text);
   if (start) return { title: `The engine ${start[1]}: ${start[2].slice(0, 200)}`, fix: 'engine' };
   const http = /HTTP (\d{3})/.exec(text)?.[1];
@@ -243,8 +246,8 @@ function ErrorLine({ text }: { text: string }) {
       <div className="line">
         <span className="grow">{title}</span>
         {fix && (
-          <button className="btn sm" onClick={() => store.openSettings(fix)}>
-            {fix === 'keys' ? 'Providers' : fix === 'models' ? 'Models' : 'Engine'}
+          <button className="btn sm" onClick={() => (fix === 'usage' ? void openUrl(MANAGE_USAGE) : store.openSettings(fix))}>
+            {fix === 'usage' ? 'Manage usage' : fix === 'keys' ? 'Providers' : fix === 'models' ? 'Models' : 'Engine'}
           </button>
         )}
         {more && (

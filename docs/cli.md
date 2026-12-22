@@ -53,7 +53,7 @@ the session.
 | `--session-id <ID>` | session id; generated as a UUID when absent |
 | `--resume` | resume `--session-id` instead of starting it; requires the id |
 | `--continue` | resume the last session `run` used in this workspace (kept in `<root>/recent-sessions.json`; worktree runs are not recorded) |
-| `--provider <NAME>` | `raminfer`, `nim`, `openai`, `openrouter`, `gemini`, `ollama`, `compatible` or one you added; `echo` repeats the prompt, for scripts and tests. Default: the routing file's `default`, else the first provider with a key (see the [guide](guide.md#2-models-and-providers)) |
+| `--provider <NAME>` | `raminfer`, `nim`, `openai`, `chatgpt`, `openrouter`, `gemini`, `ollama`, `compatible` or one you added; `echo` repeats the prompt, for scripts and tests. Default: the routing file's `default`, else the first provider with a key or a sign-in (see the [guide](guide.md#2-models-and-providers)) |
 | `--model <ID>` | model override for the provider |
 | `--set NAME=VALUE` | a model setting, repeatable: `--set temperature=0.3 --set effort=low` (ADR 0056) |
 | `--root <DIR>` | session root |
@@ -253,6 +253,19 @@ server URL. Sessions send the token and refresh it before it expires. `ramharnes
 NAME` forgets them, and `ramharness mcp` marks signed-in servers. When a server needs a
 sign-in, a session says so on stderr ("run `ramharness mcp login NAME`"). A call to one of
 that server's tools returns the same reason.
+
+### Your ChatGPT plan (`ramharness chatgpt`)
+
+```bash
+ramharness chatgpt                 # who is signed in; --json for programs
+ramharness chatgpt login           # sign in with the browser; --new adds an account
+ramharness chatgpt use EMAIL       # change to another signed-in account
+ramharness chatgpt logout          # sign out, here and at OpenAI
+ramharness models chatgpt          # what the plan offers
+```
+
+`login --no-browser` prints the address. The browser has to be on this computer, because it comes
+back to `127.0.0.1` (ADR 0062).
 
 ### Providers of your own (`ramharness providers`)
 

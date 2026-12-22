@@ -7,6 +7,7 @@ description = "ramharness headless control plane: JSON-RPC over stdio and Unix d
 publish = false
 
 [dependencies]
+base64 = { workspace = true }
 dunce = { workspace = true }
 axum = { workspace = true, default-features = false, features = [
     "http1",
@@ -17,6 +18,7 @@ axum = { workspace = true, default-features = false, features = [
 ] }
 eventsource-stream = { workspace = true }
 futures = { workspace = true, features = ["std"] }
+jsonwebtoken = { workspace = true }
 ram-agent = { workspace = true }
 ram-checkpoint = { workspace = true }
 ram-computer = { workspace = true }
@@ -32,10 +34,13 @@ ram-tools = { workspace = true }
 reqwest = { workspace = true, features = ["json", "stream"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 thiserror = { workspace = true }
+tiny_http = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time", "process", "io-util"] }
 tokio-stream = { workspace = true }
 tokio-util = { workspace = true }
+url = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -44,7 +49,6 @@ uds_windows = { workspace = true }
 [dev-dependencies]
 pretty_assertions = { workspace = true }
 tempfile = { workspace = true }
-tiny_http = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 tokio-tungstenite = { workspace = true }
 

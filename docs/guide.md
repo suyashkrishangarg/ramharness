@@ -126,6 +126,7 @@ ramharness talks to any model behind an OpenAI-compatible Chat Completions API. 
 | `nim` | `NVIDIA_API_KEY` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | NVIDIA NIM |
 | `gemini` | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` | Google's OpenAI-compatible endpoint |
 | `openai` | `OPENAI_API_KEY` | `gpt-5.5` | |
+| `chatgpt` | none: sign in | the plan's first model | Your ChatGPT plan pays (below) |
 | `openrouter` | `OPENROUTER_API_KEY` | `openrouter/auto` | Hundreds of models through one key |
 | `compatible` | `RAMHARNESS_COMPATIBLE_API_KEY` | `default` | Any other compatible server: set `RAMHARNESS_COMPATIBLE_BASE_URL` |
 | your own | `RAMHARNESS_<NAME>_API_KEY` | any | `ramharness providers add NAME --url URL` (docs/cli.md) |
@@ -139,6 +140,22 @@ ramharness chat --provider gemini --model gemini-3.5-flash-lite
 ```
 
 Keys are read from the environment only. They are never written to a session log.
+
+**Your ChatGPT plan.** Sign in once, and ChatGPT's models use the plan you already pay for:
+
+```powershell
+ramharness chatgpt login
+ramharness chat --provider chatgpt
+```
+
+In the app it is **Continue with ChatGPT** under Settings, Providers. The sign-in is kept on this
+computer, out of the model's reach. See and limit what ramharness may use in
+[ChatGPT's settings](https://chatgpt.com/settings/usage). `ramharness chatgpt logout` signs out here
+and at OpenAI. Of the model settings, effort, verbosity and parallel tools apply; OpenAI does not take
+the others on a plan ([ADR 0062](adr/0062-chatgpt-plan.md)).
+
+Claude and Google plans cannot be used this way: those companies do not allow other apps to sign in
+with them. Use an API key for their models.
 
 **Agent profiles** (`--profile`):
 - `standard` (the default) gives the full tool set.

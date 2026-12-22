@@ -47,7 +47,6 @@ pub use error::ServerError;
 pub use hub::BroadcastHub;
 pub use provider::AgentOptions;
 pub use provider::EchoProvider;
-pub use provider::OpenAiCompatibleProvider;
 pub use provider::ProviderSpec;
 pub use provider::Routing;
 pub use provider::SubagentHome;

@@ -7,6 +7,7 @@
 #
 #   scripts/package-release.sh            # build, then package
 #   scripts/package-release.sh --no-build # package the binary already in engine/target/release
+#   RAM_TARGET=x86_64-apple-darwin scripts/package-release.sh  # for Intel Macs, on Apple silicon
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,17 +20,18 @@ case "$(uname -s)" in
   Darwin) os=macos ;;
   *) echo "package-release.sh runs on Linux or macOS; use package-release.ps1 on Windows" >&2; exit 1 ;;
 esac
-case "$(uname -m)" in
+machine="${RAM_TARGET:-$(uname -m)}"
+case "${machine%%-*}" in
   x86_64|amd64) arch=x64 ;;
   arm64|aarch64) arch=arm64 ;;
-  *) echo "Unsupported machine $(uname -m)" >&2; exit 1 ;;
+  *) echo "Unsupported machine $machine" >&2; exit 1 ;;
 esac
 
 if [ "${1:-}" != "--no-build" ]; then
-  (cd "$engine" && CARGO_INCREMENTAL=0 cargo build --release --locked -p ramharness-cli)
+  (cd "$engine" && CARGO_INCREMENTAL=0 cargo build --release --locked -p ramharness-cli ${RAM_TARGET:+--target "$RAM_TARGET"})
 fi
 
-bin="$engine/target/release/ramharness"
+bin="$engine/target/${RAM_TARGET:+$RAM_TARGET/}release/ramharness"
 [ -x "$bin" ] || { echo "No binary at $bin" >&2; exit 1; }
 
 # The binary must start and report the version it was built as.

@@ -1,18 +1,18 @@
 //! Model providers behind the [`ram_core::TurnProvider`] seam.
 //!
-//! Two providers ship in C1.5:
-//!
 //! - [`echo`] is deterministic and offline. Scripts and tests use it to prove
 //!   the CLI, the server and resume without a network or a key.
-//! - [`openai`] speaks the OpenAI-compatible Chat Completions wire protocol.
-//!   NIM is the development provider: requests go straight to the provider,
-//!   there is no gateway in the engine path, and the key is read from the
-//!   environment at build time, never stored in a session.
+//! - Every other one is a [`ram_agent::OpenAiChatClient`], with the agent loop
+//!   around it or, for the `chat` profile, alone ([`text`]). Requests go
+//!   straight to the provider, there is no gateway in the engine path, and the
+//!   key is read from the environment, never stored in a session.
+//! - [`chatgpt`] has a person's own ChatGPT sign-in in place of a key.
 
 pub mod catalog;
+pub mod chatgpt;
 pub mod custom;
 pub mod echo;
-pub mod openai;
+pub mod text;
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -38,7 +38,7 @@ use ram_core::TurnProvider;
 use crate::error::ProviderError;
 
 pub use echo::EchoProvider;
-pub use openai::OpenAiCompatibleProvider;
+pub use text::TextProvider;
 
 /// Provider id recorded in `session.started`.
 pub const NIM_PROVIDER_NAME: &str = "nim";
@@ -113,6 +113,14 @@ const FAMILIES: &[Family] = &[
         default_model: "gpt-5.5",
     },
     Family {
+        name: chatgpt::NAME,
+        base_url: "https://api.openai.com/v1",
+        base_url_env: "RAMHARNESS_CHATGPT_BASE_URL",
+        key_env: None,
+        key_required: true,
+        default_model: "gpt-6.2-sol",
+    },
+    Family {
         name: "openrouter",
         base_url: "https://openrouter.ai/api/v1",
         base_url_env: "RAMHARNESS_OPENROUTER_BASE_URL",
@@ -175,6 +183,11 @@ fn family(name: &str) -> Result<Family, ProviderError> {
         .ok_or_else(|| ProviderError::Unknown(name.to_string()))
 }
 
+/// Whether a ChatGPT plan can be used.
+fn signed_in() -> bool {
+    user_home().is_some_and(|home| chatgpt::ChatGpt::new(&home).ready())
+}
+
 /// Which provider a session runs against.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderSpec {
@@ -209,11 +222,15 @@ impl ProviderSpec {
         })
     }
 
-    /// The provider to use when nobody chose one: the first with a key.
+    /// The provider to use when nobody chose one: the first with a key or a
+    /// sign-in.
     pub fn first_ready() -> Option<Self> {
         families()
             .iter()
-            .filter(|family| family.key_env.and_then(read_key).is_some())
+            .filter(|family| {
+                family.key_env.and_then(read_key).is_some()
+                    || (family.name == chatgpt::NAME && signed_in())
+            })
             .find_map(|family| Self::parse(family.name, None).ok())
     }
 
@@ -268,6 +285,7 @@ impl ProviderSpec {
     pub fn is_configured(&self) -> bool {
         match self {
             Self::Echo => true,
+            Self::Chat { name, .. } if *name == chatgpt::NAME => signed_in(),
             Self::Chat {
                 key_env,
                 key_required,
@@ -276,9 +294,11 @@ impl ProviderSpec {
         }
     }
 
+    /// The key; a ChatGPT sign-in has tokens in its place ([`Self::client`]).
     fn key(&self) -> Result<Option<String>, ProviderError> {
         match self {
             Self::Echo => Ok(None),
+            Self::Chat { name, .. } if *name == chatgpt::NAME => Ok(None),
             Self::Chat {
                 name,
                 key_env,
@@ -299,23 +319,36 @@ impl ProviderSpec {
 
     /// A model client for routing (fallbacks, summarizer, escalation).
     pub fn chat_client(&self) -> Result<Arc<dyn ram_agent::ModelClient>, ProviderError> {
-        match self {
-            Self::Echo => Err(ProviderError::Setup {
+        Ok(Arc::new(self.client()?))
+    }
+
+    fn client(&self) -> Result<OpenAiChatClient, ProviderError> {
+        let Self::Chat {
+            name,
+            base_url,
+            model,
+            ..
+        } = self
+        else {
+            return Err(ProviderError::Setup {
                 provider: "echo".to_string(),
                 reason: "echo cannot be a routed model".to_string(),
-            }),
-            Self::Chat {
-                name,
-                base_url,
-                model,
-                ..
-            } => Ok(Arc::new(OpenAiChatClient::new(
-                *name,
-                base_url.clone(),
-                model.clone(),
-                self.key()?,
-            ))),
+            });
+        };
+        let client = OpenAiChatClient::new(*name, base_url.clone(), model.clone(), self.key()?);
+        if *name != chatgpt::NAME {
+            return Ok(client);
         }
+        let account = user_home()
+            .map(|home| chatgpt::ChatGpt::new(&home))
+            .filter(chatgpt::ChatGpt::ready)
+            .ok_or_else(|| ProviderError::Setup {
+                provider: chatgpt::NAME.to_string(),
+                reason: "you are not signed in.\nRemedy: choose Continue with ChatGPT in \
+                         Settings, or run `ramharness chatgpt login`"
+                    .to_string(),
+            })?;
+        Ok(client.with_plan(Arc::new(account)))
     }
 
     /// Parses `provider` or `provider:model` (the model may contain `:`,
@@ -332,17 +365,7 @@ impl ProviderSpec {
     pub fn build(&self) -> Result<Arc<dyn TurnProvider>, ProviderError> {
         match self {
             Self::Echo => Ok(Arc::new(EchoProvider::new())),
-            Self::Chat {
-                name,
-                base_url,
-                model,
-                ..
-            } => Ok(Arc::new(OpenAiCompatibleProvider::new(
-                *name,
-                base_url.clone(),
-                model.clone(),
-                self.key()?.unwrap_or_default(),
-            ))),
+            Self::Chat { .. } => Ok(Arc::new(TextProvider::new(self.chat_client()?))),
         }
     }
 
@@ -355,23 +378,22 @@ impl ProviderSpec {
     ) -> Result<Arc<dyn TurnProvider>, ProviderError> {
         let profile = options.profile.as_str();
         let context_window = options.context_window;
-        if matches!(self, Self::Echo) || profile == "chat" {
-            return self.build();
-        }
-        let Self::Chat {
-            name,
-            base_url,
-            model,
-            ..
-        } = self
-        else {
+        let Self::Chat { name, .. } = self else {
             return self.build();
         };
+        if profile == "chat" {
+            if let Some(switch) = &options.model_switch {
+                switch.attach(self.route_key(), None);
+            }
+            let provider = TextProvider::new(self.chat_client()?)
+                .with_controls(options.sampling.clone(), options.model_switch.clone());
+            return Ok(Arc::new(provider));
+        }
         let kind = ProfileKind::parse(profile).ok_or_else(|| ProviderError::Setup {
             provider: name.to_string(),
             reason: format!("unknown profile {profile:?}; use minimal, standard or chat"),
         })?;
-        let primary = OpenAiChatClient::new(*name, base_url.clone(), model.clone(), self.key()?);
+        let primary = self.client()?;
         let client: Arc<dyn ram_agent::ModelClient> = if options.routing.fallbacks.is_empty() {
             Arc::new(primary)
         } else {

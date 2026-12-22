@@ -418,7 +418,7 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
   const mode = MODES.find((m) => m.id === chat.mode) ?? MODES[1];
   const ModeIcon = chat.plan ? Icon.Plan : mode.icon;
   const route = chat.model || store.defaultRoute;
-  const tuned = settingsLabel(chat.modelSettings);
+  const tuned = settingsLabel(chat.modelSettings, chat.transcript.ignored);
   const canSend = !!text.trim() || images.length > 0 || attached.length > 0 || chat.notes.length > 0;
   const project = store.projects.find((p) => p.path === chat.project);
   const placeholder = chat.busy ? 'Add to what it is doing…' : chat.plan ? 'Describe what to plan…' : chat.temporary && hero ? 'Ask something you do not want to keep' : hero ? 'What should we work on?' : 'Reply…';

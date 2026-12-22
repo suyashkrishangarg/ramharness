@@ -8,6 +8,7 @@ use serde_json::Value;
 use serde_json::json;
 
 use super::ProviderSpec;
+use super::chatgpt;
 use super::custom;
 use super::families;
 
@@ -143,6 +144,54 @@ fn parse(answer: &Value) -> Vec<ModelInfo> {
     models
 }
 
+/// Reads the list of a ChatGPT plan, which has another shape and says which
+/// models are meant to be chosen. Its order is OpenAI's own, best first.
+fn parse_plan(answer: &Value) -> Vec<ModelInfo> {
+    let words = |entry: &Value, key: &str, inner: &str| -> Option<Vec<String>> {
+        let list = entry[key].as_array()?.iter();
+        Some(
+            list.filter_map(|item| item.as_str().or_else(|| item[inner].as_str()))
+                .map(str::to_string)
+                .collect(),
+        )
+    };
+    answer["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry["visibility"] == "list")
+        .filter_map(|entry| {
+            let levels = words(entry, "supported_reasoning_levels", "effort");
+            let settings = SETTINGS
+                .iter()
+                .filter(|setting| setting.taken_by(chatgpt::NAME))
+                .map(|setting| setting.name)
+                .filter(|name| *name != "verbosity" || entry["support_verbosity"] != false)
+                .collect();
+            Some(ModelInfo {
+                id: entry["slug"].as_str()?.to_string(),
+                name: entry["display_name"].as_str().map(str::to_string),
+                context_window: entry["context_window"].as_u64(),
+                reasoning: levels.as_ref().map(|levels| !levels.is_empty()),
+                vision: words(entry, "input_modalities", "type")
+                    .map(|kinds| kinds.iter().any(|kind| kind == "image")),
+                settings: Some(settings),
+                efforts: levels.map(|levels| {
+                    EFFORTS
+                        .iter()
+                        .copied()
+                        .filter(|ours| {
+                            let theirs = if *ours == "off" { "none" } else { *ours };
+                            levels.iter().any(|level| level == theirs)
+                        })
+                        .collect()
+                }),
+                ..ModelInfo::default()
+            })
+        })
+        .collect()
+}
+
 /// Drops ids whose name says they embed, rank, draw, speak or moderate.
 fn chats(id: &str) -> bool {
     const OTHER: &[&str] = &[
@@ -180,7 +229,13 @@ fn chats(id: &str) -> bool {
 /// `provider`'s models, or why they cannot be listed.
 async fn list(spec: &ProviderSpec) -> Result<Vec<ModelInfo>, String> {
     let base = spec.base_url().ok_or("this provider has no models")?;
-    let key = spec.key().map_err(|err| err.to_string())?;
+    let plan = spec.name() == chatgpt::NAME;
+    let key = if plan {
+        let home = super::user_home().ok_or("there is no home folder")?;
+        Some(chatgpt::token(&home).await?)
+    } else {
+        spec.key().map_err(|err| err.to_string())?
+    };
     let local = base.contains("127.0.0.1") || base.contains("localhost");
     let client = reqwest::Client::builder()
         .timeout(TIMEOUT)
@@ -200,7 +255,8 @@ async fn list(spec: &ProviderSpec) -> Result<Vec<ModelInfo>, String> {
     })?;
     let status = response.status();
     if matches!(status.as_u16(), 401 | 403) {
-        return Err(format!("refused the key (HTTP {})", status.as_u16()));
+        let what = if plan { "sign-in" } else { "key" };
+        return Err(format!("refused the {what} (HTTP {})", status.as_u16()));
     }
     if !status.is_success() {
         return Err(format!("answered HTTP {}", status.as_u16()));
@@ -209,7 +265,11 @@ async fn list(spec: &ProviderSpec) -> Result<Vec<ModelInfo>, String> {
         .json()
         .await
         .map_err(|err| format!("sent an unreadable list: {}", err.without_url()))?;
-    Ok(parse(&answer))
+    Ok(if plan {
+        parse_plan(&answer)
+    } else {
+        parse(&answer)
+    })
 }
 
 /// Every provider (or the one named) with its models, all asked at once.
@@ -263,6 +323,15 @@ pub async fn catalog(only: Option<&str>) -> Result<Value, super::ProviderError> 
                     Ok(models) => {
                         named.retain(|own| models.iter().all(|model| model.id != own.id));
                         named.extend(models);
+                        // Which models a plan has changes; ours may be gone.
+                        if spec.name() == chatgpt::NAME
+                            && let Some(first) = named.first()
+                            && named
+                                .iter()
+                                .all(|model| Some(model.id.as_str()) != spec.model())
+                        {
+                            entry["default_model"] = json!(first.id);
+                        }
                     }
                     Err(error) => entry["error"] = json!(error),
                 }
@@ -303,6 +372,28 @@ mod tests {
         assert_eq!(models[2].json(), json!({"id": "z/plain", "created": 5}));
         let same = parse(&json!({"data": [{"id": "a", "created": 1}, {"id": "b", "created": 1}]}));
         assert_eq!(same[0].json(), json!({"id": "a"}));
+    }
+
+    #[test]
+    fn a_plans_list_keeps_its_order_and_what_may_be_chosen() {
+        let models = parse_plan(&json!({"models": [
+            {"slug": "gpt-z", "display_name": "GPT Z", "visibility": "list",
+             "context_window": 272000, "support_verbosity": false,
+             "supported_reasoning_levels": [{"effort": "none"}, {"effort": "high"}],
+             "input_modalities": ["text", "image"]},
+            {"slug": "gpt-hidden", "visibility": "hide"},
+            {"slug": "gpt-a", "display_name": "GPT A", "visibility": "list"},
+        ]}));
+        assert_eq!(
+            models.iter().map(ModelInfo::json).collect::<Vec<_>>(),
+            [
+                json!({"id": "gpt-z", "name": "GPT Z", "context_window": 272000,
+                       "reasoning": true, "vision": true,
+                       "settings": ["effort", "parallel_tool_calls"], "efforts": ["off", "high"]}),
+                json!({"id": "gpt-a", "name": "GPT A",
+                       "settings": ["effort", "verbosity", "parallel_tool_calls"]}),
+            ]
+        );
     }
 
     #[test]
