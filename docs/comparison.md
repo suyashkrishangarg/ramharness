@@ -43,7 +43,8 @@
   model on raminfer and with any cloud model. Routing moves a turn to another model when the
   first one fails, or to a stronger one when a turn struggles. Each model can get its own tuned
   prompt and tool set (a variant).
-- **Safety by default.** Every shell command runs in an OS sandbox, on Windows as well. The
+- **Safety by default.** Shell commands run in an OS sandbox, on Windows as well, unless you
+  choose full access. The
   network is off until you allow it. Pages and search results are marked untrusted, so the model
   treats them as data.
 - **Nothing is lost.** Every model call and tool result is written to a durable log before
@@ -63,7 +64,8 @@
   undo for each turn, but it does not yet let you accept or reject an edit before it is made.
 - **Polish and scale of use.** The others have far more users, so their edge cases are better
   known.
-- **Computer use beyond Windows.** ramharness's desktop control is Windows only for now.
+- **Computer use on Wayland.** ramharness controls the desktop on Windows, macOS and Linux with
+  X11, not on Wayland.
 - **Hosted features.** Cloud sessions, remote control from a phone, and team sharing need a
   hosted service, which ramharness does not have.
 

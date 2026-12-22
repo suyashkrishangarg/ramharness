@@ -254,7 +254,7 @@ Code's syntax: `--disallowed-tools "Bash(rm:*)"`.
 
 ### The sandbox
 
-On Windows 11, Linux and macOS, every shell command runs in an operating-system sandbox. The sandbox lets a command write only
+On Windows 11, Linux and macOS, every shell command runs in an operating-system sandbox, except in full access mode. The sandbox lets a command write only
 inside the workspace (and folders added with `--add-dir`), and it has no network unless you allow
 it.
 

@@ -6,7 +6,7 @@ with a session log you can replay.**
 ramharness runs an AI agent that reads, edits and runs code. It works with local models (on
 raminfer or Ollama) and with cloud models (NVIDIA NIM, Gemini, OpenAI, OpenRouter, or any
 OpenAI-compatible API), and it can route between them. It reads Claude Code's settings, skills,
-hooks, plugins, slash commands and custom agents as they are. Every command runs in an
+hooks, plugins, slash commands and custom agents as they are. Commands run in an
 operating-system sandbox, on Windows 11 as well. Every step is written to a durable log you can
 replay.
 
