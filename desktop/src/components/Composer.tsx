@@ -265,6 +265,7 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
       await runLocal(m[1], m[2].trim());
       return;
     }
+    if (!store.hasModel(chat)) return;
     const imgs = images;
     const message = withFiles(withNotes(value, chat.notes), attached);
     chat.notes = [];

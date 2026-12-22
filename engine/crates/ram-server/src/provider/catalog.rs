@@ -2,13 +2,14 @@
 
 use std::time::Duration;
 
+use ram_agent::sampling::EFFORTS;
 use ram_agent::sampling::SETTINGS;
-use ram_agent::sampling::Setting;
 use serde_json::Value;
 use serde_json::json;
 
-use super::FAMILIES;
 use super::ProviderSpec;
+use super::custom;
+use super::families;
 
 const TIMEOUT: Duration = Duration::from_secs(12);
 /// A local server is either there at once or not running.
@@ -30,6 +31,8 @@ pub struct ModelInfo {
     pub created: Option<u64>,
     /// The settings it takes, by our names.
     pub settings: Option<Vec<&'static str>>,
+    /// The effort levels it takes, least first.
+    pub efforts: Option<Vec<&'static str>>,
 }
 
 impl ModelInfo {
@@ -55,6 +58,9 @@ impl ModelInfo {
         }
         if let Some(settings) = &self.settings {
             value["settings"] = json!(settings);
+        }
+        if let Some(efforts) = &self.efforts {
+            value["efforts"] = json!(efforts);
         }
         value
     }
@@ -107,6 +113,19 @@ fn parse(answer: &Value) -> Vec<ModelInfo> {
                         })
                         .collect()
                 }),
+                efforts: entry
+                    .pointer("/reasoning/supported_efforts")
+                    .and_then(Value::as_array)
+                    .map(|said| {
+                        EFFORTS
+                            .iter()
+                            .copied()
+                            .filter(|ours| {
+                                let theirs = if *ours == "off" { "none" } else { *ours };
+                                said.iter().any(|item| item.as_str() == Some(theirs))
+                            })
+                            .collect()
+                    }),
             })
         })
         .collect();
@@ -180,6 +199,9 @@ async fn list(spec: &ProviderSpec) -> Result<Vec<ModelInfo>, String> {
         }
     })?;
     let status = response.status();
+    if matches!(status.as_u16(), 401 | 403) {
+        return Err(format!("refused the key (HTTP {})", status.as_u16()));
+    }
     if !status.is_success() {
         return Err(format!("answered HTTP {}", status.as_u16()));
     }
@@ -196,8 +218,12 @@ pub async fn catalog(only: Option<&str>) -> Result<Value, super::ProviderError> 
     if let Some(name) = only {
         ProviderSpec::parse(name, None)?;
     }
-    let asked = FAMILIES
-        .iter()
+    let added = super::user_home()
+        .and_then(|home| custom::load(&home).ok())
+        .unwrap_or_default();
+    let added = &added;
+    let asked = families()
+        .into_iter()
         .filter(|family| only.is_none_or(|name| name == family.name))
         .filter_map(|family| ProviderSpec::parse(family.name, None).ok())
         .map(|spec| async move {
@@ -208,19 +234,40 @@ pub async fn catalog(only: Option<&str>) -> Result<Value, super::ProviderError> 
                 "default_model": spec.model(),
                 "settings": SETTINGS
                     .iter()
-                    .filter(|setting| setting.providers.contains(&spec.name()))
-                    .map(Setting::json)
+                    .filter(|setting| setting.taken_by(spec.name()))
+                    .map(|setting| {
+                        let mut said = setting.json();
+                        // Gemini's API has no level above `xhigh`.
+                        if setting.name == "effort" && spec.name() == "gemini" {
+                            said["choices"] = json!(EFFORTS[..EFFORTS.len() - 1]);
+                        }
+                        said
+                    })
                     .collect::<Vec<_>>(),
                 "models": [],
             });
+            // Models the user named, for a server that lists none or not all.
+            let mut named: Vec<ModelInfo> = Vec::new();
+            if let Some(own) = added.get(spec.name()) {
+                entry["title"] = json!(own.title.as_deref().unwrap_or(spec.name()));
+                entry["base_url"] = json!(own.base_url);
+                entry["key_env"] = json!(spec.key_env());
+                entry["added"] = json!(own.models);
+                named.extend(own.models.iter().map(|id| ModelInfo {
+                    id: id.clone(),
+                    ..ModelInfo::default()
+                }));
+            }
             if configured {
                 match list(&spec).await {
                     Ok(models) => {
-                        entry["models"] = models.iter().map(ModelInfo::json).collect();
+                        named.retain(|own| models.iter().all(|model| model.id != own.id));
+                        named.extend(models);
                     }
                     Err(error) => entry["error"] = json!(error),
                 }
             }
+            entry["models"] = named.iter().map(ModelInfo::json).collect();
             entry
         });
     Ok(json!({ "providers": futures::future::join_all(asked).await }))
@@ -237,6 +284,7 @@ mod tests {
             {"id": "z/plain", "created": 5},
             {"id": "a/rich", "created": 7, "name": "Rich", "context_length": 200000,
              "supported_parameters": ["reasoning", "tools"],
+             "reasoning": {"supported_efforts": ["xhigh", "low", "none", "new"]},
              "architecture": {"input_modalities": ["text"]},
              "pricing": {"prompt": "0"}},
             {"id": "models/gemini-3.5-flash"},
@@ -249,7 +297,8 @@ mod tests {
             models[0].json(),
             json!({"id": "a/rich", "name": "Rich", "context_window": 200000,
                    "reasoning": true, "vision": false, "free": true, "created": 7,
-                   "settings": ["effort", "thinking_budget"]})
+                   "settings": ["effort", "thinking_budget"],
+                   "efforts": ["off", "low", "xhigh"]})
         );
         assert_eq!(models[2].json(), json!({"id": "z/plain", "created": 5}));
         let same = parse(&json!({"data": [{"id": "a", "created": 1}, {"id": "b", "created": 1}]}));

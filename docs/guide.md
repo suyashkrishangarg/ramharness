@@ -116,7 +116,7 @@ ramharness talks to any model behind an OpenAI-compatible Chat Completions API. 
 | `openai` | `OPENAI_API_KEY` | `gpt-5.5` | |
 | `openrouter` | `OPENROUTER_API_KEY` | `openrouter/auto` | Hundreds of models through one key |
 | `compatible` | `RAMHARNESS_COMPATIBLE_API_KEY` | `default` | Any other compatible server: set `RAMHARNESS_COMPATIBLE_BASE_URL` |
-| `echo` | none | — | Offline: repeats the prompt, for testing |
+| your own | `RAMHARNESS_<NAME>_API_KEY` | any | `ramharness providers add NAME --url URL` (docs/cli.md) |
 
 Each provider's address can be changed with `RAMHARNESS_<NAME>_BASE_URL`, for example
 `RAMHARNESS_RAMINFER_BASE_URL`.

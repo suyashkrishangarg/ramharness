@@ -85,13 +85,44 @@ fn secret_entry(name: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(KEYRING_SERVICE, name).map_err(|err| err.to_string())
 }
 
+/// The key variables of the providers the user added, as the engine names
+/// them (engine/crates/ram-server/src/provider/custom.rs).
+fn added_secret_names() -> Vec<String> {
+    let home = std::env::var_os("RAMHARNESS_USER_HOME")
+        .or_else(|| std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }));
+    let Some(home) = home else {
+        return Vec::new();
+    };
+    let path = Path::new(&home).join(".ramharness").join("providers.json");
+    let file = std::fs::read_to_string(path).unwrap_or_default();
+    let file: serde_json::Value = serde_json::from_str(&file).unwrap_or_default();
+    file["providers"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, provider)| provider["key_env"].is_null())
+        .map(|(name, _)| {
+            format!(
+                "RAMHARNESS_{}_API_KEY",
+                name.to_ascii_uppercase().replace('-', "_")
+            )
+        })
+        .collect()
+}
+
+fn secret_names() -> Vec<String> {
+    let mut names: Vec<String> = SECRET_NAMES.iter().map(ToString::to_string).collect();
+    names.extend(added_secret_names());
+    names
+}
+
 /// Stored secrets, as environment variables.
 fn secret_env() -> Vec<(String, String)> {
-    SECRET_NAMES
-        .iter()
+    secret_names()
+        .into_iter()
         .filter_map(|name| {
-            let value = secret_entry(name).ok()?.get_password().ok()?;
-            (!value.is_empty()).then(|| ((*name).to_string(), value))
+            let value = secret_entry(&name).ok()?.get_password().ok()?;
+            (!value.is_empty()).then_some((name, value))
         })
         .collect()
 }
@@ -415,20 +446,20 @@ fn delete_session(root: String, session_id: String) -> Result<(), String> {
 
 #[tauri::command]
 fn secret_status() -> HashMap<String, bool> {
-    SECRET_NAMES
-        .iter()
+    secret_names()
+        .into_iter()
         .map(|name| {
-            let set = secret_entry(name)
+            let set = secret_entry(&name)
                 .and_then(|e| e.get_password().map_err(|err| err.to_string()))
                 .is_ok_and(|v| !v.is_empty());
-            ((*name).to_string(), set)
+            (name, set)
         })
         .collect()
 }
 
 #[tauri::command]
 fn secret_set(name: String, value: String) -> Result<(), String> {
-    if !SECRET_NAMES.contains(&name.as_str()) {
+    if !secret_names().contains(&name) {
         return Err(format!("{name} is not a key this app stores"));
     }
     let entry = secret_entry(&name)?;

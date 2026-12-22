@@ -156,7 +156,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/model", "show or switch the model: /model provider:model"),
     (
         "/effort",
-        "how long the model thinks: /effort off, low, medium, high, max or auto",
+        "how long the model thinks: /effort off, low, medium, high, xhigh, max or auto",
     ),
     (
         "/temperature",

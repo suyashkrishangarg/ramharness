@@ -29,7 +29,7 @@ import { type Schedule, nextRun } from './schedules';
 import { splitFiles } from './attach';
 import { branchAt, family, isListed, root } from './branches';
 import { Updater } from './updater';
-import { type ModelSettings, type ProviderInfo, merged, modelIdOf, modelName, patched, providerOf, settingsFor } from './models';
+import { type ModelSettings, type ProviderInfo, merged, modelIdOf, modelName, nameProviders, patched, providerOf, settingsFor } from './models';
 
 export * from './chat';
 
@@ -96,7 +96,7 @@ export const PROVIDER_KEYS: Record<string, string> = {
   openrouter: 'OPENROUTER_API_KEY',
   compatible: 'RAMHARNESS_COMPATIBLE_API_KEY',
 };
-const LOCAL_PROVIDERS = new Set(['raminfer', 'ollama', 'echo']);
+const LOCAL_PROVIDERS = new Set(['raminfer', 'ollama']);
 export type Readiness = 'key' | 'local' | 'missing' | 'unknown';
 
 export { providerOf };
@@ -167,7 +167,7 @@ export class Store {
   /** Which cloud keys are saved or in the environment, by key name. */
   keys: Record<string, boolean> = {};
   /** The routing file's default route, used when no model is chosen. */
-  engineDefault = 'echo';
+  engineDefault = '';
   paletteOpen = false;
   searchQuery = '';
   toasts: Toast[] = [];
@@ -225,7 +225,9 @@ export class Store {
     this.sessionRoot = this.home ? joinPath(this.home, '.ramharness', 'ram-events') : '';
     await this.locateEngine();
     await this.refreshKeys();
-    await this.chooseFirstDefault();
+    nameProviders(this.listed.providers);
+    this.chooseFirstDefault();
+    void this.loadCatalog(60 * 60_000);
     // Providers add models all the time: ask at the start, and again when the user comes back.
     void this.loadCatalog(5 * 60_000);
     window.addEventListener('focus', () => void this.loadCatalog(30 * 60_000));
@@ -469,9 +471,9 @@ export class Store {
       const text = await native.readText(joinPath(this.home, '.ramharness', 'routing.json')).catch(() => null);
       try {
         const route = text ? (JSON.parse(text) as { default?: unknown }).default : undefined;
-        this.engineDefault = typeof route === 'string' && route ? route : 'echo';
+        this.engineDefault = typeof route === 'string' && route !== 'echo' ? route : '';
       } catch {
-        this.engineDefault = 'echo';
+        this.engineDefault = '';
       }
     }
     this.emit();
@@ -497,7 +499,9 @@ export class Store {
       if (out.code !== 0) throw new Error(out.stderr.trim() || 'the engine could not list models');
       const fresh = (JSON.parse(out.stdout) as { providers: ProviderInfo[] }).providers;
       this.listed = { ...merged(this.listed, fresh, Date.now()), at: Date.now() };
+      nameProviders(this.listed.providers);
       localStorage.setItem(CATALOG_KEY, JSON.stringify(this.listed));
+      this.chooseFirstDefault();
     } catch (e) {
       if (!maxAge) this.toast(`Could not list models: ${(e as Error).message}`, 'error');
     } finally {
@@ -532,6 +536,19 @@ export class Store {
     this.update({ favoriteModels: list.includes(route) ? list.filter((m) => m !== route) : [...list, route] });
   }
 
+  /** Whether something can answer in `chat`; else it shows where to add a provider. */
+  hasModel(chat: Chat): boolean {
+    if (chat.model || this.defaultRoute) return true;
+    this.toast('Add a provider first, so there is a model to answer.');
+    this.openSettings('keys');
+    return false;
+  }
+
+  /** Notes a picked model for the short menu. */
+  usedModel(route: string): void {
+    this.update({ recentModels: [route, ...this.settings.recentModels.filter((r) => r !== route)].slice(0, 6) });
+  }
+
   readiness(route: string): Readiness {
     const provider = providerOf(route || this.engineDefault);
     if (LOCAL_PROVIDERS.has(provider)) return 'local';
@@ -545,11 +562,12 @@ export class Store {
     return this.settings.defaultModel || this.engineDefault;
   }
 
-  /** On a fresh install the engine's default is the offline echo provider:
-   * start with the first favorite that has a key instead. */
-  private async chooseFirstDefault(): Promise<void> {
-    if (this.settings.defaultModel || providerOf(this.engineDefault) !== 'echo') return;
-    const ready = this.settings.favoriteModels.find((m) => this.readiness(m) === 'key');
+  /** On a fresh install no model is chosen: start with the first favorite that has a key, or the
+   * first provider that lists models. */
+  private chooseFirstDefault(): void {
+    if (this.defaultRoute) return;
+    const listed = this.catalog.find((p) => p.configured && p.models.length > 0);
+    const ready = this.settings.favoriteModels.find((m) => this.readiness(m) === 'key') ?? (listed && `${listed.name}:${listed.models.some((m) => m.id === listed.default_model) ? listed.default_model : listed.models[0].id}`);
     if (ready) this.update({ defaultModel: ready });
   }
 

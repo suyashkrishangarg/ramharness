@@ -53,7 +53,7 @@ the session.
 | `--session-id <ID>` | session id; generated as a UUID when absent |
 | `--resume` | resume `--session-id` instead of starting it; requires the id |
 | `--continue` | resume the last session `run` used in this workspace (kept in `<root>/recent-sessions.json`; worktree runs are not recorded) |
-| `--provider <NAME>` | `echo`, `raminfer`, `nim`, `openai`, `openrouter`, `gemini`, `ollama` or `compatible`; default: the routing file's `default`, else `echo` (see the [guide](guide.md#2-models-and-providers)) |
+| `--provider <NAME>` | `raminfer`, `nim`, `openai`, `openrouter`, `gemini`, `ollama`, `compatible` or one you added; `echo` repeats the prompt, for scripts and tests. Default: the routing file's `default`, else the first provider with a key (see the [guide](guide.md#2-models-and-providers)) |
 | `--model <ID>` | model override for the provider |
 | `--set NAME=VALUE` | a model setting, repeatable: `--set temperature=0.3 --set effort=low` (ADR 0056) |
 | `--root <DIR>` | session root |
@@ -180,6 +180,12 @@ Like `run`, they treat the workspace as trusted.
   description and its tools (or all tools). The `task` tool offers them as `subagent_type`
   (ADR 0020).
 
+### Effort
+
+`--effort` (or `--set effort=…`, `/effort`) takes `off`, `minimal`, `low`, `medium`, `high`, `xhigh`
+and `max`. Models take different levels. When one refuses `max`, `xhigh` or `minimal`, the request
+is sent again with the next lower level, and stderr says so.
+
 ### Permission rules in settings
 
 `.ramharness/settings.json` and `settings.local.json`, in the home folder and in a trusted
@@ -236,6 +242,24 @@ server URL. Sessions send the token and refresh it before it expires. `ramharnes
 NAME` forgets them, and `ramharness mcp` marks signed-in servers. When a server needs a
 sign-in, a session says so on stderr ("run `ramharness mcp login NAME`"). A call to one of
 that server's tools returns the same reason.
+
+### Providers of your own (`ramharness providers`)
+
+Any server that speaks the OpenAI Chat Completions API can answer:
+
+```bash
+ramharness providers add groq --title Groq --url https://api.groq.com/openai/v1
+export RAMHARNESS_GROQ_API_KEY=...        # not needed for most local servers
+ramharness models groq
+ramharness chat --provider groq --model MODEL
+```
+
+`providers add NAME --url URL` also takes `--title TEXT`, `--key-env VARIABLE` (instead of
+`RAMHARNESS_<NAME>_API_KEY`) and `--model ID` (repeatable) for a server that does not list its
+models. `providers remove NAME` forgets one, and `providers [--json]` lists them. They are kept in
+`~/.ramharness/providers.json`, which never holds a key. Routes, routing files and agents use them
+as `NAME:MODEL`. In the desktop app they are under Settings, Providers, where the key goes to the
+computer's credential store.
 
 ### Plugins and skills from elsewhere (`ramharness plugins`)
 

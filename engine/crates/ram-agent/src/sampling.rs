@@ -54,12 +54,16 @@ const ALL: &[&str] = &[
     "compatible",
 ];
 
+/// How long a model thinks, least first. Which of them a model takes is up to
+/// it; one it refuses is replaced by the next lower ([`Sampling::lower_effort`]).
+pub const EFFORTS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
 pub const SETTINGS: &[Setting] = &[
     Setting {
         name: "effort",
         label: "Effort",
         help: "How long it thinks before it answers",
-        kind: Kind::Choice(&["off", "low", "medium", "high", "max"]),
+        kind: Kind::Choice(EFFORTS),
         providers: ALL,
     },
     Setting {
@@ -220,6 +224,17 @@ impl Setting {
         SETTINGS.iter().find(|setting| setting.name == name)
     }
 
+    /// Whether `provider`'s API takes it. One the user added is a compatible
+    /// server.
+    pub fn taken_by(&self, provider: &str) -> bool {
+        let provider = if ALL.contains(&provider) {
+            provider
+        } else {
+            "compatible"
+        };
+        self.providers.contains(&provider)
+    }
+
     /// For clients: what to draw. `raminfer` and others share the shape.
     pub fn json(&self) -> Value {
         let mut value = json!({
@@ -259,10 +274,8 @@ impl Setting {
                 .ok_or_else(|| format!("{name} {value} is not a whole number from {min} up")),
             Kind::Choice(choices) => {
                 let word = value.as_str().unwrap_or_default().trim().to_lowercase();
-                // Two other names for the ends of the effort scale.
                 let word = match (name, word.as_str()) {
                     ("effort", "none") => "off",
-                    ("effort", "xhigh") => "max",
                     (_, word) => word,
                 };
                 choices
@@ -320,6 +333,27 @@ impl Sampling {
         serde_json::from_str(value).unwrap_or_else(|_| json!(value))
     }
 
+    pub(crate) fn effort(&self) -> Option<&str> {
+        self.0.get("effort").and_then(Value::as_str)
+    }
+
+    /// With the next lower effort, or without one when the model takes no
+    /// level near it.
+    pub(crate) fn lower_effort(&self) -> Self {
+        let mut left = self.clone();
+        let next = match self.effort() {
+            Some("max") => "xhigh",
+            Some("xhigh") => "high",
+            Some("minimal") => "low",
+            _ => {
+                left.0.remove("effort");
+                return left;
+            }
+        };
+        left.0.insert("effort".to_string(), json!(next));
+        left
+    }
+
     pub fn is_default(&self) -> bool {
         self.0.is_empty()
     }
@@ -349,9 +383,6 @@ impl Sampling {
                 ("effort", _) => {
                     let word = match value.as_str().unwrap_or_default() {
                         "off" => "none",
-                        // Only these two have a step above `high`.
-                        "max" if matches!(provider, "openai" | "openrouter") => "xhigh",
-                        "max" => "high",
                         word => word,
                     };
                     if provider == "openrouter" {
@@ -383,7 +414,8 @@ impl Sampling {
     }
 
     /// What is left after a provider refused a request with `error`: without
-    /// the settings the error names, or without any when it names none.
+    /// the settings the error names, or without any when it names none. An
+    /// effort few models take is lowered first.
     pub(crate) fn without_refused(&self, error: &str) -> Self {
         let error = error.to_ascii_lowercase();
         let named = |name: &String| match name.as_str() {
@@ -395,8 +427,20 @@ impl Sampling {
             other => error.contains(other),
         };
         let refused: Vec<&String> = self.0.keys().filter(|name| named(name)).collect();
+        let steps = matches!(self.effort(), Some("max" | "xhigh" | "minimal"));
         if refused.is_empty() {
-            return Self::default();
+            return if steps {
+                self.lower_effort()
+            } else {
+                Self::default()
+            };
+        }
+        if steps && refused.iter().any(|name| *name == "effort") {
+            let others: Vec<&String> = refused
+                .into_iter()
+                .filter(|name| *name != "effort")
+                .collect();
+            return self.lower_effort().without(others);
         }
         self.without(refused)
     }
@@ -451,11 +495,11 @@ mod tests {
         let given = json!({"effort": "max", "temperature": 0.2, "max_tokens": 9});
         assert_eq!(
             body(given.clone(), "openai"),
-            json!({"reasoning_effort": "xhigh", "temperature": 0.2, "max_completion_tokens": 9})
+            json!({"reasoning_effort": "max", "temperature": 0.2, "max_completion_tokens": 9})
         );
         assert_eq!(
             body(given, "nim"),
-            json!({"reasoning_effort": "high", "temperature": 0.2, "max_tokens": 9})
+            json!({"reasoning_effort": "max", "temperature": 0.2, "max_tokens": 9})
         );
         assert_eq!(
             body(json!({"effort": "off"}), "openrouter"),
@@ -494,9 +538,28 @@ mod tests {
     }
 
     #[test]
+    fn an_effort_few_models_take_is_lowered_before_it_is_dropped() {
+        let given = settings(json!({"effort": "max", "top_p": 0.9}));
+        let lower = given.without_refused("Invalid request");
+        assert_eq!(lower, settings(json!({"effort": "xhigh", "top_p": 0.9})));
+        let lower = lower.without_refused("Thinking level XHIGH is not supported");
+        assert_eq!(lower, settings(json!({"effort": "high", "top_p": 0.9})));
+        assert!(lower.without_refused("Invalid request").is_default());
+    }
+
+    #[test]
+    fn an_added_provider_takes_what_a_compatible_server_takes() {
+        let takes = |name: &str, provider: &str| {
+            Setting::named(name).is_some_and(|setting| setting.taken_by(provider))
+        };
+        assert!(takes("min_p", "groq") && takes("effort", "groq"));
+        assert!(!takes("service_tier", "groq") && takes("service_tier", "openai"));
+    }
+
+    #[test]
     fn wrong_values_say_what_is_allowed() {
         for (given, said) in [
-            (json!({"effort": "huge"}), "off, low, medium"),
+            (json!({"effort": "huge"}), "off, minimal, low"),
             (json!({"temperature": 2.5}), "between 0 and 2"),
             (json!({"top_k": 1.5}), "whole number"),
             (json!({"stop": []}), "one to four"),

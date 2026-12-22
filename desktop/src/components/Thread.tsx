@@ -233,7 +233,7 @@ function ErrorLine({ text }: { text: string }) {
         <span className="grow">{title}</span>
         {fix && (
           <button className="btn sm" onClick={() => store.openSettings(fix)}>
-            {fix === 'keys' ? 'API keys' : fix === 'models' ? 'Models' : 'Engine'}
+            {fix === 'keys' ? 'Providers' : fix === 'models' ? 'Models' : 'Engine'}
           </button>
         )}
         {more && (

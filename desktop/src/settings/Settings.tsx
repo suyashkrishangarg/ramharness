@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { openPath, openUrl } from '@tauri-apps/plugin-opener';
 import { getVersion } from '@tauri-apps/api/app';
@@ -14,6 +14,7 @@ import { modelName, patched, providerName } from '../lib/models';
 import * as Icon from '../components/icons';
 import { Loading, Page, Section, useCli } from './parts';
 import { Plugins } from './Plugins';
+import { Providers } from './Providers';
 import { Usage } from './Usage';
 
 /** Add-ons share one page, with a tab each. */
@@ -48,7 +49,7 @@ const NAV: { group: string; items: { id: SettingsPage; label: string; icon: type
     group: 'Agent',
     items: [
       { id: 'models', label: 'Models', icon: Icon.Cpu },
-      { id: 'keys', label: 'API keys', icon: Icon.Key },
+      { id: 'keys', label: 'Providers', icon: Icon.Key },
       { id: 'permissions', label: 'Permissions', icon: Icon.Shield },
       { id: 'memory', label: 'Memory', icon: Icon.Brain },
       { id: 'usage', label: 'Usage', icon: Icon.Chart },
@@ -241,7 +242,7 @@ function Models() {
           </select>
         </Row>
       </Section>
-      <Section title="Your models" lead="Starred models come first in the model menu. Star or unstar them there, or remove them here.">
+      <Section title="Your models" lead="Starred models are in the short model menu. Star more of them in the window with all models.">
         {v.favoriteModels.map((m) => (
           <div key={m} className="list-item">
             <div className="lbl">
@@ -266,79 +267,6 @@ function Models() {
           template={JSON.stringify({ schema: 'ramharness.routing.v1', default: 'gemini:gemini-3.5-flash-lite', fallbacks: ['ollama:qwen3.5:4b'], models: { haiku: 'gemini:gemini-3.5-flash-lite' } }, null, 2)}
         />
       )}
-    </Page>
-  );
-}
-
-const KEYS: { name: string; provider: string; url?: string; base?: string }[] = [
-  { name: 'GEMINI_API_KEY', provider: 'Google Gemini', url: 'https://aistudio.google.com/apikey', base: 'RAMHARNESS_GEMINI_BASE_URL' },
-  { name: 'OPENAI_API_KEY', provider: 'OpenAI', url: 'https://platform.openai.com/api-keys', base: 'RAMHARNESS_OPENAI_BASE_URL' },
-  { name: 'OPENROUTER_API_KEY', provider: 'OpenRouter', url: 'https://openrouter.ai/keys', base: 'RAMHARNESS_OPENROUTER_BASE_URL' },
-  { name: 'NVIDIA_API_KEY', provider: 'NVIDIA NIM', url: 'https://build.nvidia.com', base: 'RAMHARNESS_NIM_BASE_URL' },
-  { name: 'RAMHARNESS_COMPATIBLE_API_KEY', provider: 'Any OpenAI-compatible server', base: 'RAMHARNESS_COMPATIBLE_BASE_URL' },
-];
-
-function KeyRow({ k, stored, inEnv, onChange }: { k: (typeof KEYS)[number]; stored: boolean; inEnv: boolean; onChange: () => void }) {
-  const [val, setVal] = useState('');
-  const save = async (value: string) => {
-    try {
-      await native.secretSet(k.name, value);
-      setVal('');
-      onChange();
-      void store.refreshKeys().then(() => store.loadCatalog());
-      store.toast(value ? `${k.provider} key saved` : `${k.provider} key removed`, 'ok');
-      void store.restartIdleEngines();
-    } catch (e) {
-      store.toast(String(e), 'error');
-    }
-  };
-  return (
-    <Row
-      title={<span>{k.provider} {stored ? <span className="tag ok">Saved</span> : inEnv ? <span className="tag">From environment</span> : null}</span>}
-      desc={<><code style={{ fontFamily: 'var(--mono)' }}>{k.name}</code>{k.url && <> · <a href="#" onClick={(e) => { e.preventDefault(); void openUrl(k.url!); }}>get a key</a></>}</>}
-    >
-      <input className="input" type="password" autoComplete="off" placeholder={stored ? '••••••••  (replace)' : 'Paste key'} value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && val && void save(val)} style={{ width: 200 }} />
-      <button className="btn sm primary" disabled={!val} onClick={() => void save(val)}>Save</button>
-      {stored && <button className="btn sm danger" onClick={() => void save('')}>Remove</button>}
-    </Row>
-  );
-}
-
-function Keys() {
-  const s = useStore();
-  const [stored, setStored] = useState<Record<string, boolean>>({});
-  const [env, setEnv] = useState<Record<string, boolean>>({});
-  const [advanced, setAdvanced] = useState(false);
-  const load = useCallback(() => {
-    void native.secretStatus().then(setStored);
-    void native.envPresent(KEYS.map((k) => k.name)).then(setEnv);
-  }, []);
-  useEffect(load, [load]);
-  return (
-    <Page title="API keys" lead="Keys are kept in Windows Credential Manager, never in a file, and handed only to the engine this app starts. Local providers (raminfer, Ollama) need none.">
-      <Section>
-        {KEYS.map((k) => (
-          <KeyRow key={k.name} k={k} stored={!!stored[k.name]} inEnv={!!env[k.name]} onChange={load} />
-        ))}
-      </Section>
-      <button className="btn sm ghost" style={{ marginTop: 4 }} onClick={() => setAdvanced(!advanced)}>
-        <Icon.ChevronDown size={13} style={{ transform: advanced ? 'none' : 'rotate(-90deg)' }} /> Custom server addresses
-      </button>
-      {advanced && <Section>
-        {KEYS.filter((k) => k.base).map((k) => (
-          <Row key={k.base} title={k.provider} desc={<code style={{ fontFamily: 'var(--mono)' }}>{k.base}</code>}>
-            <input
-              className="input"
-              placeholder="default"
-              defaultValue={s.settings.env[k.base!] ?? ''}
-              onBlur={(e) => s.update({ env: { ...s.settings.env, [k.base!]: e.target.value.trim() } })}
-            />
-          </Row>
-        ))}
-        <Row title="Ollama" desc={<code style={{ fontFamily: 'var(--mono)' }}>RAMHARNESS_OLLAMA_BASE_URL</code>}>
-          <input className="input" placeholder="http://127.0.0.1:11434/v1" defaultValue={s.settings.env.RAMHARNESS_OLLAMA_BASE_URL ?? ''} onBlur={(e) => s.update({ env: { ...s.settings.env, RAMHARNESS_OLLAMA_BASE_URL: e.target.value.trim() } })} />
-        </Row>
-      </Section>}
     </Page>
   );
 }
@@ -639,7 +567,7 @@ function Engine() {
         </Row>
       </Section>
       <Section title="Environment">
-        <Row stack title="Extra variables for the engine" desc="One KEY=value per line. Keys belong in API keys, not here.">
+        <Row stack title="Extra variables for the engine" desc="One KEY=value per line. Keys belong under Providers, not here.">
           <textarea className="textarea" rows={4} value={envText} onChange={(e) => setEnvText(e.target.value)} spellCheck={false} />
           <div className="save-bar">
             <button className="btn sm primary" onClick={() => {
@@ -787,7 +715,7 @@ export function Settings() {
           </button>
           {page === 'general' && <General />}
           {page === 'models' && <Models />}
-          {page === 'keys' && <Keys />}
+          {page === 'keys' && <Providers />}
           {page === 'permissions' && <Permissions />}
           {page === 'connectors' && <Connectors />}
           {page === 'memory' && <Memory />}

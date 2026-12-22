@@ -45,7 +45,7 @@ export function Palette() {
       { key: 'settings', label: 'Settings', hint: 'Ctrl ,', icon: Icon.Gear, run: close(() => s.openSettings('general')) },
       { key: 'models', label: 'Models', icon: Icon.Cpu, run: close(() => s.openSettings('models')) },
       { key: 'usage', label: 'Usage', icon: Icon.Chart, run: close(() => s.openSettings('usage')) },
-      { key: 'keys', label: 'API keys', icon: Icon.Key, run: close(() => s.openSettings('keys')) },
+      { key: 'keys', label: 'Providers and keys', icon: Icon.Key, run: close(() => s.openSettings('keys')) },
       { key: 'connectors', label: 'Connectors (MCP)', icon: Icon.Plug, run: close(() => s.openSettings('connectors')) },
       { key: 'theme', label: 'Toggle light / dark', icon: Icon.Moon, run: close(() => s.toggleTheme()) },
       { key: 'side', label: 'Toggle sidebar', hint: 'Ctrl B', icon: Icon.Sidebar, run: close(() => s.toggleSidebar()) },

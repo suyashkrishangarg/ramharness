@@ -149,7 +149,7 @@ fn run_without_json_prints_only_the_reply() {
 fn resume_continues_the_same_durable_session() {
     let temp = tempfile::tempdir().expect("tempdir");
     let first = ramharness()
-        .args(["run", "first", "--json", "--session-id", "resumed"])
+        .args(["run", "first", "--provider", "echo", "--json", "--session-id", "resumed"])
         .arg("--root")
         .arg(temp.path())
         .output()
@@ -166,6 +166,8 @@ fn resume_continues_the_same_durable_session() {
         .args([
             "run",
             "second",
+            "--provider",
+            "echo",
             "--json",
             "--session-id",
             "resumed",
@@ -240,6 +242,8 @@ fn log_and_resume_expose_crash_recovery() {
         .args([
             "run",
             "continue",
+            "--provider",
+            "echo",
             "--resume",
             "--session-id",
             "crashed",
@@ -274,7 +278,7 @@ fn log_and_resume_expose_crash_recovery() {
 fn resuming_an_unknown_session_exits_with_the_session_code() {
     let temp = tempfile::tempdir().expect("tempdir");
     let output = ramharness()
-        .args(["run", "hi", "--resume", "--session-id", "absent"])
+        .args(["run", "hi", "--provider", "echo", "--resume", "--session-id", "absent"])
         .arg("--root")
         .arg(temp.path())
         .output()
@@ -336,7 +340,7 @@ fn doctor_json_reports_paths_provider_and_shells() {
 fn sessions_lists_what_run_recorded() {
     let temp = tempfile::tempdir().expect("tempdir");
     let run = ramharness()
-        .args(["run", "listed", "--session-id", "listed", "--json"])
+        .args(["run", "listed", "--provider", "echo", "--session-id", "listed", "--json"])
         .arg("--root")
         .arg(temp.path())
         .output()
@@ -830,7 +834,7 @@ fn continue_resumes_the_last_session_of_the_workspace() {
     let run = |args: &[&str]| {
         ramharness()
             .current_dir(workspace.path())
-            .args(["run", "--json", "--root"])
+            .args(["run", "--provider", "echo", "--json", "--root"])
             .arg(root.path())
             .args(args)
             .output()

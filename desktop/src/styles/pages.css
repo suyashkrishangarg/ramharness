@@ -35,6 +35,10 @@
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .save-bar { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
 .addon-tabs { margin: 0 0 18px; }
+.server-form { display: grid; gap: 10px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.server-form label { display: grid; grid-template-columns: 84px 1fr; align-items: center; font-size: var(--t-m); }
+.server-form .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+.server-said { margin: 0 0 0 84px; color: var(--warn); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .source { display: flex; gap: 8px; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .source .input { flex: 1; min-width: 0; }
 .offers-head { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }

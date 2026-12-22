@@ -223,6 +223,42 @@ enum Command {
     /// List the permission rules from settings a session in this workspace
     /// applies.
     Permissions(ListArgs),
+
+    /// Model servers of your own, in the cloud or on this computer. Without an
+    /// action, list them.
+    Providers {
+        #[command(subcommand)]
+        action: Option<ProviderAction>,
+        /// Print one JSON object instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, clap::Subcommand)]
+enum ProviderAction {
+    /// Add a server, or change the one with that name. Its models are then
+    /// `NAME:MODEL`.
+    Add {
+        /// Small letters, digits and -.
+        name: String,
+        /// Its address, such as https://api.example.com/v1.
+        #[arg(long)]
+        url: String,
+        /// What the app shows.
+        #[arg(long)]
+        title: Option<String>,
+        /// The environment variable that holds its key
+        /// (default: RAMHARNESS_<NAME>_API_KEY).
+        #[arg(long)]
+        key_env: Option<String>,
+        /// A model to offer when the server does not list it. Repeatable;
+        /// the first is the default.
+        #[arg(long = "model")]
+        models: Vec<String>,
+    },
+    /// Forget a server.
+    Remove { name: String },
 }
 
 #[derive(Debug, clap::Args)]
@@ -373,8 +409,9 @@ struct RunArgs {
     #[arg(long = "continue", conflicts_with_all = ["session_id", "resume", "worktree"])]
     continue_last: bool,
 
-    /// Provider: echo, raminfer, nim, openai, openrouter, gemini, ollama or
-    /// compatible. Default: the routing file's `default`, else echo.
+    /// Provider: echo, raminfer, nim, openai, openrouter, gemini, ollama,
+    /// compatible or one you added. Default: the routing file's `default`, else
+    /// the first provider with a key.
     #[arg(long)]
     provider: Option<String>,
 
@@ -512,7 +549,8 @@ pub(crate) struct ToolArgs {
     #[arg(long = "output-style", value_name = "NAME")]
     output_style: Option<String>,
 
-    /// How long a reasoning model thinks: off, low, medium, high or max.
+    /// How long a reasoning model thinks: off, minimal, low, medium, high, xhigh
+    /// or max. A level the model does not take becomes the next lower.
     /// Default: the provider's own.
     #[arg(long, value_name = "LEVEL")]
     effort: Option<String>,
@@ -638,6 +676,11 @@ impl RoutingArgs {
                     .and_then(|spec| ProviderSpec::parse(spec.name(), Some(model))),
                 None => ProviderSpec::parse_route(route),
             },
+            (None, None) if default_provider.is_empty() => anyhow::bail!(
+                "no model is set up. Set a key such as NVIDIA_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY \
+                 or OPENROUTER_API_KEY, add a server with `ramharness providers add`, or use a local \
+                 one with `--provider ollama`"
+            ),
             (None, None) => ProviderSpec::parse(default_provider, model),
         }
         .map_err(ServerError::from)?;
@@ -719,8 +762,8 @@ struct ServeArgs {
     #[arg(long)]
     uds: Option<PathBuf>,
 
-    /// Provider: echo, raminfer, nim, openai, openrouter, gemini, ollama or
-    /// compatible. Default: the routing file's `default`, else echo.
+    /// Provider: echo, raminfer, nim, openai, openrouter, gemini, ollama,
+    /// compatible or one you added. Default: the routing file's `default`, else echo.
     #[arg(long)]
     provider: Option<String>,
 
@@ -1001,6 +1044,7 @@ fn main() -> std::process::ExitCode {
             Command::OutputStyles(args) => list_output_styles(&args)?,
             Command::Models { provider, json } => list_models(provider.as_deref(), json).await?,
             Command::Permissions(args) => list_permissions(&args)?,
+            Command::Providers { action, json } => providers(action, json)?,
         }
         Ok(())
     });
@@ -1316,7 +1360,10 @@ fn server_for(
         args.provider.as_deref(),
         args.model.as_deref(),
         args.variant.as_deref(),
-        args.default_provider.unwrap_or("echo"),
+        match args.default_provider {
+            Some(name) => name,
+            None => ProviderSpec::first_ready().map_or("", |spec| spec.name()),
+        },
     )?;
     let mode = permission_mode(args.permission_mode.as_deref())?;
     let mut config = ServerConfig::new(root, workspace)
@@ -1875,6 +1922,70 @@ fn list_output_styles(args: &ListArgs) -> anyhow::Result<()> {
         && ram_agent::output_style::find(&styles, &name).is_none()
     {
         println!("the outputStyle setting names {name:?}, which was not found");
+    }
+    Ok(())
+}
+
+fn providers(action: Option<ProviderAction>, json: bool) -> anyhow::Result<()> {
+    use ram_server::provider::custom;
+    let home = ram_server::provider::user_home()
+        .ok_or_else(|| anyhow::anyhow!("no home folder (set RAMHARNESS_USER_HOME)"))?;
+    let variable = |name: &str, own: &custom::Custom| {
+        own.key_env
+            .clone()
+            .unwrap_or_else(|| custom::key_variable(name))
+    };
+    match action {
+        Some(ProviderAction::Add {
+            name,
+            url,
+            title,
+            key_env,
+            models,
+        }) => {
+            let own = custom::Custom {
+                title,
+                base_url: url,
+                key_env,
+                models,
+            };
+            let key = variable(&name, &own);
+            custom::put(&home, &name, own).map_err(anyhow::Error::msg)?;
+            println!(
+                "added {name}. If it needs a key, set {key}. `ramharness models {name}` lists its models"
+            );
+        }
+        Some(ProviderAction::Remove { name }) => {
+            if !custom::remove(&home, &name).map_err(anyhow::Error::msg)? {
+                anyhow::bail!("no provider named {name} was added");
+            }
+            println!("removed {name}");
+        }
+        None => {
+            let all = custom::load(&home).map_err(anyhow::Error::msg)?;
+            if json {
+                let list: Vec<Value> = all
+                    .iter()
+                    .map(|(name, own)| {
+                        json!({
+                            "name": name,
+                            "title": own.title.as_deref().unwrap_or(name),
+                            "base_url": own.base_url,
+                            "key_env": variable(name, own),
+                            "models": own.models,
+                        })
+                    })
+                    .collect();
+                println!("{}", json!({ "providers": list }));
+                return Ok(());
+            }
+            if all.is_empty() {
+                println!("none yet: ramharness providers add NAME --url https://…/v1");
+            }
+            for (name, own) in &all {
+                println!("{name}  {}  (key: {})", own.base_url, variable(name, own));
+            }
+        }
     }
     Ok(())
 }
@@ -2758,6 +2869,7 @@ impl Printer {
             self.streamed.store(true, Ordering::Relaxed);
         } else if let Some(kind) = event["kind"].as_str()
             && kind.starts_with("tool.")
+            && kind != ram_events::kinds::TOOL_INPUT
         {
             // Tool activity goes to stderr so stdout stays the answer.
             let payload = &event["payload"];

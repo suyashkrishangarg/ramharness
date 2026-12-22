@@ -27,6 +27,8 @@ export interface AppSettings {
   /** Route `provider:model` new chats use; empty = the engine's routing default. */
   defaultModel: string;
   favoriteModels: string[];
+  /** The last models picked, newest first. */
+  recentModels: string[];
   /** What new chats start with (effort, temperature and the rest); empty: the model's own. */
   modelSettings: ModelSettings;
   permissionMode: PermissionMode;
@@ -59,7 +61,6 @@ export const DEFAULT_MODELS = [
   'openrouter:openrouter/auto',
   'ollama:qwen3.5:4b',
   'raminfer:local',
-  'echo',
 ];
 
 export const DEFAULTS: AppSettings = {
@@ -77,6 +78,7 @@ export const DEFAULTS: AppSettings = {
   enginePath: '',
   defaultModel: '',
   favoriteModels: DEFAULT_MODELS,
+  recentModels: [],
   modelSettings: {},
   permissionMode: 'workspace-write',
   planByDefault: false,
@@ -104,7 +106,12 @@ const KEY = 'ramharness.settings.v1';
 export function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return { ...DEFAULTS, ...(JSON.parse(raw) as Partial<AppSettings>) };
+    if (raw) {
+      const kept = { ...DEFAULTS, ...(JSON.parse(raw) as Partial<AppSettings>) };
+      // Versions before 0.4 offered an offline test provider as a model.
+      const real = (route: string) => route !== 'echo';
+      return { ...kept, favoriteModels: kept.favoriteModels.filter(real), defaultModel: real(kept.defaultModel) ? kept.defaultModel : '' };
+    }
   } catch {
     /* fall through */
   }
@@ -125,7 +132,6 @@ export function engineSignature(s: AppSettings): string {
 }
 
 export function splitRoute(route: string): { provider: string; model: string } {
-  if (route === 'echo') return { provider: 'echo', model: '' };
   const i = route.indexOf(':');
   return i < 0 ? { provider: route, model: '' } : { provider: route.slice(0, i), model: route.slice(i + 1) };
 }

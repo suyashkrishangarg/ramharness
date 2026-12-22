@@ -1,6 +1,6 @@
 //! The tool loop, as a [`TurnProvider`].
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -1450,7 +1450,7 @@ impl AgentLoop {
                 )
             });
             if self.profile.meter && !numbers {
-                meter = pace(step, self.profile.max_steps);
+                meter = pace(step, self.profile.max_steps, &guards.changed);
             }
             // `forget` is answered by the loop itself: it clears older outputs
             // through the same logged change as automatic clearing.
@@ -2571,13 +2571,13 @@ impl AgentLoop {
                 text.push_str("\n\n");
                 text.push_str(&note);
             }
-            if status == ToolStatus::Completed
-                && let Some(feedback) = &self.edit_feedback
-            {
+            if status == ToolStatus::Completed {
                 let arguments =
                     serde_json::from_str::<Value>(&call.arguments).unwrap_or(Value::Null);
                 let files = edited_files(&call.name, &arguments);
+                guards.changed.extend(files.iter().cloned());
                 if !files.is_empty()
+                    && let Some(feedback) = &self.edit_feedback
                     && let Some(found) = feedback.after_edit(files).await
                 {
                     text.truncate(text.trim_end().len());
@@ -2786,7 +2786,9 @@ struct ModelState {
 
 /// What a long turn is told about its length. The step number on every result
 /// ("step 40/200") read as room to go on: models kept testing finished work.
-fn pace(step: u32, budget: u32) -> Option<String> {
+/// Others read and wrote test scripts for 200 steps without touching the
+/// project, so it also names the files `changed` so far.
+fn pace(step: u32, budget: u32, changed: &BTreeSet<String>) -> Option<String> {
     const EVERY: u32 = 30;
     let left = budget.saturating_sub(step);
     if left > 0 && left <= 10 {
@@ -2795,8 +2797,15 @@ fn pace(step: u32, budget: u32) -> Option<String> {
         ));
     }
     (step > 0 && step.is_multiple_of(EVERY)).then(|| {
+        if changed.is_empty() {
+            return format!(
+                "\n[meter] {step} steps so far, and no file edited. If the task asks for a change, name the most likely cause from what you have read, make the smallest change that fixes it, and test that. If it does not, answer now or read only what is still missing."
+            );
+        }
+        let files: Vec<&str> = changed.iter().take(12).map(String::as_str).collect();
         format!(
-            "\n[meter] {step} steps so far. If the change is made and checked, delete your scratch files and reply now. If not, do only what is still missing."
+            "\n[meter] {step} steps so far. Files you edited or created: {}. If these are only test scripts, make the change itself now, in the place you find most likely. If the change is made and checked, delete your scratch files and reply now. If not, do only what is still missing.",
+            files.join(", ")
         )
     })
 }
@@ -2807,6 +2816,8 @@ fn pace(step: u32, budget: u32) -> Option<String> {
 struct TurnGuards {
     repeats: RepeatGuard,
     checkpointed: bool,
+    /// Files the edit tools changed this turn, for [`pace`].
+    changed: BTreeSet<String>,
     /// Tool calls in the turn that did not complete (escalation signal).
     failures: u32,
     /// Tools that take `run_in_background`.
@@ -3154,11 +3165,14 @@ mod tests {
 
     #[test]
     fn a_long_turn_is_told_now_and_then() {
-        assert_eq!(pace(1, 200), None);
-        assert_eq!(pace(29, 200), None);
-        assert!(pace(30, 200).is_some_and(|text| text.contains("30 steps so far")));
-        assert!(pace(195, 200).is_some_and(|text| text.contains("5 steps are left")));
-        assert_eq!(pace(200, 200), None);
+        let none = BTreeSet::new();
+        let some = BTreeSet::from(["probe.py".to_string()]);
+        assert_eq!(pace(1, 200, &none), None);
+        assert_eq!(pace(29, 200, &none), None);
+        assert!(pace(30, 200, &none).is_some_and(|text| text.contains("no file edited")));
+        assert!(pace(30, 200, &some).is_some_and(|text| text.contains("created: probe.py.")));
+        assert!(pace(195, 200, &some).is_some_and(|text| text.contains("5 steps are left")));
+        assert_eq!(pace(200, 200, &some), None);
     }
 
     #[test]

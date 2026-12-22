@@ -2462,7 +2462,7 @@ Measurements on NIM cloud models (ADR 0027):
 
 ## 20.4 After v0.3.2: fixes, updates and CI (21 December 2026)
 
-Not released yet; ready for v0.3.3 once the updater secrets are set (docs/release.md).
+Released as v0.3.3.
 
 - **Generative UI (desktop).** `@OpenUrl` buttons matched the wrong action name and did nothing;
   they now match `BuiltinActionType.OpenUrl` and open the link (checked in Chrome: the click calls
@@ -2509,6 +2509,22 @@ Not released yet; ready for v0.3.3 once the updater secrets are set (docs/releas
   machine. Windows 11 ARM64 (build 26200) now runs in CI; its allowed network is aborted, like
   Linux ARM64's. Denial capture and host loopback are unsupported
   there (MXC fails closed; tests skip).
+
+## 20.5 v0.4.0: models, providers, plugins and the terminal (22 December 2026)
+
+- **Model picker (desktop).** A short menu (favourites, recent, default) and an "All models" window
+  with providers, search and makers. Lists refresh hourly. Thinking effort is off, minimal, low,
+  medium, high, xhigh or max, sent as it is; a refused level steps down once and is remembered,
+  also when a provider refuses inside a 200 stream (checked live on NIM: max -> xhigh).
+- **Custom providers.** Settings -> Providers and `ramharness providers add|remove`, kept in
+  `~/.ramharness/providers.json`; keys go to the credential store (ADR 0060). Checked live: a wrong
+  key says HTTP 401, a right one lists its models, removal deletes the key.
+- **No echo fallback for people.** `run` and `chat` without a model say so instead of echoing.
+- **Plugins and skills from a repository or folder**, after a look at what is inside.
+- **Pacing.** The note near the call budget names the files changed, or says none were.
+- **Benchmark, development tasks only:** 22 of 30 passed (`qwen/qwen4-35b-a3b`, ramharness alone).
+  The harness was tuned on these tasks, so this says nothing about rivals; the held-out comparison
+  with opencode and Claude Code has not been run yet.
 
 ## 21. Open owner decisions
 

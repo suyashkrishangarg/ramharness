@@ -13,7 +13,7 @@ use serde_json::Value;
 use serde_json::json;
 
 /// Records each request body. Like some reasoning models, it refuses any
-/// `temperature`.
+/// `temperature`. It says inside the stream that it takes no `max` effort.
 #[allow(clippy::expect_used)] // a test helper: a failed setup should panic
 fn model_server(seen: Arc<Mutex<Vec<Value>>>) -> String {
     let server = tiny_http::Server::http("127.0.0.1:0").expect("tiny_http");
@@ -26,11 +26,17 @@ fn model_server(seen: Arc<Mutex<Vec<Value>>>) -> String {
             }
             let asked: Value = serde_json::from_str(&body).unwrap_or_default();
             let refuse = asked.get("temperature").is_some();
+            let too_much = asked["reasoning_effort"] == "max";
             seen.lock().expect("seen").push(asked);
             if refuse {
                 let error = r#"{"error":{"message":"'temperature' is not supported"}}"#;
                 let _ =
                     request.respond(tiny_http::Response::from_string(error).with_status_code(400));
+                continue;
+            }
+            if too_much {
+                let error = "data: {\"error\":{\"code\":400,\"message\":\"Invalid request\"}}\n\n";
+                let _ = request.respond(tiny_http::Response::from_string(error));
                 continue;
             }
             let reply = format!(
@@ -148,4 +154,20 @@ async fn a_session_asks_with_its_settings_and_drops_what_the_model_refuses() {
         .map(|event| &event["payload"]["delta"])
         .collect();
     assert_eq!(thought, ["Let me think."; 3]);
+
+    // An effort it does not take becomes the next lower, and stays so.
+    let before = seen.lock().expect("seen").len();
+    call(
+        "session/settings",
+        json!({"session_id": "s", "effort": "max"}),
+    )
+    .await
+    .expect("settings");
+    ask().await.expect("prompt");
+    ask().await.expect("prompt");
+    let efforts: Vec<Value> = seen.lock().expect("seen")[before..]
+        .iter()
+        .map(|body| body["reasoning_effort"].clone())
+        .collect();
+    assert_eq!(efforts, [json!("max"), json!("xhigh"), json!("xhigh")]);
 }

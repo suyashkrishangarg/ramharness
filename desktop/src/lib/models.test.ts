@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type ProviderInfo, byInterest, matches, merged, modelName, patched, settingsFor, settingsLabel } from './models';
+import { type ProviderInfo, byInterest, makerOf, matches, nameProviders, otherJob, providerName, merged, modelName, patched, settingsFor, settingsLabel } from './models';
 
 describe('modelName', () => {
   it.each([
@@ -11,13 +11,33 @@ describe('modelName', () => {
     ['ollama:qwen3.5:4b', 'Qwen3.5 4B'],
     ['nim:google/gemma-3-12b-it', 'Gemma 3 12B'],
     ['raminfer:local', 'Local model'],
-    ['echo', 'Echo (no model)'],
+    ['', 'Choose a model'],
   ])('%s is %s', (route, name) => expect(modelName(route)).toBe(name));
 });
 
 it('finds a model by any of its words, in any order', () => {
   expect(matches('nim:nvidia/nemotron-3.5-super-vl-120b-a12b', undefined, 'super nvidia')).toBe(true);
   expect(matches('nim:nvidia/nemotron-3.5-super-vl-120b-a12b', undefined, 'gemini')).toBe(false);
+});
+
+it('names who made a model, and the providers people add', () => {
+  expect(makerOf('nim:z-ai/glm-5.3-flash')).toBe('Z.ai');
+  expect(makerOf('nim:some-lab/x')).toBe('Some Lab');
+  expect(makerOf('gemini:gemini-4-neon')).toBeUndefined();
+  nameProviders([{ name: 'groq', title: 'Groq', configured: true, models: [] }]);
+  expect(providerName('groq:fast-1')).toBe('Groq');
+});
+
+it('knows models that do other jobs than chat', () => {
+  for (const id of ['gemini-3-pro-image', 'nano-banana-pro-preview', 'gemini-4-live', 'gemini-robotics-er-2-preview']) expect(otherJob(id)).toBe(true);
+  for (const id of ['gemini-4-neon', 'qwen/qwen4-35b-a3b', 'nvidia/nemotron-3.5-super-vl-120b-a12b']) expect(otherJob(id)).toBe(false);
+});
+
+it('offers the effort levels a model lists', () => {
+  const effort = { name: 'effort', label: 'Effort', help: '', kind: 'choice' as const, choices: ['off', 'minimal', 'low', 'high', 'xhigh', 'max'] };
+  const provider: ProviderInfo = { name: 'x', configured: true, settings: [effort], models: [{ id: 'a', efforts: ['off', 'minimal', 'high'] }, { id: 'b' }] };
+  expect(settingsFor('x:a', provider)[0].choices).toEqual(['off', 'minimal', 'high']);
+  expect(settingsFor('x:b', provider)[0].choices).toEqual(['off', 'low', 'high', 'xhigh', 'max']);
 });
 
 it('says only what was changed', () => {

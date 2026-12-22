@@ -1,7 +1,7 @@
 // The settings a model takes, drawn from what the engine says about its provider.
 
 import { useEffect, useState } from 'react';
-import { EFFORTS, type ModelSettings, type SettingSpec, providerName, providerOf, typed } from '../lib/models';
+import { EFFORTS, type ModelSettings, type SettingSpec, providerName, typed } from '../lib/models';
 import { useStore } from '../lib/store';
 import * as Icon from './icons';
 
@@ -136,15 +136,13 @@ function OwnSettings({ known, settings, ignored, onChange }: { known: SettingSpe
   );
 }
 
-/** `brief` shows only the effort, for the bottom of the model list. */
-export function ModelTuning({ route, settings, ignored = [], brief, onChange }: { route: string; settings: ModelSettings; ignored?: string[]; brief?: boolean; onChange: Change }) {
+export function ModelTuning({ route, settings, ignored = [], onChange }: { route: string; settings: ModelSettings; ignored?: string[]; onChange: Change }) {
   const s = useStore();
   const specs = s.settingsFor(route);
-  const thinks = s.modelInfo(route)?.reasoning !== false && providerOf(route) !== 'echo';
-  const shown = brief ? specs.filter((x) => x.name === 'effort') : specs;
+  const thinks = s.modelInfo(route)?.reasoning !== false;
   return (
     <div className="tuning">
-      {shown.map((spec) => (
+      {specs.map((spec) => (
         <SettingRow
           key={spec.name}
           spec={spec}
@@ -154,8 +152,8 @@ export function ModelTuning({ route, settings, ignored = [], brief, onChange }: 
           onChange={onChange}
         />
       ))}
-      {!brief && <OwnSettings known={specs} settings={settings} ignored={ignored} onChange={onChange} />}
-      {!brief && Object.keys(settings).length > 0 && (
+      <OwnSettings known={specs} settings={settings} ignored={ignored} onChange={onChange} />
+      {Object.keys(settings).length > 0 && (
         <button className="picker-more" onClick={() => onChange(Object.fromEntries(Object.keys(settings).map((k) => [k, null])))}>
           Set everything back to {providerName(route)}'s defaults
         </button>

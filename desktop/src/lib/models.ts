@@ -19,22 +19,27 @@ export interface SettingSpec {
 export const EFFORTS: Record<string, { label: string; desc: string }> = {
   '': { label: 'Auto', desc: "The model's own default" },
   off: { label: 'Off', desc: 'Answers at once, without thinking first' },
+  minimal: { label: 'Minimal', desc: 'Barely a think' },
   low: { label: 'Low', desc: 'A short think; quick and cheap' },
   medium: { label: 'Medium', desc: 'A balance of speed and care' },
   high: { label: 'High', desc: 'Thinks longer; better on hard problems' },
-  max: { label: 'Max', desc: 'The most the provider offers; slowest' },
+  xhigh: { label: 'Extra high', desc: 'Longer still, for the hardest work' },
+  max: { label: 'Max', desc: 'The most the model can do; slowest' },
 };
 
 /** Until the list is read, or with an older engine: what every provider takes. */
 const BASIC: SettingSpec[] = [
-  { name: 'effort', label: 'Effort', help: 'How long it thinks before it answers', kind: 'choice', choices: ['off', 'low', 'medium', 'high', 'max'] },
+  { name: 'effort', label: 'Effort', help: 'How long it thinks before it answers', kind: 'choice', choices: ['off', 'low', 'medium', 'high', 'xhigh', 'max'] },
   { name: 'temperature', label: 'Temperature', help: 'Low is steady and exact, high is more varied', kind: 'number', min: 0, max: 2, step: 0.1 },
 ];
 
 /** The settings `route` takes: its provider's, less those its own list leaves out. */
 export function settingsFor(route: string, provider: ProviderInfo | undefined): SettingSpec[] {
-  const own = provider?.models.find((m) => m.id === modelIdOf(route))?.settings;
-  const all = provider?.settings ?? BASIC;
+  const model = provider?.models.find((m) => m.id === modelIdOf(route));
+  const own = model?.settings;
+  // Few models know "minimal", so it shows only where a model lists it.
+  const levels = (c: string[] = []) => (model?.efforts?.length ? c.filter((x) => model.efforts!.includes(x)) : c.filter((x) => x !== 'minimal'));
+  const all = (provider?.settings ?? BASIC).map((s) => (s.name === 'effort' ? { ...s, choices: levels(s.choices) } : s));
   return own ? all.filter((s) => own.includes(s.name)) : all;
 }
 
@@ -63,10 +68,17 @@ export interface ModelInfo {
   created?: number;
   /** Names of the settings it takes, when the provider says. */
   settings?: string[];
+  /** The effort levels it takes, when the provider says. */
+  efforts?: string[];
 }
 
 export interface ProviderInfo {
   name: string;
+  /** Set for one the user added: its name, address, key variable and the models they typed. */
+  title?: string;
+  base_url?: string;
+  key_env?: string;
+  added?: string[];
   configured: boolean;
   default_model?: string;
   error?: string;
@@ -76,10 +88,17 @@ export interface ProviderInfo {
 
 const PROVIDER_NAMES: Record<string, string> = {
   nim: 'NVIDIA', gemini: 'Gemini', openai: 'OpenAI', openrouter: 'OpenRouter', ollama: 'Ollama',
-  raminfer: 'raminfer', compatible: 'Compatible server', echo: 'Offline test',
+  raminfer: 'raminfer', compatible: 'Compatible server',
 };
 
-/** The provider part of a route ("nim:model" → "nim"; "echo" → "echo"). */
+/** Names of the providers the user added, kept up to date by the store. */
+const added = new Map<string, string>();
+export function nameProviders(list: ProviderInfo[]): void {
+  added.clear();
+  for (const p of list) if (p.title) added.set(p.name, p.title);
+}
+
+/** The provider part of a route ("nim:model" → "nim"). */
 export function providerOf(route: string): string {
   return route.includes(':') ? route.slice(0, route.indexOf(':')) : route;
 }
@@ -90,7 +109,26 @@ export function modelIdOf(route: string): string {
 
 export function providerName(route: string): string {
   const p = providerOf(route);
-  return PROVIDER_NAMES[p] ?? p;
+  return PROVIDER_NAMES[p] ?? added.get(p) ?? p;
+}
+
+const MAKERS: Record<string, string> = {
+  nvidia: 'NVIDIA', 'z-ai': 'Z.ai', moonshotai: 'Moonshot AI', minimaxai: 'MiniMax', minimax: 'MiniMax', openai: 'OpenAI', 'x-ai': 'xAI',
+  deepseek: 'DeepSeek', 'deepseek-ai': 'DeepSeek', 'stepfun-ai': 'StepFun', stepfun: 'StepFun', thinkingmachines: 'Thinking Machines',
+  'meta-llama': 'Meta', mistralai: 'Mistral', bigcode: 'BigCode', 'perplexity-ai': 'Perplexity', openrouter: 'OpenRouter', 'ibm-granite': 'IBM',
+};
+
+/** Who made a model, when its id says so ("nim:qwen/qwen4" → "Qwen"). */
+export function makerOf(route: string): string | undefined {
+  const id = modelIdOf(route);
+  const maker = id.includes('/') ? id.slice(0, id.indexOf('/')) : '';
+  if (!maker) return undefined;
+  return MAKERS[maker] ?? maker.split(/[-_]/).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+}
+
+/** Whether a model's id says it draws, speaks, steers robots or does another job than chat. */
+export function otherJob(id: string): boolean {
+  return /image|banana|(^|[-/])live(-|$)|robotics|^aqa$|genie|imagen|starcoder|calibration|computer-use/i.test(id);
 }
 
 const WORDS: Record<string, string> = {
@@ -100,7 +138,7 @@ const WORDS: Record<string, string> = {
 
 /** "nim:nvidia/nemotron-3.5-super-vl-120b-a12b" → "Nemotron 3.5 Super VL 120B". */
 export function modelName(route: string): string {
-  if (route === 'echo') return 'Echo (no model)';
+  if (!route) return 'Choose a model';
   const id = modelIdOf(route) || route;
   if (!id) return providerName(route);
   if (providerOf(route) === 'raminfer' && id === 'local') return 'Local model';

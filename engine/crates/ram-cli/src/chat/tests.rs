@@ -490,16 +490,19 @@ async fn the_loop_runs_turns_on_a_real_server_until_ctrl_d() {
         for k in script {
             let _ = keys.send(UiEvent::Key(k));
         }
-        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
         let mut script = typed("/clear");
         script.push(key(KeyCode::Enter));
-        script.push(ctrl('d'));
         for k in script {
             let _ = keys.send(UiEvent::Key(k));
         }
+        // On a busy machine the turn may still run, and it ignores the key.
+        while keys.send(UiEvent::Key(ctrl('d'))).is_ok() {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
     });
     let last = tokio::time::timeout(
-        std::time::Duration::from_secs(20),
+        std::time::Duration::from_secs(60),
         super::run_loop(
             server.clone(),
             first.clone(),

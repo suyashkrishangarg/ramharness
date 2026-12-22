@@ -1,0 +1,177 @@
+// Providers: keys for the built-in ones, and servers people add themselves.
+
+import { useCallback, useEffect, useState } from 'react';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { native } from '../lib/bridge';
+import { type ProviderInfo, providerOf } from '../lib/models';
+import { store, useStore } from '../lib/store';
+import { Row, confirmAction } from '../components/common';
+import * as Icon from '../components/icons';
+import { Page, Section } from './parts';
+
+interface BuiltIn { name: string; provider: string; url?: string; base?: string }
+const KEYS: BuiltIn[] = [
+  { name: 'NVIDIA_API_KEY', provider: 'NVIDIA', url: 'https://build.nvidia.com', base: 'RAMHARNESS_NIM_BASE_URL' },
+  { name: 'GEMINI_API_KEY', provider: 'Google Gemini', url: 'https://aistudio.google.com/apikey', base: 'RAMHARNESS_GEMINI_BASE_URL' },
+  { name: 'OPENAI_API_KEY', provider: 'OpenAI', url: 'https://platform.openai.com/api-keys', base: 'RAMHARNESS_OPENAI_BASE_URL' },
+  { name: 'OPENROUTER_API_KEY', provider: 'OpenRouter', url: 'https://openrouter.ai/keys', base: 'RAMHARNESS_OPENROUTER_BASE_URL' },
+];
+/** The single "compatible" server of versions before 0.4, shown where it is in use. */
+const OLD: BuiltIn = { name: 'RAMHARNESS_COMPATIBLE_API_KEY', provider: 'Compatible server', base: 'RAMHARNESS_COMPATIBLE_BASE_URL' };
+
+/** Known servers, to fill the form with. */
+const PRESETS: [string, string][] = [
+  ['Anthropic', 'https://api.anthropic.com/v1'],
+  ['DeepSeek', 'https://api.deepseek.com/v1'],
+  ['Groq', 'https://api.groq.com/openai/v1'],
+  ['Mistral', 'https://api.mistral.ai/v1'],
+  ['Together', 'https://api.together.xyz/v1'],
+  ['xAI', 'https://api.x.ai/v1'],
+  ['LM Studio', 'http://127.0.0.1:1234/v1'],
+];
+
+/** A provider's name in routes, from what people call it. */
+export function slug(title: string): string {
+  return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 32).replace(/-+$/, '');
+}
+
+/** The variable the engine reads an added provider's key from (`custom::key_variable`). */
+export function keyVariable(name: string): string {
+  return `RAMHARNESS_${name.toUpperCase().replace(/-/g, '_')}_API_KEY`;
+}
+
+const failure = (out: { stderr: string; stdout: string }) => (out.stderr.trim() || out.stdout.trim()).replace(/^ramharness:\s*/, '') || 'It did not work';
+
+function KeyRow({ k, stored, inEnv, onChange }: { k: BuiltIn; stored: boolean; inEnv: boolean; onChange: () => void }) {
+  const [val, setVal] = useState('');
+  const save = async (value: string) => {
+    try {
+      await native.secretSet(k.name, value);
+      setVal('');
+      onChange();
+      void store.refreshKeys().then(() => store.loadCatalog());
+      store.toast(value ? `${k.provider} key saved` : `${k.provider} key removed`, 'ok');
+      void store.restartIdleEngines();
+    } catch (e) {
+      store.toast(String(e), 'error');
+    }
+  };
+  return (
+    <Row
+      title={<span>{k.provider} {stored ? <span className="tag ok">Saved</span> : inEnv ? <span className="tag">From environment</span> : null}</span>}
+      desc={k.url ? <a href="#" onClick={(e) => { e.preventDefault(); void openUrl(k.url!); }}>Get a key</a> : <code>{k.name}</code>}
+    >
+      <input className="input" type="password" autoComplete="off" aria-label={`${k.provider} key`} placeholder={stored ? '••••••••  (replace)' : 'Paste key'} value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && val && void save(val)} style={{ width: 200 }} />
+      <button className="btn sm primary" disabled={!val} onClick={() => void save(val)}>Save</button>
+      {stored && <button className="btn sm danger" onClick={() => void save('')}>Remove</button>}
+    </Row>
+  );
+}
+
+/** Adds a server, or changes `of`. It is asked for its models at once, so a wrong address or key
+ * shows here and not in the first chat. */
+function ServerForm({ of, onDone }: { of?: ProviderInfo; onDone: () => void }) {
+  const [title, setTitle] = useState(of?.title ?? '');
+  const [url, setUrl] = useState(of?.base_url ?? '');
+  const [key, setKey] = useState('');
+  const [models, setModels] = useState(of?.added?.join(', ') ?? '');
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState('');
+  const name = of?.name ?? slug(title);
+  const save = async () => {
+    setBusy(true);
+    setSaid('');
+    try {
+      const own = models.split(/[\s,]+/).filter(Boolean);
+      const out = await store.cli(['providers', 'add', name, '--url', url.trim(), '--title', title.trim(), ...own.flatMap((m) => ['--model', m])]);
+      if (out.code !== 0) return setSaid(failure(out));
+      if (key.trim()) await native.secretSet(keyVariable(name), key.trim());
+      const [found] = (await store.cliJson<{ providers: ProviderInfo[] }>(['models', name], true)).providers;
+      void store.restartIdleEngines();
+      await store.loadCatalog();
+      if (found?.error && !own.length) return setSaid(`Saved, but it ${found.error}. Check the key and the address, or type the names of its models.`);
+      store.toast(`${title.trim()} is ready with ${found?.models.length ?? 0} models`, 'ok');
+      onDone();
+    } catch (e) {
+      setSaid(String((e as Error).message ?? e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="server-form" onSubmit={(e) => { e.preventDefault(); if (name && url.trim() && !busy) void save(); }}>
+      {!of && (
+        <div className="presets">
+          {PRESETS.map(([label, address]) => (
+            <button type="button" key={label} className="btn sm" onClick={() => { setTitle(label); setUrl(address); }}>{label}</button>
+          ))}
+        </div>
+      )}
+      <label><span>Name</span><input className="input" autoFocus placeholder="My server" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
+      <label><span>Address</span><input className="input" placeholder="https://api.example.com/v1" value={url} onChange={(e) => setUrl(e.target.value)} /></label>
+      <label><span>Key</span><input className="input" type="password" autoComplete="off" placeholder={of ? 'Leave empty to keep the saved one' : 'Not needed for most local servers'} value={key} onChange={(e) => setKey(e.target.value)} /></label>
+      <label><span>Models</span><input className="input" placeholder="Only if the server does not list them" value={models} onChange={(e) => setModels(e.target.value)} /></label>
+      {said && <p className="server-said" role="alert">{said}</p>}
+      <div className="save-bar">
+        <button type="button" className="btn sm" onClick={onDone}>{said ? 'Close' : 'Cancel'}</button>
+        <button type="submit" className="btn sm primary" disabled={!name || !url.trim() || busy}>{busy ? 'Asking it for its models…' : of ? 'Save' : 'Add'}</button>
+      </div>
+    </form>
+  );
+}
+
+export function Providers() {
+  const s = useStore();
+  const [stored, setStored] = useState<Record<string, boolean>>({});
+  const [env, setEnv] = useState<Record<string, boolean>>({});
+  const [form, setForm] = useState<string | null>(null);
+  const [advanced, setAdvanced] = useState(false);
+  const servers = s.catalog.filter((p) => p.title);
+  const load = useCallback(() => {
+    void native.secretStatus().then(setStored);
+    void native.envPresent([...KEYS, OLD].map((k) => k.name)).then(setEnv);
+  }, []);
+  useEffect(load, [load, s.catalogAt]);
+  useEffect(() => void s.loadCatalog(60_000), []);
+  const old = stored[OLD.name] || env[OLD.name] || !!s.settings.env[OLD.base!];
+  const builtIn = old ? [...KEYS, OLD] : KEYS;
+  const remove = async (p: ProviderInfo) => {
+    if (!(await confirmAction(`Remove ${p.title}? Its address and saved key are deleted from this computer.`, 'Remove', true))) return;
+    await native.secretSet(keyVariable(p.name), '').catch(() => {});
+    const out = await store.cli(['providers', 'remove', p.name]);
+    if (out.code !== 0) return store.toast(failure(out), 'error');
+    store.toast(`Removed ${p.title}`, 'ok');
+    const stays = (route: string) => providerOf(route) !== p.name;
+    const { favoriteModels, recentModels, defaultModel } = s.settings;
+    s.update({ favoriteModels: favoriteModels.filter(stays), recentModels: recentModels.filter(stays), defaultModel: stays(defaultModel) ? defaultModel : '' });
+    void store.restartIdleEngines();
+    void store.loadCatalog();
+  };
+  return (
+    <Page title="Providers" lead="Where models come from. Keys are kept in this computer's credential store, never in a file, and handed only to the engine this app starts.">
+      <Section title="Your own" lead="Any server that speaks the OpenAI Chat Completions API, in the cloud or on this computer." action={form === null && <button className="btn sm" onClick={() => setForm('')}><Icon.Plus size={13} /> Add a provider</button>}>
+        {form === '' && <ServerForm onDone={() => setForm(null)} />}
+        {servers.map((p) => form === p.name ? <ServerForm key={p.name} of={p} onDone={() => setForm(null)} /> : (
+          <Row key={p.name} title={<span>{p.title} {p.error ? <span className="tag warn">Not answering</span> : <span className="tag ok">{p.models.length} models</span>}</span>} desc={<><code>{p.base_url}</code>{p.error && ` It ${p.error}.`}</>}>
+            <button className="btn sm" onClick={() => setForm(p.name)}>Change</button>
+            <button className="btn sm danger" onClick={() => void remove(p)}>Remove</button>
+          </Row>
+        ))}
+        {!servers.length && form === null && <Row title="None yet" desc="Groq, DeepSeek, Mistral, LM Studio, your company's gateway and others." />}
+      </Section>
+      <Section title="Built in" lead="raminfer and Ollama need no key: start them, and their models show up.">
+        {builtIn.map((k) => <KeyRow key={k.name} k={k} stored={!!stored[k.name]} inEnv={!!env[k.name]} onChange={load} />)}
+      </Section>
+      <button className="btn sm ghost" onClick={() => setAdvanced(!advanced)}>
+        <Icon.ChevronDown size={13} style={{ transform: advanced ? 'none' : 'rotate(-90deg)' }} /> Other addresses for the built-in ones
+      </button>
+      {advanced && <Section>
+        {[...builtIn, { provider: 'Ollama', base: 'RAMHARNESS_OLLAMA_BASE_URL' }, { provider: 'raminfer', base: 'RAMHARNESS_RAMINFER_BASE_URL' }].map((k) => (
+          <Row key={k.base} title={k.provider}>
+            <input className="input" aria-label={`Address of ${k.provider}`} placeholder="default" defaultValue={s.settings.env[k.base!] ?? ''} onBlur={(e) => s.update({ env: { ...s.settings.env, [k.base!]: e.target.value.trim() } })} />
+          </Row>
+        ))}
+      </Section>}
+    </Page>
+  );
+}

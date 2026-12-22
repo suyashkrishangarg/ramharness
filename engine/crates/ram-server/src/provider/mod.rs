@@ -10,6 +10,7 @@
 //!   environment at build time, never stored in a session.
 
 pub mod catalog;
+pub mod custom;
 pub mod echo;
 pub mod openai;
 
@@ -145,6 +146,35 @@ const FAMILIES: &[Family] = &[
     },
 ];
 
+/// The built-in families, then the ones the user added.
+fn families() -> Vec<Family> {
+    let mut all = FAMILIES.to_vec();
+    // A broken file is reported where one of its names is used.
+    all.extend(
+        user_home()
+            .and_then(|home| custom::families(&home).ok())
+            .unwrap_or_default(),
+    );
+    all
+}
+
+fn family(name: &str) -> Result<Family, ProviderError> {
+    if let Some(family) = FAMILIES.iter().find(|family| family.name == name) {
+        return Ok(*family);
+    }
+    let added = match user_home() {
+        Some(home) => custom::families(&home).map_err(|reason| ProviderError::Setup {
+            provider: name.to_string(),
+            reason,
+        })?,
+        None => Vec::new(),
+    };
+    added
+        .into_iter()
+        .find(|family| family.name == name)
+        .ok_or_else(|| ProviderError::Unknown(name.to_string()))
+}
+
 /// Which provider a session runs against.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderSpec {
@@ -166,10 +196,7 @@ impl ProviderSpec {
         if name == "echo" {
             return Ok(Self::Echo);
         }
-        let family = FAMILIES
-            .iter()
-            .find(|family| family.name == name)
-            .ok_or_else(|| ProviderError::Unknown(name.to_string()))?;
+        let family = family(name)?;
         Ok(Self::Chat {
             name: family.name,
             base_url: std::env::var(family.base_url_env)
@@ -180,6 +207,14 @@ impl ProviderSpec {
             key_env: family.key_env,
             key_required: family.key_required,
         })
+    }
+
+    /// The provider to use when nobody chose one: the first with a key.
+    pub fn first_ready() -> Option<Self> {
+        families()
+            .iter()
+            .filter(|family| family.key_env.and_then(read_key).is_some())
+            .find_map(|family| Self::parse(family.name, None).ok())
     }
 
     /// `provider:model` (or `echo`), the form routes and routing files use.
@@ -193,7 +228,7 @@ impl ProviderSpec {
     /// Provider names `parse` accepts.
     pub fn names() -> Vec<&'static str> {
         let mut names = vec!["echo"];
-        names.extend(FAMILIES.iter().map(|family| family.name));
+        names.extend(families().iter().map(|family| family.name));
         names
     }
 

@@ -59,7 +59,8 @@ pub struct OpenAiChatClient {
     extra: serde_json::Map<String, Value>,
     /// Mark `cache_control` breakpoints (see the module docs).
     cache_breakpoints: bool,
-    /// Settings this model refused; they are not sent again.
+    /// Settings this model refused, and `effort=LEVEL` for a level it does
+    /// not take; they are not sent again.
     refused: std::sync::Arc<std::sync::Mutex<BTreeSet<String>>>,
 }
 
@@ -182,7 +183,14 @@ impl OpenAiChatClient {
 
     /// `sampling` without the settings this model has refused.
     fn accepted(&self, sampling: &Sampling) -> Sampling {
-        sampling.without(self.lock_refused().iter())
+        let refused = self.lock_refused();
+        let mut left = sampling.without(refused.iter());
+        while let Some(effort) = left.effort()
+            && refused.contains(&format!("effort={effort}"))
+        {
+            left = left.lower_effort();
+        }
+        left
     }
 
     fn lock_refused(&self) -> std::sync::MutexGuard<'_, BTreeSet<String>> {
@@ -239,25 +247,13 @@ impl OpenAiChatClient {
                 .map(Duration::from_secs);
             let body = response.text().await.unwrap_or_default();
             let message = format!("HTTP {}: {}", status.as_u16(), truncate(&body));
-            if status.as_u16() == 429 {
-                let wait = header_wait.or_else(|| retry_delay_in_body(&body));
-                return if wait.is_some_and(|wait| wait > MAX_RATE_LIMIT_WAIT) {
-                    // A daily quota, not a per-minute limit: waiting will not help.
-                    Err(Attempt::Fatal(CoreError::Provider(format!(
-                        "{message} (the provider asks to wait more than {} s; not retrying)",
-                        MAX_RATE_LIMIT_WAIT.as_secs()
-                    ))))
-                } else {
-                    Err(Attempt::RateLimited(message, wait))
-                };
-            }
-            return if status.is_server_error() {
-                Err(Attempt::Retryable(message))
-            } else if matches!(status.as_u16(), 400 | 422) && !sent.is_default() {
-                Err(Attempt::Refused(message, sent.without_refused(&body)))
-            } else {
-                Err(Attempt::Fatal(CoreError::Provider(message)))
-            };
+            return Err(Attempt::answered(
+                status.as_u16(),
+                message,
+                &body,
+                header_wait,
+                &sent,
+            ));
         }
 
         let mut events = response.bytes_stream().eventsource();
@@ -296,10 +292,18 @@ impl OpenAiChatClient {
                 )))
             })?;
             if let Some(error) = chunk.get("error") {
-                return Err(Attempt::Fatal(CoreError::Provider(format!(
-                    "provider error: {}",
-                    truncate(&error.to_string())
-                ))));
+                let body = error.to_string();
+                let message = format!("provider error: {}", truncate(&body));
+                // Some providers answer 200 and refuse inside the stream.
+                let code = error["code"]
+                    .as_u64()
+                    .or_else(|| error["code"].as_str()?.parse().ok());
+                return Err(match code.and_then(|code| u16::try_from(code).ok()) {
+                    Some(code) if !acc.emitted => {
+                        Attempt::answered(code, message, &body, None, &sent)
+                    }
+                    _ => Attempt::Fatal(CoreError::Provider(message)),
+                });
             }
             let text = acc.apply(&chunk);
             if let Some(delta) = acc.take_reasoning(text.is_some() || !acc.calls.is_empty()) {
@@ -409,23 +413,33 @@ impl ModelClient for OpenAiChatClient {
                         // The call works without them: this model refuses them.
                         if let Some(left) = dropped {
                             let gone = asked.without(left.names());
-                            client.lock_refused().extend(gone.names().cloned());
+                            let mut refused = client.lock_refused();
+                            refused.extend(gone.names().cloned());
+                            let mut step = asked.clone();
+                            while let Some(effort) = step.effort().map(str::to_string)
+                                && left.effort().is_some_and(|now| now != effort)
+                            {
+                                refused.insert(format!("effort={effort}"));
+                                step = step.lower_effort();
+                            }
                         }
                         return Ok(reply);
                     }
                     Err(Attempt::Fatal(err)) => return Err(err),
                     Err(Attempt::Refused(reason, left)) => {
+                        let gone = request.sampling.without(left.names());
+                        let mut next: Vec<String> =
+                            gone.names().map(|name| format!("without {name}")).collect();
+                        if let Some(effort) = left.effort()
+                            && request.sampling.effort() != Some(effort)
+                        {
+                            next.push(format!("with {effort} effort"));
+                        }
                         eprintln!(
-                            "ramharness: {}:{} refused the request; trying without {}: {reason}",
+                            "ramharness: {}:{} refused the request; trying {}: {reason}",
                             client.name,
                             client.model,
-                            request
-                                .sampling
-                                .without(left.names())
-                                .names()
-                                .cloned()
-                                .collect::<Vec<_>>()
-                                .join(" and ")
+                            next.join(" and ")
                         );
                         request.sampling = left.clone();
                         dropped = Some(left);
@@ -854,6 +868,33 @@ fn retry_delay_in_body(body: &str) -> Option<Duration> {
 }
 
 impl Attempt {
+    /// What to do about an error with HTTP status `code`.
+    fn answered(
+        code: u16,
+        message: String,
+        body: &str,
+        header_wait: Option<Duration>,
+        sent: &Sampling,
+    ) -> Self {
+        match code {
+            429 => {
+                let wait = header_wait.or_else(|| retry_delay_in_body(body));
+                if wait.is_some_and(|wait| wait > MAX_RATE_LIMIT_WAIT) {
+                    // A daily quota, not a per-minute limit: waiting will not help.
+                    Self::Fatal(CoreError::Provider(format!(
+                        "{message} (the provider asks to wait more than {} s; not retrying)",
+                        MAX_RATE_LIMIT_WAIT.as_secs()
+                    )))
+                } else {
+                    Self::RateLimited(message, wait)
+                }
+            }
+            500..=599 => Self::Retryable(message),
+            400 | 422 if !sent.is_default() => Self::Refused(message, sent.without_refused(body)),
+            _ => Self::Fatal(CoreError::Provider(message)),
+        }
+    }
+
     fn stream(reason: impl std::fmt::Display, emitted: bool) -> Self {
         if emitted {
             Self::Fatal(CoreError::Provider(format!(
