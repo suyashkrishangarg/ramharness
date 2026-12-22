@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Transcript, lineDiff, type EngineEvent } from './transcript';
+import { Transcript, blockedByTrust, lineDiff, type EngineEvent } from './transcript';
 import { splitParts } from './genui';
 
 let seq = 0;
@@ -107,6 +107,16 @@ describe('Transcript', () => {
     t.apply(ev('model.call', { turn_id: 't', tool_calls: [{ id: 'd', name: 'pwsh', arguments: '{"command":"python --version"}' }] }, 0));
     t.apply(ev('tool.denied', { turn_id: 't', call_id: 'd', tool: 'pwsh', reason: 'policy' }, 1));
     expect(t.items.at(-1)).toMatchObject({ kind: 'tool', status: 'denied', summary: 'python --version' });
+  });
+
+  it('knows when the newest turn was blocked for want of trust', () => {
+    const t = new Transcript();
+    t.apply(ev('turn.started', { turn_id: 't', prompt: 'run the tests' }, 0));
+    t.apply(ev('tool.denied', { turn_id: 't', call_id: 'd', tool: 'pwsh', reason: 'the project is unknown; executable and extension calls need an explicit trust decision' }, 1));
+    expect(blockedByTrust(t.items)).toBe(t.items.at(-1)!.id);
+    t.apply(ev('turn.started', { turn_id: 'u', prompt: 'never mind' }, 2));
+    t.apply(ev('tool.denied', { turn_id: 'u', call_id: 'e', tool: 'pwsh', reason: 'policy' }, 3));
+    expect(blockedByTrust(t.items)).toBeNull();
   });
 
   it('shows a denied call that never started', () => {

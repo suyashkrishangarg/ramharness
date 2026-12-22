@@ -53,7 +53,7 @@ function KeyRow({ k, stored, inEnv, onChange }: { k: BuiltIn; stored: boolean; i
       onChange();
       void store.refreshKeys().then(() => store.loadCatalog());
       store.toast(value ? `${k.provider} key saved` : `${k.provider} key removed`, 'ok');
-      void store.restartIdleEngines();
+      void store.renewEngines();
     } catch (e) {
       store.toast(String(e), 'error');
     }
@@ -89,7 +89,7 @@ function ServerForm({ of, onDone }: { of?: ProviderInfo; onDone: () => void }) {
       if (out.code !== 0) return setSaid(failure(out));
       if (key.trim()) await native.secretSet(keyVariable(name), key.trim());
       const [found] = (await store.cliJson<{ providers: ProviderInfo[] }>(['models', name], true)).providers;
-      void store.restartIdleEngines();
+      void store.renewEngines();
       await store.loadCatalog();
       if (found?.error && !own.length) return setSaid(`Saved, but it ${why(found.error)}. Check the key and the address, or type the names of its models.`);
       store.toast(`${title.trim()} is ready with ${found?.models.length ?? 0} models`, 'ok');
@@ -146,7 +146,7 @@ export function Providers() {
     const stays = (route: string) => providerOf(route) !== p.name;
     const { favoriteModels, recentModels, defaultModel, lastModel } = s.settings;
     s.update({ favoriteModels: favoriteModels.filter(stays), recentModels: recentModels.filter(stays), defaultModel: stays(defaultModel) ? defaultModel : '', lastModel: stays(lastModel) ? lastModel : '' });
-    void store.restartIdleEngines();
+    void store.renewEngines();
     void store.loadCatalog();
   };
   return (

@@ -27,7 +27,7 @@ export function Connectors() {
       setBusy('');
       servers.reload();
       dir.reload();
-      void store.restartIdleEngines();
+      void store.renewEngines();
     }
   };
   const add = () => {

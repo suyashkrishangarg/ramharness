@@ -23,7 +23,7 @@ export function JsonFile({ path, title, desc, template }: { path: string; title:
       setSaved(text!);
       setErr('');
       store.toast('Saved. Engines restart when idle.', 'ok');
-      void store.restartIdleEngines();
+      void store.renewEngines();
     } catch (e) {
       setErr(String((e as Error).message ?? e));
     }

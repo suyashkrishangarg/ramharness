@@ -15,6 +15,15 @@ export interface Todo {
   status: string;
 }
 
+/** The last call of the newest turn that was denied because the folder is not trusted. */
+export function blockedByTrust(items: Item[]): string | null {
+  for (let i = items.length - 1; i >= 0 && items[i].kind !== 'user'; i--) {
+    const it = items[i];
+    if (it.kind === 'tool' && it.status === 'denied' && it.output.includes('need an explicit trust decision')) return it.id;
+  }
+  return null;
+}
+
 /** What to say when a reply did not end on its own (`finish_reason` on `model.call`). */
 export function cutShort(finishReason: unknown): string | null {
   switch (finishReason) {

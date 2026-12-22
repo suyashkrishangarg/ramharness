@@ -27,7 +27,7 @@ export function Engine() {
           }}>Browse</button>
         </Row>
         <Row title="Restart engines" desc="Applies changed settings now. Running turns are not interrupted.">
-          <button className="btn sm" onClick={() => void s.restartIdleEngines().then(() => { if (s.activeProject) void s.ensureEngine(s.activeProject).catch(() => undefined); })}>Restart</button>
+          <button className="btn sm" onClick={() => void s.renewEngines().then(() => { if (s.activeProject) void s.ensureEngine(s.activeProject).catch(() => undefined); })}>Restart</button>
         </Row>
       </Section>
       <Section title="Behaviour">

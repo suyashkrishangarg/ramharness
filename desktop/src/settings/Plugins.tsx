@@ -165,7 +165,7 @@ export function Plugins() {
     } finally {
       setBusy('');
       added.reload();
-      void store.restartIdleEngines();
+      void store.renewEngines();
     }
   };
 

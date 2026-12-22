@@ -600,7 +600,7 @@ export class Store {
     if (sig !== this.signature) {
       this.signature = sig;
       if ('enginePath' in patch) void this.locateEngine();
-      void this.restartIdleEngines();
+      void this.renewEngines();
     }
     this.emit();
   }
@@ -619,16 +619,33 @@ export class Store {
     await this.updater.restart(false);
   }
 
-  /** Restarts engines with no running turn so new settings apply. */
-  async restartIdleEngines(): Promise<void> {
-    for (const [path, engine] of this.engines) {
-      const busy = [...this.chats.values()].some((c) => c.project === path && c.busy);
-      if (busy) continue;
-      this.engines.delete(path);
-      for (const c of this.chats.values()) if (c.project === path) c.live = false;
-      await engine.stop();
+  /** Engines started before something they must know changed. */
+  private stale = new Set<Engine>();
+
+  /** Stops engines so that the next message starts them with what is set now. One with a reply
+   * running is stopped when the reply ends, one still starting once it has started. */
+  async renewEngines(folders = new Set([...this.engines.keys(), ...this.engineStarting.keys()])): Promise<void> {
+    for (const folder of folders) {
+      const renew = (engine: Engine) => {
+        this.stale.add(engine);
+        return this.stopStale(folder);
+      };
+      void this.engineStarting.get(folder)?.then(renew).catch(() => undefined);
+      const engine = this.engines.get(folder);
+      if (engine) await renew(engine);
     }
     this.emit();
+  }
+
+  private async stopStale(folder: string): Promise<void> {
+    const engine = this.engines.get(folder);
+    if (!engine || !this.stale.has(engine)) return;
+    const chats = [...this.chats.values()].filter((c) => c.project === folder);
+    if (chats.some((c) => c.busy)) return;
+    this.stale.delete(engine);
+    this.engines.delete(folder);
+    for (const c of chats) c.live = false;
+    await engine.stop();
   }
 
   // ---- projects -------------------------------------------------------------
@@ -664,24 +681,27 @@ export class Store {
     return path === this.looseFolder || this.projectAt(path ?? undefined)?.trusted === true;
   }
 
-  /** Records the trust decision and restarts the folder's engine with it. */
-  async setTrust(path: string, trusted: boolean): Promise<void> {
+  /** The blocked call after which the user chose to leave the folder untrusted. */
+  trustLeft = '';
+  leaveTrust(call: string): void {
+    this.trustLeft = call;
+    this.emit();
+  }
+
+  /** Records the trust decision and restarts the folder's engines with it. False when a running
+   * reply has to end first. */
+  async setTrust(path: string, trusted: boolean): Promise<boolean> {
     const before = this.isTrusted(path);
     this.projects = this.projects.map((p) => (p.path === path ? { ...p, trusted } : p));
     localStorage.setItem(PROJECTS_KEY, JSON.stringify(this.projects));
     this.emit();
-    if (before === trusted) return;
-    const engine = this.engines.get(path);
-    if (!engine) return;
-    const busy = [...this.chats.values()].some((c) => c.project === path && c.busy);
+    if (before === trusted) return true;
+    const busy = [...this.chats.values()].some((c) => c.busy && this.homeOf(c.project) === path);
     if (busy) {
-      this.toast('Trust applies after the current reply finishes and you send again.', 'info');
-      return;
+      this.toast(trusted ? 'Commands can run once the current reply ends.' : 'Commands stop working once the current reply ends.', 'info');
     }
-    this.engines.delete(path);
-    for (const c of this.chats.values()) if (c.project === path) c.live = false;
-    await engine.stop();
-    this.emit();
+    await this.renewEngines(new Set([...this.engines.keys(), ...this.engineStarting.keys()].filter((f) => this.homeOf(f) === path)));
+    return !busy;
   }
 
   removeProject(path: string): void {
@@ -1139,6 +1159,7 @@ export class Store {
       this.keepArtifacts(chat);
       this.markUnread(chat);
       this.emit();
+      await this.stopStale(chat.project);
       void this.refreshSessions();
       void this.nameChat(chat);
       if (this.settings.notifyOnDone) void this.attention(chat, 'Finished');

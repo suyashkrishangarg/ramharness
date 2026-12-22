@@ -8,6 +8,7 @@ import { Menu } from './Menu';
 import { ApprovalCard, QuestionCard } from './Prompts';
 import { Scene } from './Scene';
 import { ChatTitle } from './Sidebar';
+import { blockedByTrust } from '../lib/transcript';
 import { Thread } from './Thread';
 import { chatEntries } from './chat-actions';
 import * as Icon from './icons';
@@ -138,11 +139,13 @@ export function ChatView() {
     setFocusKey((k) => k + 1);
     s.emit();
   };
-  const project = s.projects.find((p) => p.path === chat.project);
+  const project = s.projectAt(chat.project);
+  const blocked = project?.trusted === false && !chat.busy ? blockedByTrust(chat.transcript.items) : null;
   const cards = (
     <div className="cards">
       {!s.exe && <EngineCard />}
       {project && project.trusted === undefined && <TrustCard path={project.path} name={project.name} />}
+      {project && blocked && s.trustLeft !== chat.key + blocked && <BlockedCard chat={chat} path={project.path} name={project.name} call={blocked} />}
       {chat.approvals.map((a) => <ApprovalCard key={a.id} chat={chat} a={a} />)}
       {chat.questions.map((q) => <QuestionCard key={q.id} chat={chat} q={q} />)}
     </div>
@@ -206,6 +209,23 @@ function EngineCard() {
       <p>The app needs it to talk to models and work on files. It comes with the installer.</p>
       <div className="acts">
         <button className="btn primary" onClick={() => store.openSettings('engine')}>Set its location</button>
+      </div>
+    </div>
+  );
+}
+
+/** After "Not now", says why commands failed, and offers the way out. */
+function BlockedCard({ chat, path, name, call }: { chat: Chat; path: string; name: string; call: string }) {
+  const go = async () => {
+    if (await store.setTrust(path, true)) await store.send(chat, 'I trust this folder now, so commands can run. Please continue.');
+  };
+  return (
+    <div className="ask-card" role="alert">
+      <div className="h">Commands are off in {name}</div>
+      <p>You have not trusted this folder, so the agent could not run anything in it. It can still read and edit files.</p>
+      <div className="acts">
+        <button className="btn primary" onClick={() => void go()}>Trust and continue</button>
+        <button className="btn" onClick={() => store.leaveTrust(chat.key + call)}>Leave it off</button>
       </div>
     </div>
   );
