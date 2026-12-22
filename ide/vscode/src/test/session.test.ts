@@ -21,7 +21,7 @@ test('the transcript shows a turn: prompt, streamed reply, tools and notes', () 
   const t = new Transcript();
   t.apply(event(1, 'turn.started', { prompt: 'fix it' }));
   t.apply(event(2, 'tool.started', { call_id: 'c1', tool: 'bash', arguments: '{"command":"cargo test"}' }));
-  t.apply(event(3, 'tool.completed', { call_id: 'c1', tool: 'bash', output: 'ok' }));
+  t.apply(event(3, 'tool.completed', { call_id: 'c1', tool: 'bash', output: 'exit=0 duration=12ms backend=mxc\nok\n[meter] step 4/60\n' }));
   t.apply(event(4, 'item.started', { item_id: 'm1', item_type: 'message' }));
   t.apply(event(5, 'item.delta', { item_id: 'm1', delta: 'Fix' }));
   t.apply(event(6, 'item.delta', { item_id: 'm1', delta: 'ed.' }));

@@ -139,6 +139,16 @@ export function summarize(_tool: string, value: Record<string, unknown> | undefi
   return '';
 }
 
+/** A tool's output without the lines the engine adds for the model: `[meter] step …`, and how a
+ * command ended when it ended well. */
+export function plainOutput(output: string): string {
+  return output
+    .replace(/^\[meter\][^\n]*$/gm, '')
+    .replace(/^exit=0 duration=\d+ms backend=\S+(\n|$)/, '')
+    .replace(/^exit=(-?\d+) duration=\d+ms backend=\S+/, 'Exit code $1')
+    .trimEnd();
+}
+
 export class Transcript {
   items: Item[] = [];
   /** Highest sequence number applied. */
@@ -325,10 +335,7 @@ export class Transcript {
               : event.kind === 'tool.denied'
                 ? 'denied'
                 : 'interrupted';
-        // The engine appends a "[meter] step …" line for the model; people don't need it.
-        const output = str(p.output ?? p.error ?? p.reason)
-          .replace(/^\[meter\][^\n]*$/gm, '')
-          .trimEnd();
+        const output = plainOutput(str(p.output ?? p.error ?? p.reason));
         item.output = output.length > OUTPUT_LIMIT ? output.slice(0, OUTPUT_LIMIT) + '\n…' : output;
         item.endedAt = at;
         this.stepAt = at ?? 0;

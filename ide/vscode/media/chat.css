@@ -68,7 +68,20 @@ button.secondary:hover { background: var(--vscode-button-secondaryHoverBackgroun
 .empty-title { font: 700 1.35em/1.2 'Pixelify Sans', var(--vscode-font-family); margin: 0; color: var(--vscode-foreground); }
 .empty-hint { margin: 0; max-width: 260px; color: var(--vscode-descriptionForeground); line-height: 1.5; }
 .msg.user { background: var(--rh-soft); border: 0; box-shadow: inset 3px 0 0 var(--rh-accent); border-radius: 3px; padding: 8px 10px; }
-.msg.assistant { line-height: 1.55; }
+.msg.assistant { line-height: 1.55; white-space: normal; }
+.msg.assistant > :first-child { margin-top: 0; }
+.msg.assistant > :last-child { margin-bottom: 0; }
+.msg.assistant p { margin: 0.6em 0; white-space: pre-line; }
+.msg.assistant :is(h3, h4, h5, h6) { font-size: 1.05em; font-weight: 600; margin: 1em 0 0.4em; }
+.msg.assistant :is(ul, ol) { margin: 0.5em 0; padding-left: 1.5em; }
+.msg.assistant li { margin: 0.25em 0; }
+.msg.assistant code { font-family: var(--vscode-editor-font-family); font-size: 0.92em; background: var(--vscode-textCodeBlock-background); padding: 1px 4px; border-radius: 3px; }
+.msg.assistant pre { font-family: var(--vscode-editor-font-family); font-size: 0.92em; line-height: 1.5; background: var(--vscode-textCodeBlock-background); padding: 8px 10px; border-radius: 4px; overflow-x: auto; margin: 0.6em 0; }
+.msg.assistant a { color: var(--vscode-textLink-foreground); }
+.msg.assistant blockquote { margin: 0.6em 0; padding-left: 10px; border-left: 2px solid var(--vscode-panel-border, rgba(128,128,128,.35)); color: var(--vscode-descriptionForeground); }
+.msg.assistant table { display: block; overflow-x: auto; border-collapse: collapse; margin: 0.6em 0; }
+.msg.assistant :is(th, td) { border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.35)); padding: 3px 8px; text-align: left; }
+.msg.assistant hr { border: 0; border-top: 1px solid var(--vscode-panel-border, rgba(128,128,128,.35)); margin: 0.9em 0; }
 .tool summary { padding: 2px 0; }
 .tool .mark { width: 1em; text-align: center; }
 .tool.running .mark { color: var(--rh-accent); }

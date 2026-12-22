@@ -250,6 +250,7 @@ class ChatView implements vscode.WebviewViewProvider {
 
   private html(webview: vscode.Webview): string {
     const script = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', 'chat.js'));
+    const markdown = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', 'markdown.js'));
     const style = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', 'chat.css'));
     const mark = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', 'mark-pixel.svg'));
     const nonce = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
@@ -273,6 +274,7 @@ class ChatView implements vscode.WebviewViewProvider {
     <button id="new" type="button" class="secondary">New session</button>
   </div>
 </form>
+<script nonce="${nonce}" src="${markdown}"></script>
 <script nonce="${nonce}" src="${script}"></script>
 </body></html>`;
   }

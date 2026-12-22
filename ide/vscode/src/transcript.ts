@@ -46,6 +46,16 @@ function parseArgs(args: unknown): Record<string, unknown> | undefined {
   return args && typeof args === 'object' ? (args as Record<string, unknown>) : undefined;
 }
 
+/** A tool's output without the lines the engine adds for the model: `[meter] step …`, and how a
+ * command ended when it ended well. */
+export function plainOutput(output: string): string {
+  return output
+    .replace(/^\[meter\][^\n]*$/gm, '')
+    .replace(/^exit=0 duration=\d+ms backend=\S+(\n|$)/, '')
+    .replace(/^exit=(-?\d+) duration=\d+ms backend=\S+/, 'Exit code $1')
+    .trimEnd();
+}
+
 /** Extracts structured diff data for file-mutating tool calls. */
 export function extractChange(tool: string, args: unknown): ToolChange | undefined {
   const value = parseArgs(args);
@@ -191,7 +201,7 @@ export class Transcript {
           this.items.push(item);
         }
         item.status = event.kind === 'tool.completed' ? 'done' : event.kind === 'tool.failed' ? 'failed' : 'denied';
-        const output = str(p.output);
+        const output = plainOutput(str(p.output));
         item.output = output.length > OUTPUT_LIMIT ? output.slice(0, OUTPUT_LIMIT) + '\n...' : output;
         return true;
       }

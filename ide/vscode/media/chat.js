@@ -22,6 +22,17 @@
     return node;
   }
 
+  // A reply's elements, kept until its text changes: the page is drawn again on every event.
+  const replies = new Map();
+  function reply(item) {
+    const had = replies.get(item.id);
+    if (had && had.text === item.text) return had.node;
+    const node = el('div', 'msg assistant');
+    node.append(...rhMarkdown.elements(item.text));
+    replies.set(item.id, { text: item.text, node });
+    return node;
+  }
+
   const MARKS = { running: '…', done: '✓', failed: '✗', denied: '⊘' };
 
   function render(items) {
@@ -51,7 +62,7 @@
         }
         log.append(msg);
       } else if (item.kind === 'assistant') {
-        if (item.text.trim()) log.append(el('div', 'msg assistant', item.text));
+        if (item.text.trim()) log.append(reply(item));
       } else if (item.kind === 'tool') {
         const details = el('details', 'tool ' + item.status);
         if (openTools.has(item.callId)) details.open = true;
