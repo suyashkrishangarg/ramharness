@@ -180,6 +180,9 @@ export class Transcript {
   /** See `activityOf`. */
   activity = '';
   turnStartedAt = 0;
+  /** How long the running turn waited for the user, and when its last event was. */
+  private waited = 0;
+  private lastAt = 0;
   /** When the current model step began, for how long it thought. */
   private stepAt = 0;
   /** What each call of the last model step asked for: a call that is denied, or that the
@@ -244,9 +247,11 @@ export class Transcript {
     this.activity = activityOf(event.kind, p);
     const turnId = str(p.turn_id);
     const at = event.recorded_at_ms;
+    this.countWait(event.kind, p, at);
     switch (event.kind) {
       case 'turn.started':
         this.running = true;
+        this.waited = 0;
         this.turnStartedAt = at ?? Date.now();
         if (turnId) this.turnStart.set(turnId, this.turnStartedAt);
         this.stepAt = this.turnStartedAt;
@@ -447,6 +452,17 @@ export class Transcript {
     }
   }
 
+  /** Adds up the time in which nothing ran because the user had to answer: up to the decision
+   * about a call, or the length of a question, which is a call of its own. */
+  private countWait(kind: string, p: Record<string, unknown>, at?: number): void {
+    if (at === undefined) return;
+    const running = this.items.filter((it): it is Extract<Item, { kind: 'tool' }> => it.kind === 'tool' && it.status === 'running');
+    const decided = kind === 'policy.decision' && !running.length && /^(approved|denied)$/.test(str(p.decision));
+    const answered = kind.startsWith('tool.') && running.some((it) => it.callId === str(p.call_id) && /^(ask_user|exit_plan_mode)/.test(it.tool));
+    if (this.lastAt && (decided || answered)) this.waited += at - this.lastAt;
+    this.lastAt = at;
+  }
+
   private endTurn(turnId: string, status: 'completed' | 'failed' | 'cancelled', at?: number, usage?: Usage): void {
     this.running = false;
     this.closeStreaming();
@@ -464,7 +480,7 @@ export class Transcript {
       id: this.id(),
       turnId,
       status,
-      durationMs: start !== undefined && at !== undefined ? at - start : undefined,
+      durationMs: start !== undefined && at !== undefined ? Math.max(0, at - start - this.waited) : undefined,
       usage,
       model: this.turnModel.get(turnId),
       checkpoint: this.turnCheckpoint.get(turnId),

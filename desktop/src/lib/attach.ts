@@ -51,3 +51,12 @@ export function withWords(prompt: string, words: string): string {
 export function isText(text: string): boolean {
   return !text.slice(0, 8000).includes('\0');
 }
+
+/** A chat's first name: the first sentence of its first message, cut between words. */
+export function cleanTitle(text: string): string {
+  const { text: said, files } = splitFiles(text);
+  const t = (said || files.join(', ')).replace(/\s+/g, ' ').trim();
+  const first = /^.{12,}?[.!?:](?= )/.exec(t)?.[0] ?? t;
+  const title = first.replace(/[.:]$/, '');
+  return title.length > 50 ? title.slice(0, 51).replace(/\s+\S*$/, '') + '…' : title;
+}

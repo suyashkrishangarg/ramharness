@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { splitFiles, withFiles, withNotes } from './attach';
+import { cleanTitle, splitFiles, withFiles, withNotes } from './attach';
 
 describe('attached files', () => {
   it('come back as names, with the message as it was written', () => {
@@ -18,5 +18,14 @@ describe('comments on lines', () => {
     expect(withNotes('', [note])).toBe('src/a.ts, at "const x = 1;":\nName this better');
     expect(withNotes('Fix these', [note, note]).startsWith('Fix these\n\nsrc/a.ts')).toBe(true);
     expect(withNotes('Hi', [])).toBe('Hi');
+  });
+});
+
+describe('the first name of a chat', () => {
+  it('is the first sentence, cut between words', () => {
+    expect(cleanTitle('hi')).toBe('hi');
+    expect(cleanTitle('Fix the login page. Then run the tests.')).toBe('Fix the login page');
+    expect(cleanTitle('Look at utils.py and tell me what it does')).toBe('Look at utils.py and tell me what it does');
+    expect(cleanTitle('The header parser crashes on lines without a colon and keeps empty names')).toBe('The header parser crashes on lines without a colon…');
   });
 });

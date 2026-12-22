@@ -26,7 +26,7 @@ import { artifactBlocks } from './genui';
 import { GENUI_PLUGIN, GENUI_STUB } from './genui-skill';
 import { ARTIFACTS_PROMPT, type Artifact, type ArtifactKind, collect } from './artifacts';
 import { type Schedule, nextRun } from './schedules';
-import { splitFiles } from './attach';
+import { cleanTitle } from './attach';
 import { branchAt, family, isListed, root } from './branches';
 import { Updater } from './updater';
 import { type ModelSettings, type ProviderInfo, merged, modelIdOf, modelName, nameProviders, patched, providerOf, settingsFor, settingsOn } from './models';
@@ -952,7 +952,7 @@ export class Store {
   private async nameChat(chat: Chat): Promise<void> {
     const id = chat.sessionId;
     const first = cleanTitle(chat.transcript.title);
-    if (!id || !this.settings.nameChats || chat.temporary || first.length < 40 || chat.transcript.prompts().length !== 1) return;
+    if (!id || !this.settings.nameChats || chat.temporary || chat.transcript.title.length < 40 || chat.transcript.prompts().length !== 1) return;
     const { renamed, title, side } = this.meta[id] ?? {};
     if (renamed || side || title !== first) return;
     try {
@@ -1564,12 +1564,6 @@ function applyTheme(theme: AppSettings['theme']): boolean {
   const dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   return dark;
-}
-
-export function cleanTitle(text: string): string {
-  const { text: said, files } = splitFiles(text);
-  const t = (said || files.join(', ')).replace(/\s+/g, ' ').trim();
-  return t.length > 80 ? t.slice(0, 77) + '…' : t;
 }
 
 export const store = new Store();

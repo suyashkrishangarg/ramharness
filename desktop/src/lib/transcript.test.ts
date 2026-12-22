@@ -109,6 +109,21 @@ describe('Transcript', () => {
     expect(t.items.at(-1)).toMatchObject({ kind: 'tool', status: 'denied', summary: 'python --version' });
   });
 
+  it('does not count the time it waited for the user as work', () => {
+    const t = new Transcript();
+    const at = (kind: string, payload: Record<string, unknown>, recorded_at_ms: number) => t.apply({ seq: ++seq, kind, payload: { turn_id: 'w', ...payload }, recorded_at_ms });
+    at('turn.started', { prompt: 'x' }, 1000);
+    at('model.call', {}, 3000);
+    at('policy.decision', { decision: 'approved' }, 63_000);
+    at('tool.started', { call_id: 'a', tool: 'pwsh' }, 63_000);
+    at('tool.completed', { call_id: 'a', tool: 'pwsh' }, 68_000);
+    at('model.call', {}, 69_000);
+    at('tool.started', { call_id: 'b', tool: 'ask_user' }, 69_010);
+    at('tool.completed', { call_id: 'b', tool: 'ask_user' }, 99_010);
+    at('turn.completed', {}, 100_000);
+    expect(t.items.at(-1)).toMatchObject({ kind: 'turnEnd', durationMs: 9000 });
+  });
+
   it('knows when the newest turn was blocked for want of trust', () => {
     const t = new Transcript();
     t.apply(ev('turn.started', { turn_id: 't', prompt: 'run the tests' }, 0));
