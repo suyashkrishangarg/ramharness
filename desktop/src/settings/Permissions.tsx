@@ -25,7 +25,7 @@ function ToolRules() {
     setPattern('');
   };
   return (
-    <Section title="Tool rules for this app" lead="Never wins over Always. A star stands for anything.">
+    <Section title="Tool rules for this app" lead="A Never rule beats an Always rule. A star stands for anything.">
       {rules.map((rule, i) => (
         <div className="list-item" key={`${rule.allow}${rule.text}`}>
           <div className="lbl"><b><span className={`tag ${rule.allow ? 'ok' : 'bad'}`}>{rule.allow ? 'Always' : 'Never'}</span> {ruleLabel(rule.text)}</b></div>

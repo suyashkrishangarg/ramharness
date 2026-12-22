@@ -8,10 +8,13 @@ task was sent in Claude desktop, so the parts about a running chat are about ram
 The older [parity audit](parity-audit.md) asks "does the feature exist?". This one asks "is it easy
 to find and pleasant to use?", and that is where most of the gap is.
 
-**Done since:** everything marked 1, the Plugins page, the grouped search and the two notification
-switches are in v0.4.3. Added after it: kinds in Search, shortcuts that can be changed, tidying old
-chats, starting with the computer, several keys for one provider, and a pass over every page with an
-accessibility checker. The rest is open.
+**Done since:** the tables below describe 0.4.2. Everything marked 1 is in v0.4.3, with the Plugins
+page, the grouped search and the notification switches. v0.4.4 adds kinds and key hints in Search,
+"Pick up" on a new chat, shortcuts that can be changed, a rule editor, tidying old chats, starting
+with the computer, several keys for one provider, and a pass over every page with an accessibility
+checker. **Still open:** pictures of the artifacts and a place for code in the Library, the plan's
+usage beside the account, a Pinned section that folds, a drawing in the empty chat list, a code
+theme and font.
 
 **Order of work:** 1 = first, 2 = next, 3 = later. "No" = we will not copy it, with the reason.
 

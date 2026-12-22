@@ -53,13 +53,18 @@
 .prose ul, .prose ol { padding-left: 1.4em; margin: 0 0 0.9em; }
 .prose li { margin: 0.25em 0; }
 .prose li::marker { color: var(--muted); }
+.prose li:has(> input), .prose li:has(> p > input) { list-style: none; margin-left: -1.4em; }
+.prose li input { appearance: none; width: 14px; height: 14px; margin: 0 6px 0 0; vertical-align: middle; position: relative; top: -1px; border: 1px solid var(--muted); border-radius: var(--r-xs); display: inline-grid; place-content: center; }
+.prose li input:checked { background: var(--accent); border-color: var(--accent); }
+.prose li input:checked::after { content: ''; width: 4px; height: 7px; margin-top: -2px; border: solid var(--on-accent); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 .prose blockquote { margin: 0 0 0.9em; padding: 2px 0 2px 14px; border-left: 3px solid var(--line-strong); color: var(--muted); }
 .prose hr { border: 0; border-top: 1px solid var(--line); margin: 1.6em 0; }
 .prose a { color: var(--sea-text); text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 3px; }
 .prose a:hover { text-decoration-color: currentColor; }
 .prose :not(pre) > code { font: 0.87em var(--mono); background: var(--sunk); padding: 2px 5px; border-radius: var(--r-xs); }
 .prose table { border-collapse: collapse; margin: 0 0 1em; font-size: 0.93em; display: block; overflow-x: auto; max-width: 100%; }
-.prose th, .prose td { padding: 7px 14px 7px 0; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: break-word; }
+.prose th, .prose td { padding: 7px 14px 7px 0; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: break-word; }
+.prose th:not([align]) { text-align: left; }
 .prose th { font-weight: 600; border-bottom-color: var(--line-strong); }
 .prose img { max-width: 100%; border-radius: var(--r-sm); }
 .math-block { display: block; overflow-x: auto; overflow-y: hidden; padding: 4px 0; margin: 0 0 0.85em; }
