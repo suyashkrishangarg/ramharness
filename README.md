@@ -108,6 +108,7 @@ Then run `ramharness doctor` to check the sandbox, shells and keys.
 | `ramharness rewind` | Restore the workspace to a checkpoint |
 | `ramharness sessions`, `log ID --full` | List sessions; replay exactly what the model saw |
 | `ramharness mcp`, `connectors` | Add MCP servers, or well-known ones by name |
+| `ramharness plugins look`, `add`, `update`, `off`, `remove` | See what a plugin or skill collection holds, and add from it |
 | `ramharness skills`, `hooks`, `commands`, `agents`, `plugins`, `permissions` | See what a session in this folder loads |
 | `ramharness index build` / `search` | Local hybrid retrieval index |
 | `ramharness doctor` | Environment diagnostics |

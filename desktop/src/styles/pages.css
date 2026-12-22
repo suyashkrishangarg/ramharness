@@ -35,6 +35,22 @@
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .save-bar { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
 .addon-tabs { margin: 0 0 18px; }
+.source { display: flex; gap: 8px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.source .input { flex: 1; min-width: 0; }
+.offers-head { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.offers-head .count { flex: 1; }
+.offers-head .input { width: 200px; }
+.offer { border-bottom: 1px solid var(--line); }
+.offer .list-item { border-bottom: 0; }
+.offer .save-bar { margin: 0 0 14px; }
+.inside { padding: 0 0 14px; font-size: 13px; line-height: 1.5; }
+.inside p { margin: 0 0 8px; color: var(--muted); }
+.inside p b { color: var(--text); font-weight: 500; }
+.inside dl { margin: 0 0 10px; }
+.inside dl div { display: flex; gap: 12px; padding: 2px 0; }
+.inside dt { width: 84px; flex: none; color: var(--muted); }
+.inside dd { margin: 0; overflow-wrap: anywhere; }
+.inside .pre-out { max-height: 180px; margin: 0 0 8px; }
 .count { font-size: var(--t-s); color: var(--muted); min-width: 18px; }
 
 /* usage */

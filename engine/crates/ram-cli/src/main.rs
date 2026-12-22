@@ -33,6 +33,7 @@ use std::sync::atomic::Ordering;
 
 mod chat;
 mod exec_alias;
+mod plugin_store;
 mod recent;
 mod update;
 mod usage;
@@ -200,8 +201,9 @@ enum Command {
     Agents(ListArgs),
 
     /// List the plugins sessions load: `--plugin-dir`, ~/.ramharness/plugins
-    /// and Claude Code installs enabled in ~/.claude/settings.json.
-    Plugins(ListArgs),
+    /// and Claude Code installs enabled in ~/.claude/settings.json. Add more
+    /// from a folder or a Git repository.
+    Plugins(PluginsArgs),
 
     /// List the output styles (built-in, user, plugin and workspace) and
     /// which one the settings pick.
@@ -229,6 +231,50 @@ struct McpArgs {
     action: Option<McpAction>,
     #[command(flatten)]
     list: ListArgs,
+}
+
+#[derive(Debug, clap::Args)]
+struct PluginsArgs {
+    #[command(subcommand)]
+    action: Option<PluginAction>,
+    #[command(flatten)]
+    list: ListArgs,
+}
+
+/// Plugins in ~/.ramharness/plugins. A source is a folder, an https Git
+/// address or `owner/repo` on GitHub, with `/path/inside` and
+/// `#branch-or-commit` where needed.
+#[derive(Debug, clap::Subcommand)]
+enum PluginAction {
+    /// Show what a source offers and what is inside, without adding it.
+    Look {
+        source: String,
+        /// One plugin of a marketplace.
+        #[arg(long)]
+        name: Option<String>,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Add a plugin or skill. Its hooks and servers run programs on this
+    /// computer: look first.
+    Add {
+        source: String,
+        /// Which plugin of a marketplace.
+        #[arg(long)]
+        name: Option<String>,
+        /// Only if it still is what `look --json` showed (its `seen`).
+        #[arg(long)]
+        seen: Option<String>,
+    },
+    /// Get a plugin again from where it was added.
+    Update { name: String },
+    /// Delete a plugin.
+    Remove { name: String },
+    /// Load a plugin in new sessions.
+    On { name: String },
+    /// Keep a plugin, but do not load it.
+    Off { name: String },
 }
 
 #[derive(Debug, clap::Args)]
@@ -948,7 +994,10 @@ fn main() -> std::process::ExitCode {
             Command::Hooks(args) => list_hooks(&args)?,
             Command::Commands(args) => list_commands(&args)?,
             Command::Agents(args) => list_agents(&args)?,
-            Command::Plugins(args) => list_plugins(&args)?,
+            Command::Plugins(args) => match args.action {
+                None => list_plugins(&args.list)?,
+                Some(action) => edit_plugins(action)?,
+            },
             Command::OutputStyles(args) => list_output_styles(&args)?,
             Command::Models { provider, json } => list_models(provider.as_deref(), json).await?,
             Command::Permissions(args) => list_permissions(&args)?,
@@ -1830,10 +1879,85 @@ fn list_output_styles(args: &ListArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn edit_plugins(action: PluginAction) -> anyhow::Result<()> {
+    let home = ram_server::provider::user_home()
+        .ok_or_else(|| anyhow::anyhow!("no home folder (set RAMHARNESS_USER_HOME)"))?;
+    let done = match action {
+        PluginAction::Look { source, name, json } => {
+            let seen = plugin_store::look(&home, &source, name.as_deref())?;
+            if json {
+                serde_json::to_string_pretty(&seen)?
+            } else {
+                describe_offers(&seen)
+            }
+        }
+        PluginAction::Add { source, name, seen } => {
+            let name = plugin_store::add(&home, &source, name.as_deref(), seen.as_deref())?;
+            format!("added {name}; new sessions load it")
+        }
+        PluginAction::Update { name } => {
+            if plugin_store::update(&home, &name)? {
+                format!("updated {name}")
+            } else {
+                format!("{name} is up to date")
+            }
+        }
+        PluginAction::Remove { name } => {
+            plugin_store::remove(&home, &name)?;
+            format!("removed {name}")
+        }
+        PluginAction::On { name } => {
+            plugin_store::switch(&home, &name, true)?;
+            format!("{name} is on for new sessions")
+        }
+        PluginAction::Off { name } => {
+            plugin_store::switch(&home, &name, false)?;
+            format!("{name} is off for new sessions")
+        }
+    };
+    println!("{done}");
+    Ok(())
+}
+
+/// What `plugins look` found, in words.
+fn describe_offers(seen: &Value) -> String {
+    let mut lines = Vec::new();
+    for plugin in seen["plugins"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "{}{}  {}",
+            plugin["name"].as_str().unwrap_or_default(),
+            if plugin["installed"] == true {
+                " (added)"
+            } else {
+                ""
+            },
+            first_sentence(plugin["description"].as_str().unwrap_or_default()),
+        ));
+        for (key, what) in [
+            ("skills", "skills"),
+            ("commands", "commands"),
+            ("agents", "subagents"),
+            ("hooks", "runs by itself"),
+            ("mcp_servers", "servers"),
+        ] {
+            let names: Vec<&str> = plugin["contents"][key]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if !names.is_empty() {
+                lines.push(format!("    {what}: {}", names.join(", ")));
+            }
+        }
+    }
+    lines.join("\n")
+}
+
 fn list_plugins(args: &ListArgs) -> anyhow::Result<()> {
     let workspace = list_workspace(args)?;
     let home = ram_server::provider::user_home();
-    let (plugins, notes) = ram_agent::plugins::discover_with_notes(home.as_deref());
+    let (plugins, notes) = ram_agent::plugins::discover_all(home.as_deref());
     let skills = ram_agent::skills::Skills::discover(&workspace, home.as_deref());
     let commands = ram_agent::commands::Commands::discover(&workspace, home.as_deref());
     let agents = ram_agent::agents::discover(&workspace, home.as_deref());
@@ -1843,11 +1967,13 @@ fn list_plugins(args: &ListArgs) -> anyhow::Result<()> {
     notes.extend(monitor_notes);
     let list: Vec<Value> = plugins
         .iter()
-        .map(|plugin| {
+        .map(|(plugin, on)| {
             let prefix = format!("{}:", plugin.name);
             let server_prefix = format!("plugin_{}_", plugin.name);
             json!({
                 "id": plugin.id(),
+                "on": on,
+                "source": plugin_store::source_of(plugin),
                 "name": plugin.name,
                 "version": plugin.version,
                 "description": plugin.description,
@@ -1876,12 +2002,13 @@ fn list_plugins(args: &ListArgs) -> anyhow::Result<()> {
     }
     for plugin in &list {
         println!(
-            "{}{}  {}",
+            "{}{}{}  {}",
             plugin["id"].as_str().unwrap_or_default(),
             plugin["version"]
                 .as_str()
                 .map(|version| format!(" {version}"))
                 .unwrap_or_default(),
+            if plugin["on"] == false { " (off)" } else { "" },
             plugin["root"].as_str().unwrap_or_default()
         );
         for key in ["skills", "commands", "agents", "mcp_servers", "monitors"] {

@@ -237,6 +237,25 @@ NAME` forgets them, and `ramharness mcp` marks signed-in servers. When a server 
 sign-in, a session says so on stderr ("run `ramharness mcp login NAME`"). A call to one of
 that server's tools returns the same reason.
 
+### Plugins and skills from elsewhere (`ramharness plugins`)
+
+`ramharness plugins [--json]` lists the plugins sessions load, with what each adds. These commands
+change what is in `~/.ramharness/plugins`:
+
+| Command | Meaning |
+|---|---|
+| `plugins look SOURCE [--name PLUGIN] [--json]` | show what a source offers. For one plugin, also its skills, commands and subagents, and every hook command and server word for word. Nothing is added |
+| `plugins add SOURCE [--name PLUGIN] [--seen ID]` | add a plugin, or a folder with a `SKILL.md`. With `--seen`, only if the files still are the ones `look --json` gave that `seen` value for |
+| `plugins update NAME` | get it again from where it was added |
+| `plugins off NAME`, `plugins on NAME` | keep it without loading it, or load it again |
+| `plugins remove NAME` | delete it |
+
+A source is a folder, an https Git address, or `owner/repo` on GitHub. `/path/inside` picks a folder
+of the repository and `#branch-or-commit` a version. Collections in Claude Code's marketplace format
+work: `ramharness plugins look anthropics/skills`. **A plugin's hooks and servers run programs with
+your rights, outside the command sandbox**, so look before you add. The desktop app has the same
+under Settings, Add-ons, Plugins.
+
 ### Custom slash commands (`ramharness commands [--workspace DIR] [--json]`)
 
 A prompt that starts with `/name` runs a custom command, through `run`, `exec` and `serve` alike.

@@ -13,6 +13,7 @@ import { ModelTuning } from '../components/ModelTuning';
 import { modelName, patched, providerName } from '../lib/models';
 import * as Icon from '../components/icons';
 import { Loading, Page, Section, useCli } from './parts';
+import { Plugins } from './Plugins';
 import { Usage } from './Usage';
 
 /** Add-ons share one page, with a tab each. */
@@ -815,11 +816,7 @@ export function Settings() {
               lead="Commands that run on agent events, set in settings.json (Permissions page). 34 of Claude Code's events are supported."
               render={(k) => <div className="lbl"><b>{String(k.event ?? '')} {k.matcher ? <span className="tag">{String(k.matcher)}</span> : null}</b><code>{String(k.command ?? k.url ?? JSON.stringify(k))}</code></div>} />
           )}
-          {page === 'plugins' && (
-            <ListPage<Record<string, unknown>> title="Plugins" cmd="plugins" field="plugins" folder="plugins"
-              lead="Bundles of commands, agents, skills, hooks and servers in Claude Code's plugin format, from ~/.ramharness/plugins."
-              render={(k) => <div className="lbl"><b>{String(k.name)}</b><span>{String(k.description ?? '')}</span>{k.dir ? <code>{String(k.dir)}</code> : null}</div>} />
-          )}
+          {page === 'plugins' && <Plugins />}
         </div>
       </div>
     </div>

@@ -112,6 +112,13 @@ pub fn discover(home: Option<&Path>) -> Vec<Plugin> {
 
 /// [`discover`], with a note for each plugin skipped and why.
 pub fn discover_with_notes(home: Option<&Path>) -> (Vec<Plugin>, Vec<String>) {
+    let (plugins, notes) = discover_all(home);
+    let on = plugins.into_iter().filter(|(_, on)| *on);
+    (on.map(|(plugin, _)| plugin).collect(), notes)
+}
+
+/// Every plugin found and whether it is on, with a note for each skipped.
+pub fn discover_all(home: Option<&Path>) -> (Vec<(Plugin, bool)>, Vec<String>) {
     let mut candidates: Vec<(PathBuf, String)> = PLUGIN_DIRS
         .get()
         .into_iter()
@@ -161,16 +168,18 @@ pub fn discover_with_notes(home: Option<&Path>) -> (Vec<Plugin>, Vec<String>) {
             }
         }
     }
-    let mut plugins: Vec<Plugin> = Vec::new();
+    let mut plugins: Vec<(Plugin, bool)> = Vec::new();
     let mut notes = Vec::new();
     for (root, origin) in candidates {
         match Plugin::load(&root, &origin, home) {
             Ok(plugin) => {
                 let id = format!("{}@{}", plugin.name, plugin.origin);
-                if enabled.get(&id).and_then(Value::as_bool) == Some(false) {
-                    continue;
-                }
-                if plugins.iter().any(|known| known.name == plugin.name) {
+                let on = enabled.get(&id).and_then(Value::as_bool) != Some(false);
+                if on
+                    && plugins
+                        .iter()
+                        .any(|(known, on)| *on && known.name == plugin.name)
+                {
                     notes.push(format!(
                         "{}: a plugin named {} is already loaded",
                         root.display(),
@@ -178,7 +187,7 @@ pub fn discover_with_notes(home: Option<&Path>) -> (Vec<Plugin>, Vec<String>) {
                     ));
                     continue;
                 }
-                plugins.push(plugin);
+                plugins.push((plugin, on));
             }
             Err(reason) => notes.push(format!("{}: {reason}", root.display())),
         }
