@@ -54,7 +54,7 @@
           "type": "string",
           "enum": ["", "read-only", "workspace-write", "danger-full-access"],
           "default": "workspace-write",
-          "description": "What runs without asking. Calls outside it are asked about in a dialog."
+          "description": "What runs without asking. Calls outside it are asked about in a dialog. danger-full-access has no sandbox: any file, any command and the internet."
         },
         "ramharness.extraArgs": {
           "type": "array",

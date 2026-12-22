@@ -278,7 +278,13 @@ impl Desktop for WindowsDesktop {
 
     fn type_text(&self, text: &str) -> Result<(), String> {
         let mut inputs = Vec::new();
-        for unit in text.encode_utf16() {
+        for unit in text.replace("\r\n", "\n").encode_utf16() {
+            // Many programs take a new line only from the Enter key.
+            if unit == u16::from(b'\n') {
+                inputs.push(key(0x0D, 0, 0));
+                inputs.push(key(0x0D, 0, KEYEVENTF_KEYUP));
+                continue;
+            }
             inputs.push(key(0, unit, KEYEVENTF_UNICODE));
             inputs.push(key(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
         }

@@ -18,8 +18,8 @@ import * as Icon from './icons';
 export const MODES: { id: PermissionMode; label: string; desc: string; icon: typeof Icon.Eye }[] = [
   { id: 'read-only', label: 'Read only', desc: 'Looks and answers; changes nothing', icon: Icon.Eye },
   { id: 'workspace-write', label: 'Edit project', desc: 'Changes files here; asks for the rest', icon: Icon.Pencil },
-  { id: 'danger-full-access', label: 'Full access', desc: 'Runs everything without asking, inside the sandbox', icon: Icon.Zap },
-  { id: 'default', label: 'Sandbox only', desc: 'The sandbox is the only limit', icon: Icon.Shield },
+  { id: 'danger-full-access', label: 'Full access', desc: 'Anything on this computer, without asking; no sandbox', icon: Icon.Zap },
+  { id: 'default', label: 'Sandbox only', desc: 'Never asks; the sandbox keeps it in this folder', icon: Icon.Shield },
 ];
 
 /** The engine's own output styles; a folder's or a plugin's are chosen in Settings. */

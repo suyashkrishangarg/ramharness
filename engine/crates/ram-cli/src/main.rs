@@ -425,8 +425,9 @@ struct RunArgs {
     context_window: Option<u64>,
 
     /// Permission mode: read-only, workspace-write or danger-full-access.
-    /// Without it the sandbox is the only boundary. Calls the policy marks
-    /// "ask" are asked on the terminal in text mode, otherwise denied.
+    /// Without it the sandbox is the only boundary; danger-full-access has
+    /// no sandbox: any file, any command, and the network. Calls the policy
+    /// marks "ask" are asked on the terminal in text mode, otherwise denied.
     #[arg(long)]
     permission_mode: Option<String>,
 
@@ -439,14 +440,9 @@ struct RunArgs {
     allow_network: bool,
 
     /// Offer the `computer` tool: screenshots, mouse and keyboard on this
-    /// desktop, outside the sandbox (off by default; Windows).
+    /// desktop, outside the sandbox (off by default; Linux needs X11).
     #[arg(long)]
     computer_use: bool,
-
-    /// Offer the `browser` tool: the ego lite browser on this computer,
-    /// outside the sandbox (off by default; needs `ego-browser` installed).
-    #[arg(long)]
-    browser: bool,
 
     /// Offer the `view_image` tool even when the model's name does not say
     /// it takes images.
@@ -779,8 +775,9 @@ struct ServeArgs {
     /// Permission mode: read-only, workspace-write or danger-full-access.
     /// Without it the sandbox is the only boundary. Calls the policy marks
     /// "ask" go to connected clients as `approval/request`; unanswered ones
-    /// are denied after two minutes. A client can only switch a session to a
-    /// stricter mode than this one.
+    /// are denied after two minutes. Full access has no sandbox. A client
+    /// can only switch a session to a stricter mode than this one, unless
+    /// `--any-permission-mode` is given.
     #[arg(long)]
     permission_mode: Option<String>,
 
@@ -798,14 +795,9 @@ struct ServeArgs {
     allow_network: bool,
 
     /// Offer the `computer` tool: screenshots, mouse and keyboard on this
-    /// desktop, outside the sandbox (off by default; Windows).
+    /// desktop, outside the sandbox (off by default; Linux needs X11).
     #[arg(long)]
     computer_use: bool,
-
-    /// Offer the `browser` tool: the ego lite browser on this computer,
-    /// outside the sandbox (off by default; needs `ego-browser` installed).
-    #[arg(long)]
-    browser: bool,
 
     /// Offer the `view_image` tool even when the model's name does not say
     /// it takes images.
@@ -1385,7 +1377,6 @@ fn server_for(
         .with_monitors(true)
         .with_network(args.allow_network)
         .with_computer_use(args.computer_use)
-        .with_browser(args.browser)
         .with_added_dirs(args.add_dirs.clone())
         .with_vision(args.vision)
         .with_plan_mode(args.plan)
@@ -2403,7 +2394,6 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         .with_monitors(true)
         .with_network(args.allow_network)
         .with_computer_use(args.computer_use)
-        .with_browser(args.browser)
         .with_vision(args.vision)
         .with_plan_mode(args.plan)
         .with_overrides(args.tools.overrides()?)

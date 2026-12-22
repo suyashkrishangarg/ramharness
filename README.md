@@ -19,7 +19,7 @@ It is written in Rust and runs on Windows, Linux and macOS.
   - escalation to a stronger model when a turn struggles;
   - a cheap model for summaries;
   - a tuned prompt and tool set for each model.
-- **Safe by default.** An OS sandbox for every command on Windows 11 (MXC), Linux (bubblewrap)
+- **Safe by default.** Unless you choose full access, an OS sandbox for every command on Windows 11 (MXC), Linux (bubblewrap)
   and macOS (Seatbelt); Windows 10 has none yet. The network is off until you allow it. Permission modes and Claude Code's rule
   syntax.
 - **Nothing is lost.** A durable, replayable event log. Crash recovery never re-runs a tool.
@@ -33,7 +33,6 @@ It is written in Rust and runs on Windows, Linux and macOS.
   - background commands with live output;
   - scheduled prompts;
   - web fetch and search;
-  - a browser on your own computer (ego lite);
   - images;
   - desktop computer use;
   - language servers;
@@ -57,8 +56,7 @@ It is written in Rust and runs on Windows, Linux and macOS.
 **[ramharness-setup-x64.exe](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness-setup-x64.exe)** from the
 [latest release](https://github.com/suyashkrishangarg/ramharness/releases/latest). One installer
 gives you the desktop app and the `ramharness` command (added to your PATH), with no
-administrator rights. It also sets up Node.js, trail and the ego lite browser (ego lite asks for
-administrator approval once). It is not code-signed yet, so SmartScreen may ask: **More info → Run anyway**.
+administrator rights. It also sets up Node.js and trail. It is not code-signed yet, so SmartScreen may ask: **More info → Run anyway**.
 
 **Install on macOS 13 or newer:** the installer for
 [Apple silicon](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness-macos-arm64.pkg) or

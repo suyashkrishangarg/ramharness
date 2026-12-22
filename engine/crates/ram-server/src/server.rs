@@ -141,7 +141,6 @@ pub struct ServerConfig {
     pub allow_network: bool,
     /// Offer the `computer` tool on this desktop (ADR 0048).
     pub computer_use: bool,
-    pub browser: bool,
     /// Folders added to the workspace (`--add-dir`).
     pub added_dirs: Vec<PathBuf>,
     /// Offer `view_image` whatever the model's name says.
@@ -177,7 +176,6 @@ impl ServerConfig {
             client_approvals: false,
             allow_network: false,
             computer_use: false,
-            browser: false,
             added_dirs: Vec::new(),
             vision: false,
             plan: false,
@@ -220,12 +218,6 @@ impl ServerConfig {
     /// Offers the `computer` tool: the desktop's screen, mouse and keyboard.
     pub fn with_computer_use(mut self, on: bool) -> Self {
         self.computer_use = on;
-        self
-    }
-
-    /// Offers the `browser` tool: the ego lite browser on this computer.
-    pub fn with_browser(mut self, on: bool) -> Self {
-        self.browser = on;
         self
     }
 
@@ -1541,7 +1533,6 @@ impl Server {
             variant: self.config.variant.clone(),
             allow_network: self.config.allow_network,
             computer_use: self.config.computer_use,
-            browser: self.config.browser,
             steering: Some(steering),
             managed_policy: self.config.managed_policy.clone(),
             added_dirs: self.config.added_dirs.clone(),

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Installs the tools ramharness works with on Windows: Node.js, trail and the ego lite browser.
+Installs the tools ramharness works with on Windows: Node.js and trail.
 .DESCRIPTION
 The desktop installer runs this after it installs ramharness, and so does install.ps1. Each step
 is skipped when its tool is already there, and a step that fails is written to the log and does
@@ -9,10 +9,6 @@ not stop the others or the install:
 1. Node.js LTS, through winget, when `npm` is not on PATH. trail needs it.
 2. trail (`npm install -g @trailhq/trail-code`), the code and learnings index that ramharness's
    skills use. It installs per user, without administrator rights.
-3. ego lite (https://github.com/citrolabs/ego-lite), the browser the `browser` tool drives
-   (ADR 0054). ego lite's own install script downloads its installer from cdn.ego.app, checks
-   that it is signed by CITRO LABS PTE. LIMITED, and runs it; Windows asks for administrator
-   approval once.
 
 The log is %LOCALAPPDATA%\ramharness\setup-deps.log.
 .EXAMPLE
@@ -22,7 +18,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File setup-deps.ps1
 param(
     [switch]$SkipNode,
     [switch]$SkipTrail,
-    [switch]$SkipEgoLite,
     [string]$LogPath = (Join-Path $env:LOCALAPPDATA 'ramharness\setup-deps.log')
 )
 $ErrorActionPreference = 'Stop'
@@ -44,24 +39,6 @@ function Update-Path {
 }
 function Test-Command([string]$Name) { [bool](Get-Command $Name -ErrorAction SilentlyContinue) }
 
-# Where ego lite puts ego-browser.exe: <Application>\<version>\ego-browser.exe, per user or per machine.
-function Find-EgoBrowser {
-    if (Test-Command 'ego-browser') { return (Get-Command 'ego-browser').Source }
-    $active = Join-Path $env:USERPROFILE '.local\share\ego\active_version_dir\ego-browser.exe'
-    if (Test-Path $active) { return $active }
-    $roots = @(
-        (Join-Path $env:LOCALAPPDATA 'Citro Labs\ego lite\Application'),
-        (Join-Path $env:ProgramFiles 'Citro Labs\ego lite\Application'),
-        (Join-Path ${env:ProgramFiles(x86)} 'Citro Labs\ego lite\Application')
-    ) | Where-Object { $_ -and (Test-Path $_) }
-    foreach ($root in $roots) {
-        $found = Get-ChildItem $root -Filter 'ego-browser.exe' -Recurse -Depth 2 -ErrorAction SilentlyContinue |
-            Sort-Object LastWriteTime -Descending | Select-Object -First 1
-        if ($found) { return $found.FullName }
-    }
-    return $null
-}
-
 function Invoke-Step([string]$Name, [scriptblock]$Body) {
     try {
         & $Body
@@ -70,7 +47,7 @@ function Invoke-Step([string]$Name, [scriptblock]$Body) {
     }
 }
 
-Write-Log 'ramharness: setting up Node.js, trail and ego lite.'
+Write-Log 'ramharness: setting up Node.js and trail.'
 Update-Path
 
 if (-not $SkipNode) {
@@ -102,36 +79,6 @@ if (-not $SkipTrail) {
         if ($LASTEXITCODE -ne 0) { throw "npm install exited with $LASTEXITCODE" }
         Update-Path
         Write-Log 'trail: installed. Run `trail init` in a project to index it.'
-    }
-}
-
-if (-not $SkipEgoLite) {
-    Invoke-Step 'ego lite' {
-        $existing = Find-EgoBrowser
-        if ($existing) {
-            Write-Log "ego lite: found ($existing)."
-            return
-        }
-        Write-Log 'ego lite: downloading its install script from github.com/citrolabs/ego-lite...'
-        $work = Join-Path ([IO.Path]::GetTempPath()) ("ramharness-ego-" + [Guid]::NewGuid())
-        New-Item -ItemType Directory -Force $work | Out-Null
-        try {
-            $script = Join-Path $work 'install.ps1'
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/citrolabs/ego-lite/main/skills/ego-browser/scripts/install.ps1' -OutFile $script
-            Write-Log 'ego lite: running its installer (Windows asks for administrator approval)...'
-            $process = Start-Process powershell.exe -PassThru -WindowStyle Hidden -ArgumentList @(
-                '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"")
-            if (-not $process.WaitForExit(15 * 60 * 1000)) {
-                throw 'its installer did not finish within 15 minutes'
-            }
-            if ($process.ExitCode -ne 0) { throw "its installer exited with $($process.ExitCode)" }
-        } finally {
-            Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
-        }
-        Update-Path
-        $installed = Find-EgoBrowser
-        if (-not $installed) { throw 'the installer finished but ego-browser.exe was not found' }
-        Write-Log "ego lite: installed ($installed)."
     }
 }
 

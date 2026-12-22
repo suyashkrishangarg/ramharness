@@ -40,6 +40,9 @@ export function keyVariable(name: string): string {
   return `RAMHARNESS_${name.toUpperCase().replace(/-/g, '_')}_API_KEY`;
 }
 
+/** What went wrong, to follow "it". */
+const why = (error: string) => (error === 'not running' ? 'is not running' : error);
+
 const failure = (out: { stderr: string; stdout: string }) => (out.stderr.trim() || out.stdout.trim()).replace(/^ramharness:\s*/, '') || 'It did not work';
 
 function KeyRow({ k, stored, inEnv, onChange }: { k: BuiltIn; stored: boolean; inEnv: boolean; onChange: () => void }) {
@@ -89,7 +92,7 @@ function ServerForm({ of, onDone }: { of?: ProviderInfo; onDone: () => void }) {
       const [found] = (await store.cliJson<{ providers: ProviderInfo[] }>(['models', name], true)).providers;
       void store.restartIdleEngines();
       await store.loadCatalog();
-      if (found?.error && !own.length) return setSaid(`Saved, but it ${found.error}. Check the key and the address, or type the names of its models.`);
+      if (found?.error && !own.length) return setSaid(`Saved, but it ${why(found.error)}. Check the key and the address, or type the names of its models.`);
       store.toast(`${title.trim()} is ready with ${found?.models.length ?? 0} models`, 'ok');
       onDone();
     } catch (e) {
@@ -152,7 +155,7 @@ export function Providers() {
       <Section title="Your own" lead="Any server that speaks the OpenAI Chat Completions API, in the cloud or on this computer." action={form === null && <button className="btn sm" onClick={() => setForm('')}><Icon.Plus size={13} /> Add a provider</button>}>
         {form === '' && <ServerForm onDone={() => setForm(null)} />}
         {servers.map((p) => form === p.name ? <ServerForm key={p.name} of={p} onDone={() => setForm(null)} /> : (
-          <Row key={p.name} title={<span>{p.title} {p.error ? <span className="tag warn">Not answering</span> : <span className="tag ok">{p.models.length} models</span>}</span>} desc={<><code>{p.base_url}</code>{p.error && ` It ${p.error}.`}</>}>
+          <Row key={p.name} title={<span>{p.title} {p.error ? <span className="tag warn">Not answering</span> : <span className="tag ok">{p.models.length} models</span>}</span>} desc={<><code>{p.base_url}</code>{p.error && ` It ${why(p.error)}.`}</>}>
             <button className="btn sm" onClick={() => setForm(p.name)}>Change</button>
             <button className="btn sm danger" onClick={() => void remove(p)}>Remove</button>
           </Row>

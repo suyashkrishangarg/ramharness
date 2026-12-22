@@ -49,6 +49,9 @@ jobs:
       - name: Event log throughput floor
         run: cargo test -p ram-events --release --locked throughput_meets_the_c1_2_floor -- --nocapture
 
+      - name: Use the real screen, mouse and keyboard
+        run: cargo test -p ram-computer --locked --test live -- --ignored
+
       - name: Red team adversarial suite
         run: cargo test -p ram-sandbox --test red_team --locked && cargo test -p ram-policy --test red_team --test shell_corpus --locked
 
@@ -89,6 +92,9 @@ jobs:
       - name: Test the ramharness crates
         run: cargo test -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-agent -p ram-mcp -p ram-computer -p ram-server -p ramharness-cli --locked --no-fail-fast
 
+      - name: Use the real screen, mouse and keyboard
+        run: sudo apt-get install -y xvfb xterm && xvfb-run -a -s "-screen 0 1280x800x24" cargo test -p ram-computer --locked --test live -- --ignored
+
       - name: Red team adversarial suite
         run: cargo test -p ram-sandbox --test red_team --locked && cargo test -p ram-policy --test red_team --test shell_corpus --locked
 
@@ -125,6 +131,9 @@ jobs:
 
       - name: Test the ramharness crates
         run: cargo test -p ram-protocol -p ram-events -p ram-core -p ram-seams -p ram-runtime -p ram-sandbox -p ram-tools -p ram-policy -p ram-checkpoint -p ram-context -p ram-rag -p ram-agent -p ram-mcp -p ram-computer -p ram-server -p ramharness-cli --locked --no-fail-fast
+
+      - name: Use the real screen, mouse and keyboard
+        run: cargo test -p ram-computer --locked --test live -- --ignored
 
       - name: Red team adversarial suite
         run: cargo test -p ram-sandbox --test red_team --locked && cargo test -p ram-policy --test red_team --test shell_corpus --locked

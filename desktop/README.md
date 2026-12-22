@@ -38,7 +38,7 @@ From v0.3.3 the app updates itself (ADR 0055). It checks a few seconds after it 
 downloads a newer release in the background. The sidebar then shows **Restart to update**, which
 waits while a turn is running. Settings → About has **Check for updates**. The update is the
 release's installer, signed for the Tauri updater; it runs without questions and skips the
-first-install setup of Node.js, trail and ego lite.
+first-install setup of Node.js and trail.
 
 ## Build
 

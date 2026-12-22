@@ -511,6 +511,29 @@ pub fn homebrew_git_config(bin: &Path) -> Option<PathBuf> {
 
 /// Puts `dirs` first on the sandbox's PATH and exposes them read-only: a
 /// plugin's `bin/` folder, for example.
+/// The environment of the person who runs ramharness, for commands outside
+/// the sandbox. The keys of model providers stay out: the desktop app hands
+/// them to the engine from the credential store, and a command that prints
+/// its environment would put them in the conversation.
+pub fn host_environment() -> std::collections::BTreeMap<String, String> {
+    std::env::vars_os()
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+        .filter(|(name, _)| !name.is_empty() && !name.contains('=') && !is_provider_key(name))
+        .collect()
+}
+
+fn is_provider_key(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    matches!(
+        name.as_str(),
+        "NVIDIA_API_KEY"
+            | "NIM_API_KEY"
+            | "OPENAI_API_KEY"
+            | "OPENROUTER_API_KEY"
+            | "GEMINI_API_KEY"
+    ) || name.starts_with("RAMHARNESS_") && name.ends_with("_API_KEY")
+}
+
 pub fn with_path_dirs(mut policy: SandboxPolicy, dirs: &[PathBuf]) -> SandboxPolicy {
     let dirs: Vec<PathBuf> = dirs
         .iter()

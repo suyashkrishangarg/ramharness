@@ -71,7 +71,7 @@ Copy-Item $exe $stage
 Copy-Item (Join-Path $root 'README.md') $stage
 Copy-Item (Join-Path $engine 'LICENSE') $stage
 Copy-Item (Join-Path $engine 'NOTICE') $stage
-# install.ps1 runs it after installing: Node.js, trail and ego lite.
+# install.ps1 runs it after installing: Node.js and trail.
 Copy-Item (Join-Path $PSScriptRoot 'setup-deps.ps1') $stage
 
 $zip = Join-Path $dist "$name.zip"

@@ -6,7 +6,7 @@
 ; environment changed.
 ;
 ; Then setup-deps.ps1 (bundled as a resource) installs what ramharness works
-; with: Node.js when npm is missing, trail, and the ego lite browser. Each step
+; with: Node.js when npm is missing, and trail. Each step
 ; is skipped when its tool is there; a failed step is logged to
 ; %LOCALAPPDATA%\ramharness\setup-deps.log and does not fail the install.
 ; An update from inside the app ($UpdateMode is 1, the installer ran with
@@ -18,7 +18,7 @@
 !macro NSIS_HOOK_PREINSTALL
   ${If} $UpdateMode <> 1
   ${AndIf} $PassiveMode <> 1
-    MessageBox MB_OKCANCEL|MB_ICONINFORMATION "Besides ramharness, this installs the tools it works with, unless you have them:$\r$\n$\r$\n- Node.js$\r$\n- trail$\r$\n- the ego lite browser (it asks for administrator approval)$\r$\n$\r$\nIt also adds the ramharness command to your PATH. Windows Settings, Apps removes them; for trail, run: npm uninstall -g @trailhq/trail-code" /SD IDOK IDOK ramharness_go
+    MessageBox MB_OKCANCEL|MB_ICONINFORMATION "Besides ramharness, this installs the tools it works with, unless you have them:$\r$\n$\r$\n- Node.js$\r$\n- trail$\r$\n$\r$\nIt also adds the ramharness command to your PATH. Windows Settings, Apps removes them; for trail, run: npm uninstall -g @trailhq/trail-code" /SD IDOK IDOK ramharness_go
     Abort
     ramharness_go:
   ${EndIf}
@@ -27,7 +27,7 @@
 !macro NSIS_HOOK_POSTINSTALL
   nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$d='$INSTDIR'; $$k=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment'); $$p=[string]$$k.GetValue('Path','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $$kind=if ($$k.GetValueNames() -contains 'Path') { $$k.GetValueKind('Path') } else { 'ExpandString' }; $$parts=@($$p -split ';' | Where-Object { $$_ }); if ($$parts -notcontains $$d) { $$k.SetValue('Path', (($$parts + $$d) -join ';'), $$kind); [Environment]::SetEnvironmentVariable('RAMHARNESS_PATH_CHANGED', $$null, 'User') }"`
   ${If} $UpdateMode <> 1
-    DetailPrint "Installing Node.js, trail and ego lite (this can take a few minutes)..."
+    DetailPrint "Installing Node.js and trail (this can take a few minutes)..."
     nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\setup-deps.ps1"`
   ${EndIf}
 !macroend

@@ -487,8 +487,15 @@ impl ProviderSpec {
         // Plan mode and the policy live in the switch, so a client can
         // change them between turns (`session/mode`).
         let switch = options.mode.clone().unwrap_or_default();
+        // Full access is outside the sandbox, unless this computer's owner
+        // asks for one always.
+        let unconfined = !sandbox_required();
+        let open = unconfined.then(|| Arc::new(dispatcher.unconfined(&plugin_bins())));
         let mut agent = AgentLoop::new(client, Arc::new(dispatcher), profile)
             .with_sampling(options.sampling.clone());
+        if let Some(open) = open {
+            agent = agent.with_open_dispatcher(open);
+        }
         if let Some(spec) = &options.routing.summarizer {
             agent = agent.with_summarizer(spec.chat_client()?);
         }
@@ -631,19 +638,9 @@ impl ProviderSpec {
         // The desktop is outside the sandbox: only the main agent, and only
         // when asked for.
         if options.computer_use && !options.is_subagent && options.team.is_none() {
-            match ram_computer::desktop() {
-                Ok(desktop) => {
-                    agent =
-                        agent.with_computer(Arc::new(ram_agent::computer::Computer::new(desktop)));
-                }
-                Err(reason) => ram_events::notice!("--computer-use: {reason}"),
-            }
-        }
-        // ego lite's browser runs on the host, with the user's profile: only
-        // the main agent, and only when asked for (ADR 0054).
-        if options.browser && !options.is_subagent && options.team.is_none() {
-            let open = options.allow_network || options.permission_mode.is_some();
-            agent = agent.with_external_tools(Arc::new(crate::browser::Browser::new(open)));
+            agent = agent.with_computer(Arc::new(ram_agent::computer::Computer::new(
+                ram_computer::desktop(),
+            )));
         }
         if let Some(place) = options
             .place
@@ -678,6 +675,7 @@ impl ProviderSpec {
                 Some(mode) => PolicyConfig::new(&root, mode)
                     .with_sandboxed(sandboxed)
                     .with_full_access(mode == PermissionMode::DangerFullAccess)
+                    .with_unconfined(unconfined)
                     .with_trust(trust),
                 None if managed.is_some() => {
                     let fallback = managed
@@ -984,8 +982,6 @@ pub struct AgentOptions {
     pub teams: Option<Arc<crate::team::TeamDirectory>>,
     /// Offer the `computer` tool to the main agent (ADR 0048).
     pub computer_use: bool,
-    /// Offer the `browser` tool (ego lite) to the main agent (ADR 0054).
-    pub browser: bool,
     /// The user's messages to the running turn (`session/steer`, ADR 0049).
     /// Never for a subagent.
     pub steering: Option<Arc<ram_agent::steer::Steering>>,
@@ -1058,6 +1054,19 @@ fn read_key(variable: &str) -> Option<String> {
         .filter(|value| !value.trim().is_empty())
 }
 
+/// Plugins' `bin/` folders: they go first on the shell tools' PATH.
+fn plugin_bins() -> Vec<PathBuf> {
+    ram_agent::plugins::discover(user_home().as_deref())
+        .iter()
+        .filter_map(ram_agent::plugins::Plugin::bin_dir)
+        .collect()
+}
+
+/// `RAMHARNESS_REQUIRE_SANDBOX=1`: nothing runs outside a sandbox here.
+fn sandbox_required() -> bool {
+    std::env::var("RAMHARNESS_REQUIRE_SANDBOX").is_ok_and(|value| value == "1")
+}
+
 /// The tool dispatcher for an agent session.
 ///
 /// With `sandbox_root`, sandboxed commands use
@@ -1090,12 +1099,7 @@ pub fn agent_dispatcher(
     if allow_network {
         policy = policy.with_network(ram_sandbox::NetworkMode::Allow);
     }
-    // Plugins' `bin/` folders go first on the shell tools' PATH.
-    let bins: Vec<PathBuf> = ram_agent::plugins::discover(user_home().as_deref())
-        .iter()
-        .filter_map(ram_agent::plugins::Plugin::bin_dir)
-        .collect();
-    policy = ram_tools::policy::with_path_dirs(policy, &bins);
+    policy = ram_tools::policy::with_path_dirs(policy, &plugin_bins());
     // A skill's scripts sit beside its instructions: commands may read the
     // skill folders outside the workspace, never write them.
     for root in ram_agent::skills::home_skill_roots(user_home().as_deref()) {
@@ -1108,7 +1112,7 @@ pub fn agent_dispatcher(
     let backend: Arc<dyn SandboxBackend> = if mxc.available() {
         Arc::new(mxc)
     } else {
-        if std::env::var("RAMHARNESS_REQUIRE_SANDBOX").is_ok_and(|value| value == "1") {
+        if sandbox_required() {
             return Err(
                 "no OS sandbox is available on this host and RAMHARNESS_REQUIRE_SANDBOX=1"
                     .to_string(),

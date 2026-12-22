@@ -35,7 +35,7 @@ Open a folder, then click the ramharness icon in the activity bar.
 | `ramharness.provider` | (routing file) | `raminfer`, `ollama`, `nim`, `gemini`, `openai`, `openrouter` or `compatible` |
 | `ramharness.model` | (provider default) | Model id |
 | `ramharness.permissionMode` | `workspace-write` | What runs without asking |
-| `ramharness.extraArgs` | `[]` | More `ramharness serve` flags, such as `["--allow-network"]` or `["--browser", "--allow-network"]` |
+| `ramharness.extraArgs` | `[]` | More `ramharness serve` flags, such as `["--allow-network"]` |
 | `ramharness.attachActiveContext` | `true` | Send the active file and selection with each prompt |
 | `ramharness.checkForUpdates` | `true` | Once a day, look for a newer release on GitHub and offer to install its extension |
 

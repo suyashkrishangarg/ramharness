@@ -24,8 +24,8 @@
 
 ramharness sends what you ask it to work on to the model provider you choose, and checks GitHub for a
 newer version. It has no account and no telemetry. The full text:
-[privacy policy](https://ramyaai.tech/ramharness/privacy). The installer also sets up Node.js, trail
-and the ego lite browser, which other people make and which have their own policies.
+[privacy policy](https://ramyaai.tech/ramharness/privacy). The installer also sets up Node.js
+and trail, which other people make and which have their own policies.
 
 ## Report a problem
 

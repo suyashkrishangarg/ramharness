@@ -130,6 +130,13 @@ function readJson<T>(key: string, fallback: T): T {
 let chatCounter = 0;
 const ui = readJson<SavedUi>(UI_KEY, {});
 
+/** `default` has a name of its own in the engine: left out, the chat would keep its old mode. */
+const modeParams = (chat: Chat) => ({
+  session_id: chat.sessionId,
+  plan: chat.plan,
+  permission_mode: chat.mode === 'default' ? 'sandbox-only' : chat.mode,
+});
+
 export class Store {
   version = 0;
   settings: AppSettings = loadSettings();
@@ -1052,15 +1059,11 @@ export class Store {
       );
     }
     if (Object.keys(chat.modelSettings).length) await this.sendModelSettings(chat, engine);
-    if (chat.plan || chat.mode !== this.settings.permissionMode) {
-      const params: Record<string, unknown> = { session_id: chat.sessionId, plan: chat.plan };
-      if (chat.mode !== 'default') params.permission_mode = chat.mode;
-      await engine.request('session/mode', params).catch((e) => {
-        chat.mode = this.settings.permissionMode;
-        this.emit();
-        this.toast(`Mode: ${e.message}`, 'error');
-      });
-    }
+    await engine.request('session/mode', modeParams(chat)).catch((e) => {
+      chat.mode = this.settings.permissionMode;
+      this.emit();
+      this.toast(`Mode: ${e.message}`, 'error');
+    });
     return engine;
   }
 
@@ -1314,10 +1317,10 @@ export class Store {
     if (patch.mode !== undefined) chat.mode = patch.mode;
     this.emit();
     if (chat.live && chat.sessionId) {
-      const params: Record<string, unknown> = { session_id: chat.sessionId, plan: chat.plan };
-      if (chat.mode !== 'default') params.permission_mode = chat.mode;
       try {
-        await this.engines.get(chat.project)?.request('session/mode', params);
+        await this.engines.get(chat.project)?.request('session/mode', modeParams(chat));
+        // Full access answers what the agent is already waiting to be allowed.
+        if (patch.mode === 'danger-full-access') for (const a of [...chat.approvals]) void this.resolveApproval(chat, a.id, true);
       } catch (e) {
         // The picker must show the mode the chat really has.
         Object.assign(chat, before);

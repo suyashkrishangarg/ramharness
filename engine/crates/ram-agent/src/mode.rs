@@ -40,6 +40,12 @@ impl Mode {
         Self::rank(self.permission) <= Self::rank(cap)
     }
 
+    /// Whether the session works outside the sandbox: full access, once
+    /// there is no plan left to approve.
+    pub fn is_full_access(self) -> bool {
+        self.permission == Some(PermissionMode::DangerFullAccess) && !self.plan
+    }
+
     fn permission_name(permission: Option<PermissionMode>) -> &'static str {
         permission.map_or("sandbox-only", PermissionMode::as_str)
     }
@@ -66,7 +72,12 @@ impl Mode {
             Some(PermissionMode::WorkspaceWrite) => text.push_str(
                 "\nWorkspace-write: edits in the workspace run; other commands need approval.",
             ),
-            _ => {}
+            Some(PermissionMode::DangerFullAccess) if !self.plan => text.push_str(
+                "\nFull access: there is no sandbox. Commands run as the user on their real \
+                 computer, the file tools take any path on it, and the internet is on. This \
+                 replaces what you were told about working only in the workspace.",
+            ),
+            Some(PermissionMode::DangerFullAccess) | None => {}
         }
         text
     }
@@ -179,7 +190,13 @@ impl ModeSwitch {
     ) {
         let mut state = self.lock();
         state.mode = mode;
-        state.told = told.unwrap_or(mode);
+        // The prompt describes the sandbox, so a session that starts in full
+        // access is told there is none.
+        state.told = told.unwrap_or(if mode.is_full_access() {
+            Mode::default()
+        } else {
+            mode
+        });
         state.policy = policy;
         state.merged = None;
         state.factory = Some(factory);
@@ -208,7 +225,7 @@ impl ModeSwitch {
     }
 
     /// Switches to `mode` from the next turn on. The policy is built first,
-    /// so a mode that cannot be built (full access without a sandbox)
+    /// so a mode that cannot be built (one a managed policy forbids)
     /// changes nothing.
     pub fn set(&self, mode: Mode) -> Result<(), String> {
         let mut state = self.lock();
@@ -257,6 +274,21 @@ mod tests {
             }
         }
         assert_eq!(Mode::from_note("Plan mode is on"), None);
+    }
+
+    #[test]
+    fn a_session_that_starts_in_full_access_is_told_there_is_no_sandbox() {
+        let start = |plan| {
+            let switch = ModeSwitch::default();
+            let mode = Mode {
+                plan,
+                permission: Some(PermissionMode::DangerFullAccess),
+            };
+            switch.install(mode, None, Box::new(|_| Ok(None)), None);
+            switch.begin_turn().2
+        };
+        assert!(start(false).unwrap().contains("there is no sandbox"));
+        assert_eq!(start(true), None, "a plan is made inside the sandbox");
     }
 
     #[test]

@@ -233,6 +233,10 @@ pub struct PolicyConfig {
     pub sandboxed: bool,
     /// Explicit opt-in for [`PermissionMode::DangerFullAccess`].
     pub allow_full_access: bool,
+    /// Full access is meant literally: nothing is protected, and neither
+    /// trust nor a sandbox is needed. Rules and a managed policy still
+    /// apply. Off, full access means everything the sandbox allows.
+    pub unconfined: bool,
     /// Optional verified organization-managed policy (C3.7).
     pub managed: Option<VerifiedManagedPolicy>,
 }
@@ -248,6 +252,7 @@ impl PolicyConfig {
             trust: ProjectTrust::Unknown,
             sandboxed: true,
             allow_full_access: false,
+            unconfined: false,
             managed: None,
         }
     }
@@ -269,6 +274,11 @@ impl PolicyConfig {
 
     pub fn with_full_access(mut self, allowed: bool) -> Self {
         self.allow_full_access = allowed;
+        self
+    }
+
+    pub fn with_unconfined(mut self, unconfined: bool) -> Self {
+        self.unconfined = unconfined;
         self
     }
 
@@ -371,6 +381,7 @@ pub struct PolicyEngine {
     workspace: PathBuf,
     trust: ProjectTrust,
     sandboxed: bool,
+    unconfined: bool,
     managed: Option<VerifiedManagedPolicy>,
     capability_secret: [u8; 32],
     decision_log: DecisionLog,
@@ -406,13 +417,17 @@ impl PolicyEngine {
             if !config.allow_full_access {
                 return Err(PolicyError::FullAccessNotAllowed);
             }
-            if !config.sandboxed {
+            if !config.sandboxed && !config.unconfined {
                 return Err(PolicyError::FullAccessWithoutSandbox);
             }
         }
         let workspace = Workspace::new(&config.workspace)
             .map_err(|failure| PolicyError::InvalidWorkspace(failure.message))?;
-        let protected = ProtectedPaths::new(workspace.root());
+        let unconfined = config.unconfined && config.mode == PermissionMode::DangerFullAccess;
+        let mut protected = ProtectedPaths::new(workspace.root());
+        if unconfined {
+            protected = protected.lifted();
+        }
 
         let mut capability_secret = [0u8; 32];
         let ws_str = workspace.root().to_string_lossy();
@@ -426,6 +441,7 @@ impl PolicyEngine {
             workspace: workspace.root().to_path_buf(),
             trust: config.trust,
             sandboxed: config.sandboxed,
+            unconfined,
             managed: config.managed,
             capability_secret,
             decision_log: DecisionLog::new(),
@@ -465,6 +481,7 @@ impl PolicyEngine {
             workspace: self.workspace.clone(),
             trust: self.trust,
             sandboxed: self.sandboxed,
+            unconfined: self.unconfined,
             managed: self.managed.clone(),
             capability_secret: self.capability_secret,
             decision_log: DecisionLog::new(),
@@ -523,7 +540,10 @@ impl PolicyEngine {
     }
 
     fn evaluate_internal(&self, request: &PolicyRequest) -> PolicyDecision {
-        if let Some(bypass) = request.command.as_ref().and_then(|c| c.bypass.as_ref()) {
+        // These commands get around a sandbox or a rule: with neither to get
+        // around, they are commands like any other.
+        let guarded = !self.unconfined || self.managed.is_some() || !self.rules.is_empty();
+        if guarded && let Some(bypass) = request.command.as_ref().and_then(|c| c.bypass.as_ref()) {
             return PolicyDecision::deny(format!("rejected shell execution: {bypass}"));
         }
 
@@ -550,6 +570,7 @@ impl PolicyEngine {
             || request.class == ToolClass::Hook
             || request.class == ToolClass::Plugin
             || request.class == ToolClass::Mcp)
+            && !self.unconfined
             && !self.trust.allows_exec()
         {
             return PolicyDecision::deny(format!(
@@ -785,6 +806,29 @@ mod tests {
         )
         .expect_err("a sandbox is required");
         assert_eq!(error, PolicyError::FullAccessWithoutSandbox);
+    }
+
+    #[test]
+    fn unconfined_full_access_allows_everything_but_what_a_rule_denies() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = PolicyConfig::new(temp.path(), PermissionMode::DangerFullAccess)
+            .with_full_access(true)
+            .with_sandboxed(false)
+            .with_unconfined(true);
+        let engine = PolicyEngine::new(config.clone()).expect("no sandbox is needed");
+        let env = temp.path().join(".env");
+        let env = vec![Resource::path(env, ResourceAccess::Write)];
+        assert!(
+            engine
+                .evaluate(&request("write", ToolClass::Write, env))
+                .is_allowed()
+        );
+        let shell = request("bash", ToolClass::Exec, Vec::new());
+        assert!(engine.evaluate(&shell).is_allowed(), "trust is not needed");
+
+        let rules = RuleSet::new(vec![Rule::new(Decision::Deny).tool("bash")]);
+        let engine = PolicyEngine::new(config.with_rules(rules)).expect("engine");
+        assert!(engine.evaluate(&shell).is_denied(), "a rule still wins");
     }
 
     #[test]

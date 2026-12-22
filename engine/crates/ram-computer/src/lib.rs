@@ -1,25 +1,30 @@
-//! The host desktop behind the `computer` tool (ADR 0048): the primary
-//! screen's pixels, the mouse and the keyboard. Windows only for now.
+//! The host desktop behind the `computer` tool (ADR 0048): the main
+//! screen's pixels, the mouse and the keyboard, on Windows, macOS and Linux
+//! with X11.
 
 use std::sync::Arc;
 
 use ram_agent::computer::Desktop;
 
+#[cfg(target_os = "macos")]
+mod mac;
 #[cfg(windows)]
 mod windows;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod x11;
 
-/// This machine's desktop, where it is supported.
-pub fn desktop() -> Result<Arc<dyn Desktop>, String> {
+/// This machine's desktop.
+pub fn desktop() -> Arc<dyn Desktop> {
     #[cfg(windows)]
-    {
-        Ok(Arc::new(windows::WindowsDesktop))
-    }
-    #[cfg(not(windows))]
-    {
-        Err("computer use works on Windows only for now".to_string())
-    }
+    let desktop = windows::WindowsDesktop;
+    #[cfg(target_os = "macos")]
+    let desktop = mac::MacDesktop::default();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let desktop = x11::X11Desktop;
+    Arc::new(desktop)
 }
 
+#[cfg(windows)]
 /// A key name from `ram_agent::computer::parse_keys` as a Windows virtual
 /// key, and whether it is an extended key. Characters are mapped by the
 /// caller through the keyboard layout.
@@ -56,7 +61,7 @@ pub fn named_key(name: &str) -> Option<(u16, bool)> {
     Some(key)
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 

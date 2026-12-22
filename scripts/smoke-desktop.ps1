@@ -5,7 +5,7 @@ Installs the built Windows installer on a throwaway machine and checks what it l
 .DESCRIPTION
 Checks that both programs carry their product details, that the command runs, and that the app opens
 and stays open; saves a picture of the screen in dist\smoke. It installs for the current user, so it
-refuses to run outside CI. /UPDATE leaves out Node.js, trail and ego lite.
+refuses to run outside CI. /UPDATE leaves out Node.js and trail.
 #>
 $ErrorActionPreference = 'Stop'
 if (-not $env:CI) { throw 'This installs ramharness on the machine; it runs in CI only.' }

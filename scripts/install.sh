@@ -11,11 +11,10 @@
 #   bash install.sh --version v0.3.2 --dir /opt/ramharness/bin
 #   bash install.sh --app                 # the desktop app too: into Applications on a Mac; on Linux
 #                                         # as a .deb or .rpm (asks for sudo), else as an AppImage
-#   bash install.sh --no-deps             # skip trail and ego lite; --deps-only does just those
+#   bash install.sh --no-deps             # skip trail; --deps-only does just that
 #
 # Afterwards it installs trail (`npm install -g @trailhq/trail-code`, when npm is there; on macOS
-# Node.js comes from Homebrew when it is missing) and, on macOS, the ego lite browser with ego
-# lite's own install script (https://github.com/citrolabs/ego-lite). ego lite has no Linux build.
+# Node.js comes from Homebrew when it is missing).
 set -euo pipefail
 
 repo="suyashkrishangarg/ramharness"
@@ -178,17 +177,4 @@ elif command -v npm >/dev/null 2>&1; then
     echo "trail: npm could not install it (a root-owned npm prefix needs 'npm config set prefix ~/.local'); install it later."
 else
   echo "trail: skipped, npm is not installed. Install Node.js, then: npm install -g @trailhq/trail-code"
-fi
-if [ "$os" = macos ]; then
-  if command -v ego-browser >/dev/null 2>&1 || [ -d "/Applications/ego lite.app" ] || [ -d "$HOME/Applications/ego lite.app" ]; then
-    echo "ego lite: found."
-  else
-    echo "ego lite: installing with its own install script..."
-    ego="$work/ego-install.sh"
-    if curl -fsSL -o "$ego" https://raw.githubusercontent.com/citrolabs/ego-lite/main/skills/ego-browser/scripts/install.sh; then
-      sh "$ego" || echo "ego lite: its installer failed; see https://lite.ego.app to install it by hand."
-    else
-      echo "ego lite: could not download its install script; see https://lite.ego.app."
-    fi
-  fi
 fi

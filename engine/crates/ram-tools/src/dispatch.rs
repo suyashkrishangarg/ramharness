@@ -227,6 +227,8 @@ pub struct ToolDispatcher {
     standby: Arc<crate::standby::Standby>,
     /// Files this session read or changed, for `write`'s check.
     reads: Arc<crate::write::ReadLedger>,
+    /// Full access: no sandbox and no path limits ([`Self::unconfined`]).
+    open: bool,
 }
 
 impl std::fmt::Debug for ToolDispatcher {
@@ -265,7 +267,30 @@ impl ToolDispatcher {
             limits: Limits::default(),
             standby: Arc::new(crate::standby::Standby::new()),
             reads: Arc::new(crate::write::ReadLedger::default()),
+            open: false,
         })
+    }
+
+    /// The same tools without limits, for full access: commands run as the
+    /// user on the real computer, with their own environment and the
+    /// network, and the file tools take any path. Files already read count
+    /// as read. `bins` go first on the commands' PATH.
+    pub fn unconfined(&self, bins: &[PathBuf]) -> Self {
+        let root = self.workspace.root();
+        let mut policy = SandboxPolicy::new(root).with_network(ram_sandbox::NetworkMode::Allow);
+        policy.environment = crate::policy::host_environment();
+        policy.allow_unconfined = true;
+        Self {
+            workspace: self.workspace.clone().opened(),
+            protected: ProtectedPaths::new(root).lifted(),
+            policy: crate::policy::with_path_dirs(policy, bins),
+            backend: Arc::new(ram_sandbox::LocalBackend::new()),
+            shells: self.shells.clone(),
+            limits: self.limits.clone(),
+            standby: Arc::new(crate::standby::Standby::new()),
+            reads: self.reads.clone(),
+            open: true,
+        }
     }
 
     /// A copy with more folders added (`/add-dir` during a session). The
@@ -280,6 +305,7 @@ impl ToolDispatcher {
             limits: self.limits.clone(),
             standby: self.standby.clone(),
             reads: self.reads.clone(),
+            open: self.open,
         }
         .with_added_dirs(dirs)
     }
@@ -289,6 +315,9 @@ impl ToolDispatcher {
     /// `.env` and startup files are protected as the workspace's are.
     pub fn with_added_dirs(mut self, dirs: &[PathBuf]) -> Result<Self, ToolFailure> {
         self.workspace = self.workspace.with_added(dirs)?;
+        if self.open {
+            return Ok(self);
+        }
         let added = self.workspace.added().to_vec();
         self.protected = ProtectedPaths::new(self.workspace.root()).with_added(&added);
         for dir in &added {
@@ -739,12 +768,13 @@ impl ToolDispatcher {
                         ),
                     }));
                 }
-                let allowed = match access {
-                    ResourceAccess::Read => self.policy.allows_read(&path),
-                    ResourceAccess::Write | ResourceAccess::Execute => {
-                        self.policy.allows_write(&path)
-                    }
-                };
+                let allowed = self.open
+                    || match access {
+                        ResourceAccess::Read => self.policy.allows_read(&path),
+                        ResourceAccess::Write | ResourceAccess::Execute => {
+                            self.policy.allows_write(&path)
+                        }
+                    };
                 if !allowed {
                     return Err(self.denied(
                         &path,

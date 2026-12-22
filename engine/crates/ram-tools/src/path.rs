@@ -66,6 +66,8 @@ impl PathFailure {
 pub struct Workspace {
     root: PathBuf,
     added: Vec<PathBuf>,
+    /// Full access: any path on the computer is allowed.
+    open: bool,
 }
 
 impl Workspace {
@@ -89,7 +91,14 @@ impl Workspace {
         Ok(Self {
             root,
             added: Vec::new(),
+            open: false,
         })
+    }
+
+    /// The same workspace, with every path on the computer allowed.
+    pub fn opened(mut self) -> Self {
+        self.open = true;
+        self
     }
 
     /// Adds folders the file tools may also use; each must be an existing
@@ -115,7 +124,9 @@ impl Workspace {
 
     /// Whether `path` is inside the root or an added folder.
     fn contains(&self, path: &Path) -> bool {
-        path_is_within(path, &self.root) || self.added.iter().any(|dir| path_is_within(path, dir))
+        self.open
+            || path_is_within(path, &self.root)
+            || self.added.iter().any(|dir| path_is_within(path, dir))
     }
 
     /// Resolves `raw` to an absolute, canonical path inside the workspace.
@@ -280,6 +291,8 @@ pub struct ProtectedPaths {
     home: Option<PathBuf>,
     /// Folders added to the workspace: protected as the workspace is.
     added: Vec<PathBuf>,
+    /// Full access: nothing is protected.
+    lifted: bool,
 }
 
 impl ProtectedPaths {
@@ -288,6 +301,7 @@ impl ProtectedPaths {
             workspace: workspace.into(),
             home: home_dir(),
             added: Vec::new(),
+            lifted: false,
         }
     }
 
@@ -296,7 +310,14 @@ impl ProtectedPaths {
             workspace: workspace.into(),
             home,
             added: Vec::new(),
+            lifted: false,
         }
+    }
+
+    /// Protects nothing (full access).
+    pub fn lifted(mut self) -> Self {
+        self.lifted = true;
+        self
     }
 
     /// Protects the git internals, `.env` files and the like in `dirs` as
@@ -307,6 +328,9 @@ impl ProtectedPaths {
     }
 
     pub fn is_protected(&self, path: &Path) -> bool {
+        if self.lifted {
+            return false;
+        }
         let path_text = normalized_text(path).to_ascii_lowercase();
         let has_proc = (path_text.contains("\\proc\\") || path_text.contains("/proc/"))
             && (path_text.contains("mem") || path_text.contains("kcore"));

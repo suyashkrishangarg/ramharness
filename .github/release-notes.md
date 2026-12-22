@@ -2,10 +2,13 @@
 
 - **The desktop app on a Mac.** For Apple silicon and Intel, macOS 13 or newer, with an installer that brings the app and the command, and with the Mac's own window buttons, menu bar and ⌘ shortcuts. It finds the tools your terminal finds, and it updates itself.
 - **The desktop app on Linux.** As a `.deb`, an `.rpm` and an AppImage, for x64 and arm64. It updates itself too.
-- **Full access works.** Choosing it in a chat was refused when new chats start in another mode, in the app and in the terminal.
+- **Full access means full access.** In this mode there is no sandbox any more: the agent may use any file, run any command as you, and use the internet, without asking. That goes for `--permission-mode danger-full-access` too, so choose it only when you mean it. It can be chosen in any chat, also while the agent works; before, the choice was refused when new chats started in another mode.
+- **"Sandbox only" works.** Choosing it in a chat did nothing.
 - **VS Code replies are formatted.** Headings, lists, tables and code show as they should, and tool output leaves out ramharness's own bookkeeping lines.
 - **Terminal chat.** `/btw` asks something on the side without adding it to the conversation, and `/memory` shows what is remembered. Notes about retries no longer break the screen, and long prompts break between words.
 - **Windows files say who they are.** Each program carries its name, version and publisher, and the installer lists the other tools it adds before it starts.
+- **Computer use on a Mac and on Linux.** The agent can see the screen and use the mouse and keyboard there too. A Mac asks for Screen Recording and Accessibility; Linux needs an X11 session, not Wayland.
+- **ego lite is gone.** The installers no longer add it, and the `browser` tool and `--browser` are removed. If an earlier version installed ego lite and you do not use it, uninstall it like any other app.
 - **A new app icon**, the pixel sprout, and a window that fits small screens.
 
 ## Install (Windows 10/11, x64)
@@ -15,7 +18,7 @@ Download **[ramharness-setup-x64.exe](https://github.com/suyashkrishangarg/ramha
 - **the desktop app**, with a Start menu entry;
 - **the `ramharness` command** for the terminal (`ramharness chat`), added to your PATH. Open a new terminal after installing.
 
-It installs for your user only into `%LOCALAPPDATA%\ramharness`. Then it installs Node.js (if npm is missing), trail and the ego lite browser; ego lite's own installer asks for administrator approval. A step that fails is logged in `%LOCALAPPDATA%\ramharness\setup-deps.log` and does not stop the install. To uninstall, go to Windows Settings → Apps; that also removes it from PATH. The installer is not code-signed yet ([code signing policy](https://github.com/suyashkrishangarg/ramharness/blob/main/docs/code-signing-policy.md)), so Windows SmartScreen may warn about an unknown publisher: choose **More info → Run anyway**. Installing from PowerShell checks the file's SHA-256 for you instead:
+It installs for your user only into `%LOCALAPPDATA%\ramharness`. Then it installs Node.js (if npm is missing) and trail. A step that fails is logged in `%LOCALAPPDATA%\ramharness\setup-deps.log` and does not stop the install. To uninstall, go to Windows Settings → Apps; that also removes it from PATH. The installer is not code-signed yet ([code signing policy](https://github.com/suyashkrishangarg/ramharness/blob/main/docs/code-signing-policy.md)), so Windows SmartScreen may warn about an unknown publisher: choose **More info → Run anyway**. Installing from PowerShell checks the file's SHA-256 for you instead:
 
 ```powershell
 gh release download {TAG} --repo suyashkrishangarg/ramharness --pattern install.ps1 --dir $env:TEMP --clobber
@@ -28,7 +31,7 @@ Add an API key in the app under Settings → Providers (NVIDIA NIM, OpenAI, Open
 
 ## Install (macOS 13 or newer)
 
-Download the installer for **[Apple silicon](https://github.com/suyashkrishangarg/ramharness/releases/download/{TAG}/ramharness-macos-arm64.pkg)** (M1 and later) or **[Intel](https://github.com/suyashkrishangarg/ramharness/releases/download/{TAG}/ramharness-macos-x64.pkg)** and open it. It puts the app in Applications and the `ramharness` command in `/usr/local/bin`, then sets up trail (when Node.js is there) and ego lite in the background.
+Download the installer for **[Apple silicon](https://github.com/suyashkrishangarg/ramharness/releases/download/{TAG}/ramharness-macos-arm64.pkg)** (M1 and later) or **[Intel](https://github.com/suyashkrishangarg/ramharness/releases/download/{TAG}/ramharness-macos-x64.pkg)** and open it. It puts the app in Applications and the `ramharness` command in `/usr/local/bin`, then sets up trail (when Node.js is there) in the background.
 
 Apple has not checked this installer, so macOS stops it the first time: open it once, then go to System Settings → Privacy & Security and choose **Open Anyway**. This command does the same without that step:
 
@@ -50,7 +53,7 @@ The `.deb` and `.rpm` bring the app, the `ramharness` command and Bubblewrap, wh
 gh release download {TAG} --repo suyashkrishangarg/ramharness --pattern install.sh && bash install.sh
 ```
 
-It picks the tarball for your machine, checks its SHA-256 and puts `ramharness` in `~/.local/bin`. Then it installs trail with npm and, on macOS, ego lite (`--no-deps` skips both). On Linux the sandbox needs Bubblewrap (`sudo apt install bubblewrap slirp4netns`).
+It picks the tarball for your machine, checks its SHA-256 and puts `ramharness` in `~/.local/bin`. Then it installs trail with npm (`--no-deps` skips it). On Linux the sandbox needs Bubblewrap (`sudo apt install bubblewrap slirp4netns`).
 
 ## Other downloads
 

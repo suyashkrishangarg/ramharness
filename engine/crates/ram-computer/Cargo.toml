@@ -17,5 +17,14 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+image = { workspace = true, features = ["png"] }
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+x11rb = { version = "0.13", features = ["xtest"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
 [lints]
 workspace = true

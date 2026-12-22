@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs as root after the app is in /Applications: hands the app to the person who installs it, so
-# that it can update itself, puts `ramharness` on the PATH, and starts the set-up of trail and ego
-# lite in the background (log: ~/Library/Logs/ramharness-setup.log).
+# that it can update itself, puts `ramharness` on the PATH, and starts the set-up of trail in the
+# background (log: ~/Library/Logs/ramharness-setup.log).
 app=/Applications/ramharness.app
 user="$(stat -f %Su /dev/console)"
 [ "$user" != root ] || user="${USER:-root}"

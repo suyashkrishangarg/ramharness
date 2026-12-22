@@ -19,7 +19,8 @@ optional rule suggestion.
 The order is fixed:
 
 1. **Protected paths.** Any path resource that `ProtectedPaths` marks is
-   denied, even inside the workspace and even in `danger-full-access`.
+   denied, even inside the workspace. `danger-full-access` lifts this and the
+   trust check below (`PolicyConfig::with_unconfined`, ADR 0061).
 2. **Project trust.** An executable call is denied while the project is
    `Unknown` or `Untrusted`. Reads and writes are still evaluated normally.
 3. **Rules.** Deny beats ask beats allow. An allow rule only applies when it
@@ -38,7 +39,8 @@ deny, never an allow.
 | `danger-full-access` | allow | allow | allow | allow |
 
 `danger-full-access` is rejected unless `PolicyConfig::allow_full_access` is
-set and a sandbox is selected. `workspace-write` without a sandbox asks for
+set. A session runs it outside the sandbox; with
+`RAMHARNESS_REQUIRE_SANDBOX=1` it stays inside. `workspace-write` without a sandbox asks for
 writes. This is the "no auto mode without a sandbox" rule from `Rules.md`.
 
 ## 3. Rule schema

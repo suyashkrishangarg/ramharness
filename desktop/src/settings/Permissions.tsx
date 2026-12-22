@@ -32,14 +32,11 @@ export function Permissions() {
         <Row title="Plan first" desc="New chats start in plan mode: read, then propose.">
           <Switch on={v.planByDefault} onChange={(x) => s.update({ planByDefault: x })} />
         </Row>
-        <Row title="Network" desc="Let commands, web fetch and web search use the internet.">
+        <Row title="Network" desc="Let commands, web fetch and web search use the internet. Full access always has it.">
           <Switch on={v.allowNetwork} onChange={(x) => s.update({ allowNetwork: x })} />
         </Row>
-        <Row title="Computer use" desc="Offer a tool that takes screenshots and uses the mouse and keyboard on this desktop, outside the sandbox.">
+        <Row title="Computer use" desc="Offer a tool that takes screenshots and uses the mouse and keyboard on this desktop, outside the sandbox. A Mac asks you to allow it; Linux needs an X11 session.">
           <Switch on={v.computerUse} onChange={(x) => s.update({ computerUse: x })} />
-        </Row>
-        <Row title="Browser" desc="Offer a tool that drives the ego lite browser on this computer, outside the sandbox. Needs ego lite installed and the network on.">
-          <Switch on={v.browser} onChange={(x) => s.update({ browser: x })} />
         </Row>
         <Row title="Images for every model" desc="Offer the image viewer even when the model's name does not say it reads images.">
           <Switch on={v.vision} onChange={(x) => s.update({ vision: x })} />

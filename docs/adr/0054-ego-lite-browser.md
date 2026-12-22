@@ -1,5 +1,9 @@
 # ADR 0054: A browser tool on ego lite
 
+> **Withdrawn, 22 December 2026** (the owner's decision): the `browser` tool, `--browser` and the
+> installers' ego lite step are removed. Computer use (ADR 0048) covers a signed-in browser, and the
+> Playwright connector a fresh one.
+
 Status: Accepted, 21 December 2026.
 
 ## Context

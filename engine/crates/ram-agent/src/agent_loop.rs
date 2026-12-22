@@ -125,6 +125,13 @@ pub struct AgentLoop {
     /// The model that answered last (`provider:model`), and context
     /// `PostModelSwitch` hooks added for the next step.
     model_state: Arc<std::sync::Mutex<ModelState>>,
+    /// The tools of full access, outside the sandbox; `None` keeps every
+    /// mode inside it.
+    open_dispatcher: Option<Arc<ToolDispatcher>>,
+    /// The running turn's sandboxed tools, to return to from full access.
+    confined: Option<Arc<ToolDispatcher>>,
+    /// The permission mode the running turn is in.
+    permission: Option<ram_policy::PermissionMode>,
     /// The session's switchable mode (plan, permissions); read as each
     /// turn starts.
     mode: Option<Arc<crate::mode::ModeSwitch>>,
@@ -212,12 +219,36 @@ impl AgentLoop {
             model_state: Arc::default(),
             mode: None,
             model_switch: None,
+            open_dispatcher: None,
+            confined: None,
+            permission: None,
             sampling: Arc::default(),
             prompt_shell: None,
             session_dirs: None,
             mode_note: None,
             unplanned: None,
         }
+    }
+
+    /// The tools to use while the session is in full access
+    /// ([`ToolDispatcher::unconfined`]).
+    pub fn with_open_dispatcher(mut self, dispatcher: Arc<ToolDispatcher>) -> Self {
+        self.open_dispatcher = Some(dispatcher);
+        self
+    }
+
+    /// Uses the tools `mode` allows: full access works outside the sandbox,
+    /// except while planning, which changes nothing.
+    fn enter(&mut self, mode: crate::mode::Mode) {
+        self.permission = mode.permission;
+        let confined = self
+            .confined
+            .get_or_insert_with(|| self.dispatcher.clone())
+            .clone();
+        self.dispatcher = match &self.open_dispatcher {
+            Some(open) if mode.is_full_access() => open.clone(),
+            _ => confined,
+        };
     }
 
     /// Takes plan mode and the policy from `switch` at the start of each
@@ -1197,6 +1228,7 @@ impl AgentLoop {
                 }
                 self.profile = *unplanned;
                 let mode = switch.mode();
+                self.enter(mode);
                 note(
                     crate::mode::NOTE_SOURCE,
                     mode.note(),
@@ -1206,6 +1238,27 @@ impl AgentLoop {
                 )
                 .await?;
                 switch.told(mode);
+            }
+            // The user changed the permission mode while the agent works: it
+            // counts from here, not from the next prompt.
+            if let Some(switch) = self.mode.clone()
+                && switch.mode().permission != self.permission
+                && switch.mode().plan == self.profile.plan_mode
+            {
+                let (mode, policy, text) = switch.begin_turn();
+                self.policy = policy;
+                self.enter(mode);
+                if let Some(text) = text {
+                    note(
+                        crate::mode::NOTE_SOURCE,
+                        text,
+                        &mut messages,
+                        &events,
+                        &cancel,
+                    )
+                    .await?;
+                    switch.told(mode);
+                }
             }
             if let Some(text) = self.monitors.as_ref().and_then(|m| m.take_output()) {
                 note("monitor", text, &mut messages, &events, &cancel).await?;
@@ -2697,8 +2750,10 @@ impl TurnProvider for AgentLoop {
         if let Some(client) = self.model_switch.as_ref().and_then(|s| s.client()) {
             this.client = client;
         }
+        let mut started = None;
         if let Some(switch) = &self.mode {
             let (mode, policy, note) = switch.begin_turn();
+            started = Some(mode);
             this.unplanned = mode.plan.then(|| Box::new(this.profile.clone()));
             this.profile = this.profile.with_plan_mode(mode.plan);
             this.policy = policy;
@@ -2710,6 +2765,9 @@ impl TurnProvider for AgentLoop {
                 Ok(None) => {}
                 Err(err) => ram_events::notice!("/add-dir folders not applied: {}", err.render()),
             }
+        }
+        if let Some(mode) = started {
+            this.enter(mode);
         }
         Box::pin(async move {
             let hooks = this.hooks.clone();

@@ -86,3 +86,15 @@ sharp than the screen.
 - No test clicks or types on the real desktop. No real screenshot was sent to a cloud model.
 - A live Gemini 3.5 Flash Lite run with `--computer-use` in read-only mode, with no approver,
   checked that the API accepts the tool's schema and that the call was denied before any capture.
+
+## Addendum, 22 December 2026: macOS and Linux
+
+- **macOS:** `screencapture` for the picture, scaled to points, and CoreGraphics events for the
+  mouse and keyboard. The person allows Screen Recording and Accessibility once, for the app or
+  terminal that started ramharness; without them each call says what to turn on.
+- **Linux:** the X11 root window and the XTEST extension, in Rust, so nothing is installed. A
+  character the layout lacks is put on a free key for a moment. A Wayland desktop hides the screen
+  from X11 programs, so there each call says to choose an X11 session.
+- The tool is offered wherever `--computer-use` is on; a desktop that cannot be used says why.
+- `ram-computer/tests/live.rs` moves the mouse, types into a program and reads the text back. CI
+  runs it on Linux (Xvfb), macOS and Windows.

@@ -32,14 +32,12 @@ decision record (ADR) in [adr/](adr/), which explains the design and how it was 
 **From a release (Windows 10/11 x64).** Download and run
 [ramharness-setup-x64.exe](https://github.com/suyashkrishangarg/ramharness/releases/latest/download/ramharness-setup-x64.exe). It installs the desktop app and the `ramharness`
 command together, for your user only, and adds `ramharness` to your PATH. Then it installs the
-tools ramharness works with, skipping any you have: Node.js (when npm is missing), trail, and the
-ego lite browser (its installer asks for administrator approval once, and ego lite shows a short
-onboarding the first time). A step that fails is logged in
+tools ramharness works with, skipping any you have: Node.js (when npm is missing) and trail. A step that fails is logged in
 `%LOCALAPPDATA%\ramharness\setup-deps.log` and does not stop the install; run
 `setup-deps.ps1` from the install folder to try again. Uninstall from Windows Settings → Apps.
 
 **CLI only (servers, CI).** The script checks the download's SHA-256, adds ramharness to your
-user PATH and runs the same setup of Node.js, trail and ego lite (`-NoDependencies` skips it):
+user PATH and runs the same setup of Node.js and trail (`-NoDependencies` skips it):
 
 ```powershell
 gh release download --repo suyashkrishangarg/ramharness --pattern install.ps1 --dir $env:TEMP --clobber
@@ -57,8 +55,8 @@ On Linux the sandbox needs Bubblewrap (`sudo apt install bubblewrap slirp4netns`
 
 **The desktop app on a Mac (macOS 13 or newer, from v0.4.1).** Open `ramharness-macos-arm64.pkg`
 (Apple silicon) or `ramharness-macos-x64.pkg` (Intel) from the release. It puts the app in
-Applications and `ramharness` in `/usr/local/bin`, then sets up trail (when Node.js is there) and ego
-lite in the background (`~/Library/Logs/ramharness-setup.log`). Apple has not checked it, so macOS
+Applications and `ramharness` in `/usr/local/bin`, then sets up trail (when Node.js is there) in
+the background (`~/Library/Logs/ramharness-setup.log`). Apple has not checked it, so macOS
 stops a copy downloaded with a browser the first time: open it once, then choose **Open Anyway** in
 System Settings → Privacy & Security. Closing the window leaves the app in the Dock; ⌘Q ends it.
 
@@ -288,7 +286,7 @@ protected even inside the workspace: git internals, `.env` files, and shell star
 |---|---|
 | `read-only` | Reads run; changes and commands are asked about |
 | `workspace-write` | Changes inside the workspace run; the rest is asked about |
-| `danger-full-access` | Everything runs (the sandbox still applies) |
+| `danger-full-access` | Everything runs, outside the sandbox: any file on the computer, any command as you, and the internet. Only your own `deny` and `ask` rules, a managed policy and plan mode still hold ([ADR 0061](adr/0061-full-access.md)) |
 
 Without a mode, the sandbox is the only boundary. A call the policy marks "ask" is asked about:
 - in `chat`, on the screen;
@@ -495,21 +493,14 @@ without changes.
 - **The web.** `web_fetch` reads a page as clean text, in parts for long pages. `web_search`
   searches without a key (DuckDuckGo), or uses Brave with `BRAVE_SEARCH_API_KEY` or your own
   SearXNG with `RAMHARNESS_SEARXNG_URL`. Both need `--allow-network`.
-- **A browser.** `--browser` gives the agent the `browser` tool, which drives
-  [ego lite](https://github.com/citrolabs/ego-lite), a Chromium browser for agents, on this
-  computer, where you may be signed in (Windows and macOS; ADR 0054). Install ego lite first
-  (`npx skills add citrolabs/ego-lite`, then its install script, or from https://lite.ego.app),
-  so `ego-browser` is on PATH, or set `RAMHARNESS_EGO_BROWSER` to its full path. The model reads
-  `ego-browser`'s own guide, then sends it short scripts. It runs outside the sandbox, so each
-  call is asked about unless a mode or a `browser` rule allows it, and it needs
-  `--allow-network` or a permission mode. In VS Code, add `"--browser", "--allow-network"` to
-  `ramharness.extraArgs`.
-- **A fresh browser.** The Playwright connector gives clicking, typing and screenshots in a new,
+- **A browser.** The Playwright connector gives clicking, typing and screenshots in a new,
   empty browser.
 - **The desktop.** `--computer-use` gives vision models the `computer` tool: screenshots, clicks,
   typing, keys, scrolling and dragging on the real desktop. It runs outside the sandbox, so each
   call goes through the permission policy and is asked about unless a mode or rule allows it.
-  Windows only for now (ADR 0048).
+  It works on Windows, on a Mac (allow ramharness, or your terminal, under Screen Recording and
+  Accessibility in System Settings → Privacy & Security) and on Linux with an X11 session; a
+  Wayland desktop does not let programs do this (ADR 0048).
 
 ## 15. Background work and schedules
 
