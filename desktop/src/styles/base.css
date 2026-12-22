@@ -11,6 +11,7 @@ button:disabled { cursor: default; }
 input, textarea, select { font: inherit; color: inherit; }
 a { color: inherit; }
 ::placeholder { color: var(--muted); opacity: 1; }
+input, textarea, [contenteditable] { user-select: text; }
 ::selection { background: var(--accent); color: var(--on-accent); }
 :focus-visible { outline: 2px solid var(--sea); outline-offset: 1px; border-radius: var(--r-xs); }
 .reduce-motion *, .reduce-motion *::before, .reduce-motion *::after { animation: none !important; transition: none !important; }
