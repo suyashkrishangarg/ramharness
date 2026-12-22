@@ -18,8 +18,9 @@ pid="$(pgrep -x ramharness-desktop)" || { echo "The app is not running." >&2; ex
 echo "running as $pid"
 screencapture -x "$out/start.png" || echo "no screen picture here"
 # Closing the window must not end the app, and opening it again must bring the window back.
-osascript -e 'tell application "System Events" to tell process "ramharness-desktop" to get {name, position, size} of windows' ||
+osascript -e 'tell application "System Events" to tell process "ramharness-desktop" to get {name, position, size} of windows' | tee "$out/window.txt" ||
   echo "no permission to read the windows"
+! grep -q -- ', -' "$out/window.txt" || { echo "The window starts off the screen." >&2; exit 1; }
 osascript -e 'tell application "System Events" to tell process "ramharness-desktop" to keystroke "w" using command down' &&
   sleep 2 && screencapture -x "$out/closed.png" || true
 kill -0 "$pid" || { echo "Closing the window ended the app." >&2; exit 1; }
@@ -33,4 +34,5 @@ kill "$pid"
 
 # What the installer set up in the background.
 sleep 20
-cat "$HOME/Library/Logs/ramharness-setup.log" || true
+cat "$HOME/Library/Logs/ramharness-setup.log"
+grep -q "^trail:" "$HOME/Library/Logs/ramharness-setup.log" || { echo "The set-up after the install did not run." >&2; exit 1; }

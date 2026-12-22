@@ -97,16 +97,25 @@ pub fn stay_in_tray(state: tauri::State<'_, StayInTray>, on: bool) {
     state.0.store(on, Ordering::Relaxed);
 }
 
-/// Makes the window no larger than the free part of its screen, and centres it.
+/// Keeps the window inside the free part of its screen: smaller if it must be, and centred.
 fn fit(window: &tauri::WebviewWindow) {
-    let (Ok(Some(screen)), Ok(outer), Ok(inner)) =
-        (window.current_monitor(), window.outer_size(), window.inner_size())
-    else {
+    let (Ok(Some(screen)), Ok(at), Ok(outer), Ok(inner)) = (
+        window.current_monitor(),
+        window.outer_position(),
+        window.outer_size(),
+        window.inner_size(),
+    ) else {
         return;
     };
     let area = screen.work_area();
     let free = area.size;
-    if outer.width <= free.width && outer.height <= free.height {
+    // A Mac makes the window smaller by itself, but leaves it where the larger one was.
+    let inside = |at: i32, size: u32, start: i32, room: u32| {
+        at >= start && at + size as i32 <= start + room as i32
+    };
+    if inside(at.x, outer.width, area.position.x, free.width)
+        && inside(at.y, outer.height, area.position.y, free.height)
+    {
         return;
     }
     // The size that is set leaves out the window's frame.

@@ -16,13 +16,14 @@ chown -R "$user:staff" "$app"
 
 uid="$(id -u "$user")"
 home="$(dscl . -read "/Users/$user" NFSHomeDirectory | cut -d' ' -f2-)"
-mine="$(mktemp -d)"
+# Not in $TMPDIR: that is the installer's, and the person cannot read it.
+mine="$(mktemp -d /tmp/ramharness.XXXXXX)"
 cp "$(dirname "$0")/install.sh" "$mine/"
 chown -R "$user" "$mine"
 mkdir -p "$home/Library/Logs"
 log="$home/Library/Logs/ramharness-setup.log"
 touch "$log" && chown "$user" "$log"
 # A login shell: Homebrew's folders are on the person's PATH, not on the installer's.
-launchctl asuser "$uid" sudo -u "$user" -H /bin/zsh -lc "bash '$mine/install.sh' --deps-only; rm -rf '$mine'" \
+launchctl asuser "$uid" sudo -u "$user" -H /usr/bin/env -u TMPDIR /bin/zsh -lc "bash '$mine/install.sh' --deps-only; rm -rf '$mine'" \
   > "$log" 2>&1 < /dev/null &
 exit 0
