@@ -55,6 +55,10 @@ To try a release without publishing: `gh workflow run release -f tag=v0.4.1 -f d
 files are attached to the run. Or run `scripts/release-assets.ps1` locally: the files land in
 `dist/release/`. Without the key it builds the installer with no updater files and warns.
 
+When that run is green, publish exactly its files, without building them again:
+`gh workflow run release -f tag=v0.4.1 -f from_run=<run id>`. It takes a minute or two, and the
+release points at the commit the dry run built.
+
 ## After publishing
 
 - The desktop app finds the new `latest.json` the next time it starts (a quiet check after 8 s) or

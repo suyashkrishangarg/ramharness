@@ -56,6 +56,8 @@ jobs:
       - name: Cache Rust builds
         uses: Swatinem/rust-cache@v2
         with:
+          # Shared with the release workflow, which only reads it.
+          shared-key: app
           cache-on-failure: true
           workspaces: |
             engine -> target
@@ -114,6 +116,8 @@ jobs:
       - name: Cache Rust builds
         uses: Swatinem/rust-cache@v2
         with:
+          # Shared with the release workflow, which only reads it.
+          shared-key: app
           cache-on-failure: true
           workspaces: |
             engine -> target
@@ -165,6 +169,8 @@ jobs:
       - name: Cache Rust builds
         uses: Swatinem/rust-cache@v2
         with:
+          # Shared with the release workflow, which only reads it.
+          shared-key: app
           cache-on-failure: true
           workspaces: |
             engine -> target
