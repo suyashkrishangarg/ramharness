@@ -1478,6 +1478,10 @@ fn list_mcp(args: &ListArgs) -> anyhow::Result<()> {
     let home = ram_server::provider::user_home();
     // `run` trusts the folder it starts in, so list what it would load.
     let (servers, skipped) = ram_mcp::discover(&workspace, home.as_deref(), true);
+    let signed_in = |server: &ram_mcp::ServerConfig, url: &str| {
+        (server.auth_dir.as_ref())
+            .is_some_and(|dir| ram_mcp::auth::FileStore::new(dir, url).exists())
+    };
     if args.json {
         let list: Vec<Value> = servers
             .iter()
@@ -1486,12 +1490,15 @@ fn list_mcp(args: &ListArgs) -> anyhow::Result<()> {
                 match &server.url {
                     Some(url) => json!({
                         "name": server.name,
+                        "transport": "http",
                         "url": url,
+                        "signed_in": signed_in(server, url),
                         "headers": server.headers.keys().collect::<Vec<_>>(),
                         "source": server.source.display().to_string(),
                     }),
                     None => json!({
                         "name": server.name,
+                        "transport": "stdio",
                         "command": server.command,
                         "args": server.args,
                         "env": server.env.keys().collect::<Vec<_>>(),
@@ -1514,14 +1521,14 @@ fn list_mcp(args: &ListArgs) -> anyhow::Result<()> {
     for server in &servers {
         match &server.url {
             Some(url) => {
-                let signed_in = server
-                    .auth_dir
-                    .as_ref()
-                    .is_some_and(|dir| ram_mcp::auth::FileStore::new(dir, url).exists());
                 println!(
                     "{}  {url} (http{})",
                     server.name,
-                    if signed_in { ", signed in" } else { "" }
+                    if signed_in(server, url) {
+                        ", signed in"
+                    } else {
+                        ""
+                    }
                 );
             }
             None => println!(

@@ -7,7 +7,7 @@ import { Row, confirmAction } from '../components/common';
 import * as Icon from '../components/icons';
 import { Loading, Page, Section, useCli } from './parts';
 
-interface McpServer { name: string; transport: string; url?: string; command?: string[] | string; signed_in?: boolean }
+interface McpServer { name: string; transport: string; url?: string; command?: string; args?: string[]; signed_in?: boolean }
 interface Connector { name: string; title: string; description: string; category: string; transport: string; auth: string; added: boolean; requires: string | null; docs?: string }
 
 export function Connectors() {
@@ -62,8 +62,8 @@ export function Connectors() {
             <div className="list-item" key={sv.name}>
               <Icon.Plug size={18} />
               <div className="lbl">
-                <b>{sv.name} <span className="tag">{sv.transport}</span> {sv.signed_in && <span className="tag ok">signed in</span>}</b>
-                <code>{sv.url ?? (Array.isArray(sv.command) ? sv.command.join(' ') : sv.command)}</code>
+                <b>{sv.name} <span className="tag">{sv.transport === 'http' ? 'web' : 'program'}</span> {sv.signed_in && <span className="tag ok">signed in</span>}</b>
+                <code>{sv.url ?? [sv.command, ...(sv.args ?? [])].join(' ')}</code>
               </div>
               {sv.transport === 'http' && (sv.signed_in ? (
                 <button className="btn sm" disabled={!!busy} onClick={() => void run(['mcp', 'logout', sv.name], 'Signed out')}>Sign out</button>

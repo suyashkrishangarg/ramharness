@@ -669,7 +669,10 @@ fn list_commands_show_what_a_run_would_load_without_secrets() {
     assert_eq!(list("skills")["skills"][0]["name"], "build");
     let mcp = list("mcp");
     assert_eq!(mcp["servers"][0]["env"], json!(["TOKEN"]));
+    assert_eq!(mcp["servers"][0]["transport"], "stdio");
     assert_eq!(mcp["servers"][1]["url"], "https://example.test/mcp");
+    assert_eq!(mcp["servers"][1]["transport"], "http");
+    assert_eq!(mcp["servers"][1]["signed_in"], false);
     assert_eq!(mcp["servers"][1]["headers"], json!(["Authorization"]));
     let hooks = list("hooks");
     assert_eq!(hooks["hooks"][0]["event"], "PreToolUse");
