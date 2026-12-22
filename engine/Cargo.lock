@@ -7310,6 +7310,7 @@ dependencies = [
  "uds_windows",
  "unicode-width 0.2.3",
  "webbrowser",
+ "winresource",
 ]
 
 [[package]]

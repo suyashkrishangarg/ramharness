@@ -13,6 +13,17 @@
 ; /UPDATE) skips it: the tools were set up by the first install, and an update
 ; should take seconds, not minutes.
 
+; The other programs are named before anything changes. An unattended install (/S or /P) and an
+; update do not stop to ask.
+!macro NSIS_HOOK_PREINSTALL
+  ${If} $UpdateMode <> 1
+  ${AndIf} $PassiveMode <> 1
+    MessageBox MB_OKCANCEL|MB_ICONINFORMATION "Besides ramharness, this installs the tools it works with, unless you have them:$\r$\n$\r$\n- Node.js$\r$\n- trail$\r$\n- the ego lite browser (it asks for administrator approval)$\r$\n$\r$\nIt also adds the ramharness command to your PATH. Windows Settings, Apps removes them; for trail, run: npm uninstall -g @trailhq/trail-code" /SD IDOK IDOK ramharness_go
+    Abort
+    ramharness_go:
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$d='$INSTDIR'; $$k=[Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment'); $$p=[string]$$k.GetValue('Path','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $$kind=if ($$k.GetValueNames() -contains 'Path') { $$k.GetValueKind('Path') } else { 'ExpandString' }; $$parts=@($$p -split ';' | Where-Object { $$_ }); if ($$parts -notcontains $$d) { $$k.SetValue('Path', (($$parts + $$d) -join ';'), $$kind); [Environment]::SetEnvironmentVariable('RAMHARNESS_PATH_CHANGED', $$null, 'User') }"`
   ${If} $UpdateMode <> 1

@@ -247,10 +247,7 @@ export class Store {
     this.applyShell();
     if (this.zoom !== 1) this.setZoom(this.zoom);
     // Only inside the app: a browser preview has no updater.
-    if ('__TAURI_INTERNALS__' in window) {
-      if (await native.fromStore().catch(() => false)) this.updater.leaveToStore();
-      setTimeout(() => void this.updater.check(false), 8000);
-    }
+    if ('__TAURI_INTERNALS__' in window) setTimeout(() => void this.updater.check(false), 8000);
     await this.refreshSessions();
     // Side chats last as long as the app is open, temporary ones no longer than that.
     for (const [id, m] of Object.entries(this.meta)) if ((m.side || m.temporary) && !m.deleted) void this.deleteOne(id);

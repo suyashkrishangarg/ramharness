@@ -2531,8 +2531,10 @@ Released as v0.3.3.
 - **Desktop app on macOS 13+**, Apple silicon and Intel: native window buttons, menu bar, ⌘ keys, the
   login shell's PATH, Dock behaviour, a DMG and updates. The `desktop` workflow builds it, opens it
   on a GitHub Mac and keeps pictures. It is ad-hoc signed; notarizing needs a paid Apple account.
-- **Microsoft Store package** (`scripts/package-store.ps1`, `desktop/store/`). The Store signs it,
-  which answers SmartScreen and Smart App Control for free. It waits for the owner's Store account.
+- **Ready to be signed.** Both Windows programs carry product details, the installer names the other
+  programs it adds, the repository has its licence in the root and a code signing policy, and
+  `install.ps1 -App` installs without a browser. The Microsoft Store was considered; the owner does
+  not want it. Nothing is signed yet: SignPath needs the owner's application (docs/release.md).
 - VS Code shows formatted replies; `/btw` and `/memory` in the terminal chat; engine notices go
   through the terminal UI (`ram_events::notice!`) instead of over it.
 
@@ -2550,9 +2552,7 @@ Released as v0.3.3.
 8. Code signing: apply to the SignPath Foundation (free for open-source projects) so the installer
    and binaries are Authenticode-signed and SmartScreen stops warning. The repository meets its
    basic conditions as it is; SignPath reviews each application (docs/release.md).
-9. Microsoft Store: register a free individual developer account, reserve the name `ramharness`
-   and pass on the three Product identity values (docs/release.md).
-10. Apple Developer Program ($99 a year), to end the "Open Anyway" step on a Mac. Optional.
+9. Apple Developer Program ($99 a year), to end the "Open Anyway" step on a Mac. Optional.
 
 ## 22. How to update this file
 

@@ -68,15 +68,6 @@ describe('desktop updates', () => {
     expect(manual.u.state).toEqual({ phase: 'error', message: 'offline', manual: true });
   });
 
-  it('leaves updates to the Microsoft Store', async () => {
-    const { u, deps } = updater(fakeUpdate());
-    u.leaveToStore();
-    await u.check(true);
-    expect(deps.check).not.toHaveBeenCalled();
-    expect(await u.restart(false)).toBe(false);
-    expect(u.state).toEqual({ phase: 'store' });
-  });
-
   it('checks once at a time and does not download a ready update again', async () => {
     const update = fakeUpdate();
     const { u, deps } = updater(update);

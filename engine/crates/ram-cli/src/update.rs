@@ -130,21 +130,9 @@ async fn download(url: &str) -> anyhow::Result<Vec<u8>> {
     Ok(response.bytes().await?.to_vec())
 }
 
-/// Whether the Microsoft Store installed this binary: it keeps its apps in a
-/// folder of that name, which only Windows can write to.
-fn from_store(exe: &Path) -> bool {
-    cfg!(windows)
-        && exe
-            .components()
-            .any(|part| part.as_os_str().eq_ignore_ascii_case("WindowsApps"))
-}
-
 /// Where this binary came from, when that means `update` must not replace it.
 fn managed_elsewhere(exe: &Path) -> Option<&'static str> {
     let dir = exe.parent()?;
-    if from_store(exe) {
-        return Some("this ramharness came from the Microsoft Store, which updates it");
-    }
     if dir.join("ramharness-desktop.exe").exists() || dir.join("ramharness-desktop").exists() {
         return Some(
             "this ramharness came with the desktop app, which updates it: \
@@ -366,9 +354,7 @@ pub(crate) fn notice(current: &semver::Version, latest_tag: &str) -> Option<Stri
 /// cache when it can; otherwise asks GitHub with a short timeout. Errors stay
 /// quiet: a missed check is not worth a message.
 pub(crate) async fn passive_notice() -> Option<String> {
-    if std::env::var(NO_CHECK_ENV).is_ok_and(|value| value == "1")
-        || std::env::current_exe().is_ok_and(|exe| from_store(&exe))
-    {
+    if std::env::var(NO_CHECK_ENV).is_ok_and(|value| value == "1") {
         return None;
     }
     clean_up();
@@ -502,11 +488,5 @@ mod tests {
         assert!(managed_elsewhere(&exe).is_some_and(|why| why.contains("desktop app")));
         let source = Path::new("/src/engine/target/release/ramharness");
         assert!(managed_elsewhere(source).is_some_and(|why| why.contains("from source")));
-        if cfg!(windows) {
-            let store = Path::new(
-                r"C:\Program Files\WindowsApps\ramharness_0.4.0.0_x64__a1\ramharness.exe",
-            );
-            assert!(managed_elsewhere(store).is_some_and(|why| why.contains("Store")));
-        }
     }
 }

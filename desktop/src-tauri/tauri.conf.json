@@ -44,6 +44,7 @@
       "binaries/ramharness"
     ],
     "publisher": "ramharness",
+    "copyright": "Apache-2.0, ramharness contributors",
     "createUpdaterArtifacts": true
   },
   "plugins": {

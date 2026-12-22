@@ -12,7 +12,6 @@ import { relaunch } from '@tauri-apps/plugin-process';
 
 export type UpdateState =
   | { phase: 'idle' }
-  | { phase: 'store' }
   | { phase: 'checking' }
   | { phase: 'current' }
   | { phase: 'downloading'; version: string; got: number; total: number | null }
@@ -37,11 +36,6 @@ export class Updater {
     private readonly deps: UpdaterDeps = tauriDeps,
   ) {}
 
-  /** The Microsoft Store updates this copy; it must not update itself. */
-  leaveToStore(): void {
-    this.set({ phase: 'store' });
-  }
-
   private set(state: UpdateState): void {
     this.state = state;
     this.changed();
@@ -53,7 +47,7 @@ export class Updater {
    */
   async check(manual: boolean): Promise<void> {
     const phase = this.state.phase;
-    if (phase === 'store' || phase === 'checking' || phase === 'downloading' || phase === 'installing') return;
+    if (phase === 'checking' || phase === 'downloading' || phase === 'installing') return;
     if (phase === 'ready') {
       if (manual) this.changed();
       return;

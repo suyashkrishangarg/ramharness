@@ -210,7 +210,12 @@ capability is a definition with providers and consumers, so any part can be swap
 - **Planning documents:** [PRD.md](PRD.md), [Phases.md](Phases.md), the specification and the
   research notes in the repository root.
 
+## Code signing policy
+
+Releases are not signed with a certificate yet. Who builds and approves a release, and how to check
+a download: [code signing policy](docs/code-signing-policy.md).
+
 ## License
 
-The engine (`engine/`) is derived from OpenAI's Codex CLI and keeps its Apache-2.0 license. See
-[engine/LICENSE](engine/LICENSE) and [engine/NOTICE](engine/NOTICE).
+Apache-2.0 ([LICENSE](LICENSE)). The engine (`engine/`) is derived from OpenAI's Codex CLI and keeps
+its Apache-2.0 license. See [engine/LICENSE](engine/LICENSE) and [engine/NOTICE](engine/NOTICE).

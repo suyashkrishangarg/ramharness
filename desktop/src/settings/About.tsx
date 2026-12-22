@@ -50,7 +50,6 @@ export function Shortcuts() {
 function updateText(state: UpdateState): string {
   switch (state.phase) {
     case 'idle': return 'Checks quietly when the app starts.';
-    case 'store': return 'The Microsoft Store keeps this app up to date.';
     case 'checking': return 'Checking…';
     case 'current': return 'You have the latest version.';
     case 'downloading': {
@@ -84,7 +83,7 @@ export function About() {
       </div>
       <Section>
         <Row title="Updates" desc={updateText(u)}>
-          {u.phase === 'store' ? null : u.phase === 'ready' ? (
+          {u.phase === 'ready' ? (
             <button className="btn sm primary" disabled={s.anyBusy()} title={s.anyBusy() ? 'Waits until the running turn finishes' : undefined} onClick={() => void s.restartToUpdate()}>
               {s.anyBusy() ? 'After this turn' : 'Restart to update'}
             </button>

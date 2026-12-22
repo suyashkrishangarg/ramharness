@@ -74,34 +74,34 @@ known signature:
   Settings → Privacy & Security → Open Anyway. `install.sh --app` downloads it without a browser
   and checks its SHA-256, so macOS does not ask.
 
-### Windows, free: the Microsoft Store
-
-Microsoft signs what the Store hands out, so there is no SmartScreen warning and no certificate to
-buy, and a developer account for one person is free
-([signing options](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options)).
-`scripts/package-store.ps1` builds the package. The `desktop` workflow installs it on a clean
-Windows machine and opens it on every change.
-
-1. The owner registers at <https://storedeveloper.microsoft.com> (individual, with an identity
-   check) and reserves the name `ramharness` in Partner Center.
-2. Product management → Product identity shows three values. Build with them:
-   `scripts/package-store.ps1 -Identity <Package/Identity/Name> -Publisher <Package/Identity/Publisher> -PublisherName <PublisherDisplayName>`.
-3. Upload the `.msix`, with the pictures, a description and a privacy policy address. The package
-   asks for `runFullTrust`; say why: it is a desktop program that runs the user's own developer
-   tools.
-
-The Store updates its copy, so the app and `ramharness update` leave that to it. The Store package
-does not install Node.js, trail or ego lite.
+Each program carries its name, version and publisher (Properties → Details). `install.ps1 -App`
+downloads the installer without a browser and checks its SHA-256, so SmartScreen does not ask. Smart
+App Control still does.
 
 ### Windows, free: SignPath Foundation
 
-This is for the installer on GitHub. SignPath signs open-source projects at no cost, in its own
-name ([conditions](https://signpath.org/terms)), and decides about each project. Smart App Control
-accepts a trusted certificate at once; SmartScreen may go on warning until enough people have run
-the file. Its conditions ask for a verifiable reputation, no tools that get around security
-measures, two-factor sign-in on GitHub and SignPath, a "Code signing policy" on the home page, and
-a person who approves each release. Once accepted, the release workflow signs `ramharness.exe` and
-`ramharness-desktop.exe` first, then the installer around them.
+SignPath signs open-source projects at no cost, in its own name
+([conditions](https://signpath.org/terms)), and decides about each project. Smart App Control accepts
+a trusted certificate; SmartScreen may go on warning until enough people have run the file.
+
+Ready: an OSI licence in the repository's root, the [code signing policy](code-signing-policy.md), the
+[privacy policy](https://ramyaai.tech/ramharness/privacy), product details in both programs, a notice
+before the installer adds other programs, an uninstaller, and builds made only by GitHub Actions.
+
+Still open: SignPath looks at a project's reputation, and does not sign tools that get around the
+security of the system they run on. ramharness does the opposite, but it does run commands, so say in
+the application that the sandbox and the approvals limit what the agent may do.
+
+1. The owner turns on two-factor sign-in on GitHub and applies at <https://signpath.org/apply>.
+2. Once accepted, the release workflow sends `ramharness.exe` and `ramharness-desktop.exe` to be
+   signed first, then the installer around them, and only then makes the updater's signature: it
+   covers the installer's bytes, which signing changes.
+3. The owner approves each signing request, and the policy page gets SignPath's credit line.
+
+### Windows, free: a false alarm
+
+If Defender names a threat in a release (that is more than "unknown publisher"), send the file to
+<https://www.microsoft.com/wdsi/filesubmission> as "Software developer". It needs a Microsoft account.
 
 ### Windows, paid
 
