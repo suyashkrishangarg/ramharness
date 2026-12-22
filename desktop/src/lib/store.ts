@@ -453,7 +453,7 @@ export class Store {
     }
     const key = `new-${++chatCounter}`;
     const chat = new Chat(key, task.project, this.settings);
-    if (task.model) chat.model = task.model;
+    chat.model = task.model || this.settings.defaultModel;
     chat.mode = task.mode;
     chat.plan = false;
     chat.scheduled = task.name;
@@ -847,6 +847,15 @@ export class Store {
         this.emit();
         return;
       }
+      case 'session/mode': {
+        // An approved plan ends plan mode; the picker follows the engine.
+        const chat = this.openChat(params.session_id);
+        if (!chat) return;
+        chat.plan = params.plan === true;
+        chat.mode = params.permission_mode === 'sandbox-only' ? 'default' : (params.permission_mode as PermissionMode);
+        this.emit();
+        return;
+      }
       case 'session/model': {
         const chat = this.openChat(params.session_id);
         if (chat && typeof params.model === 'string') chat.model = params.model;
@@ -884,9 +893,11 @@ export class Store {
     try {
       const out = await native.cli(this.exe, ['sessions', '--json', '--limit', '300'], undefined, {});
       const rows = JSON.parse(out.stdout || '[]') as SessionRow[];
+      // The engine counts events when a turn ends: a chat cut off in its first turn has a
+      // title and no count.
       // A subagent's session ("<parent>-task-N") belongs to its parent chat.
       this.rows = rows.filter(
-        (r) => r.event_count > 2 && !/-task-\d+$/.test(r.session_id) && !this.meta[r.session_id]?.deleted,
+        (r) => (r.title || r.event_count > 2) && !/-task-\d+$/.test(r.session_id) && !this.meta[r.session_id]?.deleted,
       );
       if (rows[0]?.session_dir) this.sessionRoot = rows[0].session_dir.replace(/[\\/][^\\/]+$/, '');
       this.emit();
@@ -1027,9 +1038,11 @@ export class Store {
     }
     const engine = await this.ensureEngine(chat.project);
     if (chat.live && chat.sessionId) return engine;
+    // The chat's own provider: the default one may have no key.
+    const { provider } = splitRoute(chat.model || this.settings.defaultModel);
+    const on = provider ? { provider } : {};
     if (!chat.sessionId) {
-      const { provider } = splitRoute(chat.model || this.settings.defaultModel);
-      const res = await engine.request<{ session_id: string }>('session/start', provider ? { provider } : {});
+      const res = await engine.request<{ session_id: string }>('session/start', on);
       chat.sessionId = res.session_id;
       this.chats.delete(chat.key);
       this.chats.set(chat.key, chat);
@@ -1042,7 +1055,7 @@ export class Store {
       ];
     } else {
       try {
-        await engine.request('session/resume', { session_id: chat.sessionId });
+        await engine.request('session/resume', { session_id: chat.sessionId, ...on });
       } catch (err) {
         if (!(err instanceof RpcError) || !/exists|already/i.test(err.message)) throw err;
       }
@@ -1101,6 +1114,11 @@ export class Store {
       });
       await this.catchUp(chat, engine);
     } catch (err) {
+      // Still set: the turn never started.
+      if (chat.optimistic) {
+        chat.transcript.nextImages = [];
+        chat.transcript.pushUnsent(message, images.map((i) => i.dataUrl));
+      }
       chat.optimistic = null;
       chat.transcript.running = false;
       chat.transcript.pushStatus(err instanceof Error ? err.message : String(err));
@@ -1116,6 +1134,12 @@ export class Store {
     }
     const next = chat.queue.shift();
     if (next) await this.send(chat, next.text, next.images);
+  }
+
+  /** Sends a message that did not reach the engine again. */
+  async sendAgain(chat: Chat, item: { id: string; text: string; images?: string[] }): Promise<void> {
+    chat.transcript.dropUnsent(item.id);
+    await this.send(chat, item.text, (item.images ?? []).map((dataUrl) => ({ name: 'image', dataUrl })));
   }
 
   // ---- versions and side chats ----------------------------------------------
@@ -1281,6 +1305,8 @@ export class Store {
 
   async setModel(chat: Chat, route: string): Promise<void> {
     chat.model = route;
+    this.settings = { ...this.settings, lastModel: route };
+    saveSettings(this.settings);
     this.emit();
     if (chat.live && chat.sessionId) {
       const engine = this.engines.get(chat.project);

@@ -444,7 +444,9 @@ impl ModelClient for OpenAiChatClient {
                         request.sampling = left.clone();
                         dropped = Some(left);
                     }
-                    Err(Attempt::RateLimited(_, wait)) if attempt < client.rate_limit_attempts => {
+                    Err(Attempt::RateLimited(reason, wait))
+                        if attempt < client.rate_limit_attempts =>
+                    {
                         let delay = wait.unwrap_or_else(|| rate_limit_backoff(attempt));
                         attempt += 1;
                         ram_events::notice!(
@@ -452,6 +454,14 @@ impl ModelClient for OpenAiChatClient {
                             client.name,
                             delay.as_secs()
                         );
+                        let retry = TurnEvent::ModelRetry {
+                            limited: true,
+                            wait_secs: delay.as_secs(),
+                            attempt,
+                            attempts: client.rate_limit_attempts,
+                            reason,
+                        };
+                        tell(&stream, &cancel, retry).await?;
                         tokio::select! {
                             _ = cancel.cancelled() => return Err(CoreError::Cancelled),
                             _ = tokio::time::sleep(delay) => {}
@@ -471,6 +481,14 @@ impl ModelClient for OpenAiChatClient {
                             client.name,
                             client.max_attempts
                         );
+                        let retry = TurnEvent::ModelRetry {
+                            limited: false,
+                            wait_secs: delay.as_secs(),
+                            attempt,
+                            attempts: client.max_attempts,
+                            reason,
+                        };
+                        tell(&stream, &cancel, retry).await?;
                         tokio::select! {
                             _ = cancel.cancelled() => return Err(CoreError::Cancelled),
                             _ = tokio::time::sleep(delay) => {}
@@ -904,6 +922,18 @@ impl Attempt {
         } else {
             Self::Retryable(reason.to_string())
         }
+    }
+}
+
+/// [`send`], between two attempts.
+async fn tell(
+    stream: &StreamTarget,
+    cancel: &CancellationToken,
+    event: TurnEvent,
+) -> Result<(), CoreError> {
+    match send(stream, cancel, event).await {
+        Err(Attempt::Fatal(err)) => Err(err),
+        _ => Ok(()),
     }
 }
 

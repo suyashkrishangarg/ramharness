@@ -55,24 +55,31 @@ function blocks(items: Item[]): Block[] {
   return out;
 }
 
-const VERBS: [RegExp, string, string, string][] = [
-  [/^(read|view|notebook_read)/, 'Read', 'file', 'Reading'],
-  [/^(edit|apply_patch|notebook_edit|multi_edit)/, 'Edited', 'file', 'Editing'],
-  [/^write/, 'Wrote', 'file', 'Writing'],
-  [/^(shell|bash|pwsh|powershell|exec)/, 'Ran', 'command', 'Running'],
-  [/^(grep|glob|search|find|list)/, 'Searched', 'time', 'Searching'],
-  [/^web_fetch/, 'Fetched', 'page', 'Fetching'],
-  [/^web_search/, 'Searched the web', '', 'Searching the web'],
-  [/^todo/, 'Updated the plan', '', 'Updating the plan'],
-  [/^ask_user/, 'Asked you', '', 'Asking you'],
-  [/^(agent|subagent|spawn)/, 'Delegated', 'task', 'Delegating'],
+const VERBS: [RegExp, string, string, string, string][] = [
+  [/^(read|view|notebook_read)/, 'Read', 'file', 'Reading', 'Read'],
+  [/^(edit|apply_patch|notebook_edit|multi_edit)/, 'Edited', 'file', 'Editing', 'Edit'],
+  [/^write/, 'Wrote', 'file', 'Writing', 'Write'],
+  [/^(shell|bash|pwsh|powershell|exec)/, 'Ran', 'command', 'Running', 'Run'],
+  [/^(grep|glob|search|find|list)/, 'Searched', 'time', 'Searching', 'Search'],
+  [/^web_fetch/, 'Fetched', 'page', 'Fetching', 'Fetch'],
+  [/^web_search/, 'Searched the web', '', 'Searching the web', 'Search the web'],
+  [/^todo/, 'Updated the plan', '', 'Updating the plan', 'Update the plan'],
+  [/^exit_plan_mode/, 'Planned', '', 'Showing the plan', 'Show the plan'],
+  [/^ask_user/, 'Asked you', '', 'Asking you', 'Ask you'],
+  [/^(agent|subagent|spawn)/, 'Delegated', 'task', 'Delegating', 'Delegate'],
 ];
 
-function describe(tools: ToolItem[]): string {
+/** A call that was denied, or a file change that failed: it did not do what it was asked to. */
+const notDone = (t: ToolItem) =>
+  t.status === 'denied' || ((t.status === 'failed' || t.status === 'interrupted') && /^(write|edit|apply_patch|notebook_edit|multi_edit)/.test(t.tool));
+
+function describe(all: ToolItem[]): string {
+  const did = all.filter((t) => !notDone(t));
+  const tools = did.length ? did : all;
   const counts = new Map<string, { verb: string; noun: string; n: number }>();
   for (const t of tools) {
     const hit = VERBS.find(([re]) => re.test(t.tool));
-    const verb = hit ? hit[1] : `Used ${t.tool}`;
+    const verb = hit ? hit[did.length ? 1 : 4] : `${did.length ? 'Used' : 'Use'} ${t.tool}`;
     const noun = hit ? hit[2] : '';
     const c = counts.get(verb) ?? { verb, noun, n: 0 };
     c.n++;
@@ -81,15 +88,15 @@ function describe(tools: ToolItem[]): string {
   const parts = [...counts.values()].map(({ verb, noun, n }) =>
     noun ? `${verb} ${n} ${noun}${n === 1 ? '' : noun === 'search' ? 'es' : 's'}` : n > 1 ? `${verb} ×${n}` : verb,
   );
-  const s = parts.join(', ');
+  const s = parts.map((part, i) => (i ? part.charAt(0).toLowerCase() + part.slice(1) : part)).join(', ');
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-/** What one call did, or is doing, in a word: "Wrote", "Writing". */
-function toolLabel(tool: string, running = false): string {
+/** What one call did, is doing or was to do, in a word: "Wrote", "Writing", "Write". */
+function toolLabel(tool: string, form: 'did' | 'doing' | 'todo' = 'did'): string {
   if (tool.startsWith('mcp__')) return tool.split('__').slice(1).join(' · ');
   const hit = VERBS.find(([re]) => re.test(tool));
-  if (hit) return running ? hit[3] : hit[1];
+  if (hit) return hit[form === 'did' ? 1 : form === 'doing' ? 3 : 4];
   const name = tool.replace(/_/g, ' ');
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
@@ -105,7 +112,7 @@ function ToolRow({ t, root, defaultOpen }: { t: ToolItem; root: string; defaultO
     <div className="tool">
       <button className="tool-row" onClick={() => setOpen(!open)} aria-expanded={open}>
         {t.status === 'running' ? <span className="spin" /> : <I size={15} className="ic" />}
-        <span className="name">{toolLabel(t.tool, t.status === 'running')}</span>
+        <span className="name">{toolLabel(t.tool, t.status === 'running' ? 'doing' : notDone(t) ? 'todo' : 'did')}</span>
         <span className="sum" title={t.summary}>{relativeTo(root, t.summary)}</span>
         {stats && (stats.add > 0 || stats.del > 0) && (
           <span>
@@ -187,14 +194,16 @@ function Steps({ tools, root, live }: { tools: ToolItem[]; root: string; live: b
       </div>
     );
   }
-  const bad = tools.filter((t) => t.status === 'denied' || t.status === 'failed').length;
+  const denied = tools.filter((t) => t.status === 'denied').length;
+  const failed = tools.filter((t) => t.status === 'failed').length;
   const current = tools.find((t) => t.status === 'running');
   return (
     <div className="steps">
       <button className={`steps-head ${isOpen ? 'open' : ''}`} onClick={() => setOpen(!isOpen)}>
         <Icon.Chevron size={14} className="chev" />
-        <span>{running && current ? `${toolLabel(current.tool, true)}…` : describe(tools)}</span>
-        {bad > 0 && <span className="step-bad">· {bad} failed</span>}
+        <span>{running && current ? `${toolLabel(current.tool, 'doing')}…` : describe(tools)}</span>
+        {denied > 0 && <span className="step-bad">· {denied} denied</span>}
+        {failed > 0 && <span className="step-bad">· {failed} failed</span>}
       </button>
       {isOpen && (
         <div className="steps-body">
@@ -209,6 +218,8 @@ function Steps({ tools, root, live }: { tools: ToolItem[]; root: string; live: b
 
 /** A plain-words headline for engine and provider errors; the raw text folds away. */
 export function explainError(text: string): { title: string; fix?: 'keys' | 'models' | 'engine' } {
+  const start = /^The engine (could not start|stopped)\.?\s+(?:(?:error|ramharness): )?(.+)/.exec(text);
+  if (start) return { title: `The engine ${start[1]}: ${start[2].slice(0, 200)}`, fix: 'engine' };
   const http = /HTTP (\d{3})/.exec(text)?.[1];
   if (http === '429' || /quota|rate.?limit/i.test(text)) return { title: 'The model provider is rate-limiting you, or the quota is used up. Try again later or pick another model.', fix: 'models' };
   if (http === '401' || http === '403' || /api key|unauthori[sz]ed|invalid.*key/i.test(text)) {

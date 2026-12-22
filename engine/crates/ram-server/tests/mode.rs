@@ -138,6 +138,7 @@ async fn a_client_switches_the_mode_and_the_next_turn_is_told() {
     .await;
     assert!(unknown.is_err());
 
+    let mut told = server.broadcaster().attach("s", "watcher");
     let set = call(
         &server,
         "session/mode",
@@ -147,6 +148,9 @@ async fn a_client_switches_the_mode_and_the_next_turn_is_told() {
     .expect("set");
     assert_eq!(set["changed"], true);
     assert_eq!(set["permission_mode"], "read-only");
+    let told = told.recv().await.expect("the clients hear of it");
+    assert_eq!(told["method"], "session/mode");
+    assert_eq!(told["params"]["plan"], true);
 
     call(
         &server,

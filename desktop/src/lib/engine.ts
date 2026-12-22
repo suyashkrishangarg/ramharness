@@ -57,7 +57,9 @@ export class Engine {
     );
     const engine = new Engine(pid, launch);
     engines.set(pid, engine);
-    await engine.request('initialize', {});
+    await engine.request('initialize', {}).catch((err: Error) => {
+      throw new RpcError('initialize', `The engine could not start.\n${err.message}`);
+    });
     return engine;
   }
 
@@ -94,7 +96,9 @@ export class Engine {
   }
 
   lastError(): string {
-    return this.stderr.slice(-6).join('\n');
+    // The reason comes first, hints on usage after it.
+    const at = this.stderr.findLastIndex((line) => /^(error|ramharness): /.test(line));
+    return this.stderr.slice(at < 0 ? -6 : at).slice(0, 12).join('\n').trim();
   }
 
   async stop(): Promise<void> {

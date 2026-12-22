@@ -890,6 +890,15 @@ impl<W: Write> Ui<W> {
         paint(self.color, BOLD, &lines.join("\n  "))
     }
 
+    /// Takes over the mode a `session/mode` answer or broadcast states.
+    pub fn set_mode(&mut self, mode: &Value) {
+        self.info.plan = mode["plan"].as_bool().unwrap_or(false);
+        self.info.mode = mode["permission_mode"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+    }
+
     /// Shows text from the controller (a command's answer, an error).
     pub fn note(&mut self, text: &str) {
         let room = self.cols.saturating_sub(3);

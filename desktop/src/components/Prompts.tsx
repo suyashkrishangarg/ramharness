@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { keys } from '../lib/platform';
 import { type Approval, type Chat, type Question, store } from '../lib/store';
+import { Markdown } from './common';
+import { MODES } from './Composer';
 import * as Icon from './icons';
 
 export function ApprovalCard({ chat, a }: { chat: Chat; a: Approval }) {
@@ -18,6 +20,7 @@ export function ApprovalCard({ chat, a }: { chat: Chat; a: Approval }) {
   const m = /^([\s\S]*?)\s*\(([^()]*)\)\s*$/.exec(a.summary);
   let what = m ? m[1] : a.summary;
   const why = friendlyReason(m ? m[2] : '');
+  if (a.tool === 'exit_plan_mode') return <PlanCard chat={chat} a={a} plan={what} />;
   const shell = SHELLS.has(a.tool);
   if (shell) what = what.replace(/^run\s+`([\s\S]*)`$/, '$1');
   const title = shell ? 'Run this command?' : `Allow ${a.tool.replace(/_/g, ' ')}?`;
@@ -38,6 +41,28 @@ export function ApprovalCard({ chat, a }: { chat: Chat; a: Approval }) {
         <span className="grow" />
         <button className="btn ghost" title="Alt+N" onClick={() => void store.resolveApproval(chat, a.id, false)}>
           Deny <span className="kbd">{keys('Alt N')}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The finished plan, to read and start, or to keep working on. */
+function PlanCard({ chat, a, plan }: { chat: Chat; a: Approval; plan: string }) {
+  return (
+    <div className="ask-card" role="alertdialog" aria-label="Start on this plan?">
+      <div className="h">Start on this plan?</div>
+      <div className="sum plan">
+        <Markdown text={plan} />
+      </div>
+      <div className="acts">
+        <button className="btn primary" title="Alt+Y" onClick={() => void store.resolveApproval(chat, a.id, true)}>
+          Start <span className="kbd">{keys('Alt Y')}</span>
+        </button>
+        <span className="d">In {MODES.find((m) => m.id === chat.mode)?.label ?? 'Edit project'} mode</span>
+        <span className="grow" />
+        <button className="btn ghost" title="Alt+N" onClick={() => void store.resolveApproval(chat, a.id, false)}>
+          Keep planning <span className="kbd">{keys('Alt N')}</span>
         </button>
       </div>
     </div>

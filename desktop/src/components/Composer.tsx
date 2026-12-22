@@ -32,7 +32,7 @@ const STYLES = [
 function modeEntries(chat: Chat): MenuEntry[] {
   return [
     { heading: 'What the agent may do' },
-    ...MODES.map((m) => ({ label: m.label, desc: m.desc, icon: m.icon, on: chat.mode === m.id, run: () => void store.setMode(chat, { mode: m.id }) })),
+    ...MODES.map((m) => ({ label: m.label, desc: m.desc, icon: m.icon, on: !chat.plan && chat.mode === m.id, run: () => void store.setMode(chat, { mode: m.id, plan: false }) })),
     'line',
     { label: 'Plan first', desc: 'Proposes a plan and changes nothing', icon: Icon.Plan, kbd: 'Shift Tab', on: chat.plan, run: () => void store.setMode(chat, { plan: !chat.plan }) },
   ];
@@ -226,7 +226,7 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
           return true;
         case 'mode': {
           const m = MODES.find((x) => x.id === arg || x.label.toLowerCase() === arg.toLowerCase());
-          if (m) void store.setMode(chat, { mode: m.id });
+          if (m) void store.setMode(chat, { mode: m.id, plan: false });
           else setMenu('mode');
           return true;
         }

@@ -262,6 +262,10 @@ export class Transcript {
  * long tool call (`tool.input`). Empty when an event showed the outcome. */
 export function activityOf(kind: string, p: Record<string, unknown>): string {
   if (kind === 'reasoning.delta') return 'Thinking';
+  if (kind === 'model.retry') {
+    const why = p.limited ? 'The provider asks to wait (too many requests)' : 'The provider did not answer';
+    return `${why}. Trying again${Number(p.wait_secs) > 0 ? ` in ${p.wait_secs} s` : ''} (${p.attempt} of ${p.attempts})`;
+  }
   if (kind !== 'tool.input') return '';
   const tool = str(p.tool);
   const target = str(p.target);

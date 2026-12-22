@@ -148,3 +148,14 @@ describe('context notes', () => {
     expect(t.items.map((i) => (i as { text?: string }).text)).toEqual(['reviewer: done']);
   });
 });
+
+describe('a message that could not be sent', () => {
+  it('stays, and goes with its error when it is sent again', () => {
+    const t = new Transcript();
+    t.pushUnsent('hello', []);
+    t.pushStatus('The engine could not start.');
+    expect(t.items[0]).toMatchObject({ kind: 'user', text: 'hello', unsent: true });
+    t.dropUnsent(t.items[0].id);
+    expect(t.items).toEqual([]);
+  });
+});

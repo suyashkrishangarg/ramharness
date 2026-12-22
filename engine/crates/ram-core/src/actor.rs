@@ -1193,6 +1193,28 @@ fn record_turn_event(
                 false,
             )?;
         }
+        TurnEvent::ModelRetry {
+            limited,
+            wait_secs,
+            attempt,
+            attempts,
+            reason,
+        } => {
+            record(
+                log,
+                bus,
+                kinds::MODEL_RETRY,
+                json!({
+                    "turn_id": turn_id,
+                    "limited": limited,
+                    "wait_secs": wait_secs,
+                    "attempt": attempt,
+                    "attempts": attempts,
+                    "reason": reason,
+                }),
+                false,
+            )?;
+        }
         TurnEvent::ItemCompleted { item_id, text } => {
             record(
                 log,

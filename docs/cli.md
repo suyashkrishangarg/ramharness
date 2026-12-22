@@ -575,7 +575,7 @@ its effect (in particular, wait for `session/start` before prompting).
 | `version` | none | engine, protocol, schema and root |
 | `doctor` | none | the same report as `ramharness doctor --json` |
 | `session/start` | optional `session_id`, `agent_id`, `provider` | session id, directory, agent and provider |
-| `session/resume` | `session_id` | session id, directory, `turns`, `messages`, `last_seq`, `recovery`, `notice` |
+| `session/resume` | `session_id`, optional `provider` | session id, directory, `turns`, `messages`, `last_seq`, `recovery`, `notice` |
 | `session/title` | `session_id`, `model` (`provider:model`) | `title`: a short name for the chat, asked of that model, or `null` when it gave none |
 | `session/fork` | `session_id`, optional `before_seq` (the `seq` of a `turn.started`) | `session_id` of the copy, `forked_from`, `events`. Copies the log up to that turn, or every finished turn, into a new session to resume. The original is only read (ADR 0058) |
 | `session/prompt` | `session_id`, `prompt`, optional `images` (up to 20 `data:image/...;base64,` URLs, 5 MB each) | terminal turn summary; streams `event` notifications |
@@ -603,6 +603,7 @@ ignore both:
 | Kind | Payload | Meaning |
 | --- | --- | --- |
 | `reasoning.delta` | `turn_id`, `item_id`, `delta` | the model's reasoning as it streams, when the provider sends it. It is for people to read; replay does not send it back to the model |
+| `model.retry` | `turn_id`, `limited`, `wait_secs`, `attempt`, `attempts`, `reason` | the provider asked to wait (`limited`) or did not answer, and the call is tried again after `wait_secs` |
 | `tool.input` | `turn_id`, `tool`, `target`, `bytes` | the model is still writing a long tool call, such as a new file |
 
 ### Transcript

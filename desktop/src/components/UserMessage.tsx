@@ -105,13 +105,14 @@ export function UserMessage({ chat, item }: { chat: Chat; item: UserItem }) {
   }
   const step = (by: number) => void s.showVersion(chat, ids[at + by]);
   return (
-    <div className={`msg-wrap ${ids.length > 1 ? 'versioned' : ''}`}>
+    <div className={`msg-wrap ${ids.length > 1 || item.unsent ? 'versioned' : ''}`}>
       <div className="msg-user">
         <div>
           {item.images && (
             <div className="imgs">{item.images.map((src, n) => <img key={n} src={src} alt="Attached" />)}</div>
           )}
           <Bubble text={item.text} pending={item.pending} />
+          {item.unsent && <div className="bubble-note">Not sent</div>}
           {item.steer && (
             <div className="bubble-note">
               {item.pending ? 'Sending: read at the next step' : item.unread ? 'Not read: the turn stopped first' : 'Sent while it worked'}
@@ -125,6 +126,11 @@ export function UserMessage({ chat, item }: { chat: Chat; item: UserItem }) {
           {canEdit && (
             <button className="icon-btn sm" title="Edit and send again" onClick={() => setEditing(true)}>
               <Icon.Pencil size={14} />
+            </button>
+          )}
+          {item.unsent && !chat.busy && (
+            <button className="icon-btn sm" title="Send again" onClick={() => void s.sendAgain(chat, item)}>
+              <Icon.Retry size={14} />
             </button>
           )}
           {item.unread && !chat.busy && (

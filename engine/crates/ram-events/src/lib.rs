@@ -140,6 +140,9 @@ pub mod kinds {
     pub const REASONING_DELTA: &str = "reasoning.delta";
     /// The model is still writing a tool call (`tool`, `target`, `bytes`).
     pub const TOOL_INPUT: &str = "tool.input";
+    /// A model call is tried again (`limited`, `wait_secs`, `attempt`,
+    /// `attempts`, `reason`).
+    pub const MODEL_RETRY: &str = "model.retry";
     pub const ITEM_COMPLETED: &str = "item.completed";
     pub const ITEM_FAILED: &str = "item.failed";
     /// A tool plan passed policy and is about to spawn. Logged and synced

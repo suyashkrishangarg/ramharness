@@ -55,6 +55,8 @@ pub(crate) enum UiEvent {
     },
     Error(String),
     Model(String),
+    /// The session's mode changed (`session/mode`): an approved plan turns plan mode off.
+    Mode(Value),
     /// The `statusLine` command's output (`None`: the built-in line).
     Status(Option<String>),
     /// The workspace's files, to offer after `@`.
@@ -90,10 +92,16 @@ fn listen(
     let tx = tx.clone();
     tokio::spawn(async move {
         while let Some(notification) = events.recv().await {
+            let params = &notification["params"];
+            if notification["method"] == "session/mode" {
+                if tx.send(UiEvent::Mode(params.clone())).is_err() {
+                    return;
+                }
+                continue;
+            }
             if notification["method"] != "event" {
                 continue;
             }
-            let params = &notification["params"];
             let event = params["event"].clone();
             let shown = match &display {
                 Some(display) => {
@@ -625,6 +633,11 @@ pub(crate) async fn run_loop<W: Write>(
                 ui.tick();
                 Vec::new()
             }
+            UiEvent::Mode(mode) => {
+                ui.set_mode(&mode);
+                ui.tick();
+                Vec::new()
+            }
             UiEvent::InputClosed => vec![Action::Exit],
         };
     }
@@ -930,11 +943,7 @@ async fn set_mode<W: Write>(server: &Server, session_id: &str, change: Value, ui
         .await
     {
         Ok(result) => {
-            ui.info.plan = result["plan"].as_bool().unwrap_or(false);
-            ui.info.mode = result["permission_mode"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string();
+            ui.set_mode(&result);
             let plan = if ui.info.plan { ", plan mode" } else { "" };
             let mode = ui.info.mode.clone();
             ui.note(&format!("mode: {mode}{plan}"));

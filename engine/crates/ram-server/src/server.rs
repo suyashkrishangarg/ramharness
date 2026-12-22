@@ -360,6 +360,16 @@ pub struct Server {
     steerings: std::sync::Mutex<std::collections::HashMap<String, Arc<ram_agent::steer::Steering>>>,
 }
 
+/// What `session/mode` answers and broadcasts.
+fn mode_json(session_id: &str, mode: ram_agent::mode::Mode, changed: bool) -> Value {
+    json!({
+        "session_id": session_id,
+        "plan": mode.plan,
+        "permission_mode": ram_agent::mode::Mode::permission_name(mode.permission),
+        "changed": changed,
+    })
+}
+
 impl Server {
     /// Creates the session root if it does not exist yet.
     pub fn new(config: ServerConfig) -> Result<Self, ServerError> {
@@ -704,7 +714,7 @@ impl Server {
     }
 
     async fn session_resume(&self, params: Option<Value>) -> Result<Value, ServerError> {
-        let params: SessionParams = decode(params)?;
+        let params: crate::params::ResumeParams = decode(params)?;
         validate_session_id(&params.session_id)
             .map_err(|err| ServerError::InvalidParams(err.to_string()))?;
         if self.registry.contains(&params.session_id) {
@@ -725,7 +735,7 @@ impl Server {
             .rev()
             .filter(|message| message.note)
             .find_map(|message| ram_agent::mode::Mode::from_note(&message.text));
-        let provider = self.provider_for(None, &params.session_id, logged)?;
+        let provider = self.provider_for(params.provider.as_deref(), &params.session_id, logged)?;
         let handle =
             self.spawn_session(&params.session_id, &self.config.agent_id, provider, history)?;
         // A resume may have repaired a crash. Report it before the handle moves
@@ -1223,20 +1233,9 @@ impl Server {
             )));
         }
         let changed = mode != switch.mode();
+        // The switch tells the session's clients (see `provider_for`).
         switch.set(mode).map_err(ServerError::InvalidParams)?;
-        let result = json!({
-            "session_id": params.session_id,
-            "plan": mode.plan,
-            "permission_mode": mode
-                .permission
-                .map_or("sandbox-only", ram_policy::PermissionMode::as_str),
-            "changed": changed,
-        });
-        if changed {
-            self.broadcaster
-                .broadcast(&params.session_id, "session/mode", result.clone());
-        }
-        Ok(result)
+        Ok(mode_json(&params.session_id, mode, changed))
     }
 
     async fn session_events(&self, params: Option<Value>) -> Result<Value, ServerError> {
@@ -1496,6 +1495,13 @@ impl Server {
         logged_mode: Option<ram_agent::mode::Mode>,
     ) -> Result<Arc<dyn TurnProvider>, ServerError> {
         let switch = Arc::new(ram_agent::mode::ModeSwitch::default());
+        // An approved plan and a hook change the mode too, not only clients.
+        {
+            let (broadcaster, session) = (self.broadcaster.clone(), session_id.to_string());
+            switch.on_change(move |mode| {
+                broadcaster.broadcast(&session, "session/mode", mode_json(&session, mode, true));
+            });
+        }
         let steering = Arc::new(ram_agent::steer::Steering::default());
         self.steerings
             .lock()

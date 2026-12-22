@@ -146,6 +146,16 @@ pub enum TurnEvent {
         target: Option<String>,
         bytes: u64,
     },
+    /// The provider did not take the call, and it is tried again after a
+    /// wait. `limited`: it asks to wait (too many requests); else it did not
+    /// answer. For people to watch.
+    ModelRetry {
+        limited: bool,
+        wait_secs: u64,
+        attempt: u32,
+        attempts: u32,
+        reason: String,
+    },
     /// The item finished with its final text.
     ItemCompleted { item_id: String, text: String },
     /// A tool call is about to run. The actor records `tool.started` with an

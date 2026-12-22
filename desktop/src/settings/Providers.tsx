@@ -145,8 +145,8 @@ export function Providers() {
     if (out.code !== 0) return store.toast(failure(out), 'error');
     store.toast(`Removed ${p.title}`, 'ok');
     const stays = (route: string) => providerOf(route) !== p.name;
-    const { favoriteModels, recentModels, defaultModel } = s.settings;
-    s.update({ favoriteModels: favoriteModels.filter(stays), recentModels: recentModels.filter(stays), defaultModel: stays(defaultModel) ? defaultModel : '' });
+    const { favoriteModels, recentModels, defaultModel, lastModel } = s.settings;
+    s.update({ favoriteModels: favoriteModels.filter(stays), recentModels: recentModels.filter(stays), defaultModel: stays(defaultModel) ? defaultModel : '', lastModel: stays(lastModel) ? lastModel : '' });
     void store.restartIdleEngines();
     void store.loadCatalog();
   };

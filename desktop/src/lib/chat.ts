@@ -16,6 +16,8 @@ export interface Project {
 
 export interface SessionRow {
   session_id: string;
+  /** Its first message; none for a session nobody has written in. */
+  title?: string | null;
   status: string;
   event_count: number;
   started_at_ms: number;
@@ -106,7 +108,7 @@ export class Chat {
     public project: string,
     s: AppSettings,
   ) {
-    this.model = s.defaultModel;
+    this.model = s.lastModel || s.defaultModel;
     this.modelSettings = s.modelSettings;
     this.plan = s.planByDefault;
     this.mode = s.permissionMode;

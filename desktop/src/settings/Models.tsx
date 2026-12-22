@@ -20,7 +20,7 @@ function DefaultModel() {
         {modelName(route)} <span className="d">{providerName(route)}</span>
         <Icon.ChevronDown size={13} />
       </button>
-      {open && <ModelPicker up={false} current={route} onPick={(r) => s.update({ defaultModel: r })} onClose={() => setOpen(false)} />}
+      {open && <ModelPicker up={false} current={route} onPick={(r) => s.update({ defaultModel: r, lastModel: '' })} onClose={() => setOpen(false)} />}
     </div>
   );
 }

@@ -31,15 +31,19 @@ fn the_desktop_is_seen_and_used() {
         (at_x - x).abs() <= 1 && (at_y - y).abs() <= 1,
         "({at_x}, {at_y}) is not ({x}, {y})"
     );
-    types_into_a_program(desktop.as_ref(), (x, y));
-    // The program's window has changed the picture.
-    assert_ne!(desktop.capture().expect("capture").rgba, frame.rgba);
+    let open = types_into_a_program(desktop.as_ref(), (x, y));
+    // `assert!`, not `assert_ne!`: a failure must not print two pictures.
+    assert!(
+        open != frame.rgba,
+        "the program's window is not in the picture"
+    );
 }
 
 const TEXT: &str = "Hello, World! 1+1=2 é € ok";
 
 #[cfg(target_os = "linux")]
-fn types_into_a_program(desktop: &dyn Desktop, at: (i32, i32)) {
+/// Types into a program and gives the picture of its window.
+fn types_into_a_program(desktop: &dyn Desktop, at: (i32, i32)) -> Vec<u8> {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("typed.txt");
     let mut xterm = Command::new("xterm")
@@ -54,6 +58,8 @@ fn types_into_a_program(desktop: &dyn Desktop, at: (i32, i32)) {
     desktop.release(Button::Left).unwrap();
     pause(300);
     desktop.type_text(&format!("{TEXT}\nx")).unwrap();
+    pause(300);
+    let open = desktop.capture().unwrap().rgba;
     desktop
         .keys(&["ctrl".to_string(), "u".to_string()])
         .unwrap();
@@ -68,10 +74,11 @@ fn types_into_a_program(desktop: &dyn Desktop, at: (i32, i32)) {
         format!("{TEXT}\n"),
         "ctrl+u clears the second line"
     );
+    open
 }
 
 #[cfg(target_os = "macos")]
-fn types_into_a_program(desktop: &dyn Desktop, _: (i32, i32)) {
+fn types_into_a_program(desktop: &dyn Desktop, _: (i32, i32)) -> Vec<u8> {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("typed.txt");
     std::fs::write(&file, "").unwrap();
@@ -94,12 +101,14 @@ fn types_into_a_program(desktop: &dyn Desktop, _: (i32, i32)) {
         .env("LC_CTYPE", "UTF-8")
         .output()
         .unwrap();
+    let open = desktop.capture().unwrap().rgba;
     let _ = Command::new("pkill").args(["-x", "TextEdit"]).status();
     assert_eq!(String::from_utf8_lossy(&copied.stdout), TEXT);
+    open
 }
 
 #[cfg(windows)]
-fn types_into_a_program(desktop: &dyn Desktop, _: (i32, i32)) {
+fn types_into_a_program(desktop: &dyn Desktop, _: (i32, i32)) -> Vec<u8> {
     let mut notepad = Command::new("notepad.exe").spawn().expect("notepad");
     pause(4000);
     desktop.type_text(TEXT).unwrap();
@@ -118,7 +127,9 @@ fn types_into_a_program(desktop: &dyn Desktop, _: (i32, i32)) {
         ])
         .output()
         .unwrap();
+    let open = desktop.capture().unwrap().rgba;
     let _ = notepad.kill();
     let _ = notepad.wait();
     assert_eq!(String::from_utf8_lossy(&copied.stdout).trim_end(), TEXT);
+    open
 }

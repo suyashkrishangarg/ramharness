@@ -44,6 +44,8 @@ export type Item =
       pending?: boolean;
       /** The turn was stopped before the agent read it: it was never answered. */
       unread?: boolean;
+      /** The engine never got it, so nothing ran. */
+      unsent?: boolean;
       images?: string[];
     }
   | { kind: 'thinking'; id: string; text: string; streaming: boolean; startedAt?: number; endedAt?: number }
@@ -207,6 +209,17 @@ export class Transcript {
     this.items.push({ kind: 'user', id: this.id(), text, steer: true, pending: true });
   }
 
+  /** A message that could not be sent: the words stay, to send again. */
+  pushUnsent(text: string, images: string[]): void {
+    this.items.push({ kind: 'user', id: this.id(), text, images: images.length ? images : undefined, unsent: true });
+  }
+
+  /** Takes an unsent message out, with the error under it. */
+  dropUnsent(id: string): void {
+    const at = this.items.findIndex((it) => it.id === id);
+    if (at >= 0) this.items.splice(at, this.items[at + 1]?.kind === 'status' ? 2 : 1);
+  }
+
   pushStatus(text: string, tone: 'error' | 'info' = 'error'): void {
     this.items.push({ kind: 'status', id: this.id(), text, tone });
   }
@@ -255,6 +268,8 @@ export class Transcript {
         }
         return true;
       }
+      case 'model.retry':
+        return true;
       case 'tool.input':
         this.closeThinking(at);
         return true;
@@ -308,6 +323,8 @@ export class Transcript {
       case 'tool.denied':
       case 'tool.interrupted': {
         const callId = str(p.call_id);
+        // A crash also closes the reply that was being written; that is no step.
+        if (!callId && !p.tool) return false;
         let item = this.items.find(
           (it): it is Extract<Item, { kind: 'tool' }> => it.kind === 'tool' && it.callId === callId,
         );
@@ -474,6 +491,10 @@ export class Transcript {
  * long tool call (`tool.input`). Empty when an event showed the outcome. */
 export function activityOf(kind: string, p: Record<string, unknown>): string {
   if (kind === 'reasoning.delta') return 'Thinking';
+  if (kind === 'model.retry') {
+    const why = p.limited ? 'The provider asks to wait (too many requests)' : 'The provider did not answer';
+    return `${why}. Trying again${Number(p.wait_secs) > 0 ? ` in ${p.wait_secs} s` : ''} (${p.attempt} of ${p.attempts})`;
+  }
   if (kind !== 'tool.input') return '';
   const tool = str(p.tool);
   const target = str(p.target);

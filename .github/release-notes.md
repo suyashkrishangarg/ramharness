@@ -4,6 +4,11 @@
 - **The desktop app on Linux.** As a `.deb`, an `.rpm` and an AppImage, for x64 and arm64. It updates itself too.
 - **Full access means full access.** In this mode there is no sandbox any more: the agent may use any file, run any command as you, and use the internet, without asking. That goes for `--permission-mode danger-full-access` too, so choose it only when you mean it. It can be chosen in any chat, also while the agent works; before, the choice was refused when new chats started in another mode.
 - **"Sandbox only" works.** Choosing it in a chat did nothing.
+- **Plans you can read.** A finished plan shows formatted, with **Start** and **Keep planning**. Starting it turns "Plan first" off, and so does choosing another mode.
+- **Your message stays when it cannot be sent**, marked "Not sent", with the reason and a button to send it again.
+- **You see why it waits.** When a provider asks to wait or does not answer, the app says so and when it tries again, instead of only "Thinking".
+- **Chats open again.** A chat no longer needs the default provider's key when it uses another one, and a chat cut off in its first reply no longer disappears from the list.
+- **New chats start with the model you picked last.**
 - **VS Code replies are formatted.** Headings, lists, tables and code show as they should, and tool output leaves out ramharness's own bookkeeping lines.
 - **Terminal chat.** `/btw` asks something on the side without adding it to the conversation, and `/memory` shows what is remembered. Notes about retries no longer break the screen, and long prompts break between words.
 - **Windows files say who they are.** Each program carries its name, version and publisher, and the installer lists the other tools it adds before it starts.

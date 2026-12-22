@@ -2595,8 +2595,15 @@ async fn sessions(limit: u32, json: bool, root: Option<PathBuf>) -> anyhow::Resu
         return Ok(());
     }
     let index = SessionIndex::open(&root).await?;
-    let rows = index.list_recent(limit).await?;
+    let mut rows = index.list_recent(limit).await?;
+    // A session deleted from the disk has only its row left.
+    for row in &rows {
+        if !Path::new(&row.session_dir).is_dir() {
+            index.delete(&row.session_id).await?;
+        }
+    }
     index.close().await;
+    rows.retain(|row| Path::new(&row.session_dir).is_dir());
     if json {
         let rows: Vec<Value> = rows
             .iter()

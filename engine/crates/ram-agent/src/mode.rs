@@ -46,7 +46,8 @@ impl Mode {
         self.permission == Some(PermissionMode::DangerFullAccess) && !self.plan
     }
 
-    fn permission_name(permission: Option<PermissionMode>) -> &'static str {
+    /// The name a client knows a permission mode by.
+    pub fn permission_name(permission: Option<PermissionMode>) -> &'static str {
         permission.map_or("sandbox-only", PermissionMode::as_str)
     }
 
@@ -138,7 +139,11 @@ impl State {
 /// The session's current mode, shared by the loop and its controller.
 pub struct ModeSwitch {
     state: Mutex<State>,
+    listener: std::sync::OnceLock<Listener>,
 }
+
+/// Told of every change of mode, whoever made it.
+type Listener = Box<dyn Fn(Mode) + Send + Sync>;
 
 impl std::fmt::Debug for ModeSwitch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -169,7 +174,14 @@ impl ModeSwitch {
                 session_rules: Vec::new(),
                 merged: None,
             }),
+            listener: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Calls `listener` after every change: a client's, an approved plan's
+    /// or a hook's. The first one set stays.
+    pub fn on_change(&self, listener: impl Fn(Mode) + Send + Sync + 'static) {
+        let _ = self.listener.set(Box::new(listener));
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -238,7 +250,12 @@ impl ModeSwitch {
             state.policy = policy;
             state.merged = None;
         }
+        let changed = state.mode != mode;
         state.mode = mode;
+        drop(state);
+        if changed && let Some(listener) = self.listener.get() {
+            listener(mode);
+        }
         Ok(())
     }
 
@@ -335,5 +352,21 @@ mod tests {
                 .is_err(),
             "no factory: the permission mode is fixed"
         );
+    }
+
+    #[test]
+    fn a_change_is_told_once_and_only_when_it_is_one() {
+        let switch = ModeSwitch::default();
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        switch.on_change(move |mode| log.lock().expect("log").push(mode.plan));
+        let planning = Mode {
+            plan: true,
+            permission: None,
+        };
+        switch.set(planning).expect("plan on");
+        switch.set(planning).expect("the same again");
+        switch.set(Mode::default()).expect("plan off");
+        assert_eq!(*seen.lock().expect("log"), [true, false]);
     }
 }

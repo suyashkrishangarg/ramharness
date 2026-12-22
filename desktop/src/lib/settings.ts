@@ -26,6 +26,8 @@ export interface AppSettings {
   enginePath: string;
   /** Route `provider:model` new chats use; empty = the engine's routing default. */
   defaultModel: string;
+  /** The model picked last in a chat: new chats start with it. */
+  lastModel: string;
   favoriteModels: string[];
   /** The last models picked, newest first. */
   recentModels: string[];
@@ -75,6 +77,7 @@ export const DEFAULTS: AppSettings = {
   quickKeys: 'Ctrl+Alt+Space',
   enginePath: '',
   defaultModel: '',
+  lastModel: '',
   favoriteModels: DEFAULT_MODELS,
   recentModels: [],
   modelSettings: {},
@@ -106,7 +109,7 @@ export function loadSettings(): AppSettings {
       const kept = { ...DEFAULTS, ...(JSON.parse(raw) as Partial<AppSettings>) };
       // Versions before 0.4 offered an offline test provider as a model.
       const real = (route: string) => route !== 'echo';
-      return { ...kept, favoriteModels: kept.favoriteModels.filter(real), defaultModel: real(kept.defaultModel) ? kept.defaultModel : '' };
+      return { ...kept, favoriteModels: kept.favoriteModels.filter(real), defaultModel: real(kept.defaultModel) ? kept.defaultModel : '', lastModel: real(kept.lastModel) ? kept.lastModel : '' };
     }
   } catch {
     /* fall through */

@@ -60,7 +60,18 @@ pub struct StartParams {
     pub provider: Option<String>,
 }
 
-/// `session/resume`, `session/cancel`, `session/end`.
+/// `session/resume`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResumeParams {
+    pub session_id: String,
+    /// Provider name, as for `session/start`: the chat may use another one
+    /// than the server's, which may have no key.
+    #[serde(default)]
+    pub provider: Option<String>,
+}
+
+/// `session/cancel`, `session/end`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionParams {

@@ -46,7 +46,13 @@ fi
 cd "$desktop"
 npm ci --no-audit --no-fund
 npm test
-npm run installer ${args[@]+"${args[@]}"}
+# `hdiutil` sometimes finds its disk image busy, most often on Intel. A second go only packages.
+for try in 1 2 3; do
+  npm run installer ${args[@]+"${args[@]}"} && break
+  [ "$try" -lt 3 ] || exit 1
+  echo "Packaging failed; trying again." >&2
+  sleep 20
+done
 
 bundle="$desktop/src-tauri/target/release/bundle"
 app="$bundle/macos/ramharness.app"
