@@ -74,6 +74,7 @@ const SHELLS = new Set(['pwsh', 'powershell', 'bash', 'shell', 'sh', 'cmd', 'exe
 /** The policy's reason, in words for people. */
 function friendlyReason(reason: string): string {
   if (/workspace-write mode requires approval for commands/i.test(reason)) return 'In Edit project mode the agent asks before running commands.';
+  if (/extension and browser calls/i.test(reason)) return 'In Edit project mode the agent asks before using the web or a connector.';
   if (/read-only/i.test(reason)) return 'In Read only mode the agent asks before doing anything that changes files.';
   if (/outside the workspace/i.test(reason)) return 'This reaches outside the project folder.';
   if (/network/i.test(reason)) return 'This needs the internet.';

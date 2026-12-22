@@ -137,6 +137,8 @@ pub struct AgentLoop {
     mode: Option<Arc<crate::mode::ModeSwitch>>,
     /// A user-requested model (`session/model`), read as each turn starts.
     model_switch: Option<Arc<crate::model_switch::ModelSwitch>>,
+    /// Images go to every model, whatever its name says (`--vision`).
+    vision_always: bool,
     /// Reasoning effort and temperature, read at every model call.
     sampling: Arc<crate::sampling::SharedSampling>,
     /// Slash commands' `` !`command` `` lines, handed over by the server.
@@ -219,6 +221,7 @@ impl AgentLoop {
             model_state: Arc::default(),
             mode: None,
             model_switch: None,
+            vision_always: false,
             open_dispatcher: None,
             confined: None,
             permission: None,
@@ -319,7 +322,7 @@ impl AgentLoop {
             )
             .await;
         }
-        if self.profile.allows(crate::image::IMAGE_TOOL)
+        if self.profile.sees_images
             && let Ok(image) = crate::image::load(&path)
         {
             return note_with_images(
@@ -592,6 +595,28 @@ impl AgentLoop {
     pub fn with_sampling(mut self, sampling: Arc<crate::sampling::SharedSampling>) -> Self {
         self.sampling = sampling;
         self
+    }
+
+    pub fn with_vision_always(mut self, on: bool) -> Self {
+        self.vision_always = on;
+        self
+    }
+
+    /// The conversation as this model can take it: a model without vision
+    /// refuses the pictures an earlier one was sent.
+    fn sendable(&self, messages: &[ChatMessage]) -> Vec<ChatMessage> {
+        let mut messages = messages.to_vec();
+        if !self.profile.sees_images {
+            for message in &mut messages {
+                if !message.images.is_empty() {
+                    message.images.clear();
+                    message
+                        .content
+                        .push_str("\n[image left out: this model does not take images]");
+                }
+            }
+        }
+        messages
     }
 
     pub fn with_model_switch(mut self, switch: Arc<crate::model_switch::ModelSwitch>) -> Self {
@@ -1125,7 +1150,7 @@ impl AgentLoop {
         // the Nth.
         if !request.images.is_empty() {
             let count = request.images.len();
-            if self.profile.allows(crate::image::IMAGE_TOOL) {
+            if self.profile.sees_images {
                 let names: Vec<String> = (1..=count).map(|n| format!("[Image #{n}]")).collect();
                 note_with_images(
                     "paste",
@@ -1300,7 +1325,7 @@ impl AgentLoop {
                 let result = client
                     .complete(
                         ModelRequest {
-                            messages: messages.clone(),
+                            messages: self.sendable(&messages),
                             // `job_output` and `job_stop` cost every call
                             // about 185 tokens and do nothing before the
                             // session's first background job.
@@ -2748,6 +2773,15 @@ impl TurnProvider for AgentLoop {
     ) -> ProviderFuture {
         let mut this = self.clone();
         if let Some(client) = self.model_switch.as_ref().and_then(|s| s.client()) {
+            // The new model may take images where the first did not, or the
+            // other way round.
+            let sees = self.vision_always
+                || (self.model_switch.as_ref())
+                    .and_then(|switch| switch.vision())
+                    .unwrap_or_else(|| crate::image::sees_images(client.model()));
+            if sees != this.profile.sees_images {
+                this.profile = this.profile.with_vision(sees);
+            }
             this.client = client;
         }
         let mut started = None;

@@ -184,4 +184,24 @@ async fn pasted_images_reach_the_model_with_the_prompt() {
         "{seen}"
     );
     assert!(!seen.contains("image_url"), "{seen}");
+
+    // The model chosen later decides, not the one the session began with.
+    let folder = home.join(".ramharness");
+    std::fs::create_dir_all(&folder).expect("folder");
+    let provider = json!({"schema": "ramharness.providers.v1", "providers": {"bed": {"title": "Bed", "base_url": model_server()}}});
+    std::fs::write(folder.join("providers.json"), provider.to_string()).expect("providers");
+    for (vision, model) in [(true, "bed:plain"), (false, "bed:plain")] {
+        blind
+            .handle(
+                "session/model",
+                Some(json!({"session_id": "s", "model": model, "vision": vision})),
+                &NullNotifier,
+            )
+            .await
+            .expect("switch");
+        let seen = prompt(&blind, "and [Image #1]?", vec![PIXEL])
+            .await
+            .expect("prompt");
+        assert_eq!(seen.contains("image_url"), vision, "{seen}");
+    }
 }

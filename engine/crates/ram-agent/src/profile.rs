@@ -103,6 +103,11 @@ pub struct Profile {
     /// When set, the only tools offered, external ones included (a custom
     /// subagent's `tools` list; see [`Profile::with_only_tools`]).
     pub only_tools: Option<Vec<String>>,
+    /// The model takes images: pictures the user sends reach it.
+    pub sees_images: bool,
+    /// The user's settings took `view_image` away; a model switch does not
+    /// bring it back.
+    image_tool_barred: bool,
     /// The instruction files read into the system prompt (absolute paths),
     /// which `InstructionsLoaded` hooks hear about.
     pub instruction_files: Vec<std::path::PathBuf>,
@@ -233,6 +238,8 @@ impl Profile {
             skills: crate::skills::Skills::default(),
             plan_mode: false,
             only_tools: None,
+            sees_images: false,
+            image_tool_barred: false,
             instruction_files: Vec::new(),
         }
     }
@@ -306,10 +313,17 @@ impl Profile {
         self
     }
 
-    /// Offers `view_image` (standard profile only), for models that take
-    /// images.
+    /// Whether the model takes images. When it does, the standard profile
+    /// offers `view_image`. Called again when the session's model changes.
     pub fn with_vision(mut self, on: bool) -> Self {
-        if on && self.kind == ProfileKind::Standard && !self.allows(crate::image::IMAGE_TOOL) {
+        use crate::image::IMAGE_TOOL;
+        self.sees_images = on;
+        self.tools.retain(|schema| schema.name != IMAGE_TOOL);
+        if on
+            && self.kind == ProfileKind::Standard
+            && !self.image_tool_barred
+            && self.offers(IMAGE_TOOL)
+        {
             self.tools.push(crate::image::schema());
         }
         self
@@ -371,6 +385,7 @@ impl Profile {
 
     /// Removes a tool, for example `bash` when the sandbox cannot start it.
     pub fn without_tool(mut self, tool: &str) -> Self {
+        self.image_tool_barred |= tool == crate::image::IMAGE_TOOL;
         if self.tools.len() > 1 {
             self.tools.retain(|schema| schema.name != tool);
             self.system_prompt = self

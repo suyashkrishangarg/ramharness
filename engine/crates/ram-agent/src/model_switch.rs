@@ -21,6 +21,8 @@ struct State {
     client: Option<Arc<dyn ModelClient>>,
     /// The model answering now, as `provider:model`.
     current: String,
+    /// Whether the chosen model takes images, when its provider says.
+    vision: Option<bool>,
     hooks: Option<Arc<Hooks>>,
 }
 
@@ -57,6 +59,15 @@ impl ModelSwitch {
     /// The client a switch chose, for the next turn.
     pub fn client(&self) -> Option<Arc<dyn ModelClient>> {
         self.lock().client.clone()
+    }
+
+    /// Whether the chosen model takes images; `None` when nobody said.
+    pub fn vision(&self) -> Option<bool> {
+        self.lock().vision
+    }
+
+    pub fn set_vision(&self, vision: Option<bool>) {
+        self.lock().vision = vision;
     }
 
     /// The session's model, as `provider:model`.

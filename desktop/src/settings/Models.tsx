@@ -13,7 +13,7 @@ import { JsonFile } from './Files';
 function DefaultModel() {
   const s = useStore();
   const [open, setOpen] = useState(false);
-  const route = s.defaultRoute;
+  const route = s.newChatRoute;
   return (
     <div style={{ position: 'relative' }}>
       <button className="btn" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -32,12 +32,12 @@ export function Models() {
   return (
     <Page title="Models" lead="Which model new chats use, and how the agent works with it.">
       <Section title="Default">
-        <Row title="Model for new chats" desc="Each chat can switch from the message box.">
+        <Row title="Model for new chats" desc="Follows the model you pick in a chat.">
           <DefaultModel />
         </Row>
         <Row stack title="How it answers" desc="What new chats start with. Each chat can change it from the model button in the message box.">
           <ModelTuning
-            route={s.defaultRoute}
+            route={s.newChatRoute}
             settings={v.modelSettings}
             onChange={(patch) => s.update({ modelSettings: patched(v.modelSettings, patch) })}
           />

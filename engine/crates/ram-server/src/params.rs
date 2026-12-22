@@ -161,6 +161,10 @@ pub struct ModelParams {
     /// Answers a `PreModelSwitch` hook that asks for confirmation.
     #[serde(default)]
     pub confirm: bool,
+    /// Whether the model takes images, when the client knows (the model
+    /// list says so for some providers); else its name decides.
+    #[serde(default)]
+    pub vision: Option<bool>,
 }
 
 /// `session/settings`: how the model answers, from its next call. The values

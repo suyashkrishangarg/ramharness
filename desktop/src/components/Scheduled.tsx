@@ -151,7 +151,7 @@ export function Scheduled() {
           <div className="starters">
             {IDEAS.map((idea) => (
               <button key={idea.name} onClick={() => setEditing(blank(idea))}>
-                <Icon.Plus size={16} /> <span>{idea.name}, {describe({ ...blank(), ...idea }).toLowerCase()}</span>
+                <Icon.Plus size={16} /> <span>{idea.name}, {describe({ ...blank(), ...idea }).replace(/^(Every|Weekdays)/, (w) => w.toLowerCase())}</span>
               </button>
             ))}
           </div>

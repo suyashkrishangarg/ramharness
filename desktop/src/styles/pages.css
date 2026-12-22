@@ -9,6 +9,7 @@
 .settings nav button:hover { background: var(--hover); }
 .settings nav button.on { background: var(--press); }
 .settings .page { flex: 1; overflow-y: auto; padding: 24px 32px 40px; position: relative; user-select: text; }
+.settings .page code { overflow-wrap: anywhere; }
 .settings .close { position: absolute; top: 12px; right: 12px; }
 .page h3 { font: 600 24px/1.2 var(--pixel); margin: 0 0 4px; }
 .page .lead { color: var(--muted); margin: 0 0 20px; font-size: 14px; max-width: 620px; }

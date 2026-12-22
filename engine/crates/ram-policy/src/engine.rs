@@ -150,6 +150,15 @@ impl CommandSummary {
     }
 }
 
+/// One argument, short enough to read in a question.
+fn cut(value: &str) -> String {
+    const MOST: usize = 400;
+    match value.char_indices().nth(MOST) {
+        Some((at, _)) => format!("{}…", &value[..at]),
+        None => value.to_string(),
+    }
+}
+
 impl PolicyRequest {
     pub fn new(call_id: impl Into<String>, tool: impl Into<String>, class: ToolClass) -> Self {
         Self {
@@ -217,7 +226,21 @@ impl PolicyRequest {
         if let Some(path) = self.resources.iter().find_map(Resource::path_ref) {
             return format!("{} {}", self.tool, path.display());
         }
-        self.tool.clone()
+        // Whoever approves it must see what it is about: the address, the
+        // search, or what a connector is told.
+        for key in ["url", "query"] {
+            if let Some(value) = self.arguments.get(key).and_then(Value::as_str) {
+                return format!("{} {}", self.tool, cut(value));
+            }
+        }
+        let mut text = self.tool.clone();
+        for (key, value) in self.arguments.as_object().into_iter().flatten() {
+            let value = value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_string);
+            text.push_str(&format!("\n{key}: {}", cut(&value)));
+        }
+        text
     }
 }
 

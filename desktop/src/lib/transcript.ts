@@ -394,6 +394,10 @@ export class Transcript {
         }
         // Most notes are the harness talking to the model (mode changes,
         // mentions, command output); only these are news for a person.
+        if (source === 'paste' && message.includes('not attached')) {
+          this.items.push({ kind: 'status', id: this.id(), text: 'This model does not take images, so it did not get yours. If you know it does, turn on "Images for every model" in Settings, Permissions.', tone: 'info' });
+          return true;
+        }
         if (!SHOWN_NOTES.has(source)) return false;
         this.items.push({ kind: 'note', id: this.id(), source, text: message });
         return true;

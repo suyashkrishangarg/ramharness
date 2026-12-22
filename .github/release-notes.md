@@ -9,6 +9,8 @@
 - **You see why it waits.** When a provider asks to wait or does not answer, the app says so and when it tries again, instead of only "Thinking".
 - **Chats open again.** A chat no longer needs the default provider's key when it uses another one, and a chat cut off in its first reply no longer disappears from the list.
 - **New chats start with the model you picked last.**
+- **Pictures follow the model.** After switching to a model that takes images, it gets yours; before, the model the chat began with decided. When a model takes none, the chat says so.
+- **You see what you allow.** Asking to use the web or a connector shows the address, the search or what is sent.
 - **VS Code replies are formatted.** Headings, lists, tables and code show as they should, and tool output leaves out ramharness's own bookkeeping lines.
 - **Terminal chat.** `/btw` asks something on the side without adding it to the conversation, and `/memory` shows what is remembered. Notes about retries no longer break the screen, and long prompts break between words.
 - **Windows files say who they are.** Each program carries its name, version and publisher, and the installer lists the other tools it adds before it starts.

@@ -717,7 +717,9 @@ impl ProviderSpec {
             .clone()
             .filter(|_| !options.is_subagent)
         {
-            agent = agent.with_model_switch(models);
+            agent = agent
+                .with_vision_always(options.vision)
+                .with_model_switch(models);
         }
         if let Some(shell) = options
             .prompt_shell

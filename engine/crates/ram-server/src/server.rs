@@ -1097,6 +1097,7 @@ impl Server {
             .switch(client, &params.model, params.confirm)
             .await
             .map_err(ServerError::InvalidParams)?;
+        switch.set_vision(params.vision);
         let result = json!({"session_id": params.session_id, "from_model": from, "model": to});
         self.broadcaster
             .broadcast(&params.session_id, "session/model", result.clone());

@@ -564,7 +564,12 @@ export class Store {
     return this.keys[key] ? 'key' : 'missing';
   }
 
-  /** The route a new chat uses. */
+  /** The route a new chat uses: the model picked last, else the default. */
+  get newChatRoute(): string {
+    return this.settings.lastModel || this.defaultRoute;
+  }
+
+  /** The route the engines start with. */
   get defaultRoute(): string {
     return this.settings.defaultModel || this.engineDefault;
   }
@@ -1067,7 +1072,7 @@ export class Store {
     // Always said, not only when it differs from the default: an engine that was busy when the
     // default changed still runs on the old one.
     if (chat.model && splitRoute(chat.model).model) {
-      await engine.request('session/model', { session_id: chat.sessionId, model: chat.model, confirm: true }).catch((e) =>
+      await engine.request('session/model', { session_id: chat.sessionId, model: chat.model, confirm: true, ...this.seesImages(chat.model) }).catch((e) =>
         this.toast(`Model: ${e.message}`, 'error'),
       );
     }
@@ -1303,6 +1308,13 @@ export class Store {
       .catch((e) => this.toast(String(e.message ?? e), 'error'));
   }
 
+  /** Whether a model takes images, when its provider's list says so. */
+  private seesImages(route: string): { vision?: boolean } {
+    const { provider, model } = splitRoute(route);
+    const vision = this.catalog.find((p) => p.name === provider)?.models.find((m) => m.id === model)?.vision;
+    return vision === undefined || vision === null ? {} : { vision };
+  }
+
   async setModel(chat: Chat, route: string): Promise<void> {
     chat.model = route;
     this.settings = { ...this.settings, lastModel: route };
@@ -1311,7 +1323,7 @@ export class Store {
     if (chat.live && chat.sessionId) {
       const engine = this.engines.get(chat.project);
       try {
-        await engine?.request('session/model', { session_id: chat.sessionId, model: route, confirm: true });
+        await engine?.request('session/model', { session_id: chat.sessionId, model: route, confirm: true, ...this.seesImages(route) });
         this.toast(chat.busy ? `${modelName(route)} answers from the next turn.` : `Now using ${modelName(route)}.`, 'ok');
       } catch (e) {
         this.toast(`Could not switch model: ${(e as Error).message}`, 'error');

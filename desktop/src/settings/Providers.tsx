@@ -65,7 +65,7 @@ function KeyRow({ k, stored, inEnv, onChange }: { k: BuiltIn; stored: boolean; i
       desc={k.url ? <a href="#" onClick={(e) => { e.preventDefault(); void openUrl(k.url!); }}>Get a key</a> : <code>{k.name}</code>}
     >
       <input className="input" type="password" autoComplete="off" aria-label={`${k.provider} key`} placeholder={stored ? '••••••••  (replace)' : 'Paste key'} value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && val && void save(val)} style={{ width: 200 }} />
-      <button className="btn sm primary" disabled={!val} onClick={() => void save(val)}>Save</button>
+      <button className={`btn sm ${val ? 'primary' : ''}`} disabled={!val} onClick={() => void save(val)}>Save</button>
       {stored && <button className="btn sm danger" onClick={() => void save('')}>Remove</button>}
     </Row>
   );

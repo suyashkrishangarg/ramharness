@@ -89,7 +89,7 @@ export function Connectors() {
             {c.added ? (
               <button className="btn sm" disabled={!!busy} onClick={() => void run(['connectors', 'remove', c.name], `Removed ${c.title}`)}>Remove</button>
             ) : (
-              <button className="btn sm primary" disabled={!!busy} onClick={async () => {
+              <button className="btn sm" disabled={!!busy} onClick={async () => {
                 const args = ['connectors', 'add', c.name];
                 if (c.name === 'filesystem' || c.name === 'git') {
                   const p = (await openDialog({ directory: true, title: `Folder for ${c.title}` })) as string | null;
