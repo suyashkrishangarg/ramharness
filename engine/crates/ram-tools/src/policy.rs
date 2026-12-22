@@ -114,6 +114,11 @@ pub fn workspace_policy(workspace: &Path, shells: &ShellInventory) -> SandboxPol
             if !policy.readonly_roots.contains(&directory) {
                 policy = policy.with_readonly_root(&directory);
             }
+            for library in library_dirs(&directory) {
+                if !policy.readonly_roots.contains(&library) {
+                    policy = policy.with_readonly_root(library);
+                }
+            }
             // Homebrew's git reads `<prefix>/etc/gitconfig` and stops if it
             // cannot (a missing one is fine). Only that file, not the rest
             // of `<prefix>/etc`, and not on PATH.
@@ -352,6 +357,30 @@ pub fn toolchain_dirs(workspace: &Path, path: Option<&std::ffi::OsStr>) -> Vec<P
         }
     }
     found
+}
+
+/// The folders beside a `bin` on PATH that its programs cannot start without:
+/// a JDK's `lib` and `conf`, and Go's `src`, `pkg` and `lib`. Only these, not
+/// the folder that holds them, and never through a link that leads elsewhere.
+fn library_dirs(bin: &Path) -> Vec<PathBuf> {
+    let Some(root) = bin
+        .parent()
+        .filter(|_| bin.file_name().is_some_and(|name| name == "bin"))
+    else {
+        return Vec::new();
+    };
+    let names: &[&str] = if root.join("lib").join("jvm.cfg").is_file() {
+        &["lib", "conf"]
+    } else if root.join("src").join("runtime").join("proc.go").is_file() {
+        &["src", "pkg", "lib"]
+    } else {
+        &[]
+    };
+    names
+        .iter()
+        .filter_map(|name| dunce::canonicalize(root.join(name)).ok())
+        .filter(|dir| dir.is_dir() && dir.starts_with(root))
+        .collect()
 }
 
 /// The JDK's own `bin` for the folder of launchers Oracle's installer puts on
@@ -774,6 +803,39 @@ mod tests {
         std::fs::write(bin.join("java.exe"), "").expect("java");
         assert_eq!(jdk_behind_launcher(&launchers), Some(bin.clone()));
         assert_eq!(jdk_behind_launcher(&bin), None);
+    }
+
+    #[test]
+    fn a_jdk_and_go_bring_the_folders_they_read_and_nothing_else() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let root = dunce::canonicalize(temp.path()).expect("canonical");
+        for dir in ["jdk/bin", "jdk/lib", "jdk/conf", "jdk/private"] {
+            std::fs::create_dir_all(root.join(dir)).expect("jdk");
+        }
+        std::fs::write(root.join("jdk/lib/jvm.cfg"), "").expect("cfg");
+        for dir in [
+            "go/bin",
+            "go/src/runtime",
+            "go/pkg",
+            "other/bin",
+            "other/lib",
+        ] {
+            std::fs::create_dir_all(root.join(dir)).expect("go");
+        }
+        std::fs::write(root.join("go/src/runtime/proc.go"), "").expect("source");
+
+        let jdk = root.join("jdk");
+        let go = root.join("go");
+        assert_eq!(
+            library_dirs(&jdk.join("bin")),
+            vec![jdk.join("lib"), jdk.join("conf")]
+        );
+        assert_eq!(
+            library_dirs(&go.join("bin")),
+            vec![go.join("src"), go.join("pkg")]
+        );
+        assert!(library_dirs(&jdk.join("lib")).is_empty());
+        assert!(library_dirs(&root.join("other").join("bin")).is_empty());
     }
 
     #[test]

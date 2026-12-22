@@ -52,8 +52,21 @@ PROMPT = """The repository in the current folder has the problem described below
 """
 
 
+class Slept(Exception):
+    """The computer slept during an attempt, so neither its time nor its result counts."""
+
+
 def say(text: str) -> None:
     print(text, flush=True)
+
+
+def stay_awake() -> None:
+    """Keeps Windows from sleeping while this process lives. Changes no setting."""
+    if os.name == "nt":
+        import ctypes
+
+        continuous, system_required = 0x80000000, 0x00000001
+        ctypes.windll.kernel32.SetThreadExecutionState(continuous | system_required)
 
 
 def sh(command: list, cwd: Path | None = None, **more) -> subprocess.CompletedProcess:
@@ -190,17 +203,19 @@ def prepare(args) -> None:
             must(["git", "clone", "--bare", "-q", f"https://github.com/{REPOS[name]['repo']}", source])
         venv(args.cache, name)
     tasks = [t for t in fetch(args.cache) if t["repo"] in {REPOS[n]["repo"] for n in args.repos}]
+    seen = {t["instance_id"] for other in args.without for t in json.loads(other.read_text(encoding="utf-8"))}
+    tasks = [t for t in tasks if t["instance_id"] not in seen]
     picked = []
     each = args.sample // len(args.repos)
     for name in args.repos:
         mine = sorted((t for t in tasks if name_of(t) == name), key=lambda t: t["instance_id"])
-        random.Random(SEED).shuffle(mine)
+        random.Random(args.seed).shuffle(mine)
         with ThreadPoolExecutor(args.jobs) as pool:
             # Some cannot be judged here, so look at a few more than are needed, in order.
             usable = [t for t in pool.map(lambda t: check(args.cache, t), mine[: each * 2]) if t]
         picked += usable[:each]
-    (args.cache / "tasks.json").write_text(json.dumps(picked, indent=1), encoding="utf-8")
-    say(f"{len(picked)} tasks in {args.cache / 'tasks.json'}")
+    (args.cache / args.tasks).write_text(json.dumps(picked, indent=1), encoding="utf-8")
+    say(f"{len(picked)} tasks in {args.cache / args.tasks}")
 
 
 # ---- harnesses ---------------------------------------------------------------
@@ -279,7 +294,13 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
     timed_out = False
     with (out / f"{run_id}.log").open("w", encoding="utf-8") as log:
         process = subprocess.Popen(command, cwd=workspace, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        looked = time.time()
         while process.poll() is None:
+            if time.time() - looked > 120:
+                stop_tree(process)
+                process.wait()
+                raise Slept("the computer slept; run the same command again for this one")
+            looked = time.time()
             if time.monotonic() - started - gateway.waited(run_id) > AGENT_TIMEOUT:
                 timed_out = True
                 stop_tree(process)
@@ -312,11 +333,12 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
 
 
 def run(args) -> None:
-    tasks = json.loads((args.cache / "tasks.json").read_text(encoding="utf-8"))
+    stay_awake()
+    tasks = json.loads((args.cache / args.tasks).read_text(encoding="utf-8"))
     if args.only:
         unknown = set(args.only) - {t["instance_id"] for t in tasks}
         if unknown:
-            raise SystemExit(f"not in tasks.json: {', '.join(sorted(unknown))}")
+            raise SystemExit(f"not in {args.tasks}: {', '.join(sorted(unknown))}")
         tasks = [t for t in tasks if t["instance_id"] in args.only]
     settings = json.loads(args.settings)
     data = {}
@@ -379,9 +401,13 @@ def main() -> None:
     p.add_argument("--cache", type=Path, required=True)
     p.add_argument("--repos", nargs="+", choices=list(REPOS), default=list(REPOS))
     p.add_argument("--sample", type=int, default=30)
+    p.add_argument("--seed", type=int, default=SEED)
+    p.add_argument("--tasks", default="tasks.json", help="the file in --cache to write")
+    p.add_argument("--without", nargs="*", type=Path, default=[], help="task files whose tasks are left out, for a set nobody has tuned on")
     p.add_argument("--jobs", type=int, default=4)
     r = sub.add_parser("run")
     r.add_argument("--cache", type=Path, required=True)
+    r.add_argument("--tasks", default="tasks.json", help="the file in --cache to read")
     r.add_argument("--harness", nargs="+", choices=HARNESSES, default=HARNESSES)
     r.add_argument("--exe", nargs="*", default=[], metavar="HARNESS=PATH")
     r.add_argument("--model", default="nvidia/nemotron-3.5-super-vl-120b-a12b")

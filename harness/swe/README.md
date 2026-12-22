@@ -12,7 +12,16 @@ python run.py report results/ramharness results/opencode results/claude
 ```
 
 It needs Python 3.12, `uv`, `git`, and the harnesses to compare on `PATH`. A run that was stopped
-goes on where it left off.
+goes on where it left off. While it runs, Windows is kept from sleeping. If the computer sleeps anyway,
+the attempts of that moment are dropped and made again by the next run.
+
+Tuning a harness on the tasks it is judged by proves nothing, so keep a second set for the final
+comparison:
+
+```powershell
+python run.py prepare --cache D:\swe --sample 24 --seed 7 --tasks heldout.json --without D:\swe\tasks.json
+python run.py run --cache D:\swe --tasks heldout.json --out final
+```
 
 ## What keeps it fair
 
