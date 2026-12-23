@@ -170,6 +170,45 @@ impl Workspace {
         path_is_within(&path, &self.root) || self.added.iter().any(|dir| path_is_within(&path, dir))
     }
 
+    /// What a path outside the workspace most likely meant: the longest end
+    /// of it that is in the workspace, or whose folder is. Models put a
+    /// folder they imagined in front of a file of the project.
+    ///
+    /// Whether anything is at `outside` itself plays no part, so the answer
+    /// tells nothing about the rest of the computer.
+    pub fn counterpart(&self, outside: &Path) -> Option<String> {
+        if self.contains_text(outside) {
+            return None;
+        }
+        let names: Vec<_> = outside
+            .components()
+            .filter_map(|part| match part {
+                std::path::Component::Normal(name) => Some(name),
+                _ => None,
+            })
+            .collect();
+        let ends = |fits: &dyn Fn(&Path) -> bool| {
+            (0..names.len())
+                .map(|from| names[from..].iter().collect::<PathBuf>())
+                .find(|end| fits(&self.root.join(end)))
+        };
+        let end = ends(&|path| path_exists(path)).or_else(|| {
+            // A new file, in a folder that is there.
+            ends(&|path| {
+                path.parent()
+                    .is_some_and(|dir| dir != self.root && dir.is_dir())
+            })
+        });
+        match end {
+            Some(end) => {
+                let end = end.to_string_lossy().replace('\\', "/");
+                // Not a link that leads out of the workspace again.
+                self.resolve(&end).is_ok().then_some(end)
+            }
+            None => (names.last().copied() == self.root.file_name()).then(|| ".".to_string()),
+        }
+    }
+
     /// Resolves `raw` to an absolute, canonical path inside the workspace.
     pub fn resolve(&self, raw: &str) -> Result<PathBuf, PathFailure> {
         let trimmed = raw.trim();
@@ -557,6 +596,28 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let workspace = Workspace::new(temp.path()).expect("workspace");
         (temp, workspace)
+    }
+
+    #[test]
+    fn an_outside_path_is_matched_to_the_file_it_meant() {
+        let (temp, workspace) = workspace();
+        std::fs::create_dir_all(temp.path().join("src/core")).expect("folders");
+        std::fs::write(temp.path().join("src/core/mod.rs"), "x").expect("write");
+        let name = workspace.root().file_name().expect("name").to_owned();
+        let far = tempfile::tempdir().expect("elsewhere");
+        let meant = |tail: &str| workspace.counterpart(&far.path().join("app").join(tail));
+
+        assert_eq!(meant("src/core/mod.rs").as_deref(), Some("src/core/mod.rs"));
+        assert_eq!(meant("src/core/new.rs").as_deref(), Some("src/core/new.rs"));
+        assert_eq!(meant("notes.txt"), None);
+        assert_eq!(
+            workspace.counterpart(&far.path().join(name)).as_deref(),
+            Some(".")
+        );
+        assert_eq!(
+            workspace.counterpart(&workspace.root().join("src/core/mod.rs")),
+            None
+        );
     }
 
     #[test]

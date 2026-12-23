@@ -178,6 +178,23 @@ fn a_write_outside_the_workspace_is_denied() {
 }
 
 #[test]
+fn a_misplaced_path_is_answered_with_the_right_one_and_changes_nothing() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    write(&temp, "src/core/mod.rs", b"a\n");
+    let tools = dispatcher(&temp);
+    let elsewhere = tempfile::tempdir().expect("elsewhere");
+    let wrong = elsewhere.path().join("project/src/core/mod.rs");
+    let result = tools.run(&edit_call(&wrong.to_string_lossy(), "a", "b"));
+    let failure = result.failure.expect("failure");
+    assert_eq!(failure.code, ToolErrorCode::InvalidArguments);
+    assert!(
+        failure.remedy.contains("Use `src/core/mod.rs`"),
+        "{failure:?}"
+    );
+    assert_eq!(read(&temp, "src/core/mod.rs"), b"a\n");
+}
+
+#[test]
 fn an_edit_through_a_symlink_updates_the_target_and_keeps_the_link() {
     let temp = tempfile::tempdir().expect("tempdir");
     let target = temp.path().join("target.txt");

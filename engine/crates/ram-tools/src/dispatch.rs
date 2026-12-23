@@ -800,6 +800,19 @@ impl ToolDispatcher {
                 path,
                 ..
             }) => {
+                if let Some(ours) = self.workspace.counterpart(&path)
+                    && !self
+                        .protected
+                        .is_protected(&self.workspace.root().join(&ours))
+                {
+                    return Err(ToolFailure::invalid(
+                        format!("{} is not in the project folder.", path.display()),
+                        format!(
+                            "Use `{ours}`. Paths are relative to the project folder, {}.",
+                            self.workspace.root().display()
+                        ),
+                    ));
+                }
                 let denial = Denial::new(
                     Some(path.display().to_string()),
                     access_name(access),
