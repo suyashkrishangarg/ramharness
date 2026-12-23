@@ -1,10 +1,11 @@
 // The Plugins page: everything that adds to what the agent can do, one tab each.
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { openPath } from '@tauri-apps/plugin-opener';
 import { joinPath } from '../lib/bridge';
 import { type SettingsPage, store, useStore } from '../lib/store';
 import { Row } from '../components/common';
 import * as Icon from '../components/icons';
+import { Menu } from '../components/Menu';
 import { Connectors } from './Connectors';
 import { Loading, Page, Section, Titled, useCli } from './parts';
 import { Plugins } from './Plugins';
@@ -30,35 +31,57 @@ function AddonTabs({ page }: { page: SettingsPage }) {
   );
 }
 
-function ListPage<T extends Record<string, unknown>>({ title, lead, cmd, field, folder, render }: {
-  title: string; lead: string; cmd: string; field: string; folder?: string; render: (item: T) => ReactNode;
+/** One line of a list: what it is called, where it is written, and how a message starts that uses it. */
+interface Entry { name: string; desc?: string; tag?: string; path?: string | null; use?: string }
+
+const open = (path: string, missing: string) => void openPath(path).catch(() => store.toast(missing, 'error'));
+
+function ListPage<T>({ title, lead, cmd, field, folder, make, entry }: {
+  title: string; lead: string; cmd: string; field: string; folder?: string;
+  /** What the button says, and the message it starts. */
+  make?: [string, string];
+  entry: (item: T) => Entry;
 }) {
   const s = useStore();
   const q = useCli<Record<string, unknown>>([cmd]);
-  const all = (q.data?.[field] as T[] | undefined) ?? [];
+  const all = ((q.data?.[field] as T[] | undefined) ?? []).map(entry);
   const [filter, setFilter] = useState('');
   const needle = filter.trim().toLowerCase();
-  const list = needle ? all.filter((item) => JSON.stringify(item).toLowerCase().includes(needle)) : all;
+  const list = needle ? all.filter((e) => `${e.name} ${e.desc ?? ''} ${e.tag ?? ''}`.toLowerCase().includes(needle)) : all;
   const notes = ((q.data?.notes ?? q.data?.skipped) as unknown[] | undefined) ?? [];
+  const what = title.toLowerCase();
   return (
     <Page title={title} lead={lead}>
-      <Section
-        action={
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center', width: '100%' }}>
-            {all.length > 0 && <span className="count">{needle ? `${list.length} of ${all.length}` : `${all.length} ${title.toLowerCase()}`}</span>}
-            {all.length > 6 && <input className="input sm" placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} style={{ width: 200 }} />}
-            <span style={{ flex: 1 }} />
-            {folder && s.home && <button className="btn sm" onClick={() => void openPath(joinPath(s.home, '.ramharness', folder)).catch(() => store.toast(`~/.ramharness/${folder} does not exist yet`))}><Icon.Folder size={13} /> Open folder</button>}
-            <button className="icon-btn sm" title="Read again" onClick={q.reload}><Icon.Retry size={13} /></button>
-          </div>
-        }
-      >
+      <div className="page-tools">
+        <input className="input" aria-label={`Search ${what}`} placeholder={`Search ${what}`} value={filter} onChange={(e) => setFilter(e.target.value)} />
+        {make && <button className="btn" onClick={() => store.startWith(make[1])}><Icon.Plus size={14} /> {make[0]}</button>}
+        <Menu
+          title="More"
+          align="end"
+          items={() => [
+            { label: 'Read again', icon: Icon.Retry, run: q.reload },
+            !!folder && !!s.home && { label: 'Open your folder', icon: Icon.Folder, run: () => open(joinPath(s.home!, '.ramharness', folder!), `You have none of your own yet. They go in ~/.ramharness/${folder}`) },
+          ]}
+        >
+          <Icon.Dots size={16} />
+        </Menu>
+      </div>
+      <Section>
         {!q.data ? <Loading error={q.error} /> : list.length === 0 ? (
-          <Row title={`No ${title.toLowerCase()} found`} desc={s.activeProject ? 'For this project and your user folder.' : 'Open a project to include its own.'} />
+          <Row title={needle ? 'Nothing matches' : `No ${what} yet`} desc={needle ? undefined : s.activeProject ? 'None in this project or in your own folder.' : 'Open a project to see its own.'} />
         ) : (
-          list.map((item, i) => <div className="list-item" key={i}>{render(item)}</div>)
+          list.map((e, i) => (
+            <div className="list-item" key={i}>
+              <div className="lbl">
+                <b>{e.name} {e.tag && <span className="tag">{e.tag}</span>}</b>
+                {e.desc && <span title={e.desc}>{e.desc}</span>}
+              </div>
+              {e.use && <button className="btn sm" onClick={() => store.startWith(e.use!)}>Use in a chat</button>}
+              {e.path && <button className="icon-btn sm" title={`Open ${e.path}`} aria-label={`Open the file of ${e.name}`} onClick={() => open(e.path!, 'That file is gone')}><Icon.External size={14} /></button>}
+            </div>
+          ))
         )}
-        {notes.map((n, i) => (
+        {!needle && notes.map((n, i) => (
           <div className="list-item" key={`n${i}`}><div className="lbl"><span>{typeof n === 'string' ? n : JSON.stringify(n)}</span></div></div>
         ))}
       </Section>
@@ -75,24 +98,27 @@ export function Addons() {
         <AddonTabs page={page} />
         <Titled.Provider value>
           {page === 'skills' && (
-            <ListPage<{ name: string; description: string; dir: string }> title="Skills" cmd="skills" field="skills" folder="skills"
+            <ListPage<{ name: string; description: string; dir: string }> key="skills" title="Skills" cmd="skills" field="skills" folder="skills"
               lead="Instructions and scripts the agent loads when a task calls for them. Claude Code skills work unchanged."
-              render={(k) => <div className="lbl"><b>{k.name}</b><span>{k.description}</span><code>{k.dir}</code></div>} />
+              make={['New skill', '/new-skill ']}
+              entry={(k) => ({ name: k.name, desc: k.description, path: joinPath(k.dir, 'SKILL.md'), use: `/${k.name} ` })} />
           )}
           {page === 'commands' && (
-            <ListPage<{ name: string; description: string; file: string | null }> title="Commands" cmd="commands" field="commands" folder="commands"
-              lead="Slash commands: prompts you run with /name. Type / in the message box to use one."
-              render={(k) => <div className="lbl"><b>/{k.name}</b><span>{k.description}</span>{k.file && <code>{k.file}</code>}</div>} />
+            <ListPage<{ name: string; description: string; file: string | null }> key="commands" title="Commands" cmd="commands" field="commands" folder="commands"
+              lead="Prompts you run with /name. Type / in the message box to use one."
+              make={['New command', 'Write a slash command for this project: a file .ramharness/commands/<name>.md with a description in its front matter, then the prompt. $ARGUMENTS stands for what is typed after the name. It should ']}
+              entry={(k) => ({ name: `/${k.name}`, desc: k.description.replace(/^./, (c) => c.toUpperCase()), tag: k.file ? undefined : 'built in', path: k.file, use: `/${k.name} ` })} />
           )}
           {page === 'agents' && (
-            <ListPage<Record<string, unknown>> title="Subagents" cmd="agents" field="agents" folder="agents"
-              lead="Specialist agents the main agent can hand work to (.claude/agents and ~/.ramharness/agents)."
-              render={(k) => <div className="lbl"><b>{String(k.name)}</b><span>{String(k.description ?? '')}</span>{k.file ? <code>{String(k.file)}</code> : null}</div>} />
+            <ListPage<{ name: string; description?: string; file?: string }> key="agents" title="Subagents" cmd="agents" field="agents" folder="agents"
+              lead="Specialists the main agent can hand work to."
+              make={['New subagent', 'Write a subagent for this project: a file .ramharness/agents/<name>.md with a name and a description (when to use it) in its front matter, then its instructions. It should ']}
+              entry={(k) => ({ name: k.name, desc: k.description, path: k.file, use: `Use the ${k.name} subagent to ` })} />
           )}
           {page === 'hooks' && (
-            <ListPage<Record<string, unknown>> title="Hooks" cmd="hooks" field="hooks"
+            <ListPage<Record<string, unknown>> key="hooks" title="Hooks" cmd="hooks" field="hooks"
               lead="Commands that run on agent events, set in settings.json (Permissions page). 34 of Claude Code's events are supported."
-              render={(k) => <div className="lbl"><b>{String(k.event ?? '')} {k.matcher ? <span className="tag">{String(k.matcher)}</span> : null}</b><code>{String(k.command ?? k.url ?? JSON.stringify(k))}</code></div>} />
+              entry={(k) => ({ name: String(k.event ?? ''), tag: k.matcher ? String(k.matcher) : undefined, desc: String(k.command ?? k.url ?? JSON.stringify(k)) })} />
           )}
           {page === 'plugins' && <Plugins />}
           {page === 'connectors' && <Connectors />}

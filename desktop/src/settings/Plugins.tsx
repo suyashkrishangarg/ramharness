@@ -48,6 +48,9 @@ const PLACES = [
   { from: 'anthropics/skills', label: 'Skills' },
 ];
 
+/** A place by the end of its path: the whole path is in the box above. */
+const short = (place: string) => (/^([a-z]:|\/|~)/i.test(place) ? place.split(/[\\/]/).filter(Boolean).pop()! : place);
+
 /** How many offers show before "Show all". */
 const SHOWN = 12;
 
@@ -121,7 +124,7 @@ function OfferWindow({ offer, from, busy, onAdd, onClose }: { offer: Offer; from
       <header>
         <div>
           <h4>{offer.name}</h4>
-          <span className="d">From {from}</span>
+          <span className="d">From {short(from)}</span>
         </div>
         <button className="icon-btn" title="Close (Esc)" onClick={onClose}><Icon.X size={17} /></button>
       </header>
@@ -220,6 +223,7 @@ export function Plugins() {
     if (!(await run(`add ${offer.name}`, args))) return;
     mark(offer.name, true);
     setOpen('');
+    setOwn(false);
   };
 
   const remove = async (p: Added) => {
@@ -291,7 +295,7 @@ export function Plugins() {
       </Section>
 
       <Section
-        title={PLACES.some((x) => x.from === from) ? 'From Anthropic' : `From ${from}`}
+        title={PLACES.some((x) => x.from === from) ? 'From Anthropic' : `From ${short(from)}`}
         action={
           <div className="seg small">
             {PLACES.map((x) => <button key={x.from} className={from === x.from ? 'on' : ''} aria-pressed={from === x.from} onClick={() => void look(x.from)}>{x.label}</button>)}

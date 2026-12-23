@@ -60,6 +60,7 @@
 .server-said { margin: 0 0 0 84px; color: var(--warn); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .source { display: flex; gap: 8px; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .source .input { flex: 1; min-width: 0; }
+.source .input.name { flex: 0 1 170px; }
 .offers { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 20px; padding: 6px 0; }
 .offer { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 9px 10px; margin: 0 -10px; border-radius: var(--r-sm); text-align: left; }
 .offer:hover, .offer:focus-visible { background: var(--hover); outline: none; }

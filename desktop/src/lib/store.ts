@@ -1032,6 +1032,14 @@ export class Store {
     return this.activeChat ? this.chats.get(this.activeChat) : undefined;
   }
 
+  /** A new chat with `text` in its box, for the user to finish and send. What was typed there stays. */
+  startWith(text: string): void {
+    this.newChat();
+    const chat = this.active();
+    if (chat && !chat.draft.startsWith(text.trim())) chat.draft = text + chat.draft;
+    this.emit();
+  }
+
   newChat(temporary = false): void {
     this.view = 'chat';
     const current = this.active();

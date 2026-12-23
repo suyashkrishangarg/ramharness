@@ -2745,3 +2745,9 @@ At every checkpoint:
   to act; before, it read "your reply was empty".
 - A test file that was only loaded (`python test_x.py`, no output) is no test run. A 120B model took it for a
   pass, and so did our own guard.
+- A missing test runner is named once, with where to look instead. In two of three 120B runs `pytest` was not
+  installed: one spent twelve steps trying again, one stopped testing for 36 steps and ran out of time.
+- Plugins page, tried by hand in the app: add, off, on and remove work. Skills, commands and subagents can now be
+  used in a chat, opened and made from the page; before they were text only. Connectors look like plugins: one
+  menu a row, no second Remove in the directory. Fixed: a server that failed to add threw away what was typed, a
+  quoted path in a command was cut at its spaces, and a second server of the same name replaced the first.
