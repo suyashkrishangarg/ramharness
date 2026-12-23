@@ -498,7 +498,9 @@ impl TestGuard {
         let without = without?;
         // Nothing ran: that says nothing about the change.
         if runner_missing(output) {
-            return None;
+            return Some(
+                "\n[ramharness] The program that should run the tests is not here, so no test ran. Trying it again changes nothing. The project may bring its own way to run them: look once for a script, a config or a line in its README. If there is none, call the tests that cover the change from a short script.",
+            );
         }
         if !failed && only_loaded(command, output) {
             return Some(
@@ -763,7 +765,8 @@ mod tests {
         std::fs::create_dir_all(root.path().join("tests")).expect("folder");
         let ask = |output: &str| {
             let mut guard = TestGuard::default();
-            guard.observe("python -m pytest tests", output, true);
+            let note = guard.observe("python -m pytest tests", output, true);
+            assert_eq!(note.is_some(), output.starts_with("python.exe"));
             guard
                 .unanswered(&BTreeSet::from(["a.py".to_string()]), root.path())
                 .expect("asked")
