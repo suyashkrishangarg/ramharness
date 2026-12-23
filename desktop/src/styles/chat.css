@@ -162,7 +162,10 @@
 .ask-card p { margin: 3px 0 12px; color: var(--muted); font-size: var(--t-m); line-height: 1.5; }
 .ask-card p.q { color: var(--text); font-size: 14.5px; }
 .ask-card .sum { font: 12.5px/1.55 var(--mono); background: var(--code-bg); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 8px 11px; white-space: pre-wrap; word-break: break-word; max-height: 200px; overflow: auto; margin: 0 0 12px; user-select: text; }
-.ask-card .h + .sum { margin-top: 10px; }
+.ask-card .h + .sum, .ask-card .h + .io { margin-top: 10px; }
+.ask-card p.q + p { margin-top: -8px; }
+.ask-card .io { margin-bottom: 12px; }
+.ask-card .io .diff { max-height: 240px; overflow: auto; }
 .ask-card .sum.plan { font: inherit; white-space: normal; max-height: 45vh; padding: 10px 14px; }
 .ask-card .acts .d { color: var(--muted); font-size: var(--t-m); }
 .ask-card .acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

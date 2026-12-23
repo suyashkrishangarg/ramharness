@@ -106,12 +106,12 @@ impl ClientApprover {
 }
 
 impl Approver for ClientApprover {
-    fn ask(&self, tool: &str, summary: &str, reason: &str) -> ApprovalFuture {
+    fn ask(&self, tool: &str, summary: &str, reason: &str, arguments: &Value) -> ApprovalFuture {
         let request = ApprovalRequest::new(
             Uuid::new_v4().to_string(),
             tool,
             format!("{summary} ({reason})"),
-            Value::Null,
+            arguments.clone(),
             approval_timeout(),
         );
         let params = json!({
@@ -201,12 +201,16 @@ mod tests {
         answer(approver.approvals.clone(), ApprovalDecision::approve());
         assert!(
             approver
-                .ask("pwsh", "run tests", "commands need approval")
+                .ask("pwsh", "run tests", "commands need approval", &Value::Null)
                 .await
         );
 
         let approver = approver_with_denial();
-        assert!(!approver.ask("pwsh", "rm", "commands need approval").await);
+        assert!(
+            !approver
+                .ask("pwsh", "rm", "commands need approval", &Value::Null)
+                .await
+        );
     }
 
     fn approver_with_denial() -> ClientApprover {
@@ -241,7 +245,12 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_cancelled_turn_takes_its_request_down() {
         let approver = approver();
-        let asked = approver.ask("pwsh", "run tests", "commands need approval");
+        let asked = approver.ask(
+            "pwsh",
+            "run tests",
+            "commands need approval",
+            &json!({ "command": "run tests" }),
+        );
         assert_eq!(approver.approvals.pending().unwrap().len(), 1);
         drop(asked);
         assert_eq!(approver.approvals.pending().unwrap().len(), 0);

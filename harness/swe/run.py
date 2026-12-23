@@ -161,6 +161,17 @@ def apply(workspace: Path, patch: str) -> None:
     file.unlink()
 
 
+def drop_device_files(workspace: Path) -> None:
+    """Git Bash turns `> nul` into a file of that name, which git on Windows cannot add."""
+    if os.name != "nt":
+        return
+    for folder, dirs, files in os.walk(workspace):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        for name in files:
+            if name.split(".")[0].lower() in ("nul", "con", "prn", "aux"):
+                os.remove("\\\\?\\" + os.path.join(os.path.abspath(folder), name))
+
+
 def touched(patch: str) -> list[str]:
     return re.findall(r"^diff --git a/(\S+) b/", patch, re.M)
 
@@ -348,6 +359,7 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
     # Time in the queue for the provider is not the harness's.
     seconds = time.monotonic() - started - gateway.waited(run_id)
     tests = touched(task["test_patch"])
+    drop_device_files(workspace)
     must(["git", "add", "-A"], workspace)
     diff = must(["git", "diff", "--cached", "HEAD", "--", ".", *[f":(exclude){t}" for t in tests]], workspace)
     (out / f"{run_id}.patch").write_text(diff, encoding="utf-8", newline="\n")

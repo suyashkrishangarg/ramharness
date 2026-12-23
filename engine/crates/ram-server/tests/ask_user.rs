@@ -80,7 +80,7 @@ struct User {
 }
 
 impl Approver for User {
-    fn ask(&self, _: &str, _: &str, _: &str) -> ApprovalFuture {
+    fn ask(&self, _: &str, _: &str, _: &str, _: &Value) -> ApprovalFuture {
         Box::pin(async { true })
     }
     fn can_answer_questions(&self) -> bool {

@@ -18,8 +18,15 @@ pub type AnswerFuture = Pin<Box<dyn Future<Output = Option<serde_json::Value>> +
 
 /// Decides whether a call the policy marked "ask" may run.
 pub trait Approver: Send + Sync {
-    /// `summary` describes the call; `reason` is why the policy asks.
-    fn ask(&self, tool: &str, summary: &str, reason: &str) -> ApprovalFuture;
+    /// `summary` describes the call; `reason` is why the policy asks;
+    /// `arguments` are the call's own, null when no tool call is behind it.
+    fn ask(
+        &self,
+        tool: &str,
+        summary: &str,
+        reason: &str,
+        arguments: &serde_json::Value,
+    ) -> ApprovalFuture;
 
     /// Whether someone can answer [`Approver::question`]; the `ask_user`
     /// tool is offered only then.
@@ -42,7 +49,13 @@ pub struct TerminalApprover;
 static TERMINAL: Mutex<()> = Mutex::new(());
 
 impl Approver for TerminalApprover {
-    fn ask(&self, tool: &str, summary: &str, reason: &str) -> ApprovalFuture {
+    fn ask(
+        &self,
+        tool: &str,
+        summary: &str,
+        reason: &str,
+        _arguments: &serde_json::Value,
+    ) -> ApprovalFuture {
         let question = format!("\nramharness: allow `{tool}`? {summary}\n  ({reason}) [y/N] ");
         Box::pin(async move {
             tokio::task::spawn_blocking(move || {
@@ -142,7 +155,7 @@ pub fn pick(typed: &str, labels: &[&str], multi: bool) -> serde_json::Value {
 pub struct FixedApprover(pub bool);
 
 impl Approver for FixedApprover {
-    fn ask(&self, _tool: &str, _summary: &str, _reason: &str) -> ApprovalFuture {
+    fn ask(&self, _: &str, _: &str, _: &str, _: &serde_json::Value) -> ApprovalFuture {
         let answer = self.0;
         Box::pin(async move { answer })
     }

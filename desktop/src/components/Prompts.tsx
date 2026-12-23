@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { keys } from '../lib/platform';
+import { relativeTo } from '../lib/bridge';
 import { type Approval, type Chat, type Question, store } from '../lib/store';
-import { Markdown } from './common';
+import { extractChange } from '../lib/transcript';
+import { DiffView, Markdown } from './common';
 import { MODES } from './Composer';
 import * as Icon from './icons';
 
@@ -23,14 +25,22 @@ export function ApprovalCard({ chat, a }: { chat: Chat; a: Approval }) {
   if (a.tool === 'exit_plan_mode') return <PlanCard chat={chat} a={a} plan={what} />;
   const shell = SHELLS.has(a.tool);
   if (shell) what = what.replace(/^run\s+`([\s\S]*)`$/, '$1');
-  const title = shell ? 'Run this command?' : `Allow ${a.tool.replace(/_/g, ' ')}?`;
+  const change = extractChange(a.tool, a.args);
+  const title = shell ? 'Run this command?' : change ? 'Make this change?' : `Allow ${a.tool.replace(/_/g, ' ')}?`;
+  const purpose = typeof a.args?.description === 'string' ? a.args.description : '';
   return (
     <div className="ask-card" role="alertdialog" aria-label={title}>
-      <div className="h">
-        {title}
-      </div>
+      <div className="h">{title}</div>
+      {purpose && <p className="q">{purpose}</p>}
       {why && <p>{why}</p>}
-      <div className="sum">{what}</div>
+      {change ? (
+        <div className="io">
+          {change.kind !== 'patch' && <div className="io-head">{relativeTo(chat.project, change.path)}</div>}
+          <DiffView change={change} />
+        </div>
+      ) : (
+        <div className="sum">{what}</div>
+      )}
       <div className="acts">
         <button className="btn primary" title="Alt+Y" onClick={() => void store.resolveApproval(chat, a.id, true)}>
           Allow once <span className="kbd">{keys('Alt Y')}</span>

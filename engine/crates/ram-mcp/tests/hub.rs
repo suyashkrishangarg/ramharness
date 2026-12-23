@@ -256,6 +256,7 @@ impl ram_agent::Approver for FormFiller {
         _tool: &str,
         _summary: &str,
         _reason: &str,
+        _arguments: &serde_json::Value,
     ) -> ram_agent::approval::ApprovalFuture {
         Box::pin(async { true })
     }

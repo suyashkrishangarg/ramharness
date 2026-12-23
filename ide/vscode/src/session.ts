@@ -21,6 +21,8 @@ export interface Approval {
   id: number;
   tool: string;
   summary: string;
+  /** What the model says the call is for; may be empty. */
+  purpose: string;
 }
 
 export interface Question {
@@ -212,6 +214,7 @@ export class AgentSession extends EventEmitter {
           id: Number(params.approval_id),
           tool: String(params.tool ?? ''),
           summary: String(params.summary ?? ''),
+          purpose: String((params.arguments as { description?: unknown } | null)?.description ?? ''),
         } satisfies Approval);
         return;
       case 'ask/question':

@@ -53,6 +53,8 @@ export interface Approval {
   id: number;
   tool: string;
   summary: string;
+  /** The call's own arguments. */
+  args?: Record<string, unknown>;
 }
 
 export interface QuestionOption {

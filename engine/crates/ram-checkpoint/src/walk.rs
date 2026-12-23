@@ -114,9 +114,12 @@ pub(crate) fn snapshot_set(
         if file_type.is_symlink() {
             walked.files.push(symlink_file(entry.path(), relative)?);
         } else if file_type.is_file() {
-            let metadata = entry
-                .metadata()
-                .map_err(|error| walk_error(workspace, error))?;
+            let metadata = match entry.metadata() {
+                Ok(metadata) => metadata,
+                // Removed since the folder was listed.
+                Err(error) if is_gone(&error) => continue,
+                Err(error) => return Err(walk_error(workspace, error)),
+            };
             walked.files.push(WalkedFile {
                 path: relative,
                 mode: if is_executable(&metadata) {
@@ -138,6 +141,12 @@ pub(crate) fn snapshot_set(
         .sort_by(|left, right| left.path.cmp(&right.path));
     walked.empty_dirs.sort();
     Ok(walked)
+}
+
+fn is_gone(error: &ignore::Error) -> bool {
+    error
+        .io_error()
+        .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// Finds ignored files that exist now, capped so a build directory cannot make

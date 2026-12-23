@@ -114,6 +114,7 @@ impl ExternalTools for ExitPlan {
             EXIT_PLAN_TOOL,
             &shown(&plan),
             "the agent finished planning and asks to carry out this plan",
+            &Value::Null,
         );
         let switch = self.switch.clone();
         Box::pin(async move {

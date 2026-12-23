@@ -116,6 +116,8 @@ pub enum Ask {
         tool: String,
         summary: String,
         reason: String,
+        /// What the model says the call is for; may be empty.
+        purpose: String,
         reply: oneshot::Sender<bool>,
     },
     Questions {
@@ -242,6 +244,18 @@ fn activity(kind: &str, payload: &Value) -> Option<String> {
 }
 
 /// A calm pixel spinner: one block walking around a 2x2 square.
+/// The most rows of a command shown above its approval keys.
+const ASK_ROWS: usize = 12;
+
+/// `line` with its control characters made visible, so that nothing in a
+/// command can move the cursor or hide a part of it from who approves it.
+fn shown_plainly(line: &str) -> String {
+    line.replace('\t', "  ")
+        .chars()
+        .map(|c| if c.is_control() { '¿' } else { c })
+        .collect()
+}
+
 const SPINNER: &[&str] = &["▖", "▘", "▝", "▗"];
 
 enum Phase {
@@ -598,6 +612,7 @@ impl<W: Write> Ui<W> {
                     tool,
                     summary,
                     reason,
+                    purpose,
                     ..
                 } => {
                     let inner = self.cols.saturating_sub(4);
@@ -608,8 +623,28 @@ impl<W: Write> Ui<W> {
                         format!("Allow {}?", tool_label(tool).to_lowercase())
                     };
                     lines.push(box_top(c, YELLOW, self.cols, &title));
-                    let sum_line = truncate(summary, inner);
-                    lines.push(format!("{} {sum_line}", paint(c, YELLOW, "│")));
+                    let bar = paint(c, YELLOW, "│");
+                    if !purpose.is_empty() {
+                        lines.push(format!(
+                            "{bar} {}",
+                            truncate(&shown_plainly(purpose), inner)
+                        ));
+                    }
+                    // Whoever allows it must see all of it, or how much is not shown.
+                    let whole: Vec<String> = summary
+                        .lines()
+                        .flat_map(|line| wrap(&shown_plainly(line), inner))
+                        .collect();
+                    lines.extend(
+                        whole
+                            .iter()
+                            .take(ASK_ROWS)
+                            .map(|row| format!("{bar} {row}")),
+                    );
+                    if whole.len() > ASK_ROWS {
+                        let more = format!("… {} more lines not shown", whole.len() - ASK_ROWS);
+                        lines.push(format!("{bar} {}", paint(c, YELLOW, &more)));
+                    }
                     if !reason.is_empty() {
                         lines.push(format!(
                             "{} {}",

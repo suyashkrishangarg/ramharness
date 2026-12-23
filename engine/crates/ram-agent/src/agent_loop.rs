@@ -2014,7 +2014,7 @@ impl AgentLoop {
                     }
                     let approved = tokio::select! {
                         _ = cancel.cancelled() => return Err(CoreError::Cancelled),
-                        approved = approver.ask(&call.name, &request.summary(), &decision.reason) => approved,
+                        approved = approver.ask(&call.name, &request.summary(), &decision.reason, &request.arguments) => approved,
                     };
                     if approved {
                         ("approved", None)

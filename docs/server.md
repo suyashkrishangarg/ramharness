@@ -39,7 +39,8 @@ Multiple clients can attach to a single active session:
 
 The server's internal `BroadcastHub` maintains subscriptions and fans out:
 - `event` notifications during turn execution.
-- `approval/request` notifications when a protected tool call requires human review.
+- `approval/request` notifications when a protected tool call requires human review: the `tool`, a `summary`
+  with the reason, and the call's own `arguments`.
 - `approval/resolved` notifications when an approval is settled.
 
 ## Approvals & First-Writer-Wins

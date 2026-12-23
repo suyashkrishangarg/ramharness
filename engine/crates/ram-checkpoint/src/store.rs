@@ -275,9 +275,8 @@ impl CheckpointStore {
     pub fn create(&self, label: &str) -> Result<Checkpoint, CheckpointError> {
         let label = sanitize_label(label)?;
         let _guard = self.lock()?;
-        let walked_at = SystemTime::now();
-        let walked = walk::snapshot_set(&self.workspace, &self.excluded)?;
-        let hashes = self.store_files(&walked, walked_at)?;
+        let (walked, walked_at, hashes) =
+            self.walk_and(|walked, walked_at| self.store_files(walked, walked_at))?;
         let mut entries = Vec::with_capacity(walked.files.len());
         for (file, blob) in walked.files.iter().zip(hashes) {
             entries.push(FileEntry {
@@ -582,13 +581,38 @@ impl CheckpointStore {
     /// very large folders alone: there may never be a change to pay for.
     pub fn warm(&self) -> Result<(), CheckpointError> {
         let _guard = self.lock()?;
-        let walked_at = SystemTime::now();
-        let walked = walk::snapshot_set(&self.workspace, &self.excluded)?;
-        let bytes: u64 = walked.files.iter().map(|file| file.size).sum();
-        if walked.files.len() <= WARM_MAX_FILES && bytes <= WARM_MAX_BYTES {
-            self.store_files(&walked, walked_at)?;
-        }
+        self.walk_and(|walked, walked_at| {
+            let bytes: u64 = walked.files.iter().map(|file| file.size).sum();
+            if walked.files.len() <= WARM_MAX_FILES && bytes <= WARM_MAX_BYTES {
+                self.store_files(walked, walked_at)?;
+            }
+            Ok(())
+        })?;
         Ok(())
+    }
+
+    /// Walks the workspace and reads what it found with `read`. Programs make
+    /// and remove temporary files at any time: when one of the walked files is
+    /// gone by the time it is read, it all starts over, a few times.
+    fn walk_and<T>(
+        &self,
+        read: impl Fn(&walk::Walked, SystemTime) -> Result<T, CheckpointError>,
+    ) -> Result<(walk::Walked, SystemTime, T), CheckpointError> {
+        let mut again = 3;
+        loop {
+            let walked_at = SystemTime::now();
+            let walked = walk::snapshot_set(&self.workspace, &self.excluded)?;
+            match read(&walked, walked_at) {
+                Ok(value) => return Ok((walked, walked_at, value)),
+                Err(error) => {
+                    let gone = |file: &walk::WalkedFile| file.absolute.symlink_metadata().is_err();
+                    if again == 0 || !walked.files.iter().any(gone) {
+                        return Err(error);
+                    }
+                    again -= 1;
+                }
+            }
+        }
     }
 
     /// The blob of every walked file, and a note of them for the next time.
@@ -674,9 +698,9 @@ impl CheckpointStore {
     }
 
     fn current_state(&self) -> Result<CurrentState, CheckpointError> {
-        let walked = walk::snapshot_set(&self.workspace, &self.excluded)?;
         // A rewind overwrites files, so it reads every one again.
-        let hashes = self.hash_files(&walked.files, &Known::default())?;
+        let (walked, _, hashes) =
+            self.walk_and(|walked, _| self.hash_files(&walked.files, &Known::default()))?;
         let mut state = CurrentState {
             files: BTreeMap::new(),
             empty_dirs: walked.empty_dirs,
@@ -921,6 +945,21 @@ mod tests {
             fs::create_dir_all(parent).expect("parent");
         }
         fs::write(path, contents).expect("write");
+    }
+
+    #[test]
+    fn a_file_that_goes_away_meanwhile_does_not_cost_the_checkpoint() {
+        let (workspace, _root, store) = store();
+        write(workspace.path(), "keep.txt", b"keep");
+        write(workspace.path(), "passing.tmp", b"gone soon");
+        let (walked, _, hashes) = store
+            .walk_and(|walked, at| {
+                let _ = fs::remove_file(workspace.path().join("passing.tmp"));
+                store.store_files(walked, at)
+            })
+            .expect("a second look");
+        assert_eq!(walked.files.len(), 1);
+        assert_eq!(hashes.len(), 1);
     }
 
     #[test]

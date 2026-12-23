@@ -192,7 +192,7 @@ class ChatView implements vscode.WebviewViewProvider {
   private async approve(session: AgentSession, approval: Approval): Promise<void> {
     const choice = await vscode.window.showWarningMessage(
       `ramharness wants to run ${approval.tool}`,
-      { modal: true, detail: approval.summary },
+      { modal: true, detail: [approval.purpose, approval.summary].filter(Boolean).join('\n\n') },
       'Allow',
       'Deny',
     );

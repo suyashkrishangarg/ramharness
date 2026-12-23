@@ -881,6 +881,7 @@ export class Store {
           id: Number(params.approval_id),
           tool: String(params.tool ?? 'tool'),
           summary: String(params.summary ?? ''),
+          args: (params.arguments as Record<string, unknown> | null) ?? undefined,
         });
         if (this.settings.notifyOnAsk) void this.attention(chat, `Needs approval: ${params.tool}`);
         this.emit();

@@ -257,6 +257,7 @@ async fn approvals_need_y_or_n_and_questions_take_numbers_or_text() {
         tool: "pwsh".to_string(),
         summary: "rm -r build".to_string(),
         reason: "outside the rules".to_string(),
+        purpose: String::new(),
         reply,
     });
     // Enter and other keys do not answer.
@@ -298,6 +299,7 @@ async fn approvals_need_y_or_n_and_questions_take_numbers_or_text() {
         tool: "write".to_string(),
         summary: "a.txt".to_string(),
         reason: String::new(),
+        purpose: String::new(),
         reply,
     });
     press(&mut ui, vec![key(KeyCode::Esc)]);
@@ -305,6 +307,23 @@ async fn approvals_need_y_or_n_and_questions_take_numbers_or_text() {
     let shown = screen(ui);
     assert!(shown.contains("pwsh: allowed"), "{shown}");
     assert!(shown.contains("write: not allowed"), "{shown}");
+}
+
+#[tokio::test]
+async fn an_approval_shows_the_whole_command_and_what_it_is_for() {
+    let mut ui = ui();
+    ui.send("go".to_string());
+    let (reply, _answer) = oneshot::channel();
+    ui.ask(Ask::Approval {
+        tool: "bash".to_string(),
+        summary: format!("run `echo {}\nrm -r \x1b[2Kbuild`", "word ".repeat(40)),
+        reason: String::new(),
+        purpose: "Clear the old build".to_string(),
+        reply,
+    });
+    let shown = screen(ui);
+    assert!(shown.contains("Clear the old build"), "{shown}");
+    assert!(shown.contains("rm -r ¿[2Kbuild"), "{shown}");
 }
 
 #[test]

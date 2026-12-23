@@ -184,7 +184,7 @@ mod tests {
     struct Scripted(Value);
 
     impl Approver for Scripted {
-        fn ask(&self, _: &str, _: &str, _: &str) -> crate::approval::ApprovalFuture {
+        fn ask(&self, _: &str, _: &str, _: &str, _: &Value) -> crate::approval::ApprovalFuture {
             Box::pin(async { false })
         }
         fn can_answer_questions(&self) -> bool {

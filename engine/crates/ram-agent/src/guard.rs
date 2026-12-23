@@ -69,8 +69,9 @@ pub fn repetition_start(text: &str) -> Option<usize> {
 pub struct RepeatGuard {
     failures: HashMap<(String, String), u32>,
     worst: Option<(String, u32)>,
-    /// Policy denials this turn. Successes do not reset them: a 2B model
-    /// alternated a successful read with a denied edit (2026-12-16).
+    /// Policy denials this turn, since the last change to a file. Other
+    /// successes do not reset them: a 2B model alternated a successful read
+    /// with a denied edit (2026-12-16).
     denials: u32,
     last_denied: Option<String>,
     /// The last result of each succeeding call.
@@ -112,6 +113,9 @@ impl RepeatGuard {
         if !failed {
             self.failures.clear();
             self.worst = None;
+            if Self::CHANGES.contains(&tool) {
+                self.denials = 0;
+            }
             return None;
         }
         let count = self
@@ -560,6 +564,17 @@ mod tests {
         guard.observe_result("write", "{}", "e", "written");
         guard.observe_result("pwsh", "{}", "c", "exit=0 duration=7ms\nok");
         assert!(guard.circling().is_some());
+    }
+
+    #[test]
+    fn a_change_that_worked_clears_the_denials_before_it() {
+        let mut guard = RepeatGuard::default();
+        for _ in 0..4 {
+            guard.observe_denial("read");
+        }
+        guard.observe("edit", "{}", false);
+        guard.observe_denial("read");
+        assert!(guard.stopped().is_none());
     }
 
     #[test]

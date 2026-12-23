@@ -127,6 +127,7 @@ async fn ask_user(approver: &dyn Approver, server: &str, mode: &str, request: &V
                 &format!("mcp__{server}"),
                 &format!("open {url} and finish there"),
                 &format!("the MCP server {server} asks: {message}"),
+                &Value::Null,
             )
             .await;
         return answer(if done { "accept" } else { "decline" }, None);

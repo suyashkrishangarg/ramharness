@@ -129,18 +129,54 @@ impl Workspace {
             || self.added.iter().any(|dir| path_is_within(path, dir))
     }
 
+    /// `raw` as an absolute path: relative ones start at the root, and so
+    /// does `/src/main.rs` when the drive has no such file and the root has.
+    /// Models write that for a file of the project.
+    fn absolute(&self, raw: &str) -> Result<PathBuf, PathFailure> {
+        let expanded = expand_home(raw)?;
+        let literal = if expanded.is_absolute() {
+            expanded
+        } else {
+            self.root.join(expanded)
+        };
+        let inner = raw.strip_prefix(['/', '\\']).unwrap_or_default();
+        if inner.is_empty() || inner.starts_with(['/', '\\']) || path_exists(&literal) {
+            return Ok(literal);
+        }
+        // `/c/Users/x`, as Git Bash writes a drive.
+        if cfg!(windows)
+            && let Some((drive, rest)) = inner.split_once('/')
+            && drive.len() == 1
+            && drive.starts_with(|c: char| c.is_ascii_alphabetic())
+            && !self.root.join(drive).exists()
+        {
+            return Ok(PathBuf::from(format!("{drive}:\\{rest}")));
+        }
+        let ours = self.root.join(inner);
+        // A new file goes to the folder that is there.
+        let folder = |path: &Path| path.parent().is_some_and(Path::is_dir);
+        if ours.is_absolute()
+            && !self.contains_text(&literal)
+            && (path_exists(&ours) || (folder(&ours) && !folder(&literal)))
+        {
+            return Ok(ours);
+        }
+        Ok(literal)
+    }
+
+    /// Whether `path`, as written, is inside the root or an added folder.
+    fn contains_text(&self, path: &Path) -> bool {
+        let path = normalize_lexically(path);
+        path_is_within(&path, &self.root) || self.added.iter().any(|dir| path_is_within(&path, dir))
+    }
+
     /// Resolves `raw` to an absolute, canonical path inside the workspace.
     pub fn resolve(&self, raw: &str) -> Result<PathBuf, PathFailure> {
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             return Err(PathFailure::invalid(PathBuf::new(), "the path is empty"));
         }
-        let expanded = expand_home(trimmed)?;
-        let absolute = if expanded.is_absolute() {
-            expanded
-        } else {
-            self.root.join(expanded)
-        };
+        let absolute = self.absolute(trimmed)?;
         let normalized = normalize_lexically(&absolute);
         let resolved = canonicalize_best_effort(&normalized);
         if !self.contains(&resolved) {
@@ -171,12 +207,7 @@ impl Workspace {
         if trimmed.is_empty() {
             return Err(PathFailure::invalid(PathBuf::new(), "the path is empty"));
         }
-        let expanded = expand_home(trimmed)?;
-        let absolute = if expanded.is_absolute() {
-            expanded
-        } else {
-            self.root.join(expanded)
-        };
+        let absolute = self.absolute(trimmed)?;
         let normalized = normalize_lexically(&absolute);
         if normalized == self.root {
             return Ok(self.root.clone());
@@ -199,6 +230,11 @@ impl Workspace {
         }
         Ok(resolved)
     }
+}
+
+/// Whether something is at `path`, a broken link included.
+fn path_exists(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
 }
 
 fn expand_home(raw: &str) -> Result<PathBuf, PathFailure> {
@@ -573,6 +609,45 @@ mod tests {
                 .join("src")
                 .join("main.rs")
         );
+    }
+
+    #[test]
+    fn a_leading_slash_means_the_workspace_when_only_that_has_the_file() {
+        let (temp, workspace) = workspace();
+        let root = dunce::canonicalize(temp.path()).expect("canonical");
+        std::fs::create_dir_all(root.join("ramh-src")).expect("folder");
+        std::fs::write(root.join("ramh-src/main.rs"), "x").expect("file");
+        let wanted = root.join("ramh-src").join("main.rs");
+        assert_eq!(
+            workspace.resolve("/ramh-src/main.rs").expect("file"),
+            wanted
+        );
+        assert_eq!(
+            workspace
+                .clone()
+                .opened()
+                .resolve("/ramh-src/main.rs")
+                .expect("file"),
+            wanted
+        );
+        // A new file beside it.
+        assert_eq!(
+            workspace.resolve("/ramh-src/new.rs").expect("new file"),
+            root.join("ramh-src").join("new.rs")
+        );
+        if cfg!(windows) {
+            let text = wanted.to_string_lossy().replace('\\', "/");
+            let git_bash = format!("/{}{}", text[..1].to_lowercase(), &text[2..]);
+            assert_eq!(workspace.resolve(&git_bash).expect("drive"), wanted);
+        }
+        // The boundary stays where it is.
+        for outside in [
+            "/ramh-none/main.rs",
+            "/../outside.txt",
+            "/ramh-src/../../outside.txt",
+        ] {
+            assert!(workspace.resolve(outside).expect_err(outside).outside);
+        }
     }
 
     #[test]

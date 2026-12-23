@@ -155,12 +155,22 @@ impl Notifier for ChannelNotifier {
 pub(crate) struct ChannelApprover(pub(crate) Sender);
 
 impl ram_agent::Approver for ChannelApprover {
-    fn ask(&self, tool: &str, summary: &str, reason: &str) -> ram_agent::approval::ApprovalFuture {
+    fn ask(
+        &self,
+        tool: &str,
+        summary: &str,
+        reason: &str,
+        arguments: &Value,
+    ) -> ram_agent::approval::ApprovalFuture {
         let (reply, answer) = oneshot::channel();
         let sent = self.0.send(UiEvent::Ask(Ask::Approval {
             tool: tool.to_string(),
             summary: summary.to_string(),
             reason: reason.to_string(),
+            purpose: arguments["description"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
             reply,
         }));
         Box::pin(async move { sent.is_ok() && answer.await.unwrap_or(false) })
@@ -982,6 +992,7 @@ async fn switch_model<W: Write>(
                 tool: "model switch".to_string(),
                 summary: route.to_string(),
                 reason: err.to_string(),
+                purpose: String::new(),
                 reply,
             });
             let (server, tx, session_id, route) = (
