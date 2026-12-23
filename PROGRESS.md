@@ -2791,4 +2791,4 @@ At every checkpoint:
 - Skills and agents do what their files say. A skill with `disable-model-invocation: true` is hidden from the model and
   refused if it asks; a person starts it with `/name words`. A typed skill's text goes straight into the prompt with its
   arguments, one model call fewer. An agent's `disallowedTools` are taken away or denied. Found by comparing with Claude
-  Code (`docs/claude-code-study.md`); not released yet.
+  Code (`docs/claude-code-study.md`). Released in v0.4.12.

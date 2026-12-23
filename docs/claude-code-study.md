@@ -16,8 +16,7 @@ that needs an account; for those there is only the documentation.
 
 ## Gaps this study found in ramharness
 
-The first three change what a user can rely on, so they come before new features. *Closed* means fixed on `main`, in
-the release after v0.4.11.
+The first three change what a user can rely on, so they come before new features. *Closed* means fixed in v0.4.12.
 
 | # | Gap | What happened at v0.4.11 | Where |
 |---|---|---|---|
