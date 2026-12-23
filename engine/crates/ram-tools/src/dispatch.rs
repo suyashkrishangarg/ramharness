@@ -499,10 +499,7 @@ impl ToolDispatcher {
     fn prepare_edit(&self, call: &ToolCall) -> Result<ToolPlan, ToolFailure> {
         let args: EditArgs = parse_args(call, "path, old_string, new_string, replace_all")?;
         if args.old_string == args.new_string {
-            return Err(ToolFailure::invalid(
-                "old_string and new_string are identical",
-                "Pass a different new_string, or omit the edit.",
-            ));
+            return Err(crate::edit::same_text());
         }
         let path = self.resolve(&args.path, ResourceAccess::Write)?;
         Ok(ToolPlan {

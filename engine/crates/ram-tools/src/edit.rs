@@ -115,10 +115,7 @@ pub fn edit(request: &EditRequest, max_bytes: usize) -> Result<EditOutcome, Tool
         });
     }
     if request.old_string == request.new_string {
-        return Err(ToolFailure::invalid(
-            "old_string and new_string are identical",
-            "Pass a different new_string, or omit the edit.",
-        ));
+        return Err(same_text());
     }
     let decoded = read_text(&request.path, max_bytes)?;
     let old = crate::text::normalize_newlines(&request.old_string);
@@ -218,6 +215,16 @@ pub fn replace_text(
     }
 
     Err(no_match(text, old, Some(new)))
+}
+
+/// An edit whose new text is its old text. Models send it when they copy a
+/// long block and lose the change on the way (2026-12-23: 13 times in one
+/// task), so the way out is a shorter one.
+pub(crate) fn same_text() -> ToolFailure {
+    ToolFailure::invalid(
+        "nothing would change: old_string and new_string are identical",
+        "Put only the line that has to change into old_string, and write it in new_string the way it should read afterwards.",
+    )
 }
 
 /// Applies one patch hunk. `eof` selects the last match instead of rejecting

@@ -1,19 +1,19 @@
-## What's new in v0.4.5
+## What's new in v0.4.6
 
 **The agent**
 
-- When a turn is about to end while the last test run still fails, ramharness asks the model once to look: did that test fail before the change too? Models like to call such a failure "pre-existing" without checking.
-- After an edit that matched loosely (other spaces, a small typo), the model is now told the right line. It was shown the wrong part of the file and had to read it again.
-- `sed -n 10,20p file` and `timeout 60 command` work in Windows PowerShell.
-- Subagents are for large or independent work; the model is told to do small searches itself. That saves tokens.
+- When a test fails with a change and passes without it, or when code was changed and none of the project's tests were run, ramharness asks the model to look before the turn ends.
+- An edit or a patch that changes nothing is refused, with a hint. A patch like that used to count as done, and some models sent it again and again.
+- `/src/main.rs` finds the project's file when the drive has no such file, and `/c/Users/...` works on Windows.
+- A few refused calls no longer end a turn that is making progress.
+- Undo points are taken even when a temporary file goes away at the wrong moment.
+- Less is read twice when a model is asked to stop and think: its tools stay, and so does the provider's cache.
 
-**The app**
+**The app, the terminal and VS Code**
 
-- **The Library shows pictures** of your pages, drawings, diagrams and documents.
-- **Code font**: pick your own in Settings → General.
-- Running steps say what they are for in plain words, and how long they have been going.
-- Every page fits the smallest window: tabs wrap, nothing scrolls sideways, and Search keeps its key hints in view.
-- Stop is quieter, and the writing mark sits at the end of the line.
+- **Approvals say what a command is for**, in the model's words, above the command itself.
+- **An edit that needs your approval shows the change**, line by line.
+- The terminal shows the whole command before it asks, not only its first line.
 
 ## Install (Windows 10/11, x64)
 

@@ -309,6 +309,7 @@ fn join_lines(lines: Vec<String>) -> String {
 pub fn apply(plan: &PatchPlan, max_bytes: usize) -> Result<PatchOutcome, ToolFailure> {
     let mut changes: Vec<Change> = Vec::new();
     let mut strategies = Vec::new();
+    let mut unchanged = 0;
     for operation in &plan.operations {
         match operation {
             PatchOp::Add { path, contents } => {
@@ -383,17 +384,30 @@ pub fn apply(plan: &PatchPlan, max_bytes: usize) -> Result<PatchOutcome, ToolFai
                         label: format!("moved to {}", target.display()),
                     });
                 } else {
+                    let same = text == decoded.text;
+                    unchanged += usize::from(same);
                     changes.push(Change {
                         path: path.clone(),
                         original: Some(read_bytes(path)?),
                         updated: Some(updated),
-                        label: format!("updated {}", path.display()),
+                        label: format!(
+                            "{} {}",
+                            if same { "unchanged" } else { "updated" },
+                            path.display()
+                        ),
                     });
                 }
             }
         }
     }
 
+    // Reported as done, it is sent again and again.
+    if unchanged > 0 && unchanged == changes.len() {
+        return Err(ToolFailure::invalid(
+            "nothing would change: the patch only repeats lines the file already has",
+            "Mark each line to take out with `-` and each new line with `+`, and write the new line the way it should read afterwards.",
+        ));
+    }
     commit(changes, strategies)
 }
 
@@ -615,6 +629,10 @@ mod tests {
     }
 
     fn updated(before: &str, patch: &str) -> String {
+        try_update(before, patch).expect("apply")
+    }
+
+    fn try_update(before: &str, patch: &str) -> Result<String, ToolFailure> {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("a.txt");
         std::fs::write(&path, before).expect("write");
@@ -629,8 +647,18 @@ mod tests {
                 hunks,
             }],
         };
-        apply(&plan, 1024).expect("apply");
-        std::fs::read_to_string(path).expect("read")
+        apply(&plan, 1024)?;
+        Ok(std::fs::read_to_string(path).expect("read"))
+    }
+
+    #[test]
+    fn a_patch_that_changes_nothing_says_so() {
+        for body in [" one\n two", " one\n-two\n+two"] {
+            let patch =
+                format!("*** Begin Patch\n*** Update File: a.txt\n@@\n{body}\n*** End Patch");
+            let error = try_update("one\ntwo\n", &patch).expect_err("no change");
+            assert!(error.message.contains("nothing would change"), "{error:?}");
+        }
     }
 
     #[test]
