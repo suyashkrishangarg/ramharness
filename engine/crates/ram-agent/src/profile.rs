@@ -33,7 +33,10 @@ pub const CODING_RULES: &str = "You are a coding agent. Use the tools to inspect
                          `grep` and `glob` instead of shell commands to search.\n- Use the shell \
                          for what the file tools do not cover: running programs and tests, \
                          deleting, moving or copying files and directories, and git.\n- Calls that do \
-                         not depend on each other can be made together in one step.\n- Fix the \
+                         not depend on each other can be made together in one step.\n- Make a \
+                         reported bug happen before you change any code, with the input from \
+                         the report exactly as it is written, and run the same again \
+                         afterwards.\n- Fix the \
                          cause of a bug, not one example of it: look for the same fault in the \
                          mirrored case, in sibling code and with other inputs, and try those \
                          too.\n- Check your work before you say it is done: run the build, or \
@@ -88,7 +91,9 @@ pub struct Profile {
     pub clear_tool_outputs_at: Option<f64>,
     /// Clear older tool outputs, whatever the window, once this many tokens
     /// of them lie behind the newest [`Self::keep_output_tokens`]. Each step
-    /// sends them again, so a long task pays for them many times over.
+    /// sends them again, so a long task pays for them many times over. Not too
+    /// soon: at 12,000 behind 10,000 a 35B model read the same files again (44
+    /// of its next 50 reads) and never finished (2026-12-23).
     pub clear_stale_tokens: Option<u64>,
     /// The newest tool outputs that stay when stale ones are cleared.
     pub keep_output_tokens: u64,
@@ -240,9 +245,9 @@ impl Profile {
             },
             clear_stale_tokens: match kind {
                 ProfileKind::Minimal => None,
-                ProfileKind::Standard => Some(12_000),
+                ProfileKind::Standard => Some(20_000),
             },
-            keep_output_tokens: 10_000,
+            keep_output_tokens: 25_000,
             keep_recent_steps: 3,
             compact_at: match kind {
                 ProfileKind::Minimal => None,

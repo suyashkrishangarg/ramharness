@@ -384,8 +384,8 @@ most drastic (ADR 0012, 0016):
 3. **The agent clears what it no longer needs.** The `forget` tool clears the outputs of earlier
    steps and keeps a `note` with what still matters, such as paths, line numbers or values. The
    note stays in the conversation.
-4. **Automatic clearing.** Past a share of the window, the harness itself replaces old tool
-   outputs with short stubs. It clears only when that frees a real share of the window, so the
+4. **Automatic clearing.** Past a share of the window, or once 20,000 tokens of old tool outputs lie
+   behind the newest 25,000, the harness itself replaces the old ones with short stubs. It clears only when that frees a real share of the window, so the
    prompt cache is not broken for little gain.
 5. **Compaction.** Near the limit, the conversation is summarized and the summary replaces it.
    The user's constraints are carried into the summary. `/compact [focus]` does this on demand;

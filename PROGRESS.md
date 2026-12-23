@@ -2719,3 +2719,12 @@ At every checkpoint:
   provider's bad address. Adding, renaming and removing a provider was tried in the real app; its key is gone
   from the credential store afterwards.
 - One terminal test waited fixed times and failed once in CI. It now waits for the answers.
+- Read from three more benchmark runs, one of them a loss (sympy 19783 with a 35B model, which OpenCode and
+  Claude Code solve):
+  - our own rule from v0.4.5, clearing old tool outputs from 12,000 stale tokens, was too eager. 44 of the 50
+    reads after it fetched text the model had already seen, and each clearing threw the prompt cache away.
+    It now waits for 20,000 tokens behind the newest 25,000;
+  - an edit that repeats an earlier one after it was undone gets a note: the model had flipped six times;
+  - a search for names that earlier searches already ruled out says so, and counts as going in a circle;
+  - "No module named pytest" is a missing test runner, not a failed test;
+  - `NAME=value command` and `export NAME=value` work in PowerShell.

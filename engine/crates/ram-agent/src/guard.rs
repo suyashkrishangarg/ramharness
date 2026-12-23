@@ -81,6 +81,9 @@ pub struct RepeatGuard {
     results: HashMap<(String, String), Seen>,
     /// The tool calls whose output the model still sees in full.
     visible: HashSet<String>,
+    /// What earlier searches of one place did not find, and how many since
+    /// then asked for nothing else.
+    absent: HashMap<String, (HashSet<String>, u32)>,
     /// The look that came back the same most recently, and how often.
     looked: Option<(String, u32)>,
     /// How often the model was asked to stop and think this turn.
@@ -174,6 +177,18 @@ impl RepeatGuard {
         let key = (tool.to_string(), normalize(arguments));
         // A command's running time is not news.
         let output = &without_duration(output);
+        if Self::CHANGES.contains(&tool) {
+            self.absent.clear();
+        }
+        if tool == "grep" && output.starts_with("no matches for ") {
+            if let Some(count) = self.known_absent(arguments) {
+                self.looked = Some((tool.to_string(), count));
+                return Some(format!(
+                    "{output}\n[ramharness] Your earlier searches here already showed that: nothing with these names is in it. Search a wider folder, or read the code that calls or imports it."
+                ));
+            }
+            return None;
+        }
         let seen = match self.results.get_mut(&key) {
             Some(seen) if seen.output == *output => seen,
             _ => {
@@ -214,6 +229,11 @@ impl RepeatGuard {
             };
             self.looked = Some((tool.to_string(), count));
         }
+        if Self::CHANGES.contains(&tool) {
+            return Some(format!(
+                "{output}\n[ramharness] You made this same change before in this turn: you are going back and forth. Run something that shows which version is right, then keep that one."
+            ));
+        }
         if !visible || output.len() < Self::SHORT {
             return None;
         }
@@ -226,6 +246,38 @@ impl RepeatGuard {
             ));
         }
         Some(text)
+    }
+
+    /// Records a search that found nothing. When earlier ones in the same
+    /// place already ruled out all it asks for, how many did so in a row: a
+    /// 35B model sent one list of names 12 times, each time in another order
+    /// or with one more (2026-12-23).
+    fn known_absent(&mut self, arguments: &str) -> Option<u32> {
+        let mut place: serde_json::Value = serde_json::from_str(arguments).ok()?;
+        let pattern = place.as_object_mut()?.remove("pattern")?;
+        let pattern = pattern.as_str()?;
+        let plain = |text: &str| {
+            text.chars()
+                .all(|c| c.is_alphanumeric() || " _".contains(c))
+        };
+        // `a|b` asks for two things; a group is one.
+        let whole = place["fixed_strings"] == true || pattern.contains(['(', '[', '\\']);
+        let asked: Vec<&str> = match whole {
+            true => vec![pattern],
+            false => pattern.split('|').collect(),
+        };
+        let (absent, count) = self.absent.entry(place.to_string()).or_default();
+        // Without `Tuple` there is no `print_Tuple` either.
+        let known = asked.iter().all(|asked| {
+            absent.contains(*asked)
+                || plain(asked)
+                    && absent
+                        .iter()
+                        .any(|old| plain(old) && asked.contains(old.as_str()))
+        });
+        absent.extend(asked.iter().copied().map(String::from));
+        *count = if known { *count + 1 } else { 1 };
+        known.then_some(*count)
     }
 
     /// Repeats of one call after which the model is asked to stop and think.
@@ -259,6 +311,9 @@ impl RepeatGuard {
         }
         for seen in self.results.values_mut() {
             seen.count = seen.count.min(2);
+        }
+        for (_, count) in self.absent.values_mut() {
+            *count = (*count).min(2);
         }
         self.worst = None;
         self.looked = None;
@@ -343,6 +398,10 @@ impl TestGuard {
             }
         }
         let Some(without) = without else { return };
+        // Nothing ran: that says nothing about the change.
+        if runner_missing(output) {
+            return;
+        }
         self.ran = true;
         let failed = failed || reports_failures(output);
         if without {
@@ -454,6 +513,21 @@ fn runs_tests(part: &str) -> bool {
         && part.to_ascii_lowercase().contains("test")
 }
 
+/// Whether the program that runs the tests is not there. A module the code
+/// itself cannot import comes with a traceback.
+fn runner_missing(output: &str) -> bool {
+    let output = output.to_ascii_lowercase();
+    !output.contains("traceback (most recent call last)")
+        && [
+            "no module named ",
+            "command not found",
+            "is not recognized as ",
+            "missing script:",
+        ]
+        .iter()
+        .any(|words| output.contains(words))
+}
+
 /// Whether a test runner's summary counts failures. The exit code is lost
 /// when a command ends in `| tail`.
 fn reports_failures(output: &str) -> bool {
@@ -561,6 +635,45 @@ mod tests {
             ("grep -rn x tests/", "", true),
             ("cargo build", "", true)
         ]));
+    }
+
+    #[test]
+    fn a_missing_test_runner_is_not_a_failed_test() {
+        let root = tempfile::tempdir().expect("folder");
+        std::fs::create_dir_all(root.path().join("tests")).expect("folder");
+        let ask = |output: &str| {
+            let mut guard = TestGuard::default();
+            guard.observe("python -m pytest tests", output, true);
+            guard
+                .unanswered(&BTreeSet::from(["a.py".to_string()]), root.path())
+                .expect("asked")
+        };
+        let missing = ask("python.exe: No module named pytest");
+        assert!(missing.contains("ran none of the project's tests"));
+        let broken = ask("Traceback (most recent call last):\nNo module named 'b'");
+        assert!(broken.contains("The last test run failed"));
+    }
+
+    #[test]
+    fn searches_for_names_already_ruled_out_are_a_circle() {
+        let mut guard = RepeatGuard::default();
+        let search = |guard: &mut RepeatGuard, pattern: &str| {
+            let arguments = serde_json::json!({"path": "a.py", "pattern": pattern}).to_string();
+            guard.observe_result("grep", &arguments, "c", "no matches for `x` under a.py")
+        };
+        assert_eq!(search(&mut guard, "Tuple|_print_list"), None);
+        assert_eq!(search(&mut guard, "Tuple|other"), None);
+        for pattern in ["print_Tuple", "_print_list|Tuple"] {
+            let note = search(&mut guard, pattern).expect("known");
+            assert!(note.starts_with("no matches for"), "{note}");
+            assert_eq!(guard.circling(), None);
+        }
+        assert!(search(&mut guard, "other|def Tuple").is_some());
+        assert!(guard.circling().is_some());
+        // A new name, or a changed file, is a new question.
+        assert_eq!(search(&mut guard, "list"), None);
+        guard.observe_result("edit", "{}", "e", "edited");
+        assert_eq!(search(&mut guard, "Tuple"), None);
     }
 
     #[test]
@@ -704,6 +817,17 @@ mod tests {
         guard.observe_result("write", "{}", "e", "written");
         guard.observe_result("pwsh", "{}", "c", "exit=0 duration=7ms\nok");
         assert!(guard.circling().is_some());
+    }
+
+    #[test]
+    fn an_edit_made_again_after_it_was_undone_gets_a_note() {
+        let mut guard = RepeatGuard::default();
+        let mut edit = |arguments: &str| guard.observe_result("edit", arguments, "e", "edited");
+        assert_eq!(edit("{\"to\":1}"), None);
+        assert_eq!(edit("{\"to\":2}"), None);
+        let note = edit("{\"to\":1}").expect("a note");
+        assert!(note.starts_with("edited\n"), "{note}");
+        assert!(note.contains("back and forth"), "{note}");
     }
 
     #[test]

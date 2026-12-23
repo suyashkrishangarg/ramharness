@@ -1,6 +1,7 @@
-//! Three bash habits, rewritten for PowerShell on Windows. Each made the whole
+//! Four bash habits, rewritten for PowerShell on Windows. Each made the whole
 //! command fail and cost the model a turn: `>/dev/null`, a here-document
-//! (`python - <<'EOF'`), and `\"` inside a program's `-c "..."` text.
+//! (`python - <<'EOF'`), `\"` inside a program's `-c "..."` text, and
+//! `NAME=value command`.
 //! Anything this small reader is not sure about stays as it was.
 
 /// Programs whose inline script is often given in double quotes.
@@ -20,6 +21,7 @@ pub fn rewrite(script: &str, quotes: bool) -> Option<String> {
 }
 
 fn one_line_habits(script: &str, quotes: bool) -> String {
+    let script = &variables(script);
     match quotes {
         true => null_device(&inline_quotes(script)),
         false => null_device(script),
@@ -28,7 +30,7 @@ fn one_line_habits(script: &str, quotes: bool) -> String {
 
 /// Walks `text` and calls `at` for each byte outside quotes. `at` says how
 /// many bytes to replace and with what.
-fn outside_quotes(text: &str, mut at: impl FnMut(&str) -> Option<(usize, &'static str)>) -> String {
+fn outside_quotes(text: &str, mut at: impl FnMut(&str) -> Option<(usize, String)>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut quote: Option<char> = None;
     let mut rest = text;
@@ -44,7 +46,7 @@ fn outside_quotes(text: &str, mut at: impl FnMut(&str) -> Option<(usize, &'stati
                 quote = None;
             }
         } else if let Some((width, with)) = at(rest) {
-            out.push_str(with);
+            out.push_str(&with);
             rest = &rest[width..];
             continue;
         } else if c == '"' || c == '\'' {
@@ -68,12 +70,80 @@ fn null_device(script: &str) -> String {
                 if let Some(end) = path.strip_prefix("/dev/null")
                     && !end.starts_with(|c: char| c.is_alphanumeric() || "/._-".contains(c))
                 {
-                    return Some((rest.len() - end.len(), with));
+                    return Some((rest.len() - end.len(), with.to_string()));
                 }
             }
         }
         None
     })
+}
+
+/// `NAME=value command` and `export NAME=value` set a variable for a program.
+fn variables(script: &str) -> String {
+    // A line of a here-string only looks like a command.
+    if !script.contains('=') || script.contains("@'") || script.contains("@\"") {
+        return script.to_string();
+    }
+    outside_quotes(script, |rest| {
+        let before = script[..script.len() - rest.len()].trim_end_matches([' ', '\t']);
+        if !(before.is_empty() || before.ends_with(['\n', ';']) || before.ends_with("&&")) {
+            return None;
+        }
+        let (export, mut left) = match rest.strip_prefix("export ") {
+            Some(after) => (true, after.trim_start_matches(' ')),
+            None => (false, rest),
+        };
+        let mut set = Vec::new();
+        while let Some((name, value, after)) = assignment(left) {
+            set.push(format!("$env:{name}={value}"));
+            left = after.trim_start_matches(' ');
+        }
+        if set.is_empty() {
+            return None;
+        }
+        let ends = left.is_empty() || left.starts_with(['\r', '\n', ';', '&', '|']);
+        // Without a command after it, `NAME=value` is something else.
+        if ends != export {
+            return None;
+        }
+        let set = set.join("; ");
+        // PowerShell 7 takes no bare assignment before `&&`.
+        let with = match (script.contains("&&"), export) {
+            (true, true) => format!("$({set}) "),
+            (true, false) => format!("$({set}) && "),
+            (false, true) => set,
+            (false, false) => format!("{set}; "),
+        };
+        Some((rest.len() - left.len(), with))
+    })
+}
+
+/// The name, the value as PowerShell writes it, and what follows.
+fn assignment(text: &str) -> Option<(&str, String, &str)> {
+    let (name, rest) = text.split_once('=')?;
+    if name.starts_with(|c: char| c.is_ascii_digit())
+        || name.is_empty()
+        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        return None;
+    }
+    let (value, after) = match rest.chars().next() {
+        Some(quote @ ('\'' | '"')) => rest[1..].split_once(quote)?,
+        _ => rest.split_at(
+            rest.find(|c: char| c.is_whitespace() || ";&|".contains(c))
+                .unwrap_or(rest.len()),
+        ),
+    };
+    if !after.is_empty() && !after.starts_with(|c: char| c.is_whitespace() || ";&|".contains(c)) {
+        return None;
+    }
+    if ["$PWD", "$(pwd)"].contains(&value) {
+        return Some((name, "\"$PWD\"".to_string(), after));
+    }
+    // A list of folders is parted by `;` on Windows.
+    let list = name.ends_with("PATH") && value.contains(':');
+    (!list && !value.contains(['$', '`', '\'', '"', '\\', '(', '\n']))
+        .then(|| (name, format!("'{value}'"), after))
 }
 
 /// In bash `\"` is a quote inside a double-quoted argument. PowerShell ends
@@ -234,6 +304,50 @@ mod tests {
         }
         for same in ["echo '>/dev/null'", "ls /dev/null", "x >/dev/nullable"] {
             assert_eq!(rewrite(same, true), None, "{same}");
+        }
+    }
+
+    #[test]
+    fn a_variable_before_a_command_is_set_for_it() {
+        for (bash, powershell) in [
+            ("A=. python t.py", "$env:A='.'; python t.py"),
+            ("A=1 B='x y' run", "$env:A='1'; $env:B='x y'; run"),
+            ("export A=1\nrun", "$env:A='1'\nrun"),
+            ("PYTHONPATH=$PWD run", "$env:PYTHONPATH=\"$PWD\"; run"),
+            ("cd x && A=1 run", "cd x && $($env:A='1') && run"),
+            ("export A=1 && run", "$($env:A='1') && run"),
+        ] {
+            assert_eq!(rewrite(bash, true).as_deref(), Some(powershell));
+        }
+        for same in [
+            "A=1",
+            "run A=1 b",
+            "$a=1; run",
+            "PYTHONPATH=a:b run",
+            "A=$B run",
+            "python -c \"\nA=1 if x else 2\"",
+            "$t = @'\nA=1 b\n'@",
+        ] {
+            assert_eq!(rewrite(same, true), None, "{same}");
+        }
+    }
+
+    /// What it writes runs in the real shell, also in a chain.
+    #[cfg(windows)]
+    #[test]
+    fn windows_powershell_sees_the_variable() {
+        for script in [
+            "RAM_T=yes cmd /c echo %RAM_T%",
+            "cd . && RAM_T=yes cmd /c echo %RAM_T%",
+            "export RAM_T=yes && cmd /c echo %RAM_T%",
+        ] {
+            let text = rewrite(script, true).expect("rewritten");
+            let text = crate::chain::and_chains(&text).unwrap_or(text);
+            let out = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &text])
+                .output()
+                .expect("powershell runs");
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "yes", "{text}");
         }
     }
 
