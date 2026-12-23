@@ -16,7 +16,9 @@ function Days({ rows, days }: { rows: UsageRow[]; days: number }) {
   const list = useMemo(() => byDay(rows, days), [rows, days]);
   const [at, setAt] = useState<number | null>(null);
   const top = niceTop(Math.max(...list.map((d) => total(d.sum))));
-  const shown = at === null ? null : list[at];
+  const now = Math.min(at ?? list.length - 1, list.length - 1);
+  const day = list[now];
+  const shown = at === null ? null : day;
   return (
     <div className="days">
       <div className="days-note" aria-live="polite">
@@ -26,18 +28,29 @@ function Days({ rows, days }: { rows: UsageRow[]; days: number }) {
         {[1, 0.5].map((part) => (
           <span key={part} className="grid-line" style={{ bottom: `${part * 100}%` }}><i>{formatTokens(top * part)}</i></span>
         ))}
-        <div className="days-cols" onMouseLeave={() => setAt(null)}>
+        <div
+          className="days-cols"
+          role="slider"
+          tabIndex={0}
+          aria-label="Day"
+          aria-valuemin={0}
+          aria-valuemax={list.length - 1}
+          aria-valuenow={now}
+          aria-valuetext={`${dayLabel(day.day, true)}: ${day.sum.calls ? words(day.sum) : 'nothing used'}`}
+          onKeyDown={(e) => {
+            const to = { ArrowLeft: now - 1, ArrowDown: now - 1, ArrowRight: now + 1, ArrowUp: now + 1, Home: 0, End: list.length - 1 }[e.key];
+            if (to === undefined) return;
+            e.preventDefault();
+            setAt(Math.min(Math.max(to, 0), list.length - 1));
+          }}
+          onFocus={() => setAt(now)}
+          onBlur={() => setAt(null)}
+          onMouseLeave={() => setAt(null)}
+        >
           {list.map((d, i) => (
-            <button
-              key={d.day}
-              aria-label={`${dayLabel(d.day, true)}: ${d.sum.calls ? words(d.sum) : 'nothing used'}`}
-              className={at === i ? 'on' : ''}
-              onMouseEnter={() => setAt(i)}
-              onFocus={() => setAt(i)}
-              onBlur={() => setAt(null)}
-            >
+            <div key={d.day} className={at === i ? 'on' : ''} onMouseEnter={() => setAt(i)}>
               <span style={{ height: total(d.sum) ? `max(2px, ${(total(d.sum) / top) * 100}%)` : 0 }} />
-            </button>
+            </div>
           ))}
         </div>
       </div>

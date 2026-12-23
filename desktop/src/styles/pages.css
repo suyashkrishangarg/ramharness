@@ -94,9 +94,9 @@
 .days-plot .grid-line { position: absolute; left: 0; right: 0; border-top: 1px solid var(--line); }
 .days-plot .grid-line i { position: absolute; left: calc(100% + 8px); top: -8px; font: 11.5px var(--font); color: var(--muted); }
 .days-cols { position: absolute; inset: 0; display: flex; }
-.days-cols button { flex: 1; min-width: 0; height: 100%; padding: 0 1px; display: flex; align-items: flex-end; justify-content: center; border-radius: 0; }
-.days-cols button span { width: 100%; max-width: 24px; background: var(--accent); border-radius: 4px 4px 0 0; }
-.days-cols button.on { background: var(--hover); }
+.days-cols > div { flex: 1; min-width: 0; height: 100%; padding: 0 1px; display: flex; align-items: flex-end; justify-content: center; border-radius: 0; }
+.days-cols > div span { width: 100%; max-width: 24px; background: var(--accent); border-radius: 4px 4px 0 0; }
+.days-cols > div.on { background: var(--hover); }
 .days-ends { display: flex; justify-content: space-between; margin: 6px 36px 0 0; font-size: 11.5px; color: var(--muted); }
 .usage-table { width: 100%; border-collapse: collapse; font-size: var(--t-m); }
 .usage-table th { font-weight: 400; font-size: var(--t-s); color: var(--muted); padding: 8px 0 8px 16px; text-align: right; }

@@ -6,6 +6,14 @@ let seq = 0;
 const ev = (kind: string, payload: Record<string, unknown>, s = seq++): EngineEvent => ({ seq: s, kind, payload });
 
 describe('Transcript', () => {
+  it('adds up what a turn read from the cache', () => {
+    const t = new Transcript();
+    t.apply(ev('turn.started', { turn_id: 't', prompt: 'x' }));
+    for (const cached of [0, 40]) t.apply(ev('model.call', { turn_id: 't', text: 'ok', cached_input_tokens: cached, usage: { input_tokens: 50 } }));
+    t.apply(ev('turn.completed', { turn_id: 't', usage: { input_tokens: 100, output_tokens: 2 } }));
+    expect(t.items.at(-1)).toMatchObject({ kind: 'turnEnd', usage: { input_tokens: 100, cached_input_tokens: 40 } });
+  });
+
   it('says when a reply was cut short by the output limit', () => {
     seq = 0;
     const t = new Transcript();

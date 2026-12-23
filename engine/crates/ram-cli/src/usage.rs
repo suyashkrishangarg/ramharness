@@ -99,7 +99,8 @@ fn sums(events: &[EventEnvelope], offset_minutes: i64) -> BTreeMap<(i64, String)
         let sum = out.entry((day, model.to_string())).or_default();
         sum.calls += 1;
         sum.input += count("input_tokens");
-        sum.cached += count("cached_input_tokens");
+        // The log keeps it beside `usage`, as the engine writes it.
+        sum.cached += event.payload["cached_input_tokens"].as_u64().unwrap_or(0);
         sum.output += count("output_tokens");
     }
     out
@@ -211,8 +212,8 @@ mod tests {
         for _ in 0..2 {
             log.append(
                 kinds::MODEL_CALL,
-                json!({"model": "m", "text": "The Façade is done", "usage":
-                    {"input_tokens": 10, "cached_input_tokens": 4, "output_tokens": 3}}),
+                json!({"model": "m", "text": "The Façade is done", "cached_input_tokens": 4, "usage":
+                    {"input_tokens": 10, "output_tokens": 3}}),
             )
             .expect("append");
         }

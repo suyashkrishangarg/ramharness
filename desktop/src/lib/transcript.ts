@@ -193,6 +193,7 @@ export class Transcript {
   private asked = new Map<string, unknown>();
   private turnStart = new Map<string, number>();
   private turnModel = new Map<string, string>();
+  private turnCached = new Map<string, number>();
   private turnCheckpoint = new Map<string, string>();
   private n = 0;
 
@@ -387,6 +388,8 @@ export class Transcript {
         const settings = p.settings as { ignored?: string[] } | undefined;
         this.ignored = settings?.ignored ?? [];
         this.closeThinking(at);
+        // The log keeps it beside `usage`.
+        if (typeof p.cached_input_tokens === 'number') this.turnCached.set(turnId, (this.turnCached.get(turnId) ?? 0) + p.cached_input_tokens);
         if (typeof usage.total_tokens === 'number') this.totalTokens += usage.total_tokens;
         const notice = cutShort(p.finish_reason);
         if (notice) this.items.push({ kind: 'status', id: this.id(), text: notice, tone: 'info' });
@@ -492,7 +495,7 @@ export class Transcript {
       turnId,
       status,
       durationMs: start !== undefined && at !== undefined ? Math.max(0, at - start - this.waited) : undefined,
-      usage,
+      usage: usage && { ...usage, cached_input_tokens: this.turnCached.get(turnId) ?? 0 },
       model: this.turnModel.get(turnId),
       checkpoint: this.turnCheckpoint.get(turnId),
     });

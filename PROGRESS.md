@@ -2728,3 +2728,7 @@ At every checkpoint:
   - a search for names that earlier searches already ruled out says so, and counts as going in a circle;
   - "No module named pytest" is a missing test runner, not a failed test;
   - `NAME=value command` and `export NAME=value` work in PowerShell.
+- The Usage page and the note under a reply always said "0% from cache". The log keeps that count beside
+  `usage`, both looked inside it, and the engine's test used a made-up shape. Both read it now.
+- The usage chart is one keyboard control (Tab, then the arrow keys) instead of up to 90. The accessibility
+  check finds nothing on any page, light or dark.
