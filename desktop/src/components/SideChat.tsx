@@ -59,7 +59,7 @@ export function SideChat({ chat }: { chat: Chat }) {
           )}
           <span className="grow" />
           {side?.busy && !text.trim() ? (
-            <button className="send" title="Stop" onClick={() => void s.cancel(side)}><Icon.Stop size={16} /></button>
+            <button className="send stop" title="Stop" onClick={() => void s.cancel(side)}><Icon.Stop size={16} /></button>
           ) : (
             <button className="send" title="Ask" disabled={!text.trim()} onClick={send}><Icon.ArrowUp size={17} /></button>
           )}
