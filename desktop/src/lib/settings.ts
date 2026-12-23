@@ -11,6 +11,8 @@ export type PermissionMode = 'default' | 'read-only' | 'workspace-write' | 'dang
 export interface AppSettings {
   theme: Theme;
   fontSize: number;
+  /** A font installed here, for code and the terminal. Empty: the app's own. */
+  codeFont: string;
   chatWidth: 'narrow' | 'normal' | 'wide';
   sendKey: 'enter' | 'ctrl-enter';
   /** How much of the work a chat shows. */
@@ -77,6 +79,7 @@ export const DEFAULT_MODELS = [
 export const DEFAULTS: AppSettings = {
   theme: 'system',
   fontSize: 15,
+  codeFont: '',
   chatWidth: 'normal',
   sendKey: 'enter',
   steps: 'summary',

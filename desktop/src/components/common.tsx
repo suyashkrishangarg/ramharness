@@ -219,7 +219,7 @@ export function Elapsed({ since }: { since?: number }) {
 
 export function formatDuration(ms?: number): string {
   if (ms === undefined || ms < 0) return '';
-  if (ms < 1000) return `${ms}ms`;
+  if (ms < 1000) return 'under a second';
   const s = ms / 1000;
   if (s < 60) return `${s.toFixed(s < 10 ? 1 : 0)}s`;
   const m = Math.floor(s / 60);

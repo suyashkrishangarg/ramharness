@@ -32,8 +32,11 @@ export function App() {
   const s = useStore();
   useEffect(() => {
     document.documentElement.style.setProperty('--fs', `${s.settings.fontSize}px`);
+    const font = s.settings.codeFont.replace(/[^\p{L}\p{N} ._-]/gu, '').trim();
+    if (font) document.documentElement.style.setProperty('--code-font', `'${font}'`);
+    else document.documentElement.style.removeProperty('--code-font');
     document.documentElement.classList.toggle('reduce-motion', s.settings.reduceMotion);
-  }, [s.settings.fontSize, s.settings.reduceMotion]);
+  }, [s.settings.fontSize, s.settings.codeFont, s.settings.reduceMotion]);
 
   useEffect(() => {
     void s.init();

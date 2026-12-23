@@ -42,6 +42,9 @@ export function General() {
             {[[13, 'Smallest'], [14, 'Small'], [15, 'Normal'], [16, 'Large'], [17, 'Largest']].map(([n, name]) => <option key={n} value={n}>{name}</option>)}
           </select>
         </Row>
+        <Row title="Code font" desc="The name of a font installed on this computer. Empty uses the app's own.">
+          <input className="input code-font" aria-label="Code font" value={v.codeFont} placeholder="Cascadia Code" spellCheck={false} onChange={(e) => s.update({ codeFont: e.target.value })} />
+        </Row>
         <Row title="Conversation width">
           <div className="seg">
             {(['narrow', 'normal', 'wide'] as const).map((w) => (

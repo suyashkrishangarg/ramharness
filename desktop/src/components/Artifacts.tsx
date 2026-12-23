@@ -257,7 +257,7 @@ function Still({ e }: { e: LibraryEntry }) {
     return () => seen.disconnect();
   }, [e.file, e.sessionId, e.id]);
   return (
-    <span className="still" ref={box} aria-hidden="true">
+    <span className={`still ${text ? e.kind : ''}`} ref={box} aria-hidden="true">
       {text ? (
         <span className="small">
           <View a={{ ...e, id: `still-${e.sessionId.slice(-8)}-${e.id}` }} text={text} folder={e.file ? e.file.replace(/[\\/][^\\/]+$/, '') : null} onError={() => {}} still />

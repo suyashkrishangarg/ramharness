@@ -124,8 +124,9 @@ export function TerminalPane({ chat }: { chat: Chat }) {
     };
   }, [folder]);
   useEffect(() => {
-    for (const t of sessions.values()) t.screen.options.theme = colors();
-  }, [s.dark]);
+    const fontFamily = getComputedStyle(document.documentElement).getPropertyValue('--mono');
+    for (const t of sessions.values()) Object.assign(t.screen.options, { theme: colors(), fontFamily });
+  }, [s.dark, s.settings.codeFont]);
   return (
     <div className="term">
       <div className="term-holder" ref={holder} />
