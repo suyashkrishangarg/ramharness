@@ -285,7 +285,7 @@ def command_for(args, harness: str, workspace: Path, url: str, prompt: str, env:
     if harness == "ramharness":
         env.update(RAMHARNESS_USER_HOME=str(home), RAMHARNESS_NIM_BASE_URL=f"{url}/v1", NVIDIA_API_KEY="bench")
         return [named or "ramharness", "run", "--provider", "nim", "--model", args.model, "--workspace", str(workspace),
-                "--root", str(workspace.parent / "sessions"), "--session-id", "task",
+                "--root", str(workspace.parent / "sessions"), "--session-id", "task", "--disallowed-tools", "web_fetch,web_search",
                 *(["--variant", str(args.variant.resolve())] if args.variant else []), prompt]
     env.update(HOME=str(home), USERPROFILE=str(home))
     if harness == "opencode":
