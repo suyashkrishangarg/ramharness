@@ -2,7 +2,7 @@ import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } fro
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { hasParts, splitParts } from '../lib/genui';
 import { type Item } from '../lib/transcript';
-import { diffStats } from '../lib/transcript';
+import { diffStats, summarize } from '../lib/transcript';
 import { relativeTo } from '../lib/bridge';
 import type { Chat } from '../lib/store';
 import { store } from '../lib/store';
@@ -63,6 +63,7 @@ const VERBS: [RegExp, string, string, string, string][] = [
   [/^(edit|apply_patch|notebook_edit|multi_edit)/, 'Edited', 'file', 'Editing', 'Edit'],
   [/^write/, 'Wrote', 'file', 'Writing', 'Write'],
   [/^(shell|bash|pwsh|powershell|exec)/, 'Ran', 'command', 'Running', 'Run'],
+  [/^list_dir/, 'Listed', 'folder', 'Listing', 'List'],
   [/^(grep|glob|search|find|list)/, 'Searched', 'time', 'Searching', 'Search'],
   [/^web_fetch/, 'Fetched', 'page', 'Fetching', 'Fetch'],
   [/^web_search/, 'Searched the web', '', 'Searching the web', 'Search the web'],
@@ -119,8 +120,8 @@ function ToolRow({ t, root, defaultOpen }: { t: ToolItem; root: string; defaultO
     <div className="tool">
       <button className="tool-row" onClick={() => setOpen(!open)} aria-expanded={open}>
         {t.status === 'running' ? <span className="spin" /> : <I size={15} className="ic" />}
-        {!said && <span className="name">{toolLabel(t.tool, t.status === 'running' ? 'doing' : notDone(t) ? 'todo' : 'did')}</span>}
-        <span className={`sum ${said ? 'said' : ''}`} title={t.summary}>{said || relativeTo(root, t.summary)}</span>
+        {!said && <span className="name">{toolLabel(t.tool, t.status === 'running' ? 'doing' : notDone(t) ? 'todo' : 'did')}{typeof t.args?.pattern === 'string' && ' for'}</span>}
+        <span className={`sum ${said ? 'said' : ''}`} title={t.summary}>{said || (t.args ? summarize(t.tool, t.args, (path) => relativeTo(root, path)) : relativeTo(root, t.summary))}</span>
         {stats && (stats.add > 0 || stats.del > 0) && (
           <span>
             <span className="stat-add">+{stats.add}</span> <span className="stat-del">−{stats.del}</span>

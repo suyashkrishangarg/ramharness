@@ -140,17 +140,28 @@ export function extractChange(tool: string, value: Record<string, unknown> | und
   return undefined;
 }
 
-/** One line saying what a tool call does: its path, command or pattern. */
-export function summarize(_tool: string, value: Record<string, unknown> | undefined): string {
+/** One line saying what a tool call does: its path, command or pattern. `short` writes a path. */
+export function summarize(tool: string, value: Record<string, unknown> | undefined, short = (path: string) => path): string {
   if (!value) return '';
+  const path = typeof value.path === 'string' ? short(value.path) : '';
+  if (typeof value.pattern === 'string' && value.pattern) {
+    const where = [path === '.' ? '' : path, typeof value.include === 'string' ? value.include : ''].filter(Boolean).join(', ');
+    return clip(`“${clip(value.pattern, 80)}”${where && ` in ${where}`}`);
+  }
+  if (tool === 'read' && path && (typeof value.offset === 'number' || typeof value.limit === 'number')) {
+    const from = Math.max(Number(value.offset) || 1, 1);
+    return clip(`${path}, ${typeof value.limit === 'number' ? `lines ${from} to ${from + value.limit - 1}` : `from line ${from}`}`);
+  }
   for (const key of ['command', 'path', 'file_path', 'pattern', 'query', 'url', 'name', 'action', 'description', 'prompt']) {
     const v = value[key];
-    if (typeof v === 'string' && v) {
-      const text = v.replace(/\s+/g, ' ').trim();
-      return text.length > 160 ? text.slice(0, 157) + '…' : text;
-    }
+    if (typeof v === 'string' && v) return clip(key.endsWith('path') ? short(v) : v);
   }
   return '';
+}
+
+function clip(text: string, most = 160): string {
+  const line = text.replace(/\s+/g, ' ').trim();
+  return line.length > most ? line.slice(0, most - 3) + '…' : line;
 }
 
 /** A tool's output without the lines the engine adds for the model: `[meter] step …`, and how a

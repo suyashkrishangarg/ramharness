@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { Transcript, blockedByTrust, lineDiff, type EngineEvent } from './transcript';
+import { Transcript, blockedByTrust, lineDiff, summarize, type EngineEvent } from './transcript';
 import { splitParts } from './genui';
 
 let seq = 0;
 const ev = (kind: string, payload: Record<string, unknown>, s = seq++): EngineEvent => ({ seq: s, kind, payload });
 
 describe('Transcript', () => {
+  it('says what a search looked for and which lines were read', () => {
+    const short = (path: string) => path.replace('C:/p/', '');
+    expect(summarize('grep', { pattern: 'a|b', path: '.' })).toBe('“a|b”');
+    expect(summarize('grep', { pattern: 'a', path: 'C:/p/src', include: '*.ts' }, short)).toBe('“a” in src, *.ts');
+    expect(summarize('read', { path: 'C:/p/a.ts', offset: 10, limit: 5 }, short)).toBe('a.ts, lines 10 to 14');
+    expect(summarize('read', { path: 'a.ts' })).toBe('a.ts');
+  });
+
   it('adds up what a turn read from the cache', () => {
     const t = new Transcript();
     t.apply(ev('turn.started', { turn_id: 't', prompt: 'x' }));
