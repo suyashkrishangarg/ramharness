@@ -14,11 +14,14 @@
 //!   35B model read one file 31 times in a row until its steps ran out
 //!   (2026-12-22). The repeat gets a pointer to the output instead of a copy.
 //! - [`TestGuard`] remembers a test run that failed after a change. A 120B
-//!   model called such a failure "pre-existing" without looking, and was
-//!   wrong (2026-12-23): a turn that ends on one is asked about it once.
+//!   model called such a failure "pre-existing" without looking, another time
+//!   it saw the test pass without its change and forgot (2026-12-23): a turn
+//!   that ends so, or without any test run, is asked about it once.
 
+use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::path::Path;
 
 /// The shortest periodic tail treated as a loop, in bytes.
 const MIN_LOOP_BYTES: usize = 2000;
@@ -226,8 +229,9 @@ impl RepeatGuard {
     pub const STEERS: u32 = 3;
 
     /// When the model goes round in a circle: what to tell it.
-    /// The caller gives it one step without tools to answer. More of the same
-    /// context makes a loop more likely; words about what is known break it.
+    /// More of the same context makes a loop more likely; words about what is
+    /// known break it. The tools stay in the request: taking them out changes
+    /// its first bytes, and the provider reads the whole conversation anew.
     pub fn circling(&mut self) -> Option<String> {
         if self.steered >= Self::STEERS {
             return None;
@@ -253,7 +257,7 @@ impl RepeatGuard {
         self.worst = None;
         self.looked = None;
         Some(format!(
-            "[harness] You are going in a circle: the same `{tool}` call {count} times, and {outcome}. This step has no tools. Answer in a few sentences: what do you know now about the task, which file and lines have to change, and what exactly will you do next? If something is missing, name a different way to find it."
+            "[harness] You are going in a circle: the same `{tool}` call {count} times, and {outcome}. Make no tool call in this step. Answer in a few sentences: what do you know now about the task, which file and lines have to change, and what exactly will you do next? If something is missing, name a different way to find it."
         ))
     }
 
@@ -304,32 +308,111 @@ impl RepeatGuard {
 #[derive(Debug, Default)]
 pub struct TestGuard {
     failing: Option<String>,
+    /// The failing run passed without the change: the change is to blame.
+    ours: bool,
+    /// The change is set aside with `git stash` right now.
+    stashed: bool,
+    /// Whether any tests ran at all.
+    ran: bool,
     asked: bool,
 }
 
 impl TestGuard {
     /// Records one finished shell command.
     pub fn observe(&mut self, command: &str, output: &str, failed: bool) {
-        // The tests without the change: the model has looked.
-        if command.contains("git stash") || command.contains("git worktree") {
-            self.failing = None;
-        } else if runs_tests(command) {
-            self.failing = (failed || reports_failures(output))
-                .then(|| command.trim().chars().take(160).collect());
+        // Whether the command's tests ran without the change.
+        let mut without = None;
+        for part in parts(command) {
+            if part.contains("git stash") {
+                let does = |words: &[&str]| words.iter().any(|word| part.contains(word));
+                if !does(&["list", "show"]) {
+                    self.stashed = !does(&["pop", "apply", "drop"]);
+                }
+            } else if part.contains("git worktree") {
+                // The project as it was, in another folder: the model looked.
+                self.failing = None;
+                return;
+            } else if runs_tests(part) {
+                without = Some(self.stashed);
+            }
+        }
+        let Some(without) = without else { return };
+        self.ran = true;
+        let failed = failed || reports_failures(output);
+        if without {
+            // It failed before the change too, or only since.
+            self.ours = !failed;
+            if failed {
+                self.failing = None;
+            }
+        } else {
+            self.ours = false;
+            self.failing = failed.then(|| command.trim().chars().take(160).collect());
         }
     }
 
-    /// What to ask, once a turn, when the last word on the tests is a failure.
-    pub fn unanswered(&mut self) -> Option<String> {
-        if self.asked {
+    /// What to ask, once a turn, before it ends: about a failure that is the
+    /// last word on the tests, or about tests nobody ran. `changed` are the
+    /// files changed in this turn, `root` is the workspace.
+    pub fn unanswered(&mut self, changed: &BTreeSet<String>, root: &Path) -> Option<String> {
+        if self.asked || changed.is_empty() {
             return None;
         }
-        let command = self.failing.take()?;
+        let ask = match self.failing.take() {
+            Some(command) if self.ours => format!(
+                "The last test run with your change failed, and passed without it, so your change broke something:\n{command}\nFix that and run it again."
+            ),
+            Some(command) => format!(
+                "The last test run failed, and none has passed since:\n{command}\nIf you have not seen the same failure without your change, look now: set the change aside for a moment (for example with `git stash`, then `git stash pop`) and run the test again. A failure your change causes is yours to fix. If it was there before, say so."
+            ),
+            None if !self.ran => {
+                let file = changed.iter().find(|file| has_tests(root, file))?;
+                format!(
+                    "You changed {file} and ran none of the project's tests. Run those that cover the change, the way the project runs them, and fix what it broke."
+                )
+            }
+            None => return None,
+        };
         self.asked = true;
-        Some(format!(
-            "[harness] The last test run failed, and none has passed since:\n{command}\nIf you have not seen the same failure without your change, look now: set the change aside for a moment (for example with `git stash`, then `git stash pop`) and run the test again. A failure your change causes is yours to fix. If it was there before, say so. Then give your whole reply again."
-        ))
+        Some(format!("[harness] {ask} Then give your whole reply again."))
     }
+}
+
+/// Files that are not code: no test covers them.
+const NOT_CODE: &[&str] = &[
+    "adoc", "css", "csv", "gif", "html", "jpg", "json", "lock", "md", "mdx", "pdf", "png", "rst",
+    "svg", "toml", "txt", "xml", "yaml", "yml",
+];
+
+/// Whether `file` is code with tests in a folder above it, by their names.
+fn has_tests(root: &Path, file: &str) -> bool {
+    let path = root.join(file);
+    let kind = path.extension().and_then(|kind| kind.to_str());
+    if kind.is_none_or(|kind| NOT_CODE.contains(&kind.to_ascii_lowercase().as_str())) {
+        return false;
+    }
+    path.ancestors()
+        .skip(1)
+        .take_while(|folder| folder.starts_with(root))
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flat_map(|entries| entries.flatten().take(2_000))
+        .any(|entry| {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            let stem = name.split('.').next().unwrap_or_default();
+            ["test", "tests", "__tests__", "spec"].contains(&stem)
+                || stem.starts_with("test_")
+                || stem.ends_with("_test")
+                || name.contains(".test.")
+                || name.contains(".spec.")
+        })
+}
+
+/// The commands in `command`, and the lines of a script in it.
+fn parts(command: &str) -> impl Iterator<Item = &str> {
+    command
+        .split(['\n', ';', '|', '&'])
+        .map(str::trim_start)
+        .filter(|part| !part.is_empty())
 }
 
 /// Programs that only look at files, also when those are tests.
@@ -353,15 +436,16 @@ const LOOKING: &[&str] = &[
     "type",
 ];
 
-fn runs_tests(command: &str) -> bool {
-    command
-        .split(['\n', ';', '|', '&'])
-        .map(str::trim_start)
-        .any(|part| {
-            let program = part.split_whitespace().next().unwrap_or_default();
-            !LOOKING.contains(&program.to_ascii_lowercase().as_str())
-                && part.to_ascii_lowercase().contains("test")
-        })
+/// Whether one command, or one line of a script in it, runs tests.
+fn runs_tests(part: &str) -> bool {
+    let words = part.split(|c: char| c.is_whitespace() || c == '(');
+    let program = words.clone().next().unwrap_or_default();
+    // What a script says about tests is not a run of them.
+    !["#", "//", "print", "assert", "echo", "write-host"]
+        .iter()
+        .any(|talk| part.to_ascii_lowercase().starts_with(talk))
+        && !LOOKING.contains(&program.to_ascii_lowercase().as_str())
+        && part.to_ascii_lowercase().contains("test")
 }
 
 /// Whether a test runner's summary counts failures. The exit code is lost
@@ -413,10 +497,42 @@ mod tests {
             for (command, output, failed) in steps {
                 guard.observe(command, output, *failed);
             }
-            let first = guard.unanswered();
-            assert_eq!(guard.unanswered(), None);
-            first.is_some()
+            let changed = BTreeSet::from(["a.py".to_string()]);
+            let nowhere = Path::new("no-such-folder");
+            let first = guard.unanswered(&changed, nowhere);
+            assert_eq!(guard.unanswered(&changed, nowhere), None);
+            first
         };
+        let failing_with = |steps: &[(&str, &str, bool)], words: &str| {
+            assert!(
+                failing(steps).is_some_and(|ask| ask.contains(words)),
+                "{steps:?}"
+            );
+        };
+        // It fails with the change and not without: said so, in one command
+        // or in three, until it passes.
+        let one = ("git stash; pytest; git stash pop", "3 passed", false);
+        failing_with(&[("pytest", "", true), one], "passed without it");
+        failing_with(
+            &[
+                ("pytest", "", true),
+                ("git stash", "", false),
+                ("pytest", "", false),
+                ("git stash pop", "", false),
+                (
+                    "python -c \"\n# the test case\nf()\nprint('tests ok')\"",
+                    "",
+                    false,
+                ),
+            ],
+            "passed without it",
+        );
+        let failing = |steps: &[(&str, &str, bool)]| failing(steps).is_some();
+        assert!(!failing(&[
+            ("pytest", "", true),
+            one,
+            ("pytest", "", false)
+        ]));
         assert!(failing(&[("cargo test", "", true)]));
         assert!(failing(&[(
             "npm test | tail -5",
@@ -439,6 +555,24 @@ mod tests {
             ("grep -rn x tests/", "", true),
             ("cargo build", "", true)
         ]));
+    }
+
+    #[test]
+    fn tests_nobody_ran_are_asked_about_when_the_project_has_some() {
+        let root = tempfile::tempdir().expect("folder");
+        for folder in ["app/tests", "site"] {
+            std::fs::create_dir_all(root.path().join(folder)).expect("folder");
+        }
+        let ask = |file: &str, command: &str| {
+            let mut guard = TestGuard::default();
+            guard.observe(command, "", false);
+            guard.unanswered(&BTreeSet::from([file.to_string()]), root.path())
+        };
+        let asked = ask("app/core/a.py", "python -c 'f()'").expect("asked");
+        assert!(asked.contains("You changed app/core/a.py"), "{asked}");
+        assert_eq!(ask("app/core/a.py", "pytest app"), None);
+        assert_eq!(ask("app/README.md", "ls"), None);
+        assert_eq!(ask("site/a.js", "ls"), None);
     }
 
     #[test]

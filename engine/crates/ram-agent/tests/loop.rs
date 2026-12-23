@@ -910,12 +910,12 @@ async fn a_model_that_goes_in_a_circle_gets_one_step_to_think() {
     let (requests, rebuilt, _sessions) = run_and_replay("circle", "fix it", replies, |_| {}).await;
 
     assert_eq!(requests.len(), 7);
-    let tools: Vec<bool> = requests.iter().map(|r| !r.tools.is_empty()).collect();
-    assert_eq!(tools, [true, true, true, true, false, true, true]);
+    // The same tools every time: the provider's cache stays good.
+    assert!(requests.iter().all(|r| r.tools == requests[0].tools));
     let asked = &requests[4].messages.last().expect("note").content;
     assert!(asked.contains("going in a circle"), "{asked}");
     let after = &requests[5].messages.last().expect("note").content;
-    assert!(after.contains("The tools are back"), "{after}");
+    assert!(after.contains("Do that now"), "{after}");
     let last = &requests[6].messages;
     assert_eq!(&rebuilt[..last.len()], &last[..]);
 }

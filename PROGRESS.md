@@ -2681,3 +2681,21 @@ At every checkpoint:
   KaTeX (a quarter of the first load) comes when a formula does.
 - CI: one set of features in every step, so nothing is built twice; lint beside the tests. The restore
   tests run their 100 cases on eight threads: 12 s instead of 88 s.
+
+### v0.4.5 and after, 23 December 2026
+
+- The benchmark now runs three harnesses on the same model and tasks: ramharness, OpenCode and Claude
+  Code, all without add-ons (no trail, no skills, no plugins).
+- Read from its logs, and fixed for every model:
+  - a failed test is asked about before a turn ends, also when the model saw it pass without its change,
+    and so is code that was changed while the project's tests were never run;
+  - `/src/x` means the project's file when the drive has no such file. Five such reads used to end the
+    turn as "refused by the permission policy". A refusal before an edit that worked no longer counts;
+  - a model that goes in a circle keeps its tools while it is asked to think: taking them out made the
+    provider read the whole conversation again, twice;
+  - an undo point survives a file that goes away while it is taken. CI found it;
+  - loose edits report the right line, and PowerShell knows `sed -n` and `timeout`.
+- The app: pictures in the Library, a code font, running steps in plain words with their time, and
+  approvals that say what a call is for and show the change itself. The terminal shows the whole command
+  before it asks, with control characters made visible; it was cut to one line.
+- The benchmark dropped an answer of OpenCode over a file named `nul`: fixed, and that task is run again.
