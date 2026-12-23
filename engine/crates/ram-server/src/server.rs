@@ -117,6 +117,8 @@ pub struct ServerConfig {
     /// Lets a client switch a session to any mode, not only to a stricter one
     /// than `permission_mode`: for a client that is the person's own app.
     pub any_permission_mode: bool,
+    /// Nobody chose a model and none is ready: a session has to name one.
+    pub no_model: bool,
     /// Who answers the policy's "ask"; `None` denies those calls.
     pub approver: Option<crate::provider::ApproverHandle>,
     /// The workspace's trust decision. `Unknown` (the default) refuses shell
@@ -166,6 +168,7 @@ impl ServerConfig {
             context_window: None,
             permission_mode: None,
             any_permission_mode: false,
+            no_model: false,
             approver: None,
             trust: ram_policy::ProjectTrust::Unknown,
             routing: crate::provider::Routing::default(),
@@ -302,6 +305,11 @@ impl ServerConfig {
 
     pub fn with_provider(mut self, provider: ProviderSpec) -> Self {
         self.provider = provider;
+        self
+    }
+
+    pub fn with_no_model(mut self, none: bool) -> Self {
+        self.no_model = none;
         self
     }
 
@@ -1525,6 +1533,14 @@ impl Server {
         let spec = match name {
             Some(name) if name != self.config.provider.name() => {
                 ProviderSpec::parse(name, self.config.model.as_deref())?
+            }
+            None if self.config.no_model => {
+                return Err(ServerError::ProviderUnavailable {
+                    provider: "none".to_string(),
+                    reason: "no model is set up: save a key with `ramharness keys add`, or name a \
+                             provider"
+                        .to_string(),
+                });
             }
             _ => self.config.provider.clone(),
         };

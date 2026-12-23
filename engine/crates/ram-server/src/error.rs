@@ -106,9 +106,7 @@ pub enum ProviderError {
     Unknown(String),
     #[error("provider {provider:?} cannot start: {reason}")]
     Setup { provider: String, reason: String },
-    #[error(
-        "provider {provider:?} needs a key: save one with `ramharness keys add {provider}`, or set {variable}"
-    )]
+    #[error("it needs a key: save one with `ramharness keys add {provider}`, or set {variable}")]
     MissingKey { provider: String, variable: String },
     #[error("provider {provider:?} cannot reach {url}: {reason}")]
     Unreachable {

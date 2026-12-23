@@ -1227,3 +1227,33 @@ fn a_saved_key_is_listed_by_its_end_and_removed() {
     keys(&["remove", "gemini"], "");
     assert_eq!(saved(), json!([]));
 }
+
+/// Someone new gets told to choose a model, not an echo of their words.
+#[test]
+fn serve_without_a_model_says_so_when_a_session_starts() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "session/start", "params": {}});
+    let mut command = ramharness();
+    command
+        .args(["serve", "--stdio", "--root"])
+        .arg(home.path())
+        .env("RAMHARNESS_USER_HOME", home.path());
+    for provider in [
+        "NVIDIA",
+        "OPENAI",
+        "OPENROUTER",
+        "GEMINI",
+        "RAMHARNESS_COMPATIBLE",
+    ] {
+        command.env_remove(format!("{provider}_API_KEY"));
+    }
+    let output = command
+        .write_stdin(format!("{request}\n"))
+        .output()
+        .expect("serve runs");
+    assert!(
+        stdout(&output).contains("no model is set up"),
+        "{}",
+        stdout(&output)
+    );
+}

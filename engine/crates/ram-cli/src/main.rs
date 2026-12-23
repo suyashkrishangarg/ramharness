@@ -731,10 +731,10 @@ impl RoutingArgs {
             },
             (None, None) if default_provider.is_empty() => anyhow::bail!(
                 "no model is set up. Pick one:\n  \
-                 ramharness keys add nvidia     a key from build.nvidia.com; or gemini, openai, openrouter\n  \
-                 ramharness chatgpt login       your ChatGPT plan\n  \
-                 ramharness providers add       a server of your own\n  \
-                 ramharness --provider ollama   models on this computer"
+                 ramharness keys add nvidia          a key from build.nvidia.com; or gemini, openai, openrouter\n  \
+                 ramharness chatgpt login            your ChatGPT plan\n  \
+                 ramharness providers add            a server of your own\n  \
+                 ramharness chat --provider ollama   models on this computer"
             ),
             (None, None) => ProviderSpec::parse(default_provider, model),
         }
@@ -2066,17 +2066,23 @@ fn providers(action: Option<ProviderAction>, json: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The provider people mean by `text`: its name, or the word its key is known
-/// by (`nvidia` for `NVIDIA_API_KEY`).
+/// What people call a provider: `nvidia` for `NVIDIA_API_KEY`.
+fn known_as(name: &str, variable: &str) -> String {
+    match variable.strip_suffix("_API_KEY") {
+        Some(word) if !word.contains('_') => word.to_ascii_lowercase(),
+        _ => name.to_string(),
+    }
+}
+
+/// The provider people mean by `text`, and the variable of its key.
 fn key_of(text: &str) -> anyhow::Result<(&'static str, &'static str)> {
     let all = ram_server::provider::with_keys();
     let said = text.to_ascii_lowercase();
-    let known = |variable: &str| variable.to_ascii_lowercase().replace("_api_key", "");
     all.iter()
-        .find(|(name, variable)| *name == said || known(variable) == said)
+        .find(|(name, variable)| *name == said || known_as(name, variable) == said)
         .copied()
         .ok_or_else(|| {
-            let names: Vec<&str> = all.iter().map(|(name, _)| *name).collect();
+            let names: Vec<String> = all.iter().map(|(name, key)| known_as(name, key)).collect();
             anyhow::anyhow!(
                 "no provider {text:?} takes a key; there are {}",
                 names.join(", ")
@@ -2131,18 +2137,18 @@ fn keys(action: Option<KeyAction>, json: bool) -> anyhow::Result<()> {
             let count = keys::add(variable, &ask_key(&provider)?).map_err(anyhow::Error::msg)?;
             match count {
                 1 => println!("saved. `ramharness models {name}` lists its models"),
-                _ => println!("saved; {name} has {count} keys now"),
+                _ => println!("saved; {provider} has {count} keys now"),
             }
             if keys::in_environment(variable) {
                 println!("{variable} is also set in this terminal, and that one is used here");
             }
         }
         Some(KeyAction::Remove { provider, ending }) => {
-            let (name, variable) = key_of(&provider)?;
+            let (_, variable) = key_of(&provider)?;
             match keys::remove(variable, ending.as_deref()).map_err(anyhow::Error::msg)? {
-                0 => anyhow::bail!("no such key is saved for {name}"),
-                1 => println!("removed the key of {name}"),
-                count => println!("removed {count} keys of {name}"),
+                0 => anyhow::bail!("no such key is saved for {provider}"),
+                1 => println!("removed the key of {provider}"),
+                count => println!("removed {count} keys of {provider}"),
             }
         }
         None => {
@@ -2165,7 +2171,7 @@ fn keys(action: Option<KeyAction>, json: bool) -> anyhow::Result<()> {
                     (false, true) => "none".to_string(),
                     (false, false) => format!("saved: {}", ends.join(", ")),
                 };
-                println!("{name:<12} {state}");
+                println!("{:<12} {state}", known_as(name, variable));
             }
             if json {
                 println!("{}", json!({ "keys": list }));
@@ -2628,6 +2634,8 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         Some(workspace) => workspace,
         None => std::env::current_dir()?,
     };
+    // It starts without a model too: clients list settings and past sessions.
+    let ready = ProviderSpec::first_ready();
     let Route {
         provider,
         routing,
@@ -2636,10 +2644,12 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         args.provider.as_deref(),
         args.model.as_deref(),
         None,
-        "echo",
+        ready.as_ref().map_or("echo", ProviderSpec::name),
     )?;
+    let none = args.provider.is_none() && ready.is_none() && provider == ProviderSpec::Echo;
     let mut config = ServerConfig::new(root, workspace)
         .with_provider(provider)
+        .with_no_model(none)
         .with_profile(args.profile.clone())
         .with_context_window(args.context_window)
         .with_permissions(permission_mode(args.permission_mode.as_deref())?, None)

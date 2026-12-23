@@ -181,6 +181,8 @@ fn family(name: &str) -> Result<Family, ProviderError> {
     added
         .into_iter()
         .find(|family| family.name == name)
+        // What people call it.
+        .or_else(|| (name == "nvidia").then(|| family(NIM_PROVIDER_NAME).ok())?)
         .ok_or_else(|| ProviderError::Unknown(name.to_string()))
 }
 
