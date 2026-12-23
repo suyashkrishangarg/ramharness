@@ -42,9 +42,11 @@ use crate::hooks::Hooks;
 use crate::model::ChatMessage;
 use crate::model::ChatRole;
 use crate::model::ModelClient;
+use crate::model::ModelReply;
 use crate::model::ModelRequest;
 use crate::model::ModelToolCall;
 use crate::model::StreamTarget;
+use crate::model::Thought;
 use crate::profile::FORGET_TOOL;
 use crate::profile::Profile;
 
@@ -1444,10 +1446,10 @@ impl AgentLoop {
                 .await?;
                 last_text = reply.text.clone();
             }
-            messages.push(ChatMessage::assistant(
-                reply.text.clone(),
-                reply.tool_calls.clone(),
-            ));
+            messages.push(ChatMessage {
+                thought: self.thought_to_keep(&reply, answered),
+                ..ChatMessage::assistant(reply.text.clone(), reply.tool_calls.clone())
+            });
             let thought = std::mem::take(&mut guards.thinking);
             if !reply.tool_calls.is_empty() {
                 guards.empty_nudges = 0;
@@ -1828,6 +1830,22 @@ impl AgentLoop {
         Ok(TurnOutcome {
             message,
             usage: total,
+        })
+    }
+
+    /// The thinking to send back with the next steps. Not one that was cut or
+    /// went in circles, and not one that fills an eighth of the window.
+    fn thought_to_keep(&self, reply: &ModelReply, model: String) -> Option<Thought> {
+        let field = reply.reasoning_field?;
+        let whole = !matches!(
+            reply.finish_reason.as_deref(),
+            Some("length" | "max_tokens" | "repetition")
+        );
+        let fits = reply.reasoning.len() as u64 / 4 <= self.window() / 8;
+        (whole && fits && !reply.reasoning.trim().is_empty()).then(|| Thought {
+            text: reply.reasoning.clone(),
+            field,
+            model,
         })
     }
 
@@ -3103,6 +3121,13 @@ fn whole_outputs(messages: &[ChatMessage]) -> HashSet<String> {
 
 /// Replaces the outputs of `ids` with the cleared stub.
 fn clear_outputs(messages: &mut [ChatMessage], ids: &[String]) {
+    // The thinking about them goes too.
+    let last = messages
+        .iter()
+        .rposition(|message| (message.tool_call_id.as_ref()).is_some_and(|id| ids.contains(id)));
+    for message in messages.iter_mut().take(last.unwrap_or(0)) {
+        message.thought = None;
+    }
     for message in messages.iter_mut() {
         if message.role == ChatRole::Tool
             && message
@@ -3121,6 +3146,10 @@ fn message_bytes(messages: &[ChatMessage]) -> usize {
         .iter()
         .map(|message| {
             message.content.len()
+                + message
+                    .thought
+                    .as_ref()
+                    .map_or(0, |thought| thought.text.len())
                 + message
                     .tool_calls
                     .iter()

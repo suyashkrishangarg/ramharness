@@ -45,6 +45,7 @@ use crate::model::ModelReply;
 use crate::model::ModelRequest;
 use crate::model::ModelToolCall;
 use crate::model::StreamTarget;
+use crate::model::Thought;
 use crate::patience::Heard;
 use crate::patience::Patience;
 use crate::patience::Silent;
@@ -202,6 +203,11 @@ impl OpenAiChatClient {
             return responses::body(&self.model, request, &sampling, thoughts);
         }
         let mut messages: Vec<Value> = request.messages.iter().map(message_json).collect();
+        for (wire, thought) in messages.iter_mut().zip(self.own_thoughts(request)) {
+            if let Some(thought) = thought {
+                wire[thought.field] = json!(thought.text);
+            }
+        }
         if !self.takes_extra_content() {
             // Left by the model that answered before a switch.
             let calls = messages
@@ -254,6 +260,19 @@ impl OpenAiChatClient {
             body.insert(key.clone(), value.clone());
         }
         Value::Object(body)
+    }
+
+    /// For each message, the thinking to send back with it.
+    fn own_thoughts<'a>(
+        &self,
+        request: &'a ModelRequest,
+    ) -> impl Iterator<Item = Option<&'a Thought>> {
+        let taken = !self.lock_refused().contains(THOUGHTS);
+        let own = crate::route::label(self);
+        request.messages.iter().map(move |message| {
+            let thought = message.thought.as_ref()?;
+            (taken && thought.model == own).then_some(thought)
+        })
     }
 
     /// `sampling` without the settings this model has refused.
@@ -365,6 +384,15 @@ impl OpenAiChatClient {
             let said = serde_json::from_str(&body).unwrap_or_default();
             if let Some(attempt) = self.plan_trouble(status.as_u16(), &said, false) {
                 return Err(attempt);
+            }
+            if matches!(status.as_u16(), 400 | 422)
+                && body.to_ascii_lowercase().contains("reasoning")
+                && self.own_thoughts(request).flatten().next().is_some()
+            {
+                self.lock_refused().insert(THOUGHTS.to_string());
+                return Err(Attempt::Retryable(
+                    "it does not take its earlier thinking".to_string(),
+                ));
             }
             return Err(Attempt::answered(
                 status.as_u16(),
@@ -741,6 +769,9 @@ fn mark_cache_breakpoint(message: &mut Value) {
     }
 }
 
+/// In a client's `refused` once a provider does not take thinking back.
+const THOUGHTS: &str = "thoughts";
+
 fn message_json(message: &ChatMessage) -> Value {
     match message.role {
         ChatRole::Assistant if !message.tool_calls.is_empty() => {
@@ -790,6 +821,7 @@ fn message_json(message: &ChatMessage) -> Value {
 pub struct Accumulator {
     text: String,
     reasoning: String,
+    reasoning_field: Option<&'static str>,
     calls: BTreeMap<u64, ModelToolCall>,
     /// Wire index -> key in `calls`; differs once a slot is reused.
     slots: BTreeMap<u64, u64>,
@@ -900,8 +932,13 @@ impl Accumulator {
         }
         let delta = choice.get("delta").or_else(|| choice.get("message"))?;
         for key in ["reasoning_content", "reasoning"] {
-            if let Some(text) = delta.get(key).and_then(Value::as_str) {
+            // Some servers send the same words in both.
+            if let Some(text) = delta.get(key).and_then(Value::as_str)
+                && !text.is_empty()
+            {
                 self.reasoning.push_str(text);
+                self.reasoning_field = Some(key);
+                break;
             }
         }
         if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
@@ -1007,6 +1044,7 @@ impl Accumulator {
         ModelReply {
             text: self.text,
             reasoning: self.reasoning,
+            reasoning_field: self.reasoning_field,
             tool_calls,
             usage: self.usage,
             cached_input_tokens: self.cached,

@@ -2256,7 +2256,7 @@ pub fn short_model(model: &str) -> String {
 pub fn mode_label(mode: &str) -> &str {
     match mode {
         "read-only" => "Read only",
-        "workspace-write" => "Edit project",
+        "workspace-write" => "Edit files",
         "danger-full-access" => "Full access",
         "sandbox-only" => "Sandbox only",
         other => other,

@@ -645,7 +645,7 @@ ignore both:
 
 | Kind | Payload | Meaning |
 | --- | --- | --- |
-| `reasoning.delta` | `turn_id`, `item_id`, `delta` | the model's reasoning as it streams, when the provider sends it. It is for people to read; replay does not send it back to the model |
+| `reasoning.delta` | `turn_id`, `item_id`, `delta` | the model's reasoning as it streams, when the provider sends it. The model that wrote it gets it back in the later steps of the same turn, never in a later turn or after a replay |
 | `model.retry` | `turn_id`, `limited`, `wait_secs`, `attempt`, `attempts`, `reason` | the provider asked to wait (`limited`) or did not answer, and the call is tried again after `wait_secs` |
 | `tool.input` | `turn_id`, `tool`, `target`, `bytes` | the model is still writing a long tool call, such as a new file |
 

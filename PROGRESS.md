@@ -2779,3 +2779,8 @@ At every checkpoint:
   fix for sympy 20916 sent only the changed top of the file: 78 lines gone, not noticed in its own `git diff`.
 - Three commands with one and the same error line get a note. A 30B model imported a missing name eight times. In 21
   recorded runs it fires in six, mostly on a missing pytest.
+- A model gets its own thinking back in the later steps of a turn, in the field it came in. Without it a 120B model worked
+  sympy 15599 out five times, 14,000 to 18,000 tokens each, and ran out of time; OpenCode, which sends it back, thought
+  once and passed. Measured: both Nemotron models and Qwen4 read it in the current turn; the Nemotron models drop it
+  after a newer message. Left out: another model's thinking, one that was cut, one over an eighth of the window, and
+  the thinking before cleared outputs. A provider that refuses the field is asked again without it.

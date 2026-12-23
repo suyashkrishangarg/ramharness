@@ -399,6 +399,12 @@ async fn cleared_tool_outputs_are_logged_and_replayed_identically() {
         .map(|step| {
             let mut reply = tools_reply(vec![call(&format!("r{step}"), "read", &read(step))]);
             reply.usage.input_tokens = 900; // over 60% of a 1024-token window
+            reply.reasoning = if step == 3 {
+                "far too long for this window ".repeat(40)
+            } else {
+                format!("why {step}")
+            };
+            reply.reasoning_field = Some("reasoning");
             reply
         })
         .collect();
@@ -439,6 +445,11 @@ async fn cleared_tool_outputs_are_logged_and_replayed_identically() {
         .filter_map(|m| m.tool_call_id.as_deref())
         .collect();
     assert_eq!(cleared, vec!["r0", "r1"], "the 3 most recent steps stay");
+    let thoughts: Vec<&str> = last
+        .iter()
+        .filter_map(|m| Some(m.thought.as_ref()?.text.as_str()))
+        .collect();
+    assert_eq!(thoughts, vec!["why 2", "why 4"], "and their thinking");
 
     let replay = replay_session(sessions.path().join("clear"), false).expect("replay");
     assert!(

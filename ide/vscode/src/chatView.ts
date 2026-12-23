@@ -18,7 +18,7 @@ interface Mode {
 const MODES: Mode[] = [
   { id: 'plan', label: 'Plan first', detail: 'Looks around and writes a plan. Changes nothing until you say start.', icon: 'checklist' },
   { id: 'read-only', label: 'Read only', detail: 'Looks around and answers. Changes nothing.', icon: 'eye' },
-  { id: 'workspace-write', label: 'Edit project', detail: 'Changes files in this folder, and asks before commands.', icon: 'edit' },
+  { id: 'workspace-write', label: 'Edit files', detail: 'Changes files in this folder, and asks before commands.', icon: 'edit' },
   { id: 'danger-full-access', label: 'Full access', detail: 'Anything on this computer, without asking. No sandbox.', icon: 'zap' },
   { id: '', label: 'Sandbox only', detail: 'Never asks. The sandbox keeps it in this folder.', icon: 'shield' },
 ];

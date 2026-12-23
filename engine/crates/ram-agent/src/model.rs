@@ -57,6 +57,21 @@ pub struct ChatMessage {
     /// A user message the harness added (a logged note), not a prompt.
     /// Compaction keeps the prompt, so it must tell them apart.
     pub note: bool,
+    /// What the model thought before this message.
+    pub thought: Option<Thought>,
+}
+
+/// A model's thinking, for the model itself to read in its next steps. A 120B
+/// model that did not get it back worked the same problem out five times, in
+/// 14,000 to 18,000 tokens each (2026-12-23). It stays in the turn: chat
+/// templates leave out what came before the newest message anyway.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Thought {
+    pub text: String,
+    /// The field the provider sent it in, which it is sent back in.
+    pub field: &'static str,
+    /// `provider:model`; no other model gets it.
+    pub model: String,
 }
 
 impl ChatMessage {
@@ -68,6 +83,7 @@ impl ChatMessage {
             tool_call_id: None,
             images: Vec::new(),
             note: false,
+            thought: None,
         }
     }
 
@@ -87,6 +103,7 @@ impl ChatMessage {
             tool_call_id: None,
             images: Vec::new(),
             note: false,
+            thought: None,
         }
     }
 
@@ -98,6 +115,7 @@ impl ChatMessage {
             tool_call_id: Some(call_id.into()),
             images: Vec::new(),
             note: false,
+            thought: None,
         }
     }
 }
@@ -125,6 +143,8 @@ pub struct ModelReply {
     pub text: String,
     /// Reasoning the provider streamed separately, when it does.
     pub reasoning: String,
+    /// The field it came in; `None` when it cannot be sent back.
+    pub reasoning_field: Option<&'static str>,
     pub tool_calls: Vec<ModelToolCall>,
     pub usage: TokenUsage,
     /// Input tokens served from the provider's prompt cache.

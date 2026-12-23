@@ -69,7 +69,7 @@ function PlanCard({ chat, a, plan }: { chat: Chat; a: Approval; plan: string }) 
         <button className="btn primary" title="Alt+Y" onClick={() => void store.resolveApproval(chat, a.id, true)}>
           Start <span className="kbd">{keys('Alt Y')}</span>
         </button>
-        <span className="d">In {MODES.find((m) => m.id === chat.mode)?.label ?? 'Edit project'} mode</span>
+        <span className="d">In {MODES.find((m) => m.id === chat.mode)?.label ?? 'Edit files'} mode</span>
         <span className="grow" />
         <button className="btn ghost" title="Alt+N" onClick={() => void store.resolveApproval(chat, a.id, false)}>
           Keep planning <span className="kbd">{keys('Alt N')}</span>
@@ -83,8 +83,8 @@ const SHELLS = new Set(['pwsh', 'powershell', 'bash', 'shell', 'sh', 'cmd', 'exe
 
 /** The policy's reason, in words for people. */
 function friendlyReason(reason: string): string {
-  if (/workspace-write mode requires approval for commands/i.test(reason)) return 'In Edit project mode the agent asks before running commands.';
-  if (/extension and browser calls/i.test(reason)) return 'In Edit project mode the agent asks before using the web or a connector.';
+  if (/workspace-write mode requires approval for commands/i.test(reason)) return 'In Edit files mode the agent asks before running commands.';
+  if (/extension and browser calls/i.test(reason)) return 'In Edit files mode the agent asks before using the web or a connector.';
   if (/read-only/i.test(reason)) return 'In Read only mode the agent asks before doing anything that changes files.';
   if (/outside the workspace/i.test(reason)) return 'This reaches outside the project folder.';
   if (/network/i.test(reason)) return 'This needs the internet.';

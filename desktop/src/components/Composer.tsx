@@ -17,7 +17,7 @@ import * as Icon from './icons';
 
 export const MODES: { id: PermissionMode; label: string; desc: string; icon: typeof Icon.Eye }[] = [
   { id: 'read-only', label: 'Read only', desc: 'Looks around and answers. Changes nothing.', icon: Icon.Eye },
-  { id: 'workspace-write', label: 'Edit project', desc: 'Changes files in this folder, and asks before commands.', icon: Icon.Pencil },
+  { id: 'workspace-write', label: 'Edit files', desc: 'Changes files in this folder, and asks before commands.', icon: Icon.Pencil },
   { id: 'danger-full-access', label: 'Full access', desc: 'Anything on this computer, without asking. No sandbox.', icon: Icon.Zap },
   { id: 'default', label: 'Sandbox only', desc: 'Never asks. The sandbox keeps it in this folder.', icon: Icon.Shield },
 ];
