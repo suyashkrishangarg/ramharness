@@ -2751,3 +2751,13 @@ At every checkpoint:
   used in a chat, opened and made from the page; before they were text only. Connectors look like plugins: one
   menu a row, no second Remove in the directory. Fixed: a server that failed to add threw away what was typed, a
   quoted path in a command was cut at its spaces, and a second server of the same name replaced the first.
+- VS Code, used by hand for the first time in weeks, and rebuilt. Three bugs every release had: item ids start again
+  with each turn, so the second reply replaced the first; nobody told the engine that the folder is trusted, so it
+  refused every command; a checkbox without a label. New: model, mode and effort pickers, past chats, approvals as
+  cards in the chat, `/` and `@` menus, a chat that is drawn in parts. Checked in light and dark with a stand-in
+  model; axe finds nothing but the missing page heading. 22 tests.
+- `scripts/set-version.py` sets the version. The replace by hand renumbered two packages of other people in the
+  app's lock file; seen before anything was published.
+- The event-log speed test takes the best of three. It measured 43,000 events a second once on a busy build machine
+  (floor: 50,000) with nothing changed but version numbers.
+- The benchmark now turns web tools off for ramharness too, as its README said. No recorded run had used them.

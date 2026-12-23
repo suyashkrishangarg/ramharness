@@ -3,7 +3,7 @@
 
 import { EventEmitter } from 'node:events';
 import { RpcCallError, RpcClient } from './rpc';
-import { EngineEvent, Item, Transcript } from './transcript';
+import { EngineEvent, Item, ToolChange, Transcript, extractChange, isShell } from './transcript';
 
 export interface SessionOptions {
   /** The ramharness executable. */
@@ -13,6 +13,8 @@ export interface SessionOptions {
   provider?: string;
   model?: string;
   permissionMode?: string;
+  /** The user trusts the folder: without it the engine refuses every command there. */
+  trusted?: boolean;
   extraArgs?: string[];
   env?: NodeJS.ProcessEnv;
 }
@@ -23,6 +25,29 @@ export interface Approval {
   summary: string;
   /** What the model says the call is for; may be empty. */
   purpose: string;
+  /** Why it is asked about, in the engine's words; may be empty. */
+  reason: string;
+  shell: boolean;
+  change?: ToolChange;
+}
+
+/** What the engine asks, taken apart: its summary is "what (reason)". */
+export function approvalOf(params: Record<string, unknown>): Approval {
+  const tool = String(params.tool ?? '');
+  const args = params.arguments as { description?: unknown } | null | undefined;
+  const text = String(params.summary ?? '');
+  const parts = /^([\s\S]*?)\s*\(([^()]*)\)\s*$/.exec(text);
+  const what = parts ? parts[1] : text;
+  const shell = isShell(tool);
+  return {
+    id: Number(params.approval_id),
+    tool,
+    summary: shell ? what.replace(/^run\s+`([\s\S]*)`$/, '$1') : what,
+    purpose: String(args?.description ?? ''),
+    reason: parts ? parts[2] : '',
+    shell,
+    change: extractChange(tool, args),
+  };
 }
 
 export interface Question {
@@ -37,7 +62,9 @@ export interface Question {
 
 /** The `serve` command line for these options. */
 export function serveArgs(options: SessionOptions): string[] {
-  const args = ['serve', '--stdio', '--workspace', options.workspace];
+  // The mode can change during a chat, up to full access.
+  const args = ['serve', '--stdio', '--workspace', options.workspace, '--any-permission-mode'];
+  if (options.trusted) args.push('--trust-workspace');
   if (options.provider) args.push('--provider', options.provider);
   if (options.model) args.push('--model', options.model);
   if (options.permissionMode) args.push('--permission-mode', options.permissionMode);
@@ -46,7 +73,7 @@ export function serveArgs(options: SessionOptions): string[] {
 
 /**
  * Events: `changed` (the transcript or the running state changed), `approval` (Approval),
- * `question` (Question), `log` (text from the engine's stderr), `exit` (code).
+ * `question` (Question), `resolved` (the id of an answered one), `log` (text from the engine's stderr), `exit` (code).
  */
 export class AgentSession extends EventEmitter {
   readonly transcript = new Transcript();
@@ -147,6 +174,19 @@ export class AgentSession extends EventEmitter {
     }
   }
 
+  /** `provider:model` answers from the next step on. */
+  async setModel(model: string): Promise<void> {
+    await this.rpc.request('session/model', { session_id: this.sessionId, model, confirm: true });
+  }
+
+  async setMode(permissionMode: string, plan: boolean): Promise<void> {
+    await this.rpc.request('session/mode', { session_id: this.sessionId, permission_mode: permissionMode || 'sandbox-only', plan });
+  }
+
+  async setEffort(effort: string): Promise<void> {
+    await this.rpc.request('session/settings', { session_id: this.sessionId, ...(effort && { effort }) });
+  }
+
   async resolveApproval(id: number, approve: boolean): Promise<void> {
     await this.rpc.request('approval/resolve', {
       approval_id: id,
@@ -210,12 +250,7 @@ export class AgentSession extends EventEmitter {
       }
       case 'approval/request':
         if (params.session_id !== this.sessionId) return;
-        this.emit('approval', {
-          id: Number(params.approval_id),
-          tool: String(params.tool ?? ''),
-          summary: String(params.summary ?? ''),
-          purpose: String((params.arguments as { description?: unknown } | null)?.description ?? ''),
-        } satisfies Approval);
+        this.emit('approval', approvalOf(params));
         return;
       case 'ask/question':
         if (params.session_id !== this.sessionId) return;
@@ -223,6 +258,13 @@ export class AgentSession extends EventEmitter {
           id: Number(params.question_id),
           questions: (params.questions as Question['questions']) ?? [],
         } satisfies Question);
+        return;
+      case 'approval/resolved':
+        this.emit('resolved', Number(params.approval_id));
+        return;
+      case 'session/mode':
+        // An approved plan ends plan mode.
+        if (params.session_id === this.sessionId) this.emit('plan', params.plan === true);
         return;
       default:
         return;

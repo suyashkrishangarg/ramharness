@@ -7,8 +7,8 @@ import { mkdirSync, mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { AgentSession, Approval, Question, serveArgs } from '../session';
-import { Transcript, extractChange, summarize } from '../transcript';
+import { AgentSession, Approval, Question, approvalOf, serveArgs } from '../session';
+import { Transcript, extractChange, summarize, verb, withoutContext } from '../transcript';
 
 const EXE =
   process.env.RAMHARNESS_EXE ?? resolve(__dirname, '../../../../engine/target/debug/ramharness.exe');
@@ -45,6 +45,16 @@ test('a reply that did not stream is still shown', () => {
   assert.deepEqual(t.items.at(-1), { kind: 'assistant', id: 'final-2', text: 'hello' });
 });
 
+test('each turn keeps its own reply, though item ids start again', () => {
+  const t = new Transcript();
+  for (const [i, text] of ['one', 'two', 'two'].entries()) {
+    t.apply(event(i * 3 + 1, 'turn.started', { prompt: 'go', turn_id: `t${i}` }));
+    if (i < 2) t.apply(event(i * 3 + 2, 'item.completed', { item_id: 'msg-1', turn_id: `t${i}`, text }));
+    t.apply(event(i * 3 + 3, 'turn.completed', { message: text, turn_id: `t${i}` }));
+  }
+  assert.deepEqual(t.items.map((it) => ('text' in it ? it.text : '')), ['go', 'one', 'go', 'two', 'go', 'two']);
+});
+
 test('a steering message shows as sent until the agent reads it', () => {
   const t = new Transcript();
   t.apply(event(1, 'turn.started', { prompt: 'go' }));
@@ -58,9 +68,10 @@ test('a steering message shows as sent until the agent reads it', () => {
 test('a call the policy denied shows, though it never started', () => {
   const t = new Transcript();
   t.apply(event(1, 'turn.started', { prompt: 'write it' }));
-  assert.equal(t.apply(event(2, 'tool.denied', { call_id: 'c9', tool: 'write', output: 'denied: read-only' })), true);
+  t.apply(event(2, 'model.call', { tool_calls: [{ id: 'c9', arguments: '{"path":"a.txt","content":"x"}' }] }));
+  assert.equal(t.apply(event(3, 'tool.denied', { call_id: 'c9', tool: 'write', output: 'denied: read-only' })), true);
   const item = t.items.at(-1);
-  assert.ok(item && item.kind === 'tool' && item.status === 'denied' && item.tool === 'write', JSON.stringify(item));
+  assert.ok(item && item.kind === 'tool' && item.status === 'denied' && item.summary === 'a.txt', JSON.stringify(item));
 });
 
 test('a turn with a checkpoint can be undone, once', () => {
@@ -90,6 +101,24 @@ test('tool summaries name the command, path or pattern', () => {
   assert.equal(summarize('todo_write', {}), 'todo_write');
 });
 
+test('a tool call reads as words, and a command as what it is for', () => {
+  assert.equal(verb('pwsh', 'failed'), 'Ran');
+  assert.equal(verb('grep', 'running'), 'Searching');
+  assert.equal(verb('mcp__github__get_issue', 'done'), 'Used github get issue');
+  assert.equal(verb('write', 'denied'), 'Not allowed to write');
+  const t = new Transcript();
+  t.apply(event(1, 'tool.started', { call_id: 'c1', tool: 'pwsh', arguments: { command: 'cargo test -p x', description: 'Run the tests' } }));
+  const tool = t.items[0];
+  assert.ok(tool.kind === 'tool' && tool.summary === 'Run the tests' && tool.command === 'cargo test -p x');
+});
+
+test('an approval is taken apart into what, why and the change', () => {
+  const run = approvalOf({ approval_id: 3, tool: 'pwsh', summary: 'run `git push` (not allowed by the mode)', arguments: { command: 'git push', description: 'Push' } });
+  assert.deepEqual(run, { id: 3, tool: 'pwsh', summary: 'git push', purpose: 'Push', reason: 'not allowed by the mode', shell: true, change: undefined });
+  const edit = approvalOf({ approval_id: 4, tool: 'edit', summary: 'edit a.rs', arguments: { path: 'a.rs', old_string: 'x', new_string: 'y' } });
+  assert.ok(!edit.shell && edit.change?.kind === 'edit' && edit.reason === '');
+});
+
 test('extractChange captures edit, write and apply_patch payloads for diff views', () => {
   assert.deepEqual(
     extractChange('edit', JSON.stringify({ path: 'a.rs', old_string: 'old', new_string: 'new', replace_all: true })),
@@ -114,8 +143,8 @@ test('extractChange captures edit, write and apply_patch payloads for diff views
 
 test('the serve command line carries the settings', () => {
   assert.deepEqual(
-    serveArgs({ command: 'x', workspace: 'W', provider: 'gemini', permissionMode: 'read-only', extraArgs: ['--allow-network'] }),
-    ['serve', '--stdio', '--workspace', 'W', '--provider', 'gemini', '--permission-mode', 'read-only', '--allow-network'],
+    serveArgs({ command: 'x', workspace: 'W', provider: 'gemini', permissionMode: 'read-only', trusted: true, extraArgs: ['--allow-network'] }),
+    ['serve', '--stdio', '--workspace', 'W', '--any-permission-mode', '--trust-workspace', '--provider', 'gemini', '--permission-mode', 'read-only', '--allow-network'],
   );
 });
 
@@ -163,7 +192,14 @@ test('a session runs prompts through the real engine', { skip: !existsSync(EXE) 
     // A second prompt in the same session.
     await session.send('again');
     assert.equal(session.items.filter((it) => it.kind === 'user').length, 2);
+    const id = session.sessionId;
     await session.dispose();
+    // The same chat, opened again.
+    const again = new AgentSession({ command: EXE, workspace: dir, provider: 'echo', extraArgs: ['--root', sessions] });
+    await again.start(id);
+    assert.equal(again.sessionId, id);
+    assert.deepEqual(again.items.map((it) => it.kind), ['user', 'assistant', 'user', 'assistant']);
+    await again.dispose();
   }),
 );
 
@@ -235,3 +271,9 @@ test('live: Undo changes restores the files a turn edited', { skip: !(process.en
     }
   }),
 );
+
+test('what the editor added to a message is a label, not text', () => {
+  assert.deepEqual(withoutContext('[Active file: src/a.ts (cursor line 3)]\n\nfix it'), { text: 'fix it', from: 'src/a.ts' });
+  assert.deepEqual(withoutContext('[Active editor context: a.ts lines 1-2]\n```ts\nlet a;\n```\n\nwhy?'), { text: 'why?', from: 'a.ts lines 1-2' });
+  assert.deepEqual(withoutContext('plain'), { text: 'plain' });
+});

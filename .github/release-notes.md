@@ -11,7 +11,15 @@
 - **Skills, commands and subagents can be used from the Plugins page**: use one in a chat, open its file, or have the agent write a new one.
 - **Connectors are tidier**, with one menu for each server. Text you typed stays when a server cannot be added, a quoted path with spaces works, and a second server of the same name no longer replaces the first.
 
-**The terminal and VS Code**
+**VS Code, much better**
+
+- **Fixed: a new reply replaced the first one** in the chat, and commands were always refused in a folder ramharness did not know yet. VS Code's own trust question now decides.
+- One message box with the model, what the agent may do and the open file; `/` lists commands and skills, `@` lists files.
+- Approvals are asked in the chat instead of a pop-up window, and can be given for the whole chat.
+- Go back to earlier chats in the folder.
+- The chat keeps your selection and your place while a reply comes in.
+
+**The terminal**
 
 - Steps say what a search looked for and which lines were read, as the app does.
 

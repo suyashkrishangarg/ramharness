@@ -22,14 +22,17 @@
       ]
     },
     "commands": [
-      { "command": "ramharness.newSession", "title": "New Session", "category": "ramharness", "icon": "$(add)" },
-      { "command": "ramharness.cancel", "title": "Interrupt the Turn", "category": "ramharness", "icon": "$(debug-stop)" },
+      { "command": "ramharness.newSession", "title": "New Chat", "category": "ramharness", "icon": "$(add)" },
+      { "command": "ramharness.pastChats", "title": "Past Chats", "category": "ramharness", "icon": "$(history)" },
+      { "command": "ramharness.pickModel", "title": "Choose a Model", "category": "ramharness" },
+      { "command": "ramharness.pickMode", "title": "Choose What It May Do", "category": "ramharness" },
+      { "command": "ramharness.cancel", "title": "Stop", "category": "ramharness", "icon": "$(debug-stop)" },
       { "command": "ramharness.checkForUpdates", "title": "Check for Updates", "category": "ramharness" }
     ],
     "menus": {
       "view/title": [
-        { "command": "ramharness.newSession", "when": "view == ramharness.chat", "group": "navigation" },
-        { "command": "ramharness.cancel", "when": "view == ramharness.chat", "group": "navigation" }
+        { "command": "ramharness.pastChats", "when": "view == ramharness.chat", "group": "navigation@1" },
+        { "command": "ramharness.newSession", "when": "view == ramharness.chat", "group": "navigation@2" }
       ]
     },
     "configuration": {
@@ -54,7 +57,7 @@
           "type": "string",
           "enum": ["", "read-only", "workspace-write", "danger-full-access"],
           "default": "workspace-write",
-          "description": "What runs without asking. Calls outside it are asked about in a dialog. danger-full-access has no sandbox: any file, any command and the internet."
+          "description": "What runs without asking. Calls outside it are asked about in the chat. danger-full-access has no sandbox: any file, any command and the internet."
         },
         "ramharness.extraArgs": {
           "type": "array",

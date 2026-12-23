@@ -7,7 +7,7 @@ export type ToolChange =
   | { kind: 'patch'; patch: string };
 
 export type Item =
-  | { kind: 'user'; text: string; checkpoint?: string; undone?: boolean }
+  | { kind: 'user'; text: string; /** What went with it from the editor. */ from?: string; checkpoint?: string; undone?: boolean }
   | { kind: 'assistant'; id: string; text: string }
   | {
       kind: 'tool';
@@ -17,6 +17,8 @@ export type Item =
       status: 'running' | 'done' | 'failed' | 'denied';
       output: string;
       change?: ToolChange;
+      /** The whole command, when `summary` says what it is for. */
+      command?: string;
     }
   | { kind: 'note'; source: string; text: string; pending?: boolean }
   | { kind: 'status'; text: string; error: boolean };
@@ -78,6 +80,27 @@ export function extractChange(tool: string, args: unknown): ToolChange | undefin
   return undefined;
 }
 
+export const isShell = (tool: string): boolean => /^(shell|bash|pwsh|powershell|exec)/.test(tool);
+
+// Matches the tool's name; what it does, what it did, and what it was not allowed to do.
+const VERBS: [RegExp, string, string, string][] = [
+  [/^(read|view|notebook_read)/, 'Reading', 'Read', 'read'],
+  [/^(edit|apply_patch|notebook_edit|multi_edit)/, 'Editing', 'Edited', 'edit'],
+  [/^write/, 'Writing', 'Wrote', 'write'],
+  [/^(shell|bash|pwsh|powershell|exec)/, 'Running', 'Ran', 'run'],
+  [/^web_search/, 'Searching the web', 'Searched the web', 'search the web'],
+  [/^web_fetch/, 'Opening', 'Opened', 'open'],
+  [/^(grep|glob|search|find|list)/, 'Searching', 'Searched', 'search'],
+  [/^task/, 'Asking a subagent', 'Asked a subagent', 'ask a subagent'],
+];
+
+/** A tool call in words: "Reading", then "Read". */
+export function verb(tool: string, status: 'running' | 'done' | 'failed' | 'denied'): string {
+  const name = tool.replace(/^mcp__/, '').replace(/_+/g, ' ');
+  const [, now, done, plain] = VERBS.find(([like]) => like.test(tool)) ?? [null, `Using ${name}`, `Used ${name}`, `use ${name}`];
+  return status === 'running' ? now : status === 'denied' ? `Not allowed to ${plain}` : done;
+}
+
 /** One line that says what a tool call does: its path, command or pattern. */
 export function summarize(tool: string, args: unknown): string {
   const value = parseArgs(args);
@@ -97,6 +120,12 @@ export function summarize(tool: string, args: unknown): string {
   return tool;
 }
 
+/** The editor's part of a message (see `activeContextBlock`), as a label, and the user's own words. */
+export function withoutContext(prompt: string): { text: string; from?: string } {
+  const hit = /^\[Active file: (.+?) \(cursor line \d+\)\]\n\n/.exec(prompt) ?? /^\[Active editor context: (.+?)\]\n```[^\n]*\n[\s\S]*?\n```\n\n/.exec(prompt);
+  return hit ? { text: prompt.slice(hit[0].length), from: hit[1] } : { text: prompt };
+}
+
 /** What to say when a reply did not end on its own (`finish_reason` on `model.call`). */
 export function cutShort(finishReason: unknown): string | undefined {
   switch (finishReason) {
@@ -112,11 +141,28 @@ export function cutShort(finishReason: unknown): string | undefined {
   }
 }
 
+function toolItem(callId: string, tool: string, args: unknown): Extract<Item, { kind: 'tool' }> {
+  const value = isShell(tool) ? parseArgs(args) : undefined;
+  const purpose = str(value?.description).trim();
+  return {
+    kind: 'tool',
+    callId,
+    tool,
+    summary: purpose || (args === undefined ? tool : summarize(tool, args)),
+    status: 'running',
+    output: '',
+    change: extractChange(tool, args),
+    ...(purpose && { command: str(value?.command) }),
+  };
+}
+
 export class Transcript {
   readonly items: Item[] = [];
   /** See `activityOf`. */
   activity = '';
   private lastSeq = 0;
+  /** What the newest step asked for, by call: a refused call is logged without its arguments. */
+  private asked = new Map<string, unknown>();
 
   /** The last event applied. */
   get seq(): number {
@@ -150,13 +196,15 @@ export class Transcript {
   private show(event: EngineEvent, p: Record<string, unknown>): boolean {
     switch (event.kind) {
       case 'model.call': {
+        const calls = (Array.isArray(p.tool_calls) ? p.tool_calls : []) as { id?: string; arguments?: unknown }[];
+        this.asked = new Map(calls.map((call) => [str(call.id), call.arguments]));
         const notice = cutShort(p.finish_reason);
         if (!notice) return false;
         this.items.push({ kind: 'status', text: notice, error: false });
         return true;
       }
       case 'turn.started':
-        this.items.push({ kind: 'user', text: str(p.typed ?? p.prompt) });
+        this.items.push({ kind: 'user', ...withoutContext(str(p.typed ?? p.prompt)) });
         return true;
       case 'checkpoint.created': {
         // The workspace was snapshotted before this turn's first change: the turn can be undone.
@@ -167,45 +215,37 @@ export class Transcript {
       }
       case 'item.started':
         if (p.item_type === undefined || p.item_type === 'message' || p.item_type === 'agent_message') {
-          this.assistant(str(p.item_id));
+          this.assistant(p);
         }
         return true;
       case 'item.delta':
-        this.assistant(str(p.item_id)).text += str(p.delta);
+        this.assistant(p).text += str(p.delta);
         return true;
       case 'item.completed': {
-        const item = this.assistant(str(p.item_id));
+        const item = this.assistant(p);
         if (typeof p.text === 'string' && p.text) {
           item.text = p.text;
         }
         return true;
       }
-      case 'tool.started': {
-        const tool = str(p.tool);
-        this.items.push({
-          kind: 'tool',
-          callId: str(p.call_id),
-          tool,
-          summary: summarize(tool, p.arguments),
-          status: 'running',
-          output: '',
-          change: extractChange(tool, p.arguments),
-        });
+      case 'tool.started':
+        this.items.push(toolItem(str(p.call_id), str(p.tool), p.arguments));
         return true;
-      }
       case 'tool.completed':
       case 'tool.failed':
-      case 'tool.denied': {
+      case 'tool.denied':
+      case 'tool.interrupted': {
+        if (!p.call_id) return false;
         let item = this.items.find(
           (it): it is Extract<Item, { kind: 'tool' }> => it.kind === 'tool' && it.callId === str(p.call_id),
         );
         if (!item) {
           // A denied call never starts: the policy stops it before it runs.
-          item = { kind: 'tool', callId: str(p.call_id), tool: str(p.tool), summary: str(p.tool), status: 'running', output: '' };
+          item = toolItem(str(p.call_id), str(p.tool), this.asked.get(str(p.call_id)));
           this.items.push(item);
         }
-        item.status = event.kind === 'tool.completed' ? 'done' : event.kind === 'tool.failed' ? 'failed' : 'denied';
-        const output = plainOutput(str(p.output));
+        item.status = event.kind === 'tool.completed' ? 'done' : event.kind === 'tool.denied' ? 'denied' : 'failed';
+        const output = plainOutput(str(p.output ?? p.error ?? p.reason));
         item.output = output.length > OUTPUT_LIMIT ? output.slice(0, OUTPUT_LIMIT) + '\n...' : output;
         return true;
       }
@@ -231,7 +271,8 @@ export class Transcript {
         const last = this.items[this.items.length - 1];
         // A reply that did not stream still shows.
         if (message && !(last && last.kind === 'assistant' && last.text.trim() === message.trim())) {
-          const hasIt = this.items.some((it) => it.kind === 'assistant' && it.text.trim() === message.trim());
+          const turn = this.items.map((it) => it.kind).lastIndexOf('user');
+          const hasIt = this.items.slice(turn + 1).some((it) => it.kind === 'assistant' && it.text.trim() === message.trim());
           if (!hasIt) {
             this.items.push({ kind: 'assistant', id: `final-${event.seq}`, text: message });
           }
@@ -249,7 +290,9 @@ export class Transcript {
     }
   }
 
-  private assistant(id: string): Extract<Item, { kind: 'assistant' }> {
+  /** The reply an event is about. Item ids start again with every turn. */
+  private assistant(p: Record<string, unknown>): Extract<Item, { kind: 'assistant' }> {
+    const id = `${str(p.turn_id)}/${str(p.item_id)}`;
     const found = this.items.find(
       (it): it is Extract<Item, { kind: 'assistant' }> => it.kind === 'assistant' && it.id === id,
     );

@@ -13,6 +13,7 @@ export interface RpcError {
 interface Pending {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
+  method: string;
 }
 
 /** Thrown for an error response; `kind` is the engine's error kind when there is one. */
@@ -74,7 +75,7 @@ export class RpcClient extends EventEmitter {
     const id = this.nextId++;
     const message = JSON.stringify({ jsonrpc: '2.0', id, method, params });
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, method });
       child.stdin.write(message + '\n', (error) => {
         if (error) {
           this.pending.delete(id);
@@ -139,7 +140,7 @@ export class RpcClient extends EventEmitter {
       }
       this.pending.delete(message.id);
       if (message.error) {
-        pending.reject(new RpcCallError(String(message.id), message.error));
+        pending.reject(new RpcCallError(pending.method, message.error));
       } else {
         pending.resolve(message.result);
       }

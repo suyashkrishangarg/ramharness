@@ -51,7 +51,7 @@ Text on a moss fill is ink (`#0e120d`), never white.
 |---|---|---|
 | Text | Space Grotesk 400/500/600 | everything people read |
 | Pixel display | Pixelify Sans 600/700 | brand word, page titles, hero lines |
-| Labels | Silkscreen 400, 11–13px, `letter-spacing: .06em`, uppercase | website and VS Code: section labels, kickers. The desktop app uses the text font for its labels |
+| Labels | Silkscreen 400, 11–13px, `letter-spacing: .06em`, uppercase | website: section labels, kickers. The desktop app and VS Code use the text font for their labels |
 | Mono | the platform mono (Cascadia, Consolas, VS Code's editor font) | code, paths, diffs |
 | Terminal (website only) | VT323 | terminal mock-ups |
 
@@ -104,9 +104,10 @@ or white. Pixel type is for the brand word, the greeting and page titles.
 A new chat shows `<Scene />`. One moss primary action per view.
 
 **VS Code extension.** The webview follows the user's VS Code theme (`--vscode-*` variables) for
-surfaces and text, and adds only `--rh-accent` (moss) and `--rh-soft`. That covers the pixel
-labels, the user-message marker, the tool marks, the Send button and the empty state with the
-mark. It must look at home in any VS Code theme.
+surfaces and text, and adds only `--rh-accent` (moss) and `--rh-soft`: the user-message marker, the
+tool ticks, the primary button and the file chip. Pixel type is for the start screen's title. One
+message box holds everything that belongs to a message; what needs a yes is a card above it, and
+while one is open its button is the only moss one. It must look at home in any VS Code theme.
 
 **Terminal UI (`ramharness chat`).** Truecolour, from `engine/crates/ram-cli/src/chat/style.rs`.
 Moss is the accent (brand word, tool bullets, selection), sea marks code, night moss draws the

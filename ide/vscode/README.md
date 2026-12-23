@@ -14,17 +14,23 @@ provider's key (for example `GEMINI_API_KEY`) in the environment VS Code starts 
 Open a folder, then click the ramharness icon in the activity bar.
 
 - **Enter** sends. While the agent works, Enter **steers** it: the agent reads your message at its
-  next step. Shift+Enter adds a line.
-- **Esc** or **Interrupt** stops the turn. **New session** starts over.
-- Each tool call shows as a line you can open to see its output: ✓ done, ✗ failed, ⊘ denied.
+  next step. Shift+Enter adds a line, **Esc** or **Stop** ends the turn.
+- **`/`** lists commands and skills, **`@`** lists files.
+- Under the message: **what it may do** (plan first, read only, edit project, full access, sandbox
+  only) and the **model**, with every provider you have set up and the thinking effort. Both can
+  change during a chat and are kept in your settings.
+- The open file or your selection goes with the message. Click its chip to leave it out
+  (`ramharness.attachActiveContext` sets the default).
+- When the agent needs a yes, a card in the chat asks: **Allow once** (Alt+Y), allow for this
+  chat, or **Deny** (Alt+N). The icon shows a number while it waits.
+- Each tool call is a line you can open to see its output: ✓ done, ✗ failed, ⊘ not allowed.
   An edit or a write opens in VS Code's diff view.
-- The active file and your selection go with each prompt; the chip under the input turns this
-  off (`ramharness.attachActiveContext`).
 - **Undo changes**, on a turn that changed files, puts them back as they were before the turn
   (after you confirm). Commands the turn ran are not undone.
-- A call the permission mode does not allow opens a dialog: **Allow** or **Deny**.
+- **+** starts a new chat; the clock goes back to earlier ones in this folder.
 - When the agent asks you a question, VS Code's picker shows the options, or you can type your
   own answer.
+- Commands run only in a folder you told VS Code you trust.
 - The **ramharness** output channel shows the engine's messages.
 
 ## Settings
@@ -51,7 +57,8 @@ window. Run **ramharness: Check for Updates** to check now. The engine updates s
 
 The extension starts `ramharness serve --stdio` in the workspace and talks JSON-RPC to it. It
 uses `session/start`, `session/attach`, `session/prompt`, `session/steer`, `session/cancel`,
-`session/events`, `session/rewind` and `approval/resolve`. The panel is built from the engine's durable events.
+`session/events`, `session/resume`, `session/mode`, `session/model`, `session/settings`,
+`session/rewind` and `approval/resolve`. The panel is built from the engine's durable events.
 
 ## Develop
 

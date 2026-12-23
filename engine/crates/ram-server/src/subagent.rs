@@ -338,9 +338,10 @@ fn with_model(parent: &ProviderSpec, model: &str) -> ProviderSpec {
 fn schema(agents: &[AgentDef]) -> ToolSchema {
     let mut description = "Hand a self-contained task to a subagent: a fresh agent with the same \
                       tools and workspace but none of this conversation. It returns only its \
-                      final answer, and reads everything it needs again, so it pays off for \
-                      large or independent work whose details you do not need to see. Do what \
-                      a few searches or reads would settle yourself. Put everything the \
+                      final answer, so it pays off for large or independent work whose details \
+                      you do not need to see. Do not send one to look around before you start: \
+                      you would have to read the same files again to work on them. Do what a \
+                      few searches or reads would settle yourself. Put everything the \
                       subagent needs in `prompt`. Several task calls in one step run in \
                       parallel; give them work that does not touch the same files, or use \
                       isolation \"worktree\" so each works on its own copy of the repository."

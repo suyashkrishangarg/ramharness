@@ -222,12 +222,14 @@ browser, checkpoints). See [desktop/README.md](../desktop/README.md).
 ### VS Code
 
 The extension in [ide/vscode](../ide/vscode/README.md) adds a ramharness chat to the activity
-bar. Enter sends, and steers the agent while it works. Tool calls show as lines you can expand,
-and an edit or write opens in VS Code's diff view. The active file and selection go with your
-prompt (the chip under the input turns this off). Approvals open a dialog, and the agent's
-questions open VS Code's picker. **Undo changes** on a turn puts its files back as they were
-before it (`session/rewind`, §6); commands the turn ran are not undone. Install the `.vsix` from
-the release with `code --install-extension ramharness-<version>.vsix`. The extension runs
+bar. Enter sends, and steers the agent while it works. The message box holds the model, what the
+agent may do and the open file or selection that goes along; `/` lists commands and skills, `@`
+lists files. Tool calls show as lines you can expand, and an edit or write opens in VS Code's
+diff view. When the agent needs a yes, a card in the chat asks: allow once, allow in this chat,
+or deny. The clock button goes back to earlier chats in the folder. **Undo changes** on a turn
+puts its files back as they were before it (`session/rewind`, §6); commands the turn ran are not
+undone. Install the `.vsix` from the release with
+`code --install-extension ramharness-<version>.vsix`. The extension runs
 `ramharness serve --stdio` for you.
 
 ### A server: `ramharness serve`
