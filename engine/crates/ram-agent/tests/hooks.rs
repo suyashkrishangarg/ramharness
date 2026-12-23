@@ -288,7 +288,7 @@ async fn session_start_pre_compact_and_notification_hooks_run() {
             .expect("dispatcher"),
     );
     let mut profile =
-        Profile::build(ProfileKind::Standard, workspace.path(), &shells).with_context_window(1024);
+        Profile::build(ProfileKind::Standard, workspace.path(), &shells).with_context_window(1100);
     profile.clear_tool_outputs_at = None;
     profile.compact_at = Some(0.5);
     profile.keep_steps_on_compact = 1;

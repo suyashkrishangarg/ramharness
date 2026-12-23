@@ -116,9 +116,9 @@ pub struct RepeatGuard {
     looked: Option<(String, u32)>,
     /// How often the model was asked to stop and think this turn.
     steered: u32,
-    /// Looks in a row, with no edit and no command between them.
-    looking: u32,
-    /// How often the model was asked where all its looking leads.
+    /// Calls in a row with no edit among them.
+    unedited: u32,
+    /// How often the model was asked where all those calls lead.
     asked_why: u32,
 }
 
@@ -147,10 +147,10 @@ impl RepeatGuard {
     /// The same failing edit keeps its count until a file changes: looking
     /// at the file again does not make it fit.
     pub fn observe(&mut self, tool: &str, arguments: &str, failed: bool) -> Option<String> {
-        if Self::LOOKS.contains(&tool) {
-            self.looking += 1;
+        if Self::CHANGES.contains(&tool) && !failed {
+            self.unedited = 0;
         } else if !Self::NOT_PROGRESS.contains(&tool) {
-            self.looking = 0;
+            self.unedited += 1;
         }
         if !failed && Self::NOT_PROGRESS.contains(&tool) {
             return None;
@@ -362,9 +362,11 @@ impl RepeatGuard {
     /// Repeats of one call after which the model is asked to stop and think.
     pub const STEER_AT: u32 = 4;
 
-    /// Looks in a row after which the model is asked where they lead: a 35B
-    /// model whose fix did not work read 130 places one after another, no two
-    /// the same, until its steps ran out (2026-12-23).
+    /// Calls in a row without an edit after which the model is asked where they
+    /// lead. A 35B model whose fix did not work read 130 places, no two the
+    /// same, until its steps ran out; a 30B model ran 70 small scripts against
+    /// the wrong files. In 21 recorded runs, those that went straight never
+    /// passed 29 such calls (2026-12-23).
     pub const WANDERS_AT: u32 = 30;
 
     /// How often a turn is steered out of a circle before it is given up.
@@ -379,13 +381,13 @@ impl RepeatGuard {
     }
 
     fn wandering(&mut self) -> Option<String> {
-        if self.looking < Self::WANDERS_AT || self.asked_why >= Self::STEERS {
+        if self.unedited < Self::WANDERS_AT || self.asked_why >= Self::STEERS {
             return None;
         }
         self.asked_why += 1;
-        let looks = std::mem::take(&mut self.looking);
+        let calls = std::mem::take(&mut self.unedited);
         Some(format!(
-            "[harness] You have looked at {looks} places in a row and tried nothing in between. Make no tool call in this step. Answer in a few sentences: what do you know now about the task, what is still unknown, and which one edit or command would settle it? If the task is to read all this, say what is left to read."
+            "[harness] That was {calls} calls in a row without an edit. Make no tool call in this step. Answer in a few sentences: what do you know now about the task, what is still unknown, and which place have you not looked at that could hold the answer? If you know enough to make the change, say which edit comes next; if the task needs no edit, say what is left to do."
         ))
     }
 
@@ -1002,7 +1004,7 @@ mod tests {
     }
 
     #[test]
-    fn a_long_row_of_looks_is_asked_about_until_something_is_tried() {
+    fn a_long_row_of_calls_without_an_edit_is_asked_about() {
         let mut guard = RepeatGuard::default();
         let look = |guard: &mut RepeatGuard, times: u32| {
             for n in 0..times {
@@ -1013,10 +1015,14 @@ mod tests {
         assert_eq!(look(&mut guard, 29), None);
         guard.observe("todo_write", "{}", false);
         let ask = look(&mut guard, 1).expect("asked");
-        assert!(ask.contains("30 places in a row"), "{ask}");
-        assert_eq!(look(&mut guard, 29), None);
+        assert!(ask.contains("30 calls in a row"), "{ask}");
+        assert_eq!(look(&mut guard, 28), None);
+        // A command counts like a look, a failed edit too; one that worked starts over.
+        guard.observe("edit", "{}", false);
+        guard.observe("edit", "{}", true);
         guard.observe("pwsh", "{}", false);
-        assert_eq!(look(&mut guard, 29), None);
+        assert_eq!(look(&mut guard, 27), None);
+        guard.observe("edit", "{}", false);
         // It is asked three times in one turn, and never stopped for it.
         assert!(look(&mut guard, 30).is_some());
         assert!(look(&mut guard, 30).is_some());
