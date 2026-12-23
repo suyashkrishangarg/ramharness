@@ -35,6 +35,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::guard::REPETITION_MARK;
 use crate::guard::repetition_start;
+use crate::guard::restates;
 use crate::keys::Keys;
 use crate::model::ChatMessage;
 use crate::model::ChatRole;
@@ -494,15 +495,17 @@ impl OpenAiChatClient {
             // Dropping the stream closes the connection, which also stops
             // generation on servers that watch for it.
             if acc.stop_if_looping() {
-                send(
-                    stream,
-                    cancel,
-                    TurnEvent::ItemDelta {
-                        item_id: stream.item_id.clone(),
-                        delta: REPETITION_MARK.to_string(),
-                    },
-                )
-                .await?;
+                if !acc.text.is_empty() {
+                    send(
+                        stream,
+                        cancel,
+                        TurnEvent::ItemDelta {
+                            item_id: stream.item_id.clone(),
+                            delta: REPETITION_MARK.to_string(),
+                        },
+                    )
+                    .await?;
+                }
                 whole = true;
                 break;
             }
@@ -948,15 +951,17 @@ impl Accumulator {
 
     /// Checks every 256 streamed bytes whether the reply (or its reasoning)
     /// has become a loop. If so, cuts it after the first period, appends
-    /// [`REPETITION_MARK`] to the text, sets the finish reason to
-    /// `repetition` and returns true: the caller stops reading.
+    /// [`REPETITION_MARK`] to the text if there is any, sets the finish reason
+    /// to `repetition` and returns true: the caller stops reading.
     pub fn stop_if_looping(&mut self) -> bool {
         let seen = self.text.len() + self.reasoning.len();
         if seen < self.checked + 256 {
             return false;
         }
+        // The whole thought is read again for this one: less often.
+        let mut looping =
+            self.text.is_empty() && self.checked / 4096 != seen / 4096 && restates(&self.reasoning);
         self.checked = seen;
-        let mut looping = false;
         if let Some(cut) = repetition_start(&self.reasoning) {
             self.reasoning.truncate(cut);
             looping = true;
@@ -966,7 +971,9 @@ impl Accumulator {
             looping = true;
         }
         if looping {
-            self.text.push_str(REPETITION_MARK);
+            if !self.text.is_empty() {
+                self.text.push_str(REPETITION_MARK);
+            }
             self.finish_reason = Some("repetition".to_string());
         }
         looping
@@ -1289,6 +1296,23 @@ mod tests {
                 .text
                 .starts_with("filler line for context pressure \n[ramharness stopped")
         );
+    }
+
+    #[test]
+    fn a_looping_thought_leaves_an_empty_reply() {
+        let mut acc = Accumulator::default();
+        let stopped = (0..2_000).any(|n| {
+            let line = format!(
+                "Sentence number {} of this long thought.\n",
+                (n * n + n / 5) % 7
+            );
+            acc.apply(&json!({"choices":[{"delta":{"reasoning_content": line}}]}));
+            acc.stop_if_looping()
+        });
+        assert!(stopped, "the loop was not caught");
+        let reply = acc.finish();
+        assert_eq!(reply.finish_reason.as_deref(), Some("repetition"));
+        assert_eq!(reply.text, "");
     }
 
     #[test]

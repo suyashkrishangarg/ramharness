@@ -67,6 +67,31 @@ pub fn repetition_start(text: &str) -> Option<usize> {
     None
 }
 
+/// Whether a thought goes round: 27 of its last 30 sentences were each said
+/// four times. Seen live (2026-12-23): 60,000 tokens of "I'll make the tool
+/// calls now", in a changing order, so no period repeats. Among 1,085
+/// recorded thoughts it finds that one and its sequel and no other. Code is
+/// left out: a draft is written again for good reasons.
+pub fn restates(thought: &str) -> bool {
+    const LAST: usize = 30;
+    const SAID: usize = 27;
+    const TIMES: u32 = 4;
+    let mut code = false;
+    let mut said: HashMap<&str, u32> = HashMap::new();
+    let mut lines = Vec::new();
+    for raw in thought.lines() {
+        let line = raw.trim();
+        if line.starts_with("```") {
+            code = !code;
+        } else if !code && !raw.starts_with("    ") && line.chars().count() >= 30 {
+            *said.entry(line).or_default() += 1;
+            lines.push(line);
+        }
+    }
+    let last = &lines[lines.len().saturating_sub(LAST)..];
+    last.iter().filter(|line| said[**line] >= TIMES).count() >= SAID
+}
+
 /// Counts each failing tool call while no call succeeds.
 #[derive(Debug, Default)]
 pub struct RepeatGuard {
@@ -841,6 +866,20 @@ mod tests {
         let text = format!("{head}{}", line.repeat(80));
         let cut = repetition_start(&text).expect("loop found");
         assert_eq!(&text[..cut], format!("{head}{line}"));
+    }
+
+    #[test]
+    fn a_thought_that_restates_itself_in_any_order_is_a_loop() {
+        let say = |n: usize| format!("Sentence number {} of this long thought.\n", n % 7);
+        // The step changes, so that no period repeats.
+        let round: String = (0..60).map(|n| say(n * n + n / 5)).collect();
+        assert!(restates(&round));
+        assert!(!restates(&round[..round.len() / 5]));
+        let news: String = (0..200)
+            .map(|n| format!("Finding number {n} is about another file.\n"))
+            .collect();
+        assert!(!restates(&news));
+        assert!(!restates(&format!("```\n{round}```\n")));
     }
 
     #[test]

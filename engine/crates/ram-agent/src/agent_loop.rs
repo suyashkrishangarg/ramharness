@@ -1449,6 +1449,9 @@ impl AgentLoop {
                 reply.tool_calls.clone(),
             ));
             let thought = std::mem::take(&mut guards.thinking);
+            if !reply.tool_calls.is_empty() {
+                guards.empty_nudges = 0;
+            }
             if reply.tool_calls.is_empty() {
                 if thought && !reply.text.trim().is_empty() {
                     let message = "[harness] Good. Do that now.".to_string();
@@ -1456,13 +1459,27 @@ impl AgentLoop {
                     continue;
                 }
                 // An empty reply is a model hiccup, not an answer: ask once
-                // more before ending the turn on nothing.
-                if reply.text.trim().is_empty() && !guards.empty_nudged {
-                    guards.empty_nudged = true;
+                // more before ending the turn on nothing, and twice when it
+                // thought without an end.
+                let endless = match reply.finish_reason.as_deref() {
+                    Some("length" | "max_tokens") => {
+                        Some("used up the whole output limit, so nothing came after it")
+                    }
+                    Some("repetition") => Some("went round in circles and was stopped"),
+                    _ => None,
+                };
+                let nudges = if endless.is_some() { 2 } else { 1 };
+                if reply.text.trim().is_empty() && guards.empty_nudges < nudges {
+                    guards.empty_nudges += 1;
                     // The log replays no message for an empty reply; keep the
                     // live conversation the same.
                     messages.pop();
-                    let message = "[harness] Your reply was empty. Continue the task with a tool call, or reply with the result.".to_string();
+                    let message = match endless {
+                        Some(how) => format!(
+                            "[harness] Your thinking {how}. Do not think it all through again. Make the one tool call now that tests your best idea, or reply with the result."
+                        ),
+                        None => "[harness] Your reply was empty. Continue the task with a tool call, or reply with the result.".to_string(),
+                    };
                     note("harness", message, &mut messages, &events, &cancel).await?;
                     continue;
                 }
@@ -3008,8 +3025,8 @@ struct TurnGuards {
     background: Vec<String>,
     /// Whether the model was reminded of running jobs before finishing.
     jobs_reminded: bool,
-    /// Whether the model was asked to go on after an empty reply.
-    empty_nudged: bool,
+    /// How often in a row the model was asked to go on after an empty reply.
+    empty_nudges: u32,
     /// Whether the model was told that a reply was a tool call written as text.
     text_call_nudged: bool,
     tests: crate::guard::TestGuard,

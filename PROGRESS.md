@@ -2738,3 +2738,10 @@ At every checkpoint:
   edit or a command the agent is now asked what it knows and what would settle the rest.
 - The prompt says that paths are relative and that commands start in the project. A 120B model wrote the full
   path into every call.
+- v0.4.8 is published: 46 files, each one fetched once to check it.
+- A thought that goes round is stopped. A 35B model found the answer to 20916, then restated twenty sentences
+  for 60,000 tokens, twice, and the turn ended with nothing. The rule (27 of the last 30 prose lines said four
+  times) finds those two among 1,085 recorded thoughts and no other. The model is told what happened and asked
+  to act; before, it read "your reply was empty".
+- A test file that was only loaded (`python test_x.py`, no output) is no test run. A 120B model took it for a
+  pass, and so did our own guard.

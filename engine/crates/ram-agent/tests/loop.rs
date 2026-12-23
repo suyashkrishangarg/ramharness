@@ -940,6 +940,21 @@ async fn an_empty_reply_is_nudged_once_and_replayed_identically() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn endless_thinking_is_told_so_twice() {
+    let endless = |reason: &str| ModelReply {
+        finish_reason: Some(reason.to_string()),
+        ..ModelReply::default()
+    };
+    let replies = vec![endless("length"), endless("repetition"), text_reply("ok")];
+    let (requests, _, _sessions) = run_and_replay("endless", "do it", replies, |_| {}).await;
+    assert_eq!(requests.len(), 3);
+    for (request, words) in requests[1..].iter().zip(["output limit", "in circles"]) {
+        let note = &request.messages.last().expect("note").content;
+        assert!(note.contains(words), "{note}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_turn_that_ends_on_a_failed_test_is_asked_about_it_once() {
     let shell = if cfg!(windows) { "pwsh" } else { "bash" };
     let write = || {
