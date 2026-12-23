@@ -258,6 +258,21 @@ pub(crate) fn options_for(options: &AgentOptions, agent: &AgentDef) -> AgentOpti
         }
         options.overrides.only_tools = Some(names);
     }
+    let home = crate::provider::user_home();
+    for entry in &agent.disallowed_tools {
+        match ram_policy::settings::rules_from_entries(
+            std::slice::from_ref(entry),
+            ram_policy::Decision::Deny,
+            home.as_deref(),
+        ) {
+            Ok(rules) => options.overrides.rules.extend(rules),
+            Err(err) => {
+                ram_events::notice!("agent {}: disallowedTools {entry}: {err}", agent.name)
+            }
+        }
+        (options.overrides.removed_tools)
+            .extend(ram_policy::settings::bare_tool_names(entry).unwrap_or_default());
+    }
     options
 }
 
@@ -567,10 +582,27 @@ mod tests {
             name: "reviewer".to_string(),
             description: "Reviews".to_string(),
             tools: None,
+            disallowed_tools: Vec::new(),
             model: model.map(str::to_string),
             prompt: String::new(),
             file: PathBuf::from("reviewer.md"),
         }
+    }
+
+    #[test]
+    fn an_agents_disallowed_tools_are_taken_away() {
+        let mut reviewer = agent(None);
+        reviewer.disallowed_tools = vec!["Write".to_string(), "Bash(git push:*)".to_string()];
+        let options = options_for(&AgentOptions::default(), &reviewer);
+        let removed = &options.overrides.removed_tools;
+        assert!(removed.contains(&"write".to_string()), "{removed:?}");
+        assert!(!removed.contains(&"bash".to_string()), "{removed:?}");
+        let denied = |tool: &str| {
+            (options.overrides.rules.iter()).any(|rule| {
+                rule.tool.as_deref() == Some(tool) && rule.decision == ram_policy::Decision::Deny
+            })
+        };
+        assert!(denied("write") && denied("bash"));
     }
 
     #[test]

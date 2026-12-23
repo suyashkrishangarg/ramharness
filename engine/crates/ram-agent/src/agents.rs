@@ -17,7 +17,8 @@
 //! `description` is required (the parent model picks an agent by it).
 //! `tools` limits the agent to those tools, in Claude Code's names (`Read`,
 //! `Bash`, `mcp__server__tool`) or ramharness's; without it the agent has the
-//! parent's tools. `model` picks the subagent's route: `inherit` or none
+//! parent's tools. `disallowedTools` takes tools away (`Write`) or refuses some
+//! calls (`Bash(rm:*)`). `model` picks the subagent's route: `inherit` or none
 //! keeps the parent's, a name in the routing file's `models` is that route,
 //! `provider:model` or a bare model id is used as given (a workspace agent may
 //! not change the provider), and Claude Code's `haiku`/`sonnet`/`opus` keep
@@ -45,6 +46,8 @@ pub struct AgentDef {
     pub description: String,
     /// The tool names as written; `None` means the parent's tools.
     pub tools: Option<Vec<String>>,
+    /// Entries the agent may not use, as written: `Write`, `Bash(rm:*)`.
+    pub disallowed_tools: Vec<String>,
     /// As written; the server resolves it to a route (see the module docs).
     pub model: Option<String>,
     /// Added to the subagent's system prompt.
@@ -115,10 +118,37 @@ fn load(path: &Path) -> Option<AgentDef> {
         name,
         description: description.split_whitespace().collect::<Vec<_>>().join(" "),
         tools,
+        disallowed_tools: field(front, "disallowedTools")
+            .map(|list| denied_entries(&list))
+            .unwrap_or_default(),
         model: field(front, "model").filter(|model| !model.is_empty()),
         prompt: body.trim().to_string(),
         file: path.to_path_buf(),
     })
+}
+
+/// The entries of a `disallowedTools` value: words, or a YAML list. A comma or
+/// space inside parentheses belongs to the entry (`Bash(git push:*)`).
+fn denied_entries(list: &str) -> Vec<String> {
+    let mut entries = vec![String::new()];
+    let mut depth = 0usize;
+    for ch in list.chars() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth == 0 && (ch == ',' || ch.is_whitespace()) {
+            entries.push(String::new());
+        } else if let Some(entry) = entries.last_mut() {
+            entry.push(ch);
+        }
+    }
+    entries
+        .iter()
+        .map(|entry| entry.trim_matches(['[', ']', '"', '\'', '-']).to_string())
+        .filter(|entry| !entry.is_empty())
+        .collect()
 }
 
 #[cfg(test)]
@@ -128,6 +158,20 @@ mod tests {
     fn write(path: &Path, text: &str) {
         std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
         std::fs::write(path, text).expect("write");
+    }
+
+    #[test]
+    fn denied_tools_are_read_as_words_or_a_list() {
+        assert_eq!(
+            denied_entries("Write, Bash(git push:*) Edit"),
+            vec!["Write", "Bash(git push:*)", "Edit"]
+        );
+        assert_eq!(
+            denied_entries("- Write - \"Bash(rm:*)\""),
+            vec!["Write", "Bash(rm:*)"]
+        );
+        assert_eq!(denied_entries("[Write, Edit]"), vec!["Write", "Edit"]);
+        assert!(denied_entries("").is_empty());
     }
 
     #[test]

@@ -9,6 +9,10 @@
 //! `.agents/skills`, in the workspace first and then in the home folder; a
 //! workspace skill wins over a home skill with the same name.
 //!
+//! A skill with `disable-model-invocation: true` is for people: the model does
+//! not see it and cannot load it, and `/name words` puts its text in the
+//! prompt. `name` defaults to the folder's name.
+//!
 //! Built-in skills come last: `docx`, `xlsx`, `pptx` and `pdf` make and read
 //! documents with Python's standard library (Cowork's document skills). They
 //! ship inside the binary and are written to `~/.ramharness/builtin-skills`
@@ -28,6 +32,9 @@ pub const SKILL_TOOL: &str = "skill";
 /// Folders searched under the workspace and the home folder, in order.
 const SKILL_DIRS: &[&str] = &[".ramharness/skills", ".claude/skills", ".agents/skills"];
 
+/// Where the words after `/name` go in a skill's text.
+const ARGUMENTS: &str = "$ARGUMENTS";
+
 /// At most this many skills are listed, so the prompt stays bounded.
 const MAX_SKILLS: usize = 64;
 
@@ -45,6 +52,8 @@ pub struct Skill {
     pub vars: Vec<(String, String)>,
     /// Where it was found: `workspace`, `home`, `plugin` or `builtin`.
     pub source: &'static str,
+    /// Only a person may start it (`disable-model-invocation`).
+    pub user_only: bool,
 }
 
 /// A skill's `` !`command` `` lines, run when the skill is loaded.
@@ -147,7 +156,7 @@ impl Skills {
              skill's description, load it with the `skill` tool before you start, and \
              follow it.\n",
         );
-        for skill in &self.skills {
+        for skill in self.skills.iter().filter(|skill| !skill.user_only) {
             text.push_str(&format!("- {}: {}\n", skill.name, skill.description));
         }
         text
@@ -166,7 +175,7 @@ impl Skills {
             return None;
         }
         let name = arguments.get("name").and_then(serde_json::Value::as_str)?;
-        let skill = self.skills.iter().find(|skill| skill.name == name)?;
+        let skill = (self.skills.iter()).find(|skill| skill.name == name && !skill.user_only)?;
         let text = std::fs::read_to_string(skill.dir.join("SKILL.md")).ok()?;
         let body = split_front_matter(&text).map_or(text.as_str(), |(_, body)| body);
         let body = crate::plugins::expand(body, &skill.vars);
@@ -179,19 +188,19 @@ impl Skills {
         })
     }
 
-    /// Answers a `skill` call: the skill's instructions, or one bundled file.
-    /// What `/name words` means when `name` is a skill: use it for the words.
-    /// The model loads it with the skill tool, as if it had chosen it.
+    /// What `/name words` means when `name` is a skill: its instructions, with
+    /// the words in place of `$ARGUMENTS` or after them.
     pub fn expansion(&self, prompt: &str) -> Option<crate::commands::Expansion> {
         let rest = prompt.trim_start().strip_prefix('/')?;
         let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
         let (name, args) = rest.split_at(end);
-        self.skills.iter().find(|skill| skill.name == name)?;
+        let skill = self.skills.iter().find(|skill| skill.name == name)?;
         let args = args.trim();
-        let mut prompt =
-            format!("Use the `{name}` skill: load it with the {SKILL_TOOL} tool and follow it.");
-        if !args.is_empty() {
-            prompt.push_str("\n\n");
+        let text = instructions(skill);
+        let shell = crate::commands::shell_commands(&text);
+        let mut prompt = format!("Follow this skill.\n\n{}", text.replace(ARGUMENTS, args));
+        if !args.is_empty() && !text.contains(ARGUMENTS) {
+            prompt.push_str("\n\nWhat the user asked for: ");
             prompt.push_str(args);
         }
         Some(crate::commands::Expansion {
@@ -199,11 +208,12 @@ impl Skills {
             args: args.to_string(),
             source: "skill",
             prompt,
-            shell: Vec::new(),
-            from_workspace: false,
+            shell,
+            from_workspace: skill.source == "workspace",
         })
     }
 
+    /// Answers a `skill` call: the skill's instructions, or one bundled file.
     pub fn answer(&self, arguments: &serde_json::Value) -> String {
         let Some(name) = arguments.get("name").and_then(serde_json::Value::as_str) else {
             return "invalid_arguments: `name` is required.\nRemedy: pass one of the listed \
@@ -214,6 +224,7 @@ impl Skills {
             let names: Vec<&str> = self
                 .skills
                 .iter()
+                .filter(|skill| !skill.user_only)
                 .map(|skill| skill.name.as_str())
                 .collect();
             return format!(
@@ -221,7 +232,14 @@ impl Skills {
                 names.join(", ")
             );
         };
-        match arguments.get("file").and_then(serde_json::Value::as_str) {
+        let file = arguments.get("file").and_then(serde_json::Value::as_str);
+        if skill.user_only && file.is_none_or(|file| file.to_lowercase().contains("skill.md")) {
+            return format!(
+                "user_only: only the user may start `{name}`.\nRemedy: ask them to type \
+                 `/{name}`, and do not do its steps another way."
+            );
+        }
+        match file {
             None => instructions(skill),
             Some(file) => bundled_file(skill, file),
         }
@@ -357,12 +375,11 @@ pub fn skill_schema() -> ToolSchema {
     }
 }
 
-/// Reads `dir/SKILL.md`; `None` when it is missing or has no name and
-/// description.
+/// Reads `dir/SKILL.md`; `None` when it is missing or has no description.
 fn load(dir: &Path) -> Option<Skill> {
     let text = std::fs::read_to_string(dir.join("SKILL.md")).ok()?;
     let (front, _) = split_front_matter(&text)?;
-    let name = field(front, "name")?;
+    let name = field(front, "name").or_else(|| Some(dir.file_name()?.to_str()?.to_string()))?;
     let description = field(front, "description")?;
     let valid_name = !name.is_empty()
         && name.len() <= 64
@@ -375,6 +392,12 @@ fn load(dir: &Path) -> Option<Skill> {
         dir: dir.to_path_buf(),
         vars: Vec::new(),
         source: "builtin",
+        user_only: field(front, "disable-model-invocation").is_some_and(|value| {
+            matches!(
+                value.to_ascii_lowercase().as_str(),
+                "true" | "yes" | "on" | "1"
+            )
+        }),
     })
 }
 
@@ -594,10 +617,17 @@ mod tests {
         );
         let skills = Skills::discover(workspace.path(), Some(home.path()));
         let asked = skills.expansion("/deploy to staging").expect("a skill");
-        assert_eq!(
-            asked.prompt,
-            "Use the `deploy` skill: load it with the skill tool and follow it.\n\nto staging"
+        assert!(
+            asked
+                .prompt
+                .starts_with("Follow this skill.\n\n# Skill: deploy\n")
+                && asked
+                    .prompt
+                    .ends_with("Run deploy.\n\nWhat the user asked for: to staging"),
+            "{}",
+            asked.prompt
         );
+        assert!(!asked.from_workspace);
         assert_eq!(skills.expansion("/usr/bin"), None);
         assert_eq!(skills.expansion("deploy it"), None);
         let listed: Vec<(&str, &str)> = skills
@@ -611,6 +641,34 @@ mod tests {
             vec![("style", "Workspace style"), ("deploy", "Ship it")]
         );
         assert!(skills.index().contains("- deploy: Ship it"));
+    }
+
+    #[test]
+    fn a_skill_for_people_is_hidden_from_the_model_and_runs_when_typed() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        write_skill(
+            workspace.path(),
+            ".claude/skills",
+            "release",
+            "---\ndescription: Ship it\ndisable-model-invocation: true\n---\n\
+             Release $ARGUMENTS now. State: !`git status`",
+        );
+        let skills = Skills::discover(workspace.path(), None);
+        assert_eq!(skills.list()[0].name, "release");
+        assert!(!skills.index().contains("release"));
+        for arguments in [
+            json!({"name": "release"}),
+            json!({"name": "release", "file": "SKILL.md"}),
+        ] {
+            assert!(skills.answer(&arguments).starts_with("user_only"));
+            assert_eq!(skills.shell(&arguments), None);
+        }
+        assert!(!skills.answer(&json!({"name": "nope"})).contains("release"));
+
+        let typed = skills.expansion("/release v2").expect("a skill");
+        assert!(typed.prompt.contains("Release v2 now."), "{}", typed.prompt);
+        assert_eq!(typed.shell, vec!["git status"]);
+        assert!(typed.from_workspace);
     }
 
     #[test]

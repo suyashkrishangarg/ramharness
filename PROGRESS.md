@@ -2788,3 +2788,7 @@ At every checkpoint:
   asked to think, it said "the fix is complete", and the harness answered "Good. Do that now." After an edit, a repeated
   command now gets "if the work is done, reply with the result", and that reply ends the turn; after three such notes
   eight repeats stop it, not 25.
+- Skills and agents do what their files say. A skill with `disable-model-invocation: true` is hidden from the model and
+  refused if it asks; a person starts it with `/name words`. A typed skill's text goes straight into the prompt with its
+  arguments, one model call fewer. An agent's `disallowedTools` are taken away or denied. Found by comparing with Claude
+  Code (`docs/claude-code-study.md`); not released yet.

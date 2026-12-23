@@ -434,7 +434,7 @@ the window is.
   searching, reviewing or a side task. It returns a summary. `send_message` continues a finished
   subagent (ADR 0020).
 - **Custom agents.** Markdown files in `.claude/agents/` or `.ramharness/agents/` define agent
-  types with their own prompt, tools and model. The `model:` line can name a route from the
+  types with their own prompt, tools and model. `disallowedTools` takes tools away. The `model:` line can name a route from the
   routing file. `ramharness agents` lists them.
 - **Agent teams.** With `RAMHARNESS_AGENT_TEAMS=1`, the lead agent can start teammates that work
   in parallel. They share a task list (`task_create`, `task_list`, `task_update`) and message
@@ -443,8 +443,8 @@ the window is.
 
 ## 11. Extending it
 
-ramharness reads Claude Code's formats as they are, so a project set up for Claude Code works
-without changes.
+ramharness reads Claude Code's formats, so most projects set up for Claude Code work without changes.
+Fields we do not read yet are listed in [claude-code-study.md](claude-code-study.md).
 
 | What | Where | Listed by |
 |---|---|---|
@@ -457,7 +457,8 @@ without changes.
 | Custom agents | `.claude/agents/` | `ramharness agents` |
 
 - **Skills** are folders with a `SKILL.md`. The model sees their names and loads one when it
-  needs it (ADR 0018). Four document skills are built in: Word (`docx`), Excel (`xlsx`),
+  needs it (ADR 0018). You can start one yourself with `/name words`; `$ARGUMENTS` in its text takes
+  the words. `disable-model-invocation: true` leaves that to you alone. Four document skills are built in: Word (`docx`), Excel (`xlsx`),
   PowerPoint (`pptx`) and PDF (`pdf`). They need no extra packages (ADR 0041).
 - **Slash commands** are prompt templates. `$ARGUMENTS` and `$1`–`$9` take the text after the
   name, and `` !`command` `` lines run a command and insert its output.

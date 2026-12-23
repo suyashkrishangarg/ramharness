@@ -2425,6 +2425,7 @@ fn list_agents(args: &ListArgs) -> anyhow::Result<()> {
                     "name": agent.name,
                     "description": agent.description,
                     "tools": agent.tools,
+                    "disallowed_tools": agent.disallowed_tools,
                     "model": agent.model,
                     "file": agent.file.display().to_string(),
                 })
