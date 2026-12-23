@@ -956,26 +956,51 @@ async fn the_chat_views_a_teammate_and_writes_to_it() {
         .expect("start");
     let lead = info["session_id"].as_str().unwrap().to_string();
     let (tx, rx) = mpsc::unbounded_channel();
-    let keys = tx.clone();
+    let (keys, asked, session) = (tx.clone(), server.clone(), lead.clone());
     tokio::spawn(async move {
-        // The lead's turn, then a poll that finds alice.
-        tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+        // Alice's turns that ended, once she is there and has nothing to do.
+        let ended = async || {
+            let params = json!({"session_id": session});
+            let team = asked
+                .handle("team/list", Some(params), &ram_server::NullNotifier)
+                .await
+                .ok()?;
+            let alice = team["members"].get(0)?;
+            let params = json!({"session_id": alice["session_id"]});
+            let log = asked
+                .handle("session/events", Some(params), &ram_server::NullNotifier)
+                .await
+                .ok()?;
+            let ended = (log["events"].as_array()?.iter())
+                .filter(|event| event["kind"] == "turn.completed")
+                .count();
+            (alice["working"] == false).then_some(ended)
+        };
+        // The chat looks at the team now and then: give it time for that too.
+        let pause = std::time::Duration::from_millis(2500);
+        while ended().await.unwrap_or(0) < 1 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        tokio::time::sleep(pause).await;
         let _ = keys.send(UiEvent::Key(KeyEvent::new(
             KeyCode::Down,
             KeyModifiers::SHIFT,
         )));
-        let mut script = typed("USER-NOTE");
-        script.push(key(KeyCode::Enter));
-        for k in script {
+        for k in typed("USER-NOTE").into_iter().chain([key(KeyCode::Enter)]) {
             let _ = keys.send(UiEvent::Key(k));
         }
-        // Alice's turn, then a poll that shows it.
-        tokio::time::sleep(std::time::Duration::from_millis(3000)).await;
-        let _ = keys.send(UiEvent::Key(ctrl('d')));
+        while ended().await.unwrap_or(0) < 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        tokio::time::sleep(pause).await;
+        // A turn that still runs ignores the key.
+        while keys.send(UiEvent::Key(ctrl('d'))).is_ok() {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
     });
     let mut ui = ui();
     tokio::time::timeout(
-        std::time::Duration::from_secs(30),
+        std::time::Duration::from_secs(90),
         super::run_loop(
             server.clone(),
             lead,
