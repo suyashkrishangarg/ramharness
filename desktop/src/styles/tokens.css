@@ -96,3 +96,9 @@
   --code-bg: #151a13;
   --veil: rgba(0, 0, 0, 0.6);
 }
+
+/* Code colours: Settings, General. Moss uses the house colours. */
+:root { --code-key: var(--text); --code-text: var(--accent-text); --code-name: var(--sea-text); --code-value: var(--warn); }
+[data-code='classic'] { --code-key: #7a3e9d; --code-text: #3b6e1f; --code-name: #1f5f8f; --code-value: #9a4a00; }
+[data-theme='dark'][data-code='classic'] { --code-key: #c9a2f0; --code-text: #b5d68a; --code-name: #7fd3ff; --code-value: #f0b37e; }
+[data-code='plain'] { --code-key: var(--text); --code-text: var(--text); --code-name: var(--text); --code-value: var(--text); }

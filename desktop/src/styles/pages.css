@@ -1,5 +1,6 @@
 /* Settings, search, the library, scheduled tasks, and artifacts. */
 .code-font { width: 180px; font-family: var(--mono); }
+.code-sample { font: 12.5px/1.6 var(--mono); color: var(--text); }
 
 .settings { width: min(980px, calc(100vw - 48px)); height: min(720px, calc(100vh - 48px)); display: flex; position: relative; }
 .settings nav { width: 212px; flex: none; background: var(--side); padding: 16px 8px; overflow-y: auto; border-right: 1px solid var(--line); }

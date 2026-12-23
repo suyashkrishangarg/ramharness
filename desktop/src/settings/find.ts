@@ -9,7 +9,7 @@ export const INDEX: { page: SettingsPage; where: string; file: string; titles: s
   {
     page: 'general', where: 'General', file: 'General',
     titles: [
-      'Theme|dark light appearance colour color', 'Text size|font zoom bigger', 'Code font|monospace terminal', 'Conversation width|transcript', 'Reduce motion|animation',
+      'Theme|dark light appearance colour color', 'Text size|font zoom bigger', 'Code font|monospace terminal', 'Code colours|theme syntax highlight colors', 'Conversation width|transcript', 'Reduce motion|animation',
       'Send with|enter key', 'Generative UI|charts forms', 'Steps in a chat|tool details thinking verbose', 'Show time and tokens|cost',
       'When it finishes|notification alert', 'When it needs you|notification alert approval', 'Name chats for me|title rename', 'Archive old chats|tidy clean delete', 'Start with the computer|login sign in autostart boot', 'Keep the computer awake|sleep', 'Keep running in the tray|background close', 'Quick question|shortcut hotkey',
       'Restore default settings|reset',

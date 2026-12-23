@@ -1,12 +1,15 @@
 // Look, keys to send, notifications and the tray.
 import { useEffect, useState } from 'react';
 import { native } from '../lib/bridge';
+import { highlight } from '../lib/markdown';
 import { keys, MAC } from '../lib/platform';
 import { DEFAULTS } from '../lib/settings';
 import { useStore } from '../lib/store';
 import { Row, Switch, confirmAction } from '../components/common';
 import * as Icon from '../components/icons';
 import { Page, Section } from './parts';
+
+const SAMPLE = highlight("const tea = pour('green', 2); // slowly", 'javascript');
 
 /** The system keeps this one, so it is read from there. */
 function StartAtLogin() {
@@ -44,6 +47,15 @@ export function General() {
         </Row>
         <Row title="Code font" desc="The name of a font installed on this computer. Empty uses the app's own.">
           <input className="input code-font" aria-label="Code font" value={v.codeFont} placeholder="Cascadia Code" spellCheck={false} onChange={(e) => s.update({ codeFont: e.target.value })} />
+        </Row>
+        <Row title="Code colours" desc={<code className="code-sample" aria-hidden="true" dangerouslySetInnerHTML={{ __html: SAMPLE }} />}>
+          <div className="seg">
+            {(['moss', 'classic', 'plain'] as const).map((c) => (
+              <button key={c} className={v.codeTheme === c ? 'on' : ''} aria-pressed={v.codeTheme === c} onClick={() => s.update({ codeTheme: c })}>
+                {c[0].toUpperCase() + c.slice(1)}
+              </button>
+            ))}
+          </div>
         </Row>
         <Row title="Conversation width">
           <div className="seg">

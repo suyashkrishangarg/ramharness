@@ -80,10 +80,11 @@
 .code-copy:hover { background: var(--hover); color: var(--text); }
 .code pre { margin: 0; padding: 8px 14px 12px; overflow-x: auto; font: 12.75px/1.6 var(--mono); }
 .code pre code { font: inherit; }
-.hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-type { font-weight: 600; }
-.hljs-string, .hljs-attr, .hljs-template-tag, .hljs-addition { color: var(--accent-text); }
-.hljs-title.function_, .hljs-title.class_ { color: var(--sea-text); }
-.hljs-number, .hljs-literal, .hljs-symbol { color: var(--warn); }
+.hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-type { font-weight: 600; color: var(--code-key); }
+.hljs-string, .hljs-attr, .hljs-template-tag { color: var(--code-text); }
+.hljs-title.function_, .hljs-title.class_ { color: var(--code-name); }
+.hljs-number, .hljs-literal, .hljs-symbol { color: var(--code-value); }
+.hljs-addition { color: var(--add); }
 .hljs-comment, .hljs-quote, .hljs-meta, .hljs-variable, .hljs-params { color: var(--muted); }
 .hljs-comment { font-style: italic; }
 .hljs-deletion { color: var(--del); }

@@ -35,8 +35,9 @@ export function App() {
     const font = s.settings.codeFont.replace(/[^\p{L}\p{N} ._-]/gu, '').trim();
     if (font) document.documentElement.style.setProperty('--code-font', `'${font}'`);
     else document.documentElement.style.removeProperty('--code-font');
+    document.documentElement.dataset.code = s.settings.codeTheme;
     document.documentElement.classList.toggle('reduce-motion', s.settings.reduceMotion);
-  }, [s.settings.fontSize, s.settings.codeFont, s.settings.reduceMotion]);
+  }, [s.settings.fontSize, s.settings.codeFont, s.settings.codeTheme, s.settings.reduceMotion]);
 
   useEffect(() => {
     void s.init();

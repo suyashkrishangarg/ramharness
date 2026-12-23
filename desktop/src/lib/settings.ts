@@ -13,6 +13,8 @@ export interface AppSettings {
   fontSize: number;
   /** A font installed here, for code and the terminal. Empty: the app's own. */
   codeFont: string;
+  /** Colours of highlighted code. */
+  codeTheme: 'moss' | 'classic' | 'plain';
   chatWidth: 'narrow' | 'normal' | 'wide';
   sendKey: 'enter' | 'ctrl-enter';
   /** How much of the work a chat shows. */
@@ -80,6 +82,7 @@ export const DEFAULTS: AppSettings = {
   theme: 'system',
   fontSize: 15,
   codeFont: '',
+  codeTheme: 'moss',
   chatWidth: 'normal',
   sendKey: 'enter',
   steps: 'summary',

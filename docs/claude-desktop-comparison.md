@@ -14,7 +14,7 @@ page, the grouped search and the notification switches. v0.4.4 adds kinds and ke
 with the computer, several keys for one provider, and a pass over every page with an accessibility
 checker. After v0.4.4, the Library shows what each page, drawing, diagram and document looks
 like. Approvals say what a call is for
-and show the change itself. **Still open:** a code theme. **No:** code in the Library (Files and
+and show the change itself. Code has three sets of colours (Settings, General). **No:** code in the Library (Files and
 Changes have it), a drawing in the empty chat list (one scene per view), and the plan's usage beside
 the account (OpenAI shows it; the model menu links there).
 
