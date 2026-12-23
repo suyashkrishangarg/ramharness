@@ -1,16 +1,18 @@
-## What's new in v0.4.7
+## What's new in v0.4.8
 
 **The agent**
 
-- **A dropped connection no longer ends a turn.** When a provider closes an answer before it begins, ramharness asks again. It used to take that as an empty reply.
-- A path outside the project that ends like one of its files is answered with the right path. A few wrong guesses used to end the turn as "refused".
-- The same failing edit is counted while the model reads in between, so it is told sooner to try something else.
+- **It keeps what it has read for longer.** Old tool output was cleared too early, so a model could read the same files again and again.
+- **It sees a bug happen before it changes code**, and runs the same input again afterwards.
+- A search that shows nothing new says so, and so does an edit that only brings back an earlier one.
+- A missing test runner no longer counts as a failed test.
+- On Windows, `NAME=value command` and `export NAME=value` work in PowerShell.
 
-**The app**
+**The app and the terminal**
 
-- **Teammates in the Tasks panel.** With agent teams on, you see who is working and can write to each one.
-- **Code colours**: Moss, Classic or Plain, in Settings, General.
-- A provider's bad address is explained in plain words.
+- **The share read from the prompt cache is right.** Settings, Usage, the note under a reply and `ramharness usage` always said 0%.
+- Steps say what a search looked for and which lines were read.
+- The usage chart works with Tab and the arrow keys.
 
 ## Install (Windows 10/11, x64)
 

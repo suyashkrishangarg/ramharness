@@ -144,6 +144,7 @@ export function extractChange(tool: string, value: Record<string, unknown> | und
 export function summarize(tool: string, value: Record<string, unknown> | undefined, short = (path: string) => path): string {
   if (!value) return '';
   const path = typeof value.path === 'string' ? short(value.path) : '';
+  if (tool === 'list_dir' && path === '.') return 'this folder';
   if (typeof value.pattern === 'string' && value.pattern) {
     const where = [path === '.' ? '' : path, typeof value.include === 'string' ? value.include : ''].filter(Boolean).join(', ');
     return clip(`“${clip(value.pattern, 80)}”${where && ` in ${where}`}`);
