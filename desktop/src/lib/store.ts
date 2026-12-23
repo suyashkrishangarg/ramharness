@@ -575,8 +575,11 @@ export class Store {
   /** Whether something can answer in `chat`; else it shows where to add a provider. */
   hasModel(chat: Chat): boolean {
     if (chat.model || this.defaultRoute) return true;
-    this.toast('Add a provider first, so there is a model to answer.');
-    this.openSettings('keys');
+    this.toast('Choose what answers first. Your message stays in the box.');
+    // The start page has the choice on it; elsewhere it is in the settings.
+    const setup = document.querySelector<HTMLElement>('.setup button');
+    if (setup) setup.focus();
+    else this.openSettings('keys');
     return false;
   }
 
@@ -610,7 +613,8 @@ export class Store {
   private chooseFirstDefault(): void {
     if (this.defaultRoute) return;
     const listed = this.catalog.find((p) => p.configured && p.models.length > 0);
-    const ready = this.settings.favoriteModels.find((m) => this.readiness(m) === 'key') ?? (listed && `${listed.name}:${listed.models.some((m) => m.id === listed.default_model) ? listed.default_model : listed.models[0].id}`);
+    const works = (m: string) => this.readiness(m) === 'key' && !this.catalog.find((p) => p.name === providerOf(m))?.error;
+    const ready = this.settings.favoriteModels.find(works) ?? (listed && `${listed.name}:${listed.models.some((m) => m.id === listed.default_model) ? listed.default_model : listed.models[0].id}`);
     if (ready) this.update({ defaultModel: ready });
   }
 

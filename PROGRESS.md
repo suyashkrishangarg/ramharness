@@ -2764,3 +2764,10 @@ At every checkpoint:
 - Removing a plugin takes its on/off entry out of the settings, so the same plugin added again starts switched on.
 - `harness/swe/overhead.py` measures what a harness costs by itself (start, memory, first request) against a
   stand-in model. The runner tries git again when it dies without a word, and names its exit code.
+- v0.4.9 is published: 46 files, each one fetched once to check it.
+- First start: without a model, the start page offers a ChatGPT plan, a key, a local model or another server. It was a
+  short notice and the long Providers page. The message stays in the box.
+- Chats from VS Code are named after the message; the open file, which the extension puts first, is shown as a file.
+- After 30 calls without an edit the agent is asked what it knows and what is left, commands included. In 21 recorded
+  runs, those that went straight never passed 29. The prompt also says to begin with the names the task mentions: on
+  sympy 23262 Claude Code read the right function in its fourth call, a 30B model in ramharness after 75.

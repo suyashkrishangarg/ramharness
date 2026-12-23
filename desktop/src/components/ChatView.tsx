@@ -6,6 +6,7 @@ import { Find } from './Find';
 import { Menu } from './Menu';
 import { ApprovalCard, QuestionCard } from './Prompts';
 import { Scene } from './Scene';
+import { Setup } from './Setup';
 import { ChatTitle } from './Sidebar';
 import { blockedByTrust } from '../lib/transcript';
 import { Thread } from './Thread';
@@ -167,7 +168,7 @@ export function ChatView() {
             {chat.temporary && <p className="lead">This chat stays out of the list and is deleted when you open another one. Files it changes stay changed.</p>}
             {cards}
             <Composer chat={chat} hero focusKey={focusKey} />
-            <div className="starters">
+            {!chat.model && !s.defaultRoute ? <Setup /> : <div className="starters">
               {last && (
                 <button onClick={() => void s.openSession(last.session_id)}>
                   <Icon.Clock size={16} /> <span>Pick up “{s.titleFor(last.session_id)}”</span>
@@ -178,7 +179,7 @@ export function ChatView() {
                   <st.icon size={16} /> <span>{st.label}</span>
                 </button>
               ))}
-            </div>
+            </div>}
           </div>
         </div>
       ) : (

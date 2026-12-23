@@ -10,8 +10,8 @@ import * as Icon from '../components/icons';
 import { ChatGpt } from './ChatGpt';
 import { Page, Section, failure } from './parts';
 
-interface BuiltIn { name: string; provider: string; url?: string; base?: string }
-const KEYS: BuiltIn[] = [
+export interface BuiltIn { name: string; provider: string; url?: string; base?: string }
+export const KEYS: BuiltIn[] = [
   { name: 'NVIDIA_API_KEY', provider: 'NVIDIA', url: 'https://build.nvidia.com', base: 'RAMHARNESS_NIM_BASE_URL' },
   { name: 'GEMINI_API_KEY', provider: 'Google Gemini', url: 'https://aistudio.google.com/apikey', base: 'RAMHARNESS_GEMINI_BASE_URL' },
   { name: 'OPENAI_API_KEY', provider: 'OpenAI', url: 'https://platform.openai.com/api-keys', base: 'RAMHARNESS_OPENAI_BASE_URL' },
@@ -43,6 +43,14 @@ export function keyVariable(name: string): string {
 
 /** What went wrong, to follow "it". */
 const why = (error: string) => (error === 'not running' ? 'is not running' : error);
+
+/** Saves a key and lets the app and the engines know. */
+export async function saveKey(name: string, key: string): Promise<void> {
+  await native.secretAdd(name, key.trim());
+  await store.refreshKeys();
+  void store.renewEngines();
+  await store.loadCatalog();
+}
 
 /** The saved keys of one provider: add, see and remove. With several, the engine moves to the next
  * when one is at its limit. */

@@ -9,6 +9,9 @@ export const MAX_FILE_CHARS = 200_000;
 
 const TAG = /\n*<attached-file name="([^"\n]*)">\n([\s\S]*?)\n<\/attached-file>/g;
 
+/** What the VS Code extension puts before a message: the open file, or the selected lines. */
+const EDITOR = /^\[Active (?:file: (.+?) \(cursor line \d+\)\]|editor context: (.+?)\]\n```[^\n]*\n[\s\S]*?\n```)\n\n/;
+
 export function withFiles(message: string, files: TextFile[]): string {
   return files.reduce((all, f) => {
     // A closing tag in the file itself would end it early.
@@ -38,13 +41,15 @@ export function withNotes(message: string, notes: LineNote[]): string {
 /** The message as a person wrote it, and the names of the files that came with it. */
 export function splitFiles(prompt: string): { text: string; files: string[] } {
   const files: string[] = [];
-  const text = prompt.replace(TAG, (_, name: string) => (files.push(name), ''));
+  const own = prompt.replace(EDITOR, (_, open?: string, chosen?: string) => (files.push(open ?? chosen!), ''));
+  const text = own.replace(TAG, (_, name: string) => (files.push(name), ''));
   return { text: text.trim(), files };
 }
 
 /** `prompt` with other words, and the files it came with. */
 export function withWords(prompt: string, words: string): string {
-  return [words.trim(), ...(prompt.match(TAG) ?? []).map((f) => f.trim())].filter(Boolean).join('\n\n');
+  const editor = EDITOR.exec(prompt)?.[0].trim();
+  return [editor, words.trim(), ...(prompt.match(TAG) ?? []).map((f) => f.trim())].filter(Boolean).join('\n\n');
 }
 
 /** Whether bytes read as text are really text: a zero character means they are not. */

@@ -155,6 +155,13 @@
 .starters svg { flex: none; }
 .starters span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* the start page while nothing can answer yet */
+.setup { margin-top: 20px; padding: 4px 18px; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--r-xl); }
+.setup h2 { margin: 12px 0 2px; font-size: 14.5px; font-weight: 600; }
+.setup .row:last-child { border-bottom: 0; }
+.setup .row .ctl .keys .select { width: 150px; }
+.setup .server-said { margin: 10px 0; }
+
 /* what the agent asks */
 .cards { width: min(var(--chat-w), 100%); margin: 0 auto; }
 .ask-card { margin-bottom: 8px; padding: 13px 16px; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--r-xl); box-shadow: var(--shadow); font-size: 14px; animation: pop-in 0.15s var(--ease); }
