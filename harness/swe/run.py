@@ -358,6 +358,9 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
             time.sleep(0.2)
     # Time in the queue for the provider is not the harness's.
     seconds = time.monotonic() - started - gateway.waited(run_id)
+    if gateway.usage.get(run_id, {}).get("errors"):
+        remove(work)
+        raise RuntimeError("the provider never answered one of its calls; run the same command again for this one")
     tests = touched(task["test_patch"])
     drop_device_files(workspace)
     must(["git", "add", "-A"], workspace)
@@ -400,6 +403,8 @@ def run(args) -> None:
         kept = args.out / harness / "results.json"
         kept.parent.mkdir(parents=True, exist_ok=True)
         before = json.loads(kept.read_text(encoding="utf-8"))["results"] if kept.exists() else []
+        # Passed or failed: a run the provider broke says nothing about the harness.
+        before = [r for r in before if not r.get("errors")]
         data[harness] = {"harness": harness, "model": args.model, "settings": settings, "results": before}
     gateway = Gateway(args.upstream, os.environ[args.key_env], args.model, settings, args.parallel, args.per_minute)
     lock = Lock()

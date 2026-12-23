@@ -29,9 +29,11 @@ SETTINGS = (
     "service_tier", "verbosity", "prompt_cache_key", "metadata", "user",
 )
 RETRY = (408, 409, 429, 500, 502, 503, 504)
-TRIES = 60
-#: Seconds nobody calls after a refusal. Calling on makes the provider refuse for longer.
-BACK_OFF = 5
+#: Waiting for the provider costs a harness nothing, so a call is given up only after hours.
+TRIES = 400
+#: Seconds nobody calls after a refusal, doubled with each one in a row up to the second number.
+#: Calling on makes the provider refuse for longer.
+BACK_OFF = (5, 60)
 READ_TIMEOUT = 300
 #: Seconds between two lines that keep a waiting client from giving up.
 PING = 10
@@ -332,7 +334,7 @@ class Gateway:
         failed = (502, {"error": {"message": "no answer"}})
         self.state(run, queued=1)
         self.slots.acquire()
-        for _ in range(TRIES):
+        for tried in range(TRIES):
             self.turn()
             if gone and gone.is_set():
                 break
@@ -348,7 +350,10 @@ class Gateway:
                 try:
                     said = json.loads(text)
                 except ValueError:
-                    said = {"error": {"message": text[:2000]}}
+                    said = None
+                # NVIDIA says {"status": 429, "title": ...}: no client knows that for an error.
+                if not isinstance(said, dict) or not said.get("error"):
+                    said = {"error": {"message": text[:2000], "code": err.code}}
                 failed = (err.code, said)
                 if err.code not in RETRY:
                     self.state(run, queued=1, answering=-1)
@@ -357,7 +362,7 @@ class Gateway:
                 failed = (502, {"error": {"message": str(err)}})
             self.state(run, queued=1, answering=-1)
             self.refused()
-            self.hold(BACK_OFF)
+            self.hold(min(BACK_OFF[0] * 2 ** min(tried, 8), BACK_OFF[1]))
         self.slots.release()
         self.state(run, queued=-1)
         self.count(run, errors=1)

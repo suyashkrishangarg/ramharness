@@ -2709,7 +2709,10 @@ At every checkpoint:
 - The same failing edit keeps its count while the model reads in between, until a file changes. A 35B model
   had sent one edit four times that way.
 - An answer whose connection closes before it begins is asked for again. It used to count as an empty reply,
-  and two in a row ended the turn. Found in a benchmark run that stopped after five calls.
+  and two in a row ended the turn. The benchmark run that led to it had another cause: NVIDIA's rate-limit
+  answer has no `error` field, and the benchmark's gateway handed it to OpenAI clients as it was (Claude Code
+  got a proper error). The gateway now words it as an error, waits a rate limit out, and a run the provider
+  broke is repeated for every harness, passed or failed.
 - Commit 7557557 was pushed before its engine tests had run, and one of them failed. Fixed in 6552a89.
 - `ram-core` lost four dependencies it did not use; one program finder and one output reader are left of two.
 - The app: three sets of code colours, teammates in the Tasks panel with a line to each, and plain words for a

@@ -30,7 +30,8 @@ python run.py run --cache D:\swe --tasks heldout.json --out final
 - **One count.** Tokens are the provider's own usage numbers, added up by the gateway for every call
   the harness makes, side calls such as titles included.
 - **One queue.** All agents share one key. The gateway lets a few calls out at a time and tries again
-  on a rate limit. Time with nothing but a queue is taken off the harness's clock.
+  on a rate limit. Time with nothing but a queue is taken off the harness's clock. A run in which the
+  provider never answered one of the calls is not kept, passed or failed; the next run makes it again.
 - **Side by side.** The harnesses take each task at the same time, so a slow hour at the provider is
   everyone's.
 - **Tasks picked beforehand.** `prepare` shuffles with a fixed seed. It keeps a task only if its
