@@ -1199,3 +1199,13 @@ fn offers_are_taken_with_enter_and_sessions_open_at_once() {
         vec![Action::Resume("01cd".to_string())]
     );
 }
+
+#[test]
+fn a_search_says_what_it_looks_for_and_where() {
+    let words = |arguments| super::ui::summarize(&arguments);
+    assert_eq!(words(json!({"pattern": "main", "path": "."})), "main");
+    assert_eq!(
+        words(json!({"pattern": "main", "path": "src", "include": "*.rs"})),
+        "main in src, *.rs"
+    );
+}

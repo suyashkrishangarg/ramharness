@@ -2037,11 +2037,22 @@ fn tokens(n: u64) -> String {
 
 /// The argument that says most about a tool call.
 pub fn summarize(arguments: &Value) -> String {
+    // A search: what it looks for, and where.
+    if let Some(pattern) = arguments["pattern"].as_str() {
+        let places: Vec<&str> = ["path", "include"]
+            .iter()
+            .filter_map(|key| arguments[*key].as_str())
+            .filter(|place| !place.is_empty() && *place != ".")
+            .collect();
+        return match places.is_empty() {
+            true => pattern.to_string(),
+            false => format!("{pattern} in {}", places.join(", ")),
+        };
+    }
     for key in [
         "command",
         "path",
         "file_path",
-        "pattern",
         "query",
         "url",
         "description",

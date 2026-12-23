@@ -85,6 +85,8 @@ test('a reply cut short by the output limit says so', () => {
 test('tool summaries name the command, path or pattern', () => {
   assert.equal(summarize('read', { path: 'src/a.rs' }), 'src/a.rs');
   assert.equal(summarize('grep', '{"pattern":"fn main"}'), 'fn main');
+  assert.equal(summarize('grep', { pattern: 'main', path: 'src', include: '*.rs' }), 'main in src, *.rs');
+  assert.equal(summarize('grep', { pattern: 'main', path: '.' }), 'main');
   assert.equal(summarize('todo_write', {}), 'todo_write');
 });
 

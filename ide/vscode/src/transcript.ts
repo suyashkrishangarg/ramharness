@@ -84,7 +84,11 @@ export function summarize(tool: string, args: unknown): string {
   if (!value) {
     return typeof args === 'string' ? args.slice(0, 120) : tool;
   }
-  for (const key of ['command', 'path', 'file_path', 'pattern', 'query', 'url', 'action', 'description']) {
+  if (typeof value.pattern === 'string' && value.pattern) {
+    const places = [value.path, value.include].filter((place) => typeof place === 'string' && place && place !== '.');
+    return [value.pattern, ...(places.length ? ['in', places.join(', ')] : [])].join(' ').slice(0, 120);
+  }
+  for (const key of ['command', 'path', 'file_path', 'query', 'url', 'action', 'description']) {
     if (typeof value[key] === 'string' && value[key]) {
       const text = (value[key] as string).replace(/\s+/g, ' ');
       return text.length > 120 ? text.slice(0, 117) + '...' : text;
