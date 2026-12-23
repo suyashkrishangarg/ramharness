@@ -5,8 +5,13 @@
 //! changed since, so a whole-file rewrite cannot erase work the model has
 //! not seen: a user's edit made meanwhile, or a file it guessed the content
 //! of. The read ledger keeps each file's size and modification time.
+//!
+//! A write that would drop most of a file is refused once: a 30B model with
+//! a working fix sent only the changed top of the file, which deleted the
+//! other 78 lines, and did not see it in the diff (2026-12-23).
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -43,7 +48,12 @@ impl Stamp {
 #[derive(Debug, Default)]
 pub struct ReadLedger {
     seen: Mutex<HashMap<PathBuf, Stamp>>,
+    /// Files whose next write may drop most of them: the model was asked.
+    asked: Mutex<HashSet<PathBuf>>,
 }
+
+/// Files shorter than this are often rewritten whole.
+const LONG: usize = 40;
 
 impl ReadLedger {
     /// Notes that the session saw `path` as it is now.
@@ -77,6 +87,30 @@ impl ReadLedger {
             Some(_) => None,
         }
     }
+
+    /// Asks once when `content` has less than half the lines `path` has.
+    fn shrinks(&self, path: &Path, content: &str) -> Option<ToolFailure> {
+        let mut asked = self
+            .asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if asked.remove(path) {
+            return None;
+        }
+        let old = std::fs::read(path).ok()?;
+        let old = String::from_utf8_lossy(&old).lines().count();
+        let new = content.lines().count();
+        if old < LONG || new * 2 >= old {
+            return None;
+        }
+        asked.insert(path.to_path_buf());
+        Some(ToolFailure::invalid(
+            format!(
+                "nothing was written: the file has {old} lines and this content only {new}, so the rest would be deleted"
+            ),
+            "`write` replaces the whole file. To change a part, use `edit`. If the file should really be this short, send the same call again.",
+        ))
+    }
 }
 
 /// Writes the file; returns whether it was created and the bytes written.
@@ -90,6 +124,9 @@ pub fn write(request: &WriteRequest, ledger: &ReadLedger) -> Result<(bool, usize
     let created = !request.path.exists();
     if !created && let Some(refusal) = ledger.refuse(&request.path) {
         return Err(refusal);
+    }
+    if !created && let Some(question) = ledger.shrinks(&request.path, &request.content) {
+        return Err(question);
     }
     if let Some(parent) = request.path.parent() {
         std::fs::create_dir_all(parent).map_err(|err| {
@@ -161,6 +198,24 @@ mod tests {
             std::fs::read_to_string(&path).ok().as_deref(),
             Some("changed by the user")
         );
+    }
+
+    #[test]
+    fn dropping_most_of_a_file_is_asked_about_once() {
+        let temp = tempfile::tempdir().unwrap_or_else(|err| panic!("{err}"));
+        let ledger = ReadLedger::default();
+        let path = temp.path().join("long.py");
+        let long = "line\n".repeat(88);
+        assert!(write(&request(&path, &long), &ledger).is_ok());
+        let refused = write(&request(&path, "top\n"), &ledger).err();
+        let message = refused.map(|f| f.message).unwrap_or_default();
+        assert!(message.contains("88 lines"), "{message}");
+        assert_eq!(std::fs::read_to_string(&path).ok(), Some(long.clone()));
+        // It was meant.
+        assert_eq!(write(&request(&path, "top\n"), &ledger), Ok((false, 4)));
+        // A rewrite that is a bit shorter is ordinary.
+        assert!(write(&request(&path, &long), &ledger).is_ok());
+        assert!(write(&request(&path, &"line\n".repeat(50)), &ledger).is_ok());
     }
 
     #[test]

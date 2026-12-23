@@ -308,6 +308,8 @@
     } else if (data.type === 'status') {
       status.textContent = data.text;
       status.className = data.error ? 'error' : '';
+    } else if (data.type === 'unsent') {
+      if (!input.value) fill(data.text);
     } else if (data.type === 'context') {
       attach.hidden = !data.label;
       attach.textContent = data.label;

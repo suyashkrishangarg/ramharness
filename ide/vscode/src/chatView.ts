@@ -43,6 +43,9 @@ type FromPage =
   | { type: 'open'; id: string }
   | { type: 'files'; query: string };
 
+/** The engine has nothing to answer with yet. */
+const noModel = (error: unknown): boolean => /no model is set up|needs a key/.test(String(error));
+
 export class ChatView implements vscode.WebviewViewProvider {
   private view?: vscode.WebviewView;
   private session?: AgentSession;
@@ -77,7 +80,17 @@ export class ChatView implements vscode.WebviewViewProvider {
         return;
       case 'send': {
         const block = message.attachContext ? activeContextBlock()?.block : undefined;
-        const session = await this.ensure();
+        let session: AgentSession;
+        try {
+          session = await this.ensure();
+        } catch (error) {
+          if (noModel(error)) {
+            this.post({ type: 'status', text: 'Choose a model and your message is sent.' });
+            if (await this.pickModel()) return this.receive(message);
+          }
+          this.post({ type: 'unsent', text: message.text });
+          throw error;
+        }
         this.remember(session.sessionId, message.text);
         await session.send((block ?? '') + message.text);
         return;
@@ -98,7 +111,7 @@ export class ChatView implements vscode.WebviewViewProvider {
       case 'open':
         return this.openChat(message.id);
       case 'model':
-        return this.pickModel();
+        return void (await this.pickModel());
       case 'mode':
         return this.pickMode();
       case 'commands':
@@ -327,7 +340,8 @@ export class ChatView implements vscode.WebviewViewProvider {
     this.draw();
   }
 
-  async pickModel(): Promise<void> {
+  /** True when a model was chosen. */
+  async pickModel(): Promise<boolean> {
     type Row = vscode.QuickPickItem & { route?: [string, string]; effort?: boolean; key?: boolean; plan?: boolean };
     const pick = vscode.window.createQuickPick<Row>();
     const provider = this.config.get<string>('provider') ?? '';
@@ -376,19 +390,20 @@ export class ChatView implements vscode.WebviewViewProvider {
       pick.onDidHide(() => done(undefined));
     });
     pick.dispose();
-    if (row?.effort) return this.pickEffort(provider);
     if (row?.key) return this.addKey();
-    if (row?.plan) return this.signIn();
-    if (!row?.route) return;
+    if (row?.effort) await this.pickEffort(provider);
+    if (row?.plan) this.signIn();
+    if (!row?.route) return false;
     const [name, id] = row.route;
     await this.session?.setModel(`${name}:${id}`);
     await this.save('provider', name);
     await this.save('model', id);
     this.draw();
+    return true;
   }
 
   /** Asks for a provider's key and offers its models. */
-  async addKey(): Promise<void> {
+  async addKey(): Promise<boolean> {
     const list = await keyProviders(this.exe, this.folder());
     const named: Record<string, string> = { nim: 'NVIDIA', gemini: 'Google Gemini', openai: 'OpenAI', openrouter: 'OpenRouter' };
     const picked = await vscode.window.showQuickPick(
@@ -397,17 +412,17 @@ export class ChatView implements vscode.WebviewViewProvider {
         .map((k) => ({ label: named[k.provider] ?? k.provider, description: k.saved.length ? 'has a key' : '', name: k.provider })),
       { title: 'Whose key?' },
     );
-    if (!picked) return;
+    if (!picked) return false;
     const key = await vscode.window.showInputBox({
       title: `${picked.label} key`,
       prompt: "Kept in this computer's credential store. The ramharness terminal and app use it too.",
       password: true,
       ignoreFocusOut: true,
     });
-    if (!key?.trim()) return;
+    if (!key?.trim()) return false;
     await addKey(this.exe, picked.name, key.trim());
     this.providers = undefined;
-    await this.pickModel();
+    return this.pickModel();
   }
 
   /** The browser sign-in, in a terminal, where it says what happens. */
@@ -477,9 +492,8 @@ export class ChatView implements vscode.WebviewViewProvider {
       ? `The engine was not found (${this.exe}). Install ramharness, or set its full path in ramharness.path.`
       : error instanceof Error ? error.message : String(error);
     this.output.appendLine(`error: ${text}`);
-    if (/no model is set up|needs a key/.test(text)) {
-      this.post({ type: 'status', text: 'Choose a model first, then send again.', error: true });
-      void this.pickModel();
+    if (noModel(error)) {
+      this.post({ type: 'status', text: 'No model yet. Choose one under the message box.', error: true });
       return;
     }
     this.post({ type: 'status', text, error: true });

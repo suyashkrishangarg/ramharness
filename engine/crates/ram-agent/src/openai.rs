@@ -352,7 +352,16 @@ impl OpenAiChatClient {
             {
                 return Err(Attempt::OtherKey(status.as_u16()));
             }
-            let message = format!("HTTP {}: {}{request_id}", status.as_u16(), truncate(&body));
+            let key = if status == reqwest::StatusCode::UNAUTHORIZED {
+                "the provider did not accept the key: check it, or save a new one. "
+            } else {
+                ""
+            };
+            let message = format!(
+                "{key}HTTP {}: {}{request_id}",
+                status.as_u16(),
+                truncate(&body)
+            );
             let said = serde_json::from_str(&body).unwrap_or_default();
             if let Some(attempt) = self.plan_trouble(status.as_u16(), &said, false) {
                 return Err(attempt);

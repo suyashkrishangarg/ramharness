@@ -2771,3 +2771,11 @@ At every checkpoint:
 - After 30 calls without an edit the agent is asked what it knows and what is left, commands included. In 21 recorded
   runs, those that went straight never passed 29. The prompt also says to begin with the names the task mentions: on
   sympy 23262 Claude Code read the right function in its fourth call, a 30B model in ramharness after 75.
+- Provider keys are shared: engine, app and VS Code read the same credential store entries (`provider/keys.rs`,
+  `ramharness keys`). `RAMHARNESS_USER_HOME` has its own entries, so tests never see the person's keys.
+- `serve` with nothing set up used the echo provider, so a new VS Code user got their own words back. A session
+  without a model is refused now, and VS Code asks for one and then sends the message.
+- `write` refuses once when it would drop more than half of a file of 40 lines or more. A 30B model with a working
+  fix for sympy 20916 sent only the changed top of the file: 78 lines gone, not noticed in its own `git diff`.
+- Three commands with one and the same error line get a note. A 30B model imported a missing name eight times. In 21
+  recorded runs it fires in six, mostly on a missing pytest.

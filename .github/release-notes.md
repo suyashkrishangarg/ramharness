@@ -1,27 +1,28 @@
-## What's new in v0.4.9
+## What's new in v0.4.10
 
-**The agent**
+**Your keys, once**
 
-- **It gets unstuck by itself.** Thinking that goes round in circles is stopped, and a long row of searches with nothing tried is asked about. The model is told what happened and what to do next.
-- **It knows when no test ran.** A missing test runner, or a test file that was only loaded, is said clearly, with where to look instead.
-- Paths in tool calls are shorter: the prompt says that every command already starts in the project.
+- **Save a key in one place and use it everywhere.** The app, the terminal and VS Code now share the keys in your computer's credential store. In the terminal: `ramharness keys add nvidia`. It asks for the key without showing it.
+- A refused key is reported in plain words.
 
 **The app**
 
-- **Skills, commands and subagents can be used from the Plugins page**: use one in a chat, open its file, or have the agent write a new one.
-- **Connectors are tidier**, with one menu for each server. Text you typed stays when a server cannot be added, a quoted path with spaces works, and a second server of the same name no longer replaces the first.
+- **An easier first start.** With nothing set up, the start page offers your ChatGPT plan, a key, a local model or another server. What you typed stays in the box.
+- **A check of the setup** under Settings, Engine: model, sandbox, shells and chats, with a report you can copy.
 
-**VS Code, much better**
+**The agent**
 
-- **Fixed: a new reply replaced the first one** in the chat, and commands were always refused in a folder ramharness did not know yet. VS Code's own trust question now decides.
-- One message box with the model, what the agent may do and the open file; `/` lists commands and skills, `@` lists files.
-- Approvals are asked in the chat instead of a pop-up window, and can be given for the whole chat.
-- Go back to earlier chats in the folder.
-- The chat keeps your selection and your place while a reply comes in.
+- **It no longer empties a file by accident.** A write that would delete most of a file is stopped once and asked about.
+- **It notices when it is stuck**: after 30 steps without an edit, or when different commands keep ending in the same error, it is told to look elsewhere.
+- Fewer tokens for every failed command.
 
 **The terminal**
 
-- Steps say what a search looked for and which lines were read, as the app does.
+- `ramharness` alone opens the chat, `ramharness doctor` says which model you would use, and the help is plainer.
+
+**VS Code**
+
+- With no model set up, your message used to come back as an echo. Now you choose a model, add a key or sign in with ChatGPT, and the message is sent.
 
 ## Install (Windows 10/11, x64)
 
