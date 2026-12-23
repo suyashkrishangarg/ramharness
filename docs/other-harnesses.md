@@ -21,6 +21,8 @@ We take ideas, and test each one before it stays.
 
 ## Claude Code 2.1.309, seen from outside
 
+Skills, plugins, MCP, connectors and artifacts have a page of their own: [claude-code-study.md](claude-code-study.md).
+
 How: Claude Code ran with an empty profile and a made-up key against a small server of ours on the same computer. The
 server logged each request and answered with a fixed list of tool calls. Nothing was taken from the program itself.
 These are observations in our own words. Its prompts are Anthropic's text, so we do not copy them.
