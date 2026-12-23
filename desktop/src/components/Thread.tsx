@@ -112,20 +112,22 @@ function ToolRow({ t, root, defaultOpen }: { t: ToolItem; root: string; defaultO
   const stats = t.change ? diffStats(t.change) : null;
   // Under a second says nothing worth reading.
   const dur = t.startedAt && t.endedAt && t.endedAt - t.startedAt >= 1000 ? formatDuration(t.endedAt - t.startedAt) : '';
+  // A command in the model's own words; the command itself is one click away.
+  const said = typeof t.args?.command === 'string' && typeof t.args.description === 'string' ? t.args.description : '';
   const argText = t.args && !t.change ? JSON.stringify(t.args, null, 2) : '';
   return (
     <div className="tool">
       <button className="tool-row" onClick={() => setOpen(!open)} aria-expanded={open}>
         {t.status === 'running' ? <span className="spin" /> : <I size={15} className="ic" />}
-        <span className="name">{toolLabel(t.tool, t.status === 'running' ? 'doing' : notDone(t) ? 'todo' : 'did')}</span>
-        <span className="sum" title={t.summary}>{relativeTo(root, t.summary)}</span>
+        {!said && <span className="name">{toolLabel(t.tool, t.status === 'running' ? 'doing' : notDone(t) ? 'todo' : 'did')}</span>}
+        <span className={`sum ${said ? 'said' : ''}`} title={t.summary}>{said || relativeTo(root, t.summary)}</span>
         {stats && (stats.add > 0 || stats.del > 0) && (
           <span>
             <span className="stat-add">+{stats.add}</span> <span className="stat-del">−{stats.del}</span>
           </span>
         )}
         <span className={`st ${t.status}`}>
-          {t.status === 'denied' ? 'denied' : t.status === 'failed' ? 'failed' : t.status === 'interrupted' ? 'stopped' : dur}
+          {t.status === 'denied' ? 'denied' : t.status === 'failed' ? 'failed' : t.status === 'interrupted' ? 'stopped' : t.status === 'running' ? <Elapsed since={t.startedAt} /> : dur}
         </span>
       </button>
       {open && (

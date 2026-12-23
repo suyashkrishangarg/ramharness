@@ -1,34 +1,19 @@
-## What's new in v0.4.4
+## What's new in v0.4.5
 
-**Faster**
+**The agent**
 
-- The first edit of a turn no longer waits while the whole project is read again. Only files that changed are, and the first look happens while the model is still reading.
-- Search reads files side by side and skips what `.gitignore` leaves out.
-- Long chats stay quick in the app: a growing reply only draws its last part.
-- A cloud provider that never starts to answer is asked again after 90 seconds, also behind a proxy.
+- When a turn is about to end while the last test run still fails, ramharness asks the model once to look: did that test fail before the change too? Models like to call such a failure "pre-existing" without checking.
+- After an edit that matched loosely (other spaces, a small typo), the model is now told the right line. It was shown the wrong part of the file and had to read it again.
+- `sed -n 10,20p file` and `timeout 60 command` work in Windows PowerShell.
+- Subagents are for large or independent work; the model is told to do small searches itself. That saves tokens.
 
-**Longer chats for less**
+**The app**
 
-- When a chat is summarized, what you said is kept word for word.
-- Old tool outputs are cleared in batches, so the provider's prompt cache keeps working. Output that repeats itself is written once.
-- The window of the model you switch to is the one that counts.
-
-**New**
-
-- **Several API keys for one provider.** When one reaches its limit, the next takes over in the same turn. Settings → Providers, or commas in the key variable.
-- **A backup model** that answers when the first one cannot.
-- **Shortcuts you can change**, kinds in Search, and old chats that tidy themselves away if you want.
-- The app can start with the computer and keep it awake during a reply.
-
-**Fixed**
-
-- Long files could be cut off: some providers send a tool call only once it is whole, and ramharness gave up on the silence after 90 seconds. It now waits.
-- In Windows PowerShell, `head`, `tail`, `grep`, `wc`, `/dev/null` and here-documents now work when a model writes them out of habit.
-- A model that called a tool named `finish` was refused again and again. Now that ends its turn.
-- Headings, labels and contrast were checked on every page of the app with an accessibility checker.
-- Five security updates in the libraries underneath.
-
-The download is smaller too: unused code from the project ramharness grew out of is gone.
+- **The Library shows pictures** of your pages, drawings, diagrams and documents.
+- **Code font**: pick your own in Settings → General.
+- Running steps say what they are for in plain words, and how long they have been going.
+- Every page fits the smallest window: tabs wrap, nothing scrolls sideways, and Search keeps its key hints in view.
+- Stop is quieter, and the writing mark sits at the end of the line.
 
 ## Install (Windows 10/11, x64)
 

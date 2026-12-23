@@ -69,7 +69,9 @@
 .prose img { max-width: 100%; border-radius: var(--r-sm); }
 .math-block { display: block; overflow-x: auto; overflow-y: hidden; padding: 4px 0; margin: 0 0 0.85em; }
 .math .katex { font-size: 1.08em; }
-.cursor { display: inline-block; width: 7px; height: 1em; background: var(--accent); vertical-align: -0.12em; margin-left: 2px; animation: blink 1s steps(2) infinite; }
+/* At the end of the last line, where the next word goes. */
+.prose.writing .md-block:last-child > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
+.prose.writing .md-block:last-child > :is(ul, ol):last-child > li:last-child::after { content: ''; display: inline-block; width: 7px; height: 1em; background: var(--accent); vertical-align: -0.12em; margin-left: 2px; animation: blink 1s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 
 .code { border: 1px solid var(--line); border-radius: var(--r); background: var(--code-bg); margin: 0 0 1em; overflow: hidden; }
@@ -98,6 +100,7 @@
 .tool-row .ic { flex: none; }
 .tool-row .name { flex: none; }
 .tool-row .sum { font: 12.5px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.tool-row .sum.said { font: inherit; }
 .tool-row .st { flex: none; font-size: 12px; }
 .step-bad, .tool-row .st.denied, .tool-row .st.failed { color: var(--del); }
 .tool-detail { margin: 4px 0 8px 16px; display: grid; gap: 8px; }

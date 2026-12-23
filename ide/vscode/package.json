@@ -2,7 +2,7 @@
   "name": "ramharness",
   "displayName": "ramharness",
   "description": "The ramharness coding agent in VS Code: any model, local or cloud, in a sandbox.",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "publisher": "ramharness",
   "license": "Apache-2.0",
   "repository": { "type": "git", "url": "https://github.com/suyashkrishangarg/ramharness" },

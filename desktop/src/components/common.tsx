@@ -74,11 +74,10 @@ export const Markdown = memo(function Markdown({ text, streaming }: { text: stri
     }
   };
   return (
-    <div className="prose" ref={ref} onClick={onClick}>
+    <div className={`prose ${streaming ? 'writing' : ''}`} ref={ref} onClick={onClick}>
       <div>
         {blocks.map((html, i) => <div key={i} className="md-block" dangerouslySetInnerHTML={{ __html: html }} />)}
       </div>
-      {streaming && <span className="cursor" />}
     </div>
   );
 });
