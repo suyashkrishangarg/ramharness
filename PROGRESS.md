@@ -2708,6 +2708,9 @@ At every checkpoint:
   counts as a refusal. A 30B model's five guessed folders had ended its turn after 64 seconds.
 - The same failing edit keeps its count while the model reads in between, until a file changes. A 35B model
   had sent one edit four times that way.
+- An answer whose connection closes before it begins is asked for again. It used to count as an empty reply,
+  and two in a row ended the turn. Found in a benchmark run that stopped after five calls.
+- Commit 7557557 was pushed before its engine tests had run, and one of them failed. Fixed in 6552a89.
 - `ram-core` lost four dependencies it did not use; one program finder and one output reader are left of two.
 - The app: three sets of code colours, teammates in the Tasks panel with a line to each, and plain words for a
   provider's bad address. Adding, renaming and removing a provider was tried in the real app; its key is gone

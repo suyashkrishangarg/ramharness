@@ -16,6 +16,8 @@ use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
 
 const HELLO: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+/// The connection closes here, without a word.
+const CLOSED: &str = "closed";
 const ROLE: &str = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n";
 
 /// Sends `lines`, each after its wait in milliseconds. The first request gets
@@ -44,7 +46,7 @@ async fn answered(lines: Vec<(u64, &'static str)>) -> (bool, usize) {
                 let _ = socket.write_all(head.as_bytes()).await;
                 for (wait, line) in lines {
                     tokio::time::sleep(Duration::from_millis(wait)).await;
-                    if socket.write_all(line.as_bytes()).await.is_err() {
+                    if line == CLOSED || socket.write_all(line.as_bytes()).await.is_err() {
                         return;
                     }
                 }
@@ -83,14 +85,17 @@ async fn only_a_lost_answer_is_asked_for_again() {
     let held_back = vec![(0, ROLE), (900, HELLO)];
     let lost = vec![(0, "")];
     let for_ever = std::iter::repeat_n((150, ": waiting\n\n"), 40).collect();
-    let (queued, held_back, lost, for_ever) = tokio::join!(
+    let cut_off = vec![(0, ROLE), (50, CLOSED)];
+    let (queued, held_back, lost, for_ever, cut_off) = tokio::join!(
         answered(queued),
         answered(held_back),
         answered(lost),
-        answered(for_ever)
+        answered(for_ever),
+        answered(cut_off)
     );
     assert_eq!(queued, (true, 1), "a queue that says so");
     assert_eq!(held_back, (true, 1), "a tool call held back");
     assert_eq!(lost, (true, 2), "nothing at all");
     assert_eq!(for_ever, (true, 2), "a queue without an end");
+    assert_eq!(cut_off, (true, 2), "closed before the answer began");
 }

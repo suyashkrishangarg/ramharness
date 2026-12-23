@@ -510,7 +510,10 @@ impl OpenAiChatClient {
                 break;
             }
         }
-        if !whole {
+        // A connection that closed before the answer began is a broken one,
+        // not a model with nothing to say: that comes with a finish reason.
+        let silent = acc.finish_reason.is_none() && acc.text.is_empty() && acc.calls.is_empty();
+        if !whole || silent {
             return Err(Attempt::stream("the answer ended early", acc.emitted));
         }
         if let Some(delta) = acc.take_reasoning(true) {
