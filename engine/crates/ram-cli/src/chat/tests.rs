@@ -483,7 +483,8 @@ async fn the_loop_runs_turns_on_a_real_server_until_ctrl_d() {
     let crate::Command::Chat(args) = cli.command else {
         panic!("not chat");
     };
-    let (tx, rx) = mpsc::unbounded_channel();
+    let (tx, mut out) = mpsc::unbounded_channel();
+    let (to_loop, rx) = mpsc::unbounded_channel();
     let server = Arc::new(
         crate::server_for(
             &args,
@@ -500,30 +501,26 @@ async fn the_loop_runs_turns_on_a_real_server_until_ctrl_d() {
     let first = info["session_id"].as_str().unwrap().to_string();
     let mut ui = ui();
 
-    // Keys arrive once the first turn is done, as a person would type.
-    let keys = tx.clone();
+    // Each line is typed once the one before it was answered.
     tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-        let mut script = typed("second prompt");
-        script.push(key(KeyCode::Enter));
-        for k in script {
-            let _ = keys.send(UiEvent::Key(k));
+        let mut lines = ["second prompt", "/btw on the side", "/clear"].into_iter();
+        while let Some(event) = out.recv().await {
+            let answered = matches!(&event, UiEvent::TurnDone(_))
+                || matches!(&event, UiEvent::Note(note) if note.starts_with("on the side"));
+            let _ = to_loop.send(event);
+            if !answered {
+                continue;
+            }
+            let Some(line) = lines.next() else { break };
+            for k in typed(line).into_iter().chain([key(KeyCode::Enter)]) {
+                let _ = to_loop.send(UiEvent::Key(k));
+            }
+            if line == "/clear" {
+                break;
+            }
         }
-        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-        let mut script = typed("/btw on the side");
-        script.push(key(KeyCode::Enter));
-        for k in script {
-            let _ = keys.send(UiEvent::Key(k));
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-        let mut script = typed("/clear");
-        script.push(key(KeyCode::Enter));
-        for k in script {
-            let _ = keys.send(UiEvent::Key(k));
-        }
-        // On a busy machine the turn may still run, and it ignores the key.
-        while keys.send(UiEvent::Key(ctrl('d'))).is_ok() {
-            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        while to_loop.send(UiEvent::Key(ctrl('d'))).is_ok() {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         }
     });
     let last = tokio::time::timeout(
