@@ -358,7 +358,8 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
             time.sleep(0.2)
     # Time in the queue for the provider is not the harness's.
     seconds = time.monotonic() - started - gateway.waited(run_id)
-    if gateway.usage.get(run_id, {}).get("errors"):
+    told = gateway.usage.get(run_id, {})
+    if told.get("errors") or (told.get("hung") and not timed_out):
         remove(work)
         raise RuntimeError("the provider never answered one of its calls; run the same command again for this one")
     tests = touched(task["test_patch"])

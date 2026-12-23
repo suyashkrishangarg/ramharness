@@ -257,7 +257,7 @@ class Gateway:
         return f"http://127.0.0.1:{self.port}/{run}"
 
     def row(self, run: str) -> dict:
-        return self.usage.setdefault(run, {"calls": 0, "input": 0, "cached": 0, "output": 0, "waited": 0.0, "model": 0.0, "errors": 0})
+        return self.usage.setdefault(run, {"calls": 0, "input": 0, "cached": 0, "output": 0, "waited": 0.0, "model": 0.0, "errors": 0, "hung": 0})
 
     def count(self, run: str, **add) -> None:
         with self.lock:
@@ -279,6 +279,9 @@ class Gateway:
         return self.usage.get(run, {}).get("waited", 0.0)
 
     def counted(self, run: str, usage: dict | None) -> None:
+        if usage:
+            with self.lock:
+                self.row(run)["hung"] = 0
         usage = usage or {}
         self.count(
             run, calls=1, input=usage.get("prompt_tokens") or 0, output=usage.get("completion_tokens") or 0,
@@ -365,7 +368,12 @@ class Gateway:
             self.hold(min(BACK_OFF[0] * 2 ** min(tried, 8), BACK_OFF[1]))
         self.slots.release()
         self.state(run, queued=-1)
-        self.count(run, errors=1)
+        if gone and gone.is_set():
+            # It hung up in the queue. Mostly it asks again, and only a run that ends so was broken.
+            with self.lock:
+                self.row(run)["hung"] = 1
+        else:
+            self.count(run, errors=1)
         return failed
 
     @contextmanager
@@ -417,7 +425,7 @@ class Gateway:
         response = self.begin(handler, run, body)
         if isinstance(response, tuple):
             if body.get("stream"):
-                return handler.wfile.write(b"data: " + json.dumps(response[1]).encode() + b"\n\n")
+                return self.sender(handler)(b"data: " + json.dumps(response[1]).encode() + b"\n\n")
             return handler.answer(*response)
         with self.reading(run, response):
             if not body.get("stream"):
@@ -438,7 +446,7 @@ class Gateway:
             message = detail.get("message") if isinstance(detail, dict) else str(detail)
             error = {"type": "error", "error": {"type": "api_error", "message": message or json.dumps(said)}}
             if body.get("stream"):
-                return handler.wfile.write(f"event: error\ndata: {json.dumps(error)}\n\n".encode())
+                return self.sender(handler)(f"event: error\ndata: {json.dumps(error)}\n\n".encode())
             return handler.answer(code, error)
         with self.reading(run, response):
             if not body.get("stream"):
