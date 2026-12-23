@@ -16,7 +16,6 @@ axum = { workspace = true, default-features = false, features = [
     "ws",
     "query",
 ] }
-eventsource-stream = { workspace = true }
 futures = { workspace = true, features = ["std"] }
 jsonwebtoken = { workspace = true }
 ram-agent = { workspace = true }
@@ -47,6 +46,7 @@ uuid = { workspace = true, features = ["v4"] }
 uds_windows = { workspace = true }
 
 [dev-dependencies]
+eventsource-stream = { workspace = true }
 pretty_assertions = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
