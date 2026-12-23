@@ -36,6 +36,7 @@ use tokio_util::sync::CancellationToken;
 use crate::approval::Approver;
 use crate::compact;
 use crate::guard::RepeatGuard;
+use crate::guard::Steer;
 use crate::hooks::HookEvent;
 use crate::hooks::HookPermission;
 use crate::hooks::Hooks;
@@ -1456,7 +1457,8 @@ impl AgentLoop {
             }
             if reply.tool_calls.is_empty() {
                 if thought && !reply.text.trim().is_empty() {
-                    let message = "[harness] Good. Do that now.".to_string();
+                    let message = "[harness] Good. Do that now. If nothing is left to do, reply with the result."
+                        .to_string();
                     note("harness", message, &mut messages, &events, &cancel).await?;
                     continue;
                 }
@@ -1794,8 +1796,9 @@ impl AgentLoop {
                 .await?;
                 clear_outputs(&mut messages, &forget_ids);
             }
-            if let Some(message) = guards.repeats.circling() {
-                guards.thinking = true;
+            if let Some(steer) = guards.repeats.circling() {
+                guards.thinking = matches!(steer, Steer::Think(_));
+                let (Steer::Think(message) | Steer::Finish(message)) = steer;
                 note("harness", message, &mut messages, &events, &cancel).await?;
             }
             if let Some(message) = guards.repeats.stopped() {

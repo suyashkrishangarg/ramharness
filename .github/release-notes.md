@@ -1,4 +1,10 @@
-## What's new in v0.4.10
+## What's new in v0.4.11
+
+- **The agent remembers what it thought.** During a task a model now gets its own thinking back between steps, so it does not have to work the same thing out again. Another model never gets it, and it is dropped once the task is done.
+- **A finished agent stops.** A model that had finished could keep checking its own work until its steps ran out. It is now told that it may answer.
+- "Edit project" is called "Edit files", which also fits a chat without a folder.
+
+## From v0.4.10, earlier the same day
 
 **Your keys, once**
 

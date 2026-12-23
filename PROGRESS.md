@@ -2784,3 +2784,7 @@ At every checkpoint:
   once and passed. Measured: both Nemotron models and Qwen4 read it in the current turn; the Nemotron models drop it
   after a newer message. Left out: another model's thinking, one that was cut, one over an eighth of the window, and
   the thinking before cleared outputs. A provider that refuses the field is asked again without it.
+- A finished model may end. A 30B model whose fix was done ran `git diff --stat` 50 more times (3.5 million tokens):
+  asked to think, it said "the fix is complete", and the harness answered "Good. Do that now." After an edit, a repeated
+  command now gets "if the work is done, reply with the result", and that reply ends the turn; after three such notes
+  eight repeats stop it, not 25.

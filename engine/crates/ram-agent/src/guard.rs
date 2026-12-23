@@ -120,8 +120,21 @@ pub struct RepeatGuard {
     steered: u32,
     /// Calls in a row with no edit among them.
     unedited: u32,
+    /// Whether any file was changed.
+    edited: bool,
     /// How often the model was asked where all those calls lead.
     asked_why: u32,
+}
+
+/// What to tell a model that goes round in a circle.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Steer {
+    /// Its next reply is a thought; the turn goes on after it.
+    Think(String),
+    /// Its next reply may be the last. A 30B model that had finished checked
+    /// its diff 50 times, 3.5 million tokens: each time it answered "the fix
+    /// is complete" it was told to go and do that (2026-12-23).
+    Finish(String),
 }
 
 /// A call's result, and how often it came back the same.
@@ -151,6 +164,7 @@ impl RepeatGuard {
     pub fn observe(&mut self, tool: &str, arguments: &str, failed: bool) -> Option<String> {
         if Self::CHANGES.contains(&tool) && !failed {
             self.unedited = 0;
+            self.edited = true;
         } else if !Self::NOT_PROGRESS.contains(&tool) {
             self.unedited += 1;
         }
@@ -277,11 +291,12 @@ impl RepeatGuard {
             seen.call_id = call_id.to_string();
         }
         // Any call can be part of a circle (write, run, search, again), but a
-        // command may be waiting for something: it gets far more tries.
+        // command may be waiting for something: it gets far more tries, until
+        // the model was asked about it as often as it can be.
         if Self::LOOKS.contains(&tool) {
             self.looked = Some((tool.to_string(), count.max(self.idle)));
         } else if !Self::NOT_PROGRESS.contains(&tool) {
-            let count = if count < Self::STOP_RUNNING_AT {
+            let count = if count < Self::STOP_RUNNING_AT && self.steered < Self::STEERS {
                 count.min(Self::STOP_LOOKING_AT - 1)
             } else {
                 count
@@ -398,28 +413,29 @@ impl RepeatGuard {
     /// More of the same context makes a loop more likely; words about what is
     /// known break it. The tools stay in the request: taking them out changes
     /// its first bytes, and the provider reads the whole conversation anew.
-    pub fn circling(&mut self) -> Option<String> {
+    pub fn circling(&mut self) -> Option<Steer> {
         self.circle().or_else(|| self.wandering())
     }
 
-    fn wandering(&mut self) -> Option<String> {
+    fn wandering(&mut self) -> Option<Steer> {
         if self.unedited < Self::WANDERS_AT || self.asked_why >= Self::STEERS {
             return None;
         }
         self.asked_why += 1;
         let calls = std::mem::take(&mut self.unedited);
-        Some(format!(
+        Some(Steer::Think(format!(
             "[harness] That was {calls} calls in a row without an edit. Make no tool call in this step. Answer in a few sentences: what do you know now about the task, what is still unknown, and what would settle it: something you have not run yet, a place you have not looked at, or the change itself? If the task needs no edit, say what is left to do."
-        ))
+        )))
     }
 
-    fn circle(&mut self) -> Option<String> {
+    fn circle(&mut self) -> Option<Steer> {
         if self.steered >= Self::STEERS {
             return None;
         }
         let over = |last: &Option<(String, u32)>| {
             last.clone().filter(|(_, count)| *count >= Self::STEER_AT)
         };
+        let checks = self.edited && self.worst.as_ref().is_none_or(|(_, n)| *n < Self::STEER_AT);
         let (tool, count, outcome) = if let Some((tool, count)) = over(&self.worst) {
             (tool, count, "it failed each time")
         } else if let Some((tool, count)) = over(&self.looked) {
@@ -438,9 +454,14 @@ impl RepeatGuard {
         self.idle = self.idle.min(2);
         self.worst = None;
         self.looked = None;
-        Some(format!(
+        if checks && !Self::LOOKS.contains(&tool.as_str()) {
+            return Some(Steer::Finish(format!(
+                "[harness] The same `{tool}` call {count} times, and the answer was the same each time: it has nothing more to tell you. If the work is done, reply now with the result and make no tool call; that ends the task. If something is missing, make a different call."
+            )));
+        }
+        Some(Steer::Think(format!(
             "[harness] You are going in a circle: the same `{tool}` call {count} times, and {outcome}. Make no tool call in this step. Answer in a few sentences: what do you know now about the task, which file and lines have to change, and what exactly will you do next? If something is missing, name a different way to find it."
-        ))
+        )))
     }
 
     /// Records a call the permission policy refused and returns a note for
@@ -1046,6 +1067,28 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_model_that_keeps_checking_may_end() {
+        let mut guard = RepeatGuard::default();
+        let check = |guard: &mut RepeatGuard| {
+            guard.observe("pwsh", "{}", false);
+            guard.observe_result("pwsh", "{}", "c", "1 file changed");
+        };
+        guard.observe("edit", "{}", false);
+        guard.observe_result("edit", "{}", "e", "edited");
+        let mut asked = 0;
+        let mut calls = 0;
+        while guard.stopped().is_none() {
+            check(&mut guard);
+            calls += 1;
+            if let Some(steer) = guard.circling() {
+                assert!(matches!(steer, Steer::Finish(_)), "{steer:?}");
+                asked += 1;
+            }
+        }
+        assert_eq!((asked, calls), (RepeatGuard::STEERS, 14));
+    }
+
+    #[test]
     fn a_long_row_of_calls_without_an_edit_is_asked_about() {
         let mut guard = RepeatGuard::default();
         let look = |guard: &mut RepeatGuard, times: u32| {
@@ -1056,7 +1099,9 @@ mod tests {
         };
         assert_eq!(look(&mut guard, 29), None);
         guard.observe("todo_write", "{}", false);
-        let ask = look(&mut guard, 1).expect("asked");
+        let Some(Steer::Think(ask)) = look(&mut guard, 1) else {
+            panic!("not asked");
+        };
         assert!(ask.contains("30 calls in a row"), "{ask}");
         assert_eq!(look(&mut guard, 28), None);
         // A command counts like a look, a failed edit too; one that worked starts over.
