@@ -248,31 +248,11 @@ enum WaitEnd {
     Cancelled,
 }
 
-/// Reads a stream to its end; with a tap, each chunk is also copied there as
-/// it arrives, so a background job's output can be read while it runs.
 fn spawn_reader(
-    mut stream: impl Read + Send + 'static,
+    stream: impl Read + Send + 'static,
     tap: Option<CancelToken>,
 ) -> std::thread::JoinHandle<std::io::Result<Vec<u8>>> {
-    std::thread::spawn(move || {
-        let mut buffer = Vec::new();
-        let Some(tap) = tap else {
-            stream.read_to_end(&mut buffer)?;
-            return Ok(buffer);
-        };
-        let mut chunk = [0u8; 8192];
-        loop {
-            match stream.read(&mut chunk) {
-                Ok(0) => return Ok(buffer),
-                Ok(read) => {
-                    buffer.extend_from_slice(&chunk[..read]);
-                    tap.tap(&chunk[..read]);
-                }
-                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(err) => return Err(err),
-            }
-        }
-    })
+    std::thread::spawn(move || crate::cancel::read_to_end(stream, tap))
 }
 
 fn join_reader(

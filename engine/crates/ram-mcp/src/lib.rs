@@ -800,7 +800,8 @@ async fn start_stdio(
     workspace: &Path,
     client: Client,
 ) -> Result<RunningService<RoleClient, Client>, String> {
-    let mut command = tokio::process::Command::new(resolve_program(&config.command));
+    let mut command =
+        tokio::process::Command::new(ram_agent::lsp::resolve_program(&config.command));
     command
         .args(&config.args)
         .envs(&config.env)
@@ -832,27 +833,6 @@ fn plain_start_error(err: &str) -> String {
         .next()
         .unwrap_or(what)
         .to_string()
-}
-
-/// Finds `npx`-style shims on Windows, where spawning needs the extension.
-fn resolve_program(command: &str) -> PathBuf {
-    let path = Path::new(command);
-    if !cfg!(windows) || path.extension().is_some() || path.components().count() > 1 {
-        return path.to_path_buf();
-    }
-    let extensions = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
-    let Some(dirs) = std::env::var_os("PATH") else {
-        return path.to_path_buf();
-    };
-    for dir in std::env::split_paths(&dirs) {
-        for extension in extensions.split(';').filter(|ext| !ext.is_empty()) {
-            let candidate = dir.join(format!("{command}{}", extension.to_ascii_lowercase()));
-            if candidate.is_file() {
-                return candidate;
-            }
-        }
-    }
-    path.to_path_buf()
 }
 
 /// The text the model reads for a tool result.

@@ -841,30 +841,12 @@ fn capture(
     stream: Option<Box<dyn Read + Send>>,
     tap: Option<CancelToken>,
 ) -> Result<Option<JoinHandle<std::io::Result<Vec<u8>>>>, SandboxError> {
-    let Some(mut stream) = stream else {
+    let Some(stream) = stream else {
         return Ok(None);
     };
     let handle = std::thread::Builder::new()
         .name("ramharness-mxc-output".to_string())
-        .spawn(move || {
-            let mut buffer = Vec::new();
-            let Some(tap) = tap else {
-                stream.read_to_end(&mut buffer)?;
-                return Ok(buffer);
-            };
-            let mut chunk = [0u8; 8192];
-            loop {
-                match stream.read(&mut chunk) {
-                    Ok(0) => return Ok(buffer),
-                    Ok(read) => {
-                        buffer.extend_from_slice(&chunk[..read]);
-                        tap.tap(&chunk[..read]);
-                    }
-                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
-                    Err(err) => return Err(err),
-                }
-            }
-        })
+        .spawn(move || crate::cancel::read_to_end(stream, tap))
         .map_err(SandboxError::Io)?;
     Ok(Some(handle))
 }

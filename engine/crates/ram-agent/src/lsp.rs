@@ -699,7 +699,7 @@ fn normalize_uri(uri: &str) -> String {
 }
 
 /// Finds `npx`-style shims on Windows, where spawning needs the extension.
-fn resolve_program(command: &str) -> PathBuf {
+pub fn resolve_program(command: &str) -> PathBuf {
     let path = Path::new(command);
     if !cfg!(windows) || path.extension().is_some() || path.components().count() > 1 {
         return path.to_path_buf();
