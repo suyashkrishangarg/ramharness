@@ -55,13 +55,14 @@ foreach ($surface in $surfaces) {
 
 # `doctor` prints resolved paths, which a developer may legitimately point at a
 # legacy directory, so only the identity lines are checked.
-$doctorIdentity = ($doctor -split "`n" | Where-Object { $_ -notmatch '^\s*(home|root|workspace|shell) ' }) -join "`n"
-if ($doctorIdentity -match $brandPattern) {
+$doctorIdentity = ($doctor -split "`n" | Where-Object { $_ -notmatch '^\s*(sessions|folder|shell) ' }) -join "`n"
+# With no model set up it names the providers a key can be for, OpenAI among them.
+if ($doctorIdentity -match '(?i)\bcodex\b') {
     $failures.Add("doctor identity output leaks a previous brand")
 }
 
 Write-Host "ramharness:   $version"
-Write-Host "root:    $(($doctor -split "`n" | Where-Object { $_ -match '^\s*root ' } | Select-Object -First 1).Trim())"
+Write-Host "sessions: $(($doctor -split "`n" | Where-Object { $_ -match '^\s*sessions ' } | Select-Object -First 1).Trim())"
 Write-Host ''
 
 Write-Host 'Residual brand-token report (informational):'
