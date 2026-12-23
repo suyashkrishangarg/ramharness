@@ -13,6 +13,9 @@
 //!   It also catches a call that keeps succeeding with the same result: a
 //!   35B model read one file 31 times in a row until its steps ran out
 //!   (2026-12-22). The repeat gets a pointer to the output instead of a copy.
+//! - [`TestGuard`] remembers a test run that failed after a change. A 120B
+//!   model called such a failure "pre-existing" without looking, and was
+//!   wrong (2026-12-23): a turn that ends on one is asked about it once.
 
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -293,6 +296,87 @@ impl RepeatGuard {
     }
 }
 
+/// The newest test run that failed, until one passes.
+#[derive(Debug, Default)]
+pub struct TestGuard {
+    failing: Option<String>,
+    asked: bool,
+}
+
+impl TestGuard {
+    /// Records one finished shell command.
+    pub fn observe(&mut self, command: &str, output: &str, failed: bool) {
+        // The tests without the change: the model has looked.
+        if command.contains("git stash") || command.contains("git worktree") {
+            self.failing = None;
+        } else if runs_tests(command) {
+            self.failing = (failed || reports_failures(output))
+                .then(|| command.trim().chars().take(160).collect());
+        }
+    }
+
+    /// What to ask, once a turn, when the last word on the tests is a failure.
+    pub fn unanswered(&mut self) -> Option<String> {
+        if self.asked {
+            return None;
+        }
+        let command = self.failing.take()?;
+        self.asked = true;
+        Some(format!(
+            "[harness] The last test run failed, and none has passed since:\n{command}\nIf you have not seen the same failure without your change, look now: set the change aside for a moment (for example with `git stash`, then `git stash pop`) and run the test again. A failure your change causes is yours to fix. If it was there before, say so. Then give your whole reply again."
+        ))
+    }
+}
+
+/// Programs that only look at files, also when those are tests.
+const LOOKING: &[&str] = &[
+    "cat",
+    "cd",
+    "dir",
+    "find",
+    "findstr",
+    "gc",
+    "get-childitem",
+    "get-content",
+    "git",
+    "grep",
+    "head",
+    "ls",
+    "rg",
+    "sed",
+    "select-string",
+    "tail",
+    "type",
+];
+
+fn runs_tests(command: &str) -> bool {
+    command
+        .split(['\n', ';', '|', '&'])
+        .map(str::trim_start)
+        .any(|part| {
+            let program = part.split_whitespace().next().unwrap_or_default();
+            !LOOKING.contains(&program.to_ascii_lowercase().as_str())
+                && part.to_ascii_lowercase().contains("test")
+        })
+}
+
+/// Whether a test runner's summary counts failures. The exit code is lost
+/// when a command ends in `| tail`.
+fn reports_failures(output: &str) -> bool {
+    let words: Vec<&str> = output
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.windows(2).any(|pair| {
+        let counts = |word: &str| word.parse::<u32>().is_ok_and(|count| count > 0);
+        let fails = |word: &str| {
+            ["failed", "failing", "failures"].contains(&word.to_ascii_lowercase().as_str())
+        };
+        // "2 failed", and unittest's "FAILED (failures=2)".
+        counts(pair[0]) && fails(pair[1]) || pair[0] == "failures" && counts(pair[1])
+    })
+}
+
 /// `output` without the `duration=123ms` of a command's first line.
 fn without_duration(output: &str) -> String {
     let (first, rest) = output.split_once('\n').unwrap_or((output, ""));
@@ -317,6 +401,41 @@ fn normalize(arguments: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_test_run_is_asked_about_once_unless_one_passed_or_the_model_looked() {
+        let failing = |steps: &[(&str, &str, bool)]| {
+            let mut guard = TestGuard::default();
+            for (command, output, failed) in steps {
+                guard.observe(command, output, *failed);
+            }
+            let first = guard.unanswered();
+            assert_eq!(guard.unanswered(), None);
+            first.is_some()
+        };
+        assert!(failing(&[("cargo test", "", true)]));
+        assert!(failing(&[(
+            "npm test | tail -5",
+            "Tests: 1 failed, 81 passed",
+            false
+        )]));
+        assert!(failing(&[
+            ("python -m unittest", "FAILED (failures=2)", false),
+            ("ls tests", "", false)
+        ]));
+        assert!(!failing(&[
+            ("cargo test", "", true),
+            ("cargo test", "0 failed", false)
+        ]));
+        assert!(!failing(&[
+            ("pytest", "", true),
+            ("git stash && pytest; git stash pop", "1 failed", true)
+        ]));
+        assert!(!failing(&[
+            ("grep -rn x tests/", "", true),
+            ("cargo build", "", true)
+        ]));
+    }
 
     #[test]
     fn a_long_exact_loop_is_found_and_cut_after_one_period() {

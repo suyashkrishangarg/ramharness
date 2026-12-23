@@ -166,7 +166,8 @@ pub fn replace_text(
     let exact = exact_matches(text, old);
     if !exact.is_empty() {
         if exact.len() > 1 && !replace_all {
-            return Err(ambiguous(old, &exact, text, MatchKind::Exact));
+            let at: Vec<usize> = exact.iter().map(|index| line_of(text, *index)).collect();
+            return Err(ambiguous(old, &at, MatchKind::Exact));
         }
         let first_line = line_of(text, exact[0]);
         let mut updated = text.to_string();
@@ -190,7 +191,7 @@ pub fn replace_text(
             continue;
         }
         if matches.len() > 1 && !replace_all {
-            return Err(ambiguous(old, &matches, text, strategy));
+            return Err(ambiguous(old, &numbered(&matches), strategy));
         }
         if strategy == MatchKind::Fuzzy && replace_all {
             return Err(ToolFailure::invalid(
@@ -199,7 +200,7 @@ pub fn replace_text(
             ));
         }
         let selected = non_overlapping(&matches, old_lines.len());
-        let first_line = line_of(text, selected[0]);
+        let first_line = numbered(&selected)[0];
         let mut updated = text.to_string();
         for start in selected.iter().rev() {
             let (span_start, span_end) =
@@ -269,14 +270,14 @@ pub fn apply_hunk(
             matches = vec![*first];
         }
         if matches.len() > 1 && !eof {
-            return Err(ambiguous(&old, &matches, text, strategy));
+            return Err(ambiguous(&old, &numbered(&matches), strategy));
         }
         if eof {
             matches.sort_unstable();
             matches = vec![matches[matches.len() - 1]];
         }
         let start = matches[0];
-        let first_line = line_of(text, line_start(text, start));
+        let first_line = numbered(&matches)[0];
         let (span_start, span_end) = block_span(text, start, old_lines.len(), false);
         let mut replacement = new_lines.join("\n");
         if matches!(strategy, MatchKind::Indentation | MatchKind::Fuzzy) {
@@ -461,10 +462,6 @@ fn block_span(text: &str, start: usize, width: usize, include_newline: bool) -> 
     (start_offset, end_offset)
 }
 
-fn line_start(text: &str, index: usize) -> usize {
-    lines(text).get(index).map_or(text.len(), |line| line.start)
-}
-
 fn line_text(text: &str, index: usize) -> &str {
     text.split_inclusive('\n')
         .nth(index)
@@ -526,18 +523,20 @@ fn common_indent<'a>(lines: &[&'a str]) -> &'a str {
     &first[..length]
 }
 
-fn ambiguous(pattern: &str, matches: &[usize], text: &str, kind: MatchKind) -> ToolFailure {
-    let lines: Vec<String> = matches
-        .iter()
-        .take(8)
-        .map(|offset| line_of(text, *offset).to_string())
-        .collect();
+/// The line numbers people use, from what [`find_line_matches`] returns.
+fn numbered(matches: &[usize]) -> Vec<usize> {
+    matches.iter().map(|line| line + 1).collect()
+}
+
+/// `at` holds the line of each match, counted from 1.
+fn ambiguous(pattern: &str, at: &[usize], kind: MatchKind) -> ToolFailure {
+    let lines: Vec<String> = at.iter().take(8).map(usize::to_string).collect();
     let preview: String = pattern.chars().take(80).collect();
     ToolFailure::new(
         ToolErrorCode::AmbiguousMatch,
         format!(
             "`{preview}` matches {} times at lines {} using the {} strategy; refusing to guess",
-            matches.len(),
+            at.len(),
             lines.join(", "),
             kind.as_str()
         ),
@@ -782,6 +781,16 @@ mod tests {
             std::fs::read_to_string(path).expect("read"),
             "fn main() {\n    let x = 2;\n    let y = 3;\n}\n"
         );
+    }
+
+    #[test]
+    fn a_loose_match_reports_the_line_it_changed() {
+        let text = "one\ntwo\nthree\n    four = 4\nfive\n    four = 4\n";
+        let old = "three\n  four = 4";
+        let (_, kind, line, _) = replace_text(text, old, "three\n  four = 5", false).expect("ok");
+        assert_eq!((kind, line), (MatchKind::Indentation, 3));
+        let twice = replace_text(text, "      four = 4", "x", false).expect_err("two places");
+        assert!(twice.message.contains("lines 4, 6"), "{}", twice.message);
     }
 
     #[test]

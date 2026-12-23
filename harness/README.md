@@ -1,5 +1,10 @@
 # Harness Lab (C0.6)
 
+> **Kept for its results.** This Lab compared the harnesses of Phase 0, when ramharness was still a
+> fork of Codex. The fork is gone (ADR 0064), so its `codex` and `ramharness` adapters no longer run
+> as written, and the decisions in `docs/adr` that cite its numbers stand on the reports kept here.
+> New comparisons use [swe](swe/README.md) (SWE-bench Verified) and [polyglot](polyglot/README.md).
+
 A minimal, repeatable comparison harness for the ramharness, Codex and Claude
 Code. It is **not** part of the engine path. The gateway and the adapters exist
 only so the same task can be run through three agents against NVIDIA NIM during

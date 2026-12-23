@@ -1481,6 +1481,12 @@ impl AgentLoop {
                     note("harness", message, &mut messages, &events, &cancel).await?;
                     continue;
                 }
+                if !guards.changed.is_empty()
+                    && let Some(message) = guards.tests.unanswered()
+                {
+                    note("harness", message, &mut messages, &events, &cancel).await?;
+                    continue;
+                }
                 let running = self.jobs.running();
                 if !running.is_empty() && !guards.jobs_reminded {
                     guards.jobs_reminded = true;
@@ -2730,6 +2736,12 @@ impl AgentLoop {
                     text.push_str(&found);
                 }
             }
+            if matches!(status, ToolStatus::Completed | ToolStatus::Failed)
+                && let Some(command) = shell_command(&call.name, &call.arguments)
+            {
+                let failed = status == ToolStatus::Failed;
+                guards.tests.observe(&command, &text, failed);
+            }
             if status != ToolStatus::Completed {
                 guards.failures += 1;
             } else if let Some(pointer) =
@@ -2973,6 +2985,13 @@ fn pace(step: u32, budget: u32, changed: &BTreeSet<String>) -> Option<String> {
     })
 }
 
+/// The command when the call runs one in a shell.
+fn shell_command(tool: &str, arguments: &str) -> Option<String> {
+    ["bash", "pwsh", "cmd"].contains(&tool).then_some(())?;
+    let arguments: Value = serde_json::from_str(arguments).ok()?;
+    arguments["command"].as_str().map(str::to_string)
+}
+
 /// State that lasts one turn: the repeated-call guard and whether the
 /// workspace was already snapshotted.
 #[derive(Debug, Default)]
@@ -2993,6 +3012,7 @@ struct TurnGuards {
     empty_nudged: bool,
     /// Whether the model was told that a reply was a tool call written as text.
     text_call_nudged: bool,
+    tests: crate::guard::TestGuard,
     /// The next call has no tools: the model went in a circle and is asked
     /// to say what it knows ([`RepeatGuard::circling`]).
     thinking: bool,

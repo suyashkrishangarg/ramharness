@@ -940,6 +940,32 @@ async fn an_empty_reply_is_nudged_once_and_replayed_identically() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_turn_that_ends_on_a_failed_test_is_asked_about_it_once() {
+    let shell = if cfg!(windows) { "pwsh" } else { "bash" };
+    let write = || {
+        let arguments = "{\"path\":\"new.txt\",\"content\":\"new\"}";
+        tools_reply(vec![call("w1", "write", arguments)])
+    };
+    let test = || {
+        let arguments = "{\"command\":\"exit 1 # the tests\"}";
+        tools_reply(vec![call("t1", shell, arguments)])
+    };
+    let end = |text: &str| text_reply(text);
+    let replies = vec![write(), test(), end("done"), end("done, really")];
+    let (requests, rebuilt, _sessions) = run_and_replay("red", "fix it", replies, |_| {}).await;
+    assert_eq!(requests.len(), 4);
+    let last = &requests[3].messages;
+    let asked = &last.last().expect("note").content;
+    assert!(asked.contains("The last test run failed"), "{asked}");
+    assert_eq!(&rebuilt[..last.len()], &last[..]);
+
+    // Nothing was changed: the failure is only news.
+    let replies = vec![test(), end("one test fails")];
+    let (requests, _, _sessions) = run_and_replay("news", "run it", replies, |_| {}).await;
+    assert_eq!(requests.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn forget_clears_older_outputs_and_replays_identically() {
     // r0 carries provider data (a Gemini-style thought signature): replay must
     // send it back too.
