@@ -115,20 +115,20 @@ impl ToolFailure {
 
 fn closest_names<'a>(name: &str, known: &'a [&str]) -> Vec<&'a str> {
     let name = name.to_ascii_lowercase();
+    let letters = |text: &str| text.chars().collect::<Vec<char>>();
     known
         .iter()
         .copied()
         .filter(|candidate| {
             candidate.starts_with(&name)
                 || name.starts_with(candidate)
-                || edit_distance(&name, candidate) <= 2
+                || edit_distance(&letters(&name), &letters(candidate)) <= 2
         })
         .collect()
 }
 
-fn edit_distance(left: &str, right: &str) -> usize {
-    let left: Vec<char> = left.chars().collect();
-    let right: Vec<char> = right.chars().collect();
+/// How many characters to add, drop or change to turn one into the other.
+pub(crate) fn edit_distance(left: &[char], right: &[char]) -> usize {
     let mut previous: Vec<usize> = (0..=right.len()).collect();
     let mut current = vec![0; right.len() + 1];
     for (row, left_char) in left.iter().enumerate() {
@@ -260,8 +260,8 @@ mod tests {
 
     #[test]
     fn distance_is_symmetric_enough_for_suggestions() {
-        assert_eq!(edit_distance("read", "read"), 0);
-        assert_eq!(edit_distance("reed", "read"), 1);
-        assert_eq!(edit_distance("", "abc"), 3);
+        assert_eq!(edit_distance(&['a', 'b'], &['a', 'b']), 0);
+        assert_eq!(edit_distance(&['a', 'x'], &['a', 'b']), 1);
+        assert_eq!(edit_distance(&[], &['a', 'b', 'c']), 3);
     }
 }

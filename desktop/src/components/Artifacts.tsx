@@ -4,9 +4,10 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
 import { openPath, openUrl } from '@tauri-apps/plugin-opener';
 import { type Artifact, type ArtifactBlock, EXTENSIONS, KIND_NAMES, type ArtifactKind, dress, slug } from '../lib/artifacts';
-import { joinPath, native } from '../lib/bridge';
+import { fullPath, joinPath, native } from '../lib/bridge';
 import { highlight } from '../lib/markdown';
-import { type Chat, store, useStore } from '../lib/store';
+import { stills } from '../lib/stills';
+import { type Chat, type LibraryEntry, libraryKey, store, useStore } from '../lib/store';
 import { CopyButton, Markdown, confirmAction, relativeDay } from './common';
 import * as Icon from './icons';
 
@@ -54,7 +55,8 @@ export function InlineDiagram({ chat, block, live }: { chat: Chat; block: Artifa
   );
 }
 
-function Frame({ id, html, folder, onError }: { id: string; html: string; folder: string | null; onError: (text: string) => void }) {
+/** A page in its own origin. A `still` one runs no scripts: it is a picture. */
+function Frame({ id, html, folder, onError, still }: { id: string; html: string; folder: string | null; onError: (text: string) => void; still?: boolean }) {
   const s = useStore();
   const [url, setUrl] = useState('');
   const frame = useRef<HTMLIFrameElement>(null);
@@ -81,13 +83,15 @@ function Frame({ id, html, folder, onError }: { id: string; html: string; folder
     return () => window.removeEventListener('message', onMessage);
   }, []);
   if (!url) return <div className="genui-loading">Loading…</div>;
-  return <iframe key={url} ref={frame} className="artifact-frame" src={url} title={id} sandbox="allow-scripts allow-forms allow-modals allow-pointer-lock" />;
+  return <iframe key={url} ref={frame} className="artifact-frame" src={url} title={id} tabIndex={still ? -1 : undefined} sandbox={still ? '' : 'allow-scripts allow-forms allow-modals allow-pointer-lock'} />;
 }
 
-function View({ a, text, folder, onError }: { a: Artifact; text: string; folder: string | null; onError: (text: string) => void }) {
+type ViewProps = { a: Pick<Artifact, 'id' | 'kind' | 'title'>; text: string; folder: string | null; onError: (text: string) => void; still?: boolean };
+
+function View({ a, text, folder, onError, still }: ViewProps) {
   switch (a.kind) {
     case 'html':
-      return <Frame id={a.id} html={text} folder={folder} onError={onError} />;
+      return <Frame id={a.id} html={text} folder={folder} onError={onError} still={still} />;
     case 'svg':
       // As an image, a drawing cannot run anything.
       return (
@@ -122,7 +126,7 @@ export function ArtifactPanel({ chat }: { chat: Chat }) {
   const [error, setError] = useState('');
   const [run, setRun] = useState(0);
   const code = useRef<HTMLDivElement>(null);
-  const full = a?.path ? (/^([a-z]:|[\\/])/i.test(a.path) ? a.path : joinPath(chat.project, a.path)) : '';
+  const full = a?.path ? fullPath(chat.project, a.path) : '';
   const fileKey = a?.path ? `${full}#${a.revision}#${run}` : '';
 
   useEffect(() => {
@@ -237,6 +241,34 @@ export function ArtifactPanel({ chat }: { chat: Chat }) {
   );
 }
 
+/** What the artifact looks like, small. Read once it scrolls into view. */
+function Still({ e }: { e: LibraryEntry }) {
+  const box = useRef<HTMLSpanElement>(null);
+  const [text, setText] = useState('');
+  const I = KIND_ICONS[e.kind];
+  useEffect(() => {
+    const seen = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      seen.disconnect();
+      const read = e.file ? native.readText(e.file) : stills.get(libraryKey(e));
+      void read.then((t) => setText(t && t.length < 400_000 ? t : ''), () => {});
+    });
+    seen.observe(box.current!);
+    return () => seen.disconnect();
+  }, [e.file, e.sessionId, e.id]);
+  return (
+    <span className="still" ref={box} aria-hidden="true">
+      {text ? (
+        <span className="small">
+          <View a={{ ...e, id: `still-${e.sessionId.slice(-8)}-${e.id}` }} text={text} folder={e.file ? e.file.replace(/[\\/][^\\/]+$/, '') : null} onError={() => {}} still />
+        </span>
+      ) : (
+        <I size={26} />
+      )}
+    </span>
+  );
+}
+
 /** Every artifact of every chat, newest first. */
 export function Library() {
   const s = useStore();
@@ -272,11 +304,10 @@ export function Library() {
         )}
         <div className="library-grid">
           {list.map((e) => {
-            const I = KIND_ICONS[e.kind];
             return (
-              <div key={`${e.sessionId}/${e.id}`} className="library-item">
+              <div key={libraryKey(e)} className="library-item">
                 <button className="open" onClick={() => void s.openArtifact(e)}>
-                  <span className="thumb"><I size={22} /></span>
+                  <Still e={e} />
                   <b>{e.title}</b>
                   <span className="d">{KIND_NAMES[e.kind]} · {relativeDay(e.at)}</span>
                   <span className="d">{s.titleFor(e.sessionId) ?? 'A chat'}</span>

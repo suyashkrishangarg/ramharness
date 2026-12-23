@@ -139,8 +139,8 @@ pub const POWERSHELL_LOCATION: &str = concat!(
     "catch { [Console]::Error.WriteLine('ramharness: PowerShell could not open ' + $d + ', so relative paths start at ' + $PWD.Path + '. Use full paths.') } }; "
 );
 
-/// `head`, `tail`, `grep`, `wc` and `timeout` for Windows, as much of them as
-/// is used around another command.
+/// `head`, `tail`, `grep`, `wc`, `sed -n` and `timeout` for Windows, as much as
+/// is used around another command. Any other `sed` goes to the real one.
 ///
 /// Models write them by habit. Windows has none of them, and the ones that
 /// come with Git cannot start in the sandbox and fail without a word. Its own

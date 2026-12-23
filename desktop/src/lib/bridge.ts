@@ -86,6 +86,11 @@ export function joinPath(...parts: string[]): string {
     .join(sep);
 }
 
+/** `path` as it is on the disk; `root` counts only when `path` is relative. */
+export function fullPath(root: string, path: string): string {
+  return /^([a-z]:|[\\/])/i.test(path) ? path : joinPath(root, path);
+}
+
 /** `path` as seen from `root`; unchanged when it is somewhere else. */
 export function relativeTo(root: string, path: string): string {
   const plain = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');

@@ -408,7 +408,7 @@ fn line_similarity(left: &str, right: &str) -> f64 {
     if longest > 0 && left_chars.len().abs_diff(right_chars.len()) * 2 > longest {
         return 0.0;
     }
-    let distance = levenshtein(&left_chars, &right_chars);
+    let distance = crate::error::edit_distance(&left_chars, &right_chars);
     1.0 - distance as f64 / longest as f64
 }
 
@@ -437,22 +437,6 @@ fn normalize_line(line: &str) -> String {
         }
     }
     output
-}
-
-fn levenshtein(left: &[char], right: &[char]) -> usize {
-    let mut previous: Vec<usize> = (0..=right.len()).collect();
-    let mut current = vec![0usize; right.len() + 1];
-    for (row, left_char) in left.iter().enumerate() {
-        current[0] = row + 1;
-        for (column, right_char) in right.iter().enumerate() {
-            let cost = usize::from(left_char != right_char);
-            current[column + 1] = (previous[column + 1] + 1)
-                .min(current[column] + 1)
-                .min(previous[column] + cost);
-        }
-        std::mem::swap(&mut previous, &mut current);
-    }
-    previous[right.len()]
 }
 
 fn non_overlapping(matches: &[usize], width: usize) -> Vec<usize> {

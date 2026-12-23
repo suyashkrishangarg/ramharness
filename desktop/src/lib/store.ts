@@ -9,7 +9,7 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
 import { type Attachment, Chat, type Project, type Question, type SessionMeta, type SessionRow } from './chat';
-import { baseName, joinPath, native, type FileEntry } from './bridge';
+import { baseName, fullPath, joinPath, native, type FileEntry } from './bridge';
 import { Engine, RpcError } from './engine';
 import {
   type AppSettings,
@@ -30,6 +30,7 @@ import { type Schedule, nextRun } from './schedules';
 import { type ShortcutId, keysOf } from './shortcuts';
 import { cleanTitle } from './attach';
 import { branchAt, family, isListed, root } from './branches';
+import { stills } from './stills';
 import { Updater } from './updater';
 import { type ModelSettings, type ProviderInfo, merged, modelIdOf, modelName, nameProviders, patched, providerOf, settingsFor, settingsOn } from './models';
 
@@ -58,7 +59,11 @@ export interface LibraryEntry {
   kind: ArtifactKind;
   sessionId: string;
   at: number;
+  /** Where it is on the disk, when it is a file. */
+  file?: string;
 }
+
+export const libraryKey = (e: Pick<LibraryEntry, 'sessionId' | 'id'>): string => `${e.sessionId}/${e.id}`;
 
 export type RightPanel = null | 'side' | 'terminal' | 'preview' | 'artifacts' | 'changes' | 'files' | 'tasks' | 'info';
 /** The tabs of the Plugins page. The rest are pages of the settings window. */
@@ -412,12 +417,15 @@ export class Store {
   private keepArtifacts(chat: Chat): void {
     if (!chat.sessionId) return;
     const sessionId = chat.sessionId;
-    const known = new Map(this.library.map((e) => [`${e.sessionId}/${e.id}`, e]));
+    const known = new Map(this.library.map((e) => [libraryKey(e), e]));
     let changed = false;
     for (const a of this.artifacts(chat)) {
-      const key = `${sessionId}/${a.id}`;
-      if (known.get(key)?.title === a.title) continue;
-      known.set(key, { id: a.id, title: a.title, kind: a.kind, sessionId, at: known.get(key)?.at ?? Date.now() });
+      const key = libraryKey({ sessionId, id: a.id });
+      const file = a.path && fullPath(chat.project, a.path);
+      const old = known.get(key);
+      if (!file && !a.open) void stills.put(key, a.versions[a.versions.length - 1]);
+      if (old?.title === a.title && old.file === file) continue;
+      known.set(key, { id: a.id, title: a.title, kind: a.kind, sessionId, at: old?.at ?? Date.now(), file });
       changed = true;
     }
     if (changed) this.saveLibrary([...known.values()].sort((a, b) => b.at - a.at).slice(0, LIBRARY_MAX));
@@ -430,6 +438,7 @@ export class Store {
   }
 
   forgetArtifact(e: LibraryEntry): void {
+    void stills.drop(libraryKey(e));
     this.saveLibrary(this.library.filter((x) => x !== e));
   }
 
@@ -1518,6 +1527,7 @@ export class Store {
     }
     if (chat) this.chats.delete(chat.key);
     this.setMeta(sessionId, { deleted: true });
+    for (const e of this.library) if (e.sessionId === sessionId) void stills.drop(libraryKey(e));
     this.saveLibrary(this.library.filter((e) => e.sessionId !== sessionId));
     this.rows = this.rows.filter((s) => s.session_id !== sessionId);
     if (this.sessionRoot) await native.deleteSession(this.sessionRoot, sessionId).catch(() => undefined);
