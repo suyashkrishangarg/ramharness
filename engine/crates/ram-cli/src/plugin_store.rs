@@ -740,25 +740,43 @@ pub fn remove(home: &Path, name: &str) -> anyhow::Result<()> {
     std::fs::rename(&place, &trash)
         .with_context(|| format!("{name} is in use; close its sessions and try again"))?;
     std::fs::remove_dir_all(&trash)?;
-    Ok(())
+    // Otherwise the same plugin, added again one day, would start switched off.
+    note_switch(home, name, None)
 }
 
 /// Turns a plugin on or off for new sessions.
 pub fn switch(home: &Path, name: &str, on: bool) -> anyhow::Result<()> {
     place_of(home, name)?;
+    note_switch(home, name, Some(on))
+}
+
+/// Writes a plugin's entry in the settings; `None` takes the entry out.
+fn note_switch(home: &Path, name: &str, on: Option<bool>) -> anyhow::Result<()> {
     let path = home.join(".ramharness").join("settings.json");
     let mut settings = if path.is_file() {
         read_json(&path)?
     } else {
         json!({})
     };
-    if !settings.is_object() {
+    let Some(all) = settings.as_object_mut() else {
         bail!("{} must hold a JSON object", path.display());
+    };
+    let key = format!("{name}@local");
+    match on {
+        Some(on) => {
+            let plugins = all.entry("enabledPlugins").or_insert_with(|| json!({}));
+            if !plugins.is_object() {
+                *plugins = json!({});
+            }
+            plugins[key] = json!(on);
+        }
+        None => {
+            let plugins = all.get_mut("enabledPlugins").and_then(Value::as_object_mut);
+            if plugins.and_then(|p| p.remove(&key)).is_none() {
+                return Ok(());
+            }
+        }
     }
-    if !settings["enabledPlugins"].is_object() {
-        settings["enabledPlugins"] = json!({});
-    }
-    settings["enabledPlugins"][format!("{name}@local")] = json!(on);
     let next = path.with_extension("json.new");
     std::fs::write(&next, serde_json::to_string_pretty(&settings)? + "\n")?;
     std::fs::rename(&next, &path)?;
@@ -874,6 +892,8 @@ mod tests {
         assert!(remove(home, "../plugins").is_err());
         remove(home, "tidy").unwrap();
         assert!(!place.exists());
+        let settings = read_json(&home.join(".ramharness/settings.json")).unwrap();
+        assert_eq!(settings["enabledPlugins"], json!({}));
         assert_eq!(
             std::fs::read_dir(staging(home)).unwrap().count(),
             0,

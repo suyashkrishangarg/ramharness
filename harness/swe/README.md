@@ -44,6 +44,15 @@ python run.py run --cache D:\swe --tasks heldout.json --out final
 - **Each harness as it ships.** ramharness keeps its sandbox on. The other two run without one, with
   every tool allowed.
 
+## What the harness itself costs
+
+`overhead.py` starts the three harnesses the same way, against a stand-in model that answers at once.
+What is left is the harness: its start, its memory and the size of its first request.
+
+```powershell
+python overhead.py --exe ramharness=..\..\engine\target\release\ramharness.exe
+```
+
 ## What it does not show
 
 - Two Python projects are not all of programming, and 30 tasks are few: a gap of two or three

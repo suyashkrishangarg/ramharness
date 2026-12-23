@@ -2761,3 +2761,6 @@ At every checkpoint:
 - The event-log speed test takes the best of three. It measured 43,000 events a second once on a busy build machine
   (floor: 50,000) with nothing changed but version numbers.
 - The benchmark now turns web tools off for ramharness too, as its README said. No recorded run had used them.
+- Removing a plugin takes its on/off entry out of the settings, so the same plugin added again starts switched on.
+- `harness/swe/overhead.py` measures what a harness costs by itself (start, memory, first request) against a
+  stand-in model. The runner tries git again when it dies without a word, and names its exit code.

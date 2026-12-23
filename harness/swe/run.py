@@ -97,8 +97,14 @@ def sh(command: list, cwd: Path | None = None, **more) -> subprocess.CompletedPr
 
 def must(command: list, cwd: Path | None = None, **more) -> str:
     done = sh(command, cwd, **more)
+    for pause in (20, 60, 180):
+        if not done.returncode or done.stderr or done.stdout:
+            break
+        # It died without a word: the computer was short of memory, not the command wrong.
+        time.sleep(pause)
+        done = sh(command, cwd, **more)
     if done.returncode:
-        raise RuntimeError(f"{command[:4]} failed: {(done.stderr or done.stdout)[-800:]}")
+        raise RuntimeError(f"{command[:4]} failed with {done.returncode:#x}: {(done.stderr or done.stdout)[-800:]}")
     return done.stdout
 
 
