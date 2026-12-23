@@ -98,6 +98,7 @@ function ServerForm({ of, onDone }: { of?: ProviderInfo; onDone: () => void }) {
   const [models, setModels] = useState(of?.added?.join(', ') ?? '');
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState('');
+  const [saved, setSaved] = useState(false);
   const name = of?.name ?? slug(title);
   const save = async () => {
     setBusy(true);
@@ -105,7 +106,8 @@ function ServerForm({ of, onDone }: { of?: ProviderInfo; onDone: () => void }) {
     try {
       const own = models.split(/[\s,]+/).filter(Boolean);
       const out = await store.cli(['providers', 'add', name, '--url', url.trim(), '--title', title.trim(), ...own.flatMap((m) => ['--model', m])]);
-      if (out.code !== 0) return setSaid(failure(out));
+      if (out.code !== 0) return setSaid(failure(out).replace(`${name}: `, ''));
+      setSaved(true);
       if (key.trim()) await native.secretAdd(keyVariable(name), key.trim());
       const [found] = (await store.cliJson<{ providers: ProviderInfo[] }>(['models', name], true)).providers;
       void store.renewEngines();
@@ -134,7 +136,7 @@ function ServerForm({ of, onDone }: { of?: ProviderInfo; onDone: () => void }) {
       <label><span>Models</span><input className="input" placeholder="Only if the server does not list them" value={models} onChange={(e) => setModels(e.target.value)} /></label>
       {said && <p className="server-said" role="alert">{said}</p>}
       <div className="save-bar">
-        <button type="button" className="btn sm" onClick={onDone}>{said ? 'Close' : 'Cancel'}</button>
+        <button type="button" className="btn sm" onClick={onDone}>{saved ? 'Close' : 'Cancel'}</button>
         <button type="submit" className="btn sm primary" disabled={!name || !url.trim() || busy}>{busy ? 'Asking it for its models…' : of ? 'Save' : 'Add'}</button>
       </div>
     </form>

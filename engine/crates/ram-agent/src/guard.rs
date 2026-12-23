@@ -109,15 +109,21 @@ impl RepeatGuard {
 
     /// Records one call's outcome and returns a note to append to its result,
     /// if any. A success clears every count, unless the tool is bookkeeping.
+    /// The same failing edit keeps its count until a file changes: looking
+    /// at the file again does not make it fit.
     pub fn observe(&mut self, tool: &str, arguments: &str, failed: bool) -> Option<String> {
         if !failed && Self::NOT_PROGRESS.contains(&tool) {
             return None;
         }
         if !failed {
-            self.failures.clear();
-            self.worst = None;
             if Self::CHANGES.contains(&tool) {
+                self.failures.clear();
+                self.worst = None;
                 self.denials = 0;
+            } else {
+                let lasts = |tool: &str| Self::CHANGES.contains(&tool);
+                self.failures.retain(|(tool, _), _| lasts(tool));
+                self.worst = self.worst.take().filter(|(tool, _)| lasts(tool));
             }
             return None;
         }
@@ -282,7 +288,7 @@ impl RepeatGuard {
             .filter(|(_, count)| *count >= Self::STOP_AT)
         {
             return Some(format!(
-                "Stopped: the model sent the same failing `{tool}` call {count} times without any call succeeding. The last error is in the tool output above; rephrase the task or try a stronger model."
+                "Stopped: the model sent the same failing `{tool}` call {count} times. The last error is in the tool output above; rephrase the task or try a stronger model."
             ));
         }
         if let Some((tool, count)) = self
@@ -698,6 +704,18 @@ mod tests {
         guard.observe_result("write", "{}", "e", "written");
         guard.observe_result("pwsh", "{}", "c", "exit=0 duration=7ms\nok");
         assert!(guard.circling().is_some());
+    }
+
+    #[test]
+    fn the_same_failing_edit_counts_on_between_looks_until_a_file_changes() {
+        let mut guard = RepeatGuard::default();
+        for _ in 0..2 {
+            assert_eq!(guard.observe("edit", "{\"a\":1}", true), None);
+            guard.observe("read", "{}", false);
+        }
+        assert!(guard.observe("edit", "{\"a\":1}", true).is_some());
+        guard.observe("edit", "{\"a\":2}", false);
+        assert_eq!(guard.observe("edit", "{\"a\":1}", true), None);
     }
 
     #[test]

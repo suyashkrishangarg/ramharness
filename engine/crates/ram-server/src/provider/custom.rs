@@ -93,12 +93,14 @@ fn check(name: &str, custom: &Custom) -> Result<(), String> {
         return Err(format!("{name} is built in; choose another name"));
     }
     let address = reqwest::Url::parse(&custom.base_url)
-        .map_err(|err| format!("{name}: {:?} is not an address: {err}", custom.base_url))?;
-    if !matches!(address.scheme(), "http" | "https") || address.host_str().is_none() {
-        return Err(format!(
-            "{name}: the address must start with https:// or http://"
-        ));
-    }
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https") && url.host_str().is_some())
+        .ok_or_else(|| {
+            format!(
+                "{name}: {:?} is not an address; write it like https://api.example.com/v1",
+                custom.base_url
+            )
+        })?;
     if !address.username().is_empty() || address.password().is_some() {
         return Err(format!("{name}: leave the key out of the address"));
     }
