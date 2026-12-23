@@ -81,9 +81,12 @@ pub struct RepeatGuard {
     results: HashMap<(String, String), Seen>,
     /// The tool calls whose output the model still sees in full.
     visible: HashSet<String>,
-    /// What earlier searches of one place did not find, and how many since
-    /// then asked for nothing else.
-    absent: HashMap<String, (HashSet<String>, u32)>,
+    /// What earlier searches of one place did not find.
+    absent: HashMap<String, HashSet<String>>,
+    /// The lines earlier searches found, and the call that showed each.
+    found: HashMap<String, String>,
+    /// Searches in a row that showed nothing new.
+    idle: u32,
     /// The look that came back the same most recently, and how often.
     looked: Option<(String, u32)>,
     /// How often the model was asked to stop and think this turn.
@@ -179,16 +182,16 @@ impl RepeatGuard {
         let output = &without_duration(output);
         if Self::CHANGES.contains(&tool) {
             self.absent.clear();
+            self.found.clear();
         }
-        if tool == "grep" && output.starts_with("no matches for ") {
-            if let Some(count) = self.known_absent(arguments) {
-                self.looked = Some((tool.to_string(), count));
-                return Some(format!(
-                    "{output}\n[ramharness] Your earlier searches here already showed that: nothing with these names is in it. Search a wider folder, or read the code that calls or imports it."
-                ));
-            }
-            return None;
+        let search = (tool == "grep").then(|| self.search_note(arguments, call_id, output));
+        if let Some(note) = &search
+            && output.starts_with("no matches for ")
+        {
+            return note.map(|note| format!("{output}\n{note}"));
         }
+        let note = search.flatten();
+        let news = note.map(|note| format!("{output}\n{note}"));
         let seen = match self.results.get_mut(&key) {
             Some(seen) if seen.output == *output => seen,
             _ => {
@@ -208,7 +211,7 @@ impl RepeatGuard {
                         count: 1,
                     },
                 );
-                return None;
+                return news;
             }
         };
         seen.count += 1;
@@ -220,7 +223,7 @@ impl RepeatGuard {
         // Any call can be part of a circle (write, run, search, again), but a
         // command may be waiting for something: it gets far more tries.
         if Self::LOOKS.contains(&tool) {
-            self.looked = Some((tool.to_string(), count));
+            self.looked = Some((tool.to_string(), count.max(self.idle)));
         } else if !Self::NOT_PROGRESS.contains(&tool) {
             let count = if count < Self::STOP_RUNNING_AT {
                 count.min(Self::STOP_LOOKING_AT - 1)
@@ -235,7 +238,7 @@ impl RepeatGuard {
             ));
         }
         if !visible || output.len() < Self::SHORT {
-            return None;
+            return news;
         }
         let mut text = format!(
             "[ramharness] Exactly the same output as your earlier identical `{tool}` call. It is still in the conversation above, so it is not repeated here."
@@ -248,14 +251,57 @@ impl RepeatGuard {
         Some(text)
     }
 
-    /// Records a search that found nothing. When earlier ones in the same
-    /// place already ruled out all it asks for, how many did so in a row: a
-    /// 35B model sent one list of names 12 times, each time in another order
-    /// or with one more (2026-12-23).
-    fn known_absent(&mut self, arguments: &str) -> Option<u32> {
-        let mut place: serde_json::Value = serde_json::from_str(arguments).ok()?;
-        let pattern = place.as_object_mut()?.remove("pattern")?;
-        let pattern = pattern.as_str()?;
+    /// Records a search, and says so when it showed nothing new. A 35B model
+    /// sent one list of names 12 times, each time in another order or with
+    /// one more (2026-12-23): the same call never came twice.
+    fn search_note(&mut self, arguments: &str, call: &str, output: &str) -> Option<&'static str> {
+        let (known, note) = if output.starts_with("no matches for ") {
+            (
+                self.known_absent(arguments),
+                "[ramharness] Your earlier searches here already showed that: nothing with these names is in it. Search a wider folder, or read the code that calls or imports it.",
+            )
+        } else {
+            let mut known = true;
+            // The first line counts the matches.
+            for line in output.lines().skip(1) {
+                known &= self
+                    .found
+                    .get(line)
+                    .is_some_and(|earlier| self.visible.contains(earlier));
+                self.found
+                    .entry(line.to_string())
+                    .and_modify(|earlier| {
+                        if !self.visible.contains(earlier) {
+                            *earlier = call.to_string();
+                        }
+                    })
+                    .or_insert_with(|| call.to_string());
+            }
+            (
+                known,
+                "[ramharness] Nothing new: your earlier searches showed every line of this. Read one of these places, or try something else.",
+            )
+        };
+        self.idle = if known { self.idle.max(1) + 1 } else { 1 };
+        if !known {
+            return None;
+        }
+        self.looked = Some(("grep".to_string(), self.idle));
+        Some(note)
+    }
+
+    /// Whether earlier searches of the same place already ruled out all that
+    /// this one, which found nothing, asks for.
+    fn known_absent(&mut self, arguments: &str) -> bool {
+        let Ok(mut place) = serde_json::from_str::<serde_json::Value>(arguments) else {
+            return false;
+        };
+        let Some(serde_json::Value::String(pattern)) = place
+            .as_object_mut()
+            .and_then(|place| place.remove("pattern"))
+        else {
+            return false;
+        };
         let plain = |text: &str| {
             text.chars()
                 .all(|c| c.is_alphanumeric() || " _".contains(c))
@@ -263,10 +309,10 @@ impl RepeatGuard {
         // `a|b` asks for two things; a group is one.
         let whole = place["fixed_strings"] == true || pattern.contains(['(', '[', '\\']);
         let asked: Vec<&str> = match whole {
-            true => vec![pattern],
+            true => vec![&pattern],
             false => pattern.split('|').collect(),
         };
-        let (absent, count) = self.absent.entry(place.to_string()).or_default();
+        let absent = self.absent.entry(place.to_string()).or_default();
         // Without `Tuple` there is no `print_Tuple` either.
         let known = asked.iter().all(|asked| {
             absent.contains(*asked)
@@ -276,8 +322,7 @@ impl RepeatGuard {
                         .any(|old| plain(old) && asked.contains(old.as_str()))
         });
         absent.extend(asked.iter().copied().map(String::from));
-        *count = if known { *count + 1 } else { 1 };
-        known.then_some(*count)
+        known
     }
 
     /// Repeats of one call after which the model is asked to stop and think.
@@ -312,9 +357,7 @@ impl RepeatGuard {
         for seen in self.results.values_mut() {
             seen.count = seen.count.min(2);
         }
-        for (_, count) in self.absent.values_mut() {
-            *count = (*count).min(2);
-        }
+        self.idle = self.idle.min(2);
         self.worst = None;
         self.looked = None;
         Some(format!(
@@ -670,7 +713,26 @@ mod tests {
         }
         assert!(search(&mut guard, "other|def Tuple").is_some());
         assert!(guard.circling().is_some());
+        // Lines it has seen, asked for in other words, are no news either.
+        let mut guard = RepeatGuard::default();
+        guard.set_visible(HashSet::from(["c".to_string()]));
+        let mut find = |pattern: &str, lines: &str| {
+            let arguments = serde_json::json!({ "pattern": pattern }).to_string();
+            guard.observe_result("grep", &arguments, "c", &format!("n match(es)\n{lines}"))
+        };
+        assert_eq!(find("a|b", "f:1:a\nf:2:b\n"), None);
+        let note = find("b", "f:2:b\n").expect("a note");
+        assert!(
+            note.contains("f:2:b\n") && note.contains("Nothing new"),
+            "{note}"
+        );
+        assert_eq!(find("b|c", "f:2:b\nf:3:c\n"), None);
+        for pattern in ["c", "c|b", "a"] {
+            assert!(find(pattern, "f:3:c\n").is_some());
+        }
+        assert!(guard.circling().is_some());
         // A new name, or a changed file, is a new question.
+        let mut guard = RepeatGuard::default();
         assert_eq!(search(&mut guard, "list"), None);
         guard.observe_result("edit", "{}", "e", "edited");
         assert_eq!(search(&mut guard, "Tuple"), None);
