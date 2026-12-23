@@ -2699,3 +2699,17 @@ At every checkpoint:
   approvals that say what a call is for and show the change itself. The terminal shows the whole command
   before it asks, with control characters made visible; it was cut to one line.
 - The benchmark dropped an answer of OpenCode over a file named `nul`: fixed, and that task is run again.
+
+### v0.4.6 and after, 23 December 2026
+
+- v0.4.6 is published: 46 files, each one fetched once to check it.
+- An edit or a patch that changes nothing is refused with a hint. The patch used to count as done.
+- A path outside the project that ends like one of its files is answered with the right path, and no longer
+  counts as a refusal. A 30B model's five guessed folders had ended its turn after 64 seconds.
+- The same failing edit keeps its count while the model reads in between, until a file changes. A 35B model
+  had sent one edit four times that way.
+- `ram-core` lost four dependencies it did not use; one program finder and one output reader are left of two.
+- The app: three sets of code colours, teammates in the Tasks panel with a line to each, and plain words for a
+  provider's bad address. Adding, renaming and removing a provider was tried in the real app; its key is gone
+  from the credential store afterwards.
+- One terminal test waited fixed times and failed once in CI. It now waits for the answers.

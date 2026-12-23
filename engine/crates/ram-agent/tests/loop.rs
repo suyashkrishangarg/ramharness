@@ -513,7 +513,7 @@ async fn the_same_failing_call_is_flagged_then_the_turn_stops() {
     assert!(
         summary
             .message
-            .starts_with("Stopped: the model sent the same failing `read` call 5 times without"),
+            .starts_with("Stopped: the model sent the same failing `read` call 5 times."),
         "{}",
         summary.message
     );
