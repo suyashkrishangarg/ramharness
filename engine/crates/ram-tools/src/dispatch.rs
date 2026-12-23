@@ -1177,14 +1177,19 @@ fn shell_result(
                     "It printed nothing. The Unix programs that come with Git (sed, awk, find and \
                      others) cannot run here; use PowerShell or the file tools."
                 } else {
-                    "Inspect stderr, fix the command, then retry."
+                    "It printed nothing. Run it so that it says what went wrong."
                 },
             ))
         }
     } else {
         None
     };
-    if let Some(failure) = &failure {
+    // The exit code is on the first line, and what went wrong is in the output.
+    let said = failure
+        .as_ref()
+        .is_some_and(|failure| failure.code == ToolErrorCode::CommandFailed)
+        && !(outcome.stdout.trim_ascii().is_empty() && outcome.stderr.trim_ascii().is_empty());
+    if let Some(failure) = failure.as_ref().filter(|_| !said) {
         if !output.ends_with('\n') {
             output.push('\n');
         }

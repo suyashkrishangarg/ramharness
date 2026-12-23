@@ -137,10 +137,11 @@ fn shells() -> Value {
     Value::Array(found)
 }
 
+/// Whether files can be made in `root`, or where it will be made.
 fn probe_write(root: &Path) -> bool {
-    if !root.is_dir() {
+    let Some(root) = root.ancestors().find(|dir| dir.is_dir()) else {
         return false;
-    }
+    };
     let probe = root.join(format!(".doctor-probe-{}", std::process::id()));
     match std::fs::write(&probe, b"ramharness") {
         Ok(()) => {
@@ -174,6 +175,7 @@ mod tests {
         assert_eq!(report["provider"]["name"], "echo");
         assert_eq!(report["provider"]["configured"], true);
         assert_eq!(report["paths"]["root_writable"], true);
+        assert!(probe_write(&temp.path().join("not/made/yet")));
         assert_eq!(report["engine"]["protocol"], PROTOCOL_NAME);
         assert_eq!(report["engine"]["schema_version"]["major"], 1);
         assert!(report["sandbox"]["backends"].is_array());

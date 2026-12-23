@@ -41,7 +41,7 @@ mod usage;
     name = "ramharness",
     bin_name = "ramharness",
     version,
-    about = "ramharness — headless agent runtime",
+    about = "An AI agent that works on your files. Without a command, it opens the chat.",
     arg_required_else_help = true
 )]
 struct TopCli {
@@ -56,17 +56,16 @@ struct TopCli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Run one prompt through the engine runtime and stream its events.
+    /// Do one task and print what happens, for scripts.
     Run(RunArgs),
 
-    /// Talk with the agent in an interactive terminal UI (Design.md). Takes
-    /// the same options as `run`; the prompt is optional.
+    /// Talk with the agent here in the terminal. The first message is optional.
     Chat(RunArgs),
 
-    /// Serve the JSON-RPC control plane on stdio or a Unix domain socket.
+    /// Serve editors, apps and SDKs over JSON-RPC.
     Serve(ServeArgs),
 
-    /// Restore the workspace to a checkpoint taken before a turn changed files.
+    /// Put the files back as they were before a turn changed them.
     Rewind(RewindArgs),
 
     /// Replace this binary with the newest release, after checking its
@@ -84,13 +83,13 @@ enum Command {
         json: bool,
     },
 
-    /// Print environment, sandbox, shell and provider diagnostics.
+    /// Check that everything it needs is there: a model, the sandbox, shells.
     Doctor(DoctorArgs),
 
-    /// Run one non-interactive turn (an alias of `run` with exec-style flags).
+    /// The same as `run`, with the flags other agents' `exec` takes.
     Exec(Box<ExecCli>),
 
-    /// List recently updated durable sessions.
+    /// List recent sessions.
     Sessions {
         /// Maximum number of sessions to print.
         #[arg(long, default_value_t = 20)]
@@ -152,7 +151,7 @@ enum Command {
         root: Option<PathBuf>,
     },
 
-    /// Replay the durable event log for one session.
+    /// Show everything that happened in one session.
     Log {
         /// Session (thread) id.
         session_id: String,
@@ -170,11 +169,10 @@ enum Command {
         root: Option<PathBuf>,
     },
 
-    /// Build, inspect or query the local retrieval index.
+    /// Build or search an index of the files here.
     Index(IndexArgs),
 
-    /// Check a harness variant file: prints it normalized, or the error
-    /// (ADR 0024).
+    /// Check a file with settings for one model (a variant).
     VariantCheck {
         /// The variant file.
         file: PathBuf,
@@ -232,6 +230,17 @@ enum Command {
         json: bool,
     },
 
+    /// The keys of the providers, kept in this computer's credential store and
+    /// shared by the terminal, the desktop app and VS Code. Without an action,
+    /// list them.
+    Keys {
+        #[command(subcommand)]
+        action: Option<KeyAction>,
+        /// Print one JSON object instead of text.
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Use your ChatGPT plan: sign in once in the browser, and its models are
     /// `chatgpt:MODEL`. Without an action, show who is signed in.
     #[command(name = "chatgpt")]
@@ -262,6 +271,24 @@ enum ChatGptAction {
     Use {
         /// Its email, or the id `ramharness chatgpt` shows.
         account: String,
+    },
+}
+
+#[derive(Debug, clap::Subcommand)]
+enum KeyAction {
+    /// Save a key. It is asked for, or read from a pipe, so it stays out of
+    /// the shell's history. A second one takes over when the first is at its
+    /// limit.
+    Add {
+        /// The provider, such as nvidia, gemini, openai or openrouter.
+        provider: String,
+    },
+    /// Forget the saved keys of a provider.
+    Remove {
+        provider: String,
+        /// Only the key that ends like this.
+        #[arg(long)]
+        ending: Option<String>,
     },
 }
 
@@ -703,10 +730,11 @@ impl RoutingArgs {
                 None => ProviderSpec::parse_route(route),
             },
             (None, None) if default_provider.is_empty() => anyhow::bail!(
-                "no model is set up. Set a key such as NVIDIA_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY \
-                 or OPENROUTER_API_KEY, use your ChatGPT plan with `ramharness chatgpt login`, add a \
-                 server with `ramharness providers add`, or use a local \
-                 one with `--provider ollama`"
+                "no model is set up. Pick one:\n  \
+                 ramharness keys add nvidia     a key from build.nvidia.com; or gemini, openai, openrouter\n  \
+                 ramharness chatgpt login       your ChatGPT plan\n  \
+                 ramharness providers add       a server of your own\n  \
+                 ramharness --provider ollama   models on this computer"
             ),
             (None, None) => ProviderSpec::parse(default_provider, model),
         }
@@ -883,9 +911,9 @@ struct DoctorArgs {
     #[arg(long)]
     json: bool,
 
-    /// Provider to report on: echo or nim.
-    #[arg(long, default_value = "echo")]
-    provider: String,
+    /// Provider to report on; by default the one a session would use.
+    #[arg(long)]
+    provider: Option<String>,
 
     /// Model id to report on.
     #[arg(long)]
@@ -1002,7 +1030,15 @@ fn main() -> std::process::ExitCode {
     // clap owns usage errors: help and version print to stdout and exit 0,
     // a malformed command line prints to stderr and exits 2. Both match the
     // documented codes, so parsing happens before the engine starts.
-    let top_cli = match parse_cli(std::env::args_os()) {
+    let mut typed: Vec<_> = std::env::args_os().collect();
+    // Typed alone it opens the chat; a script gets the help instead.
+    if typed.len() == 1
+        && std::io::IsTerminal::is_terminal(&std::io::stdin())
+        && std::io::IsTerminal::is_terminal(&std::io::stdout())
+    {
+        typed.push("chat".into());
+    }
+    let top_cli = match parse_cli(typed) {
         Ok(cli) => cli,
         Err(err) => return clap_exit(&err),
     };
@@ -1074,6 +1110,7 @@ fn main() -> std::process::ExitCode {
             Command::Models { provider, json } => list_models(provider.as_deref(), json).await?,
             Command::Permissions(args) => list_permissions(&args)?,
             Command::Providers { action, json } => providers(action, json)?,
+            Command::Keys { action, json } => keys(action, json)?,
             Command::ChatGpt { action, json } => chatgpt(action, json).await?,
         }
         Ok(())
@@ -1990,7 +2027,8 @@ fn providers(action: Option<ProviderAction>, json: bool) -> anyhow::Result<()> {
             let key = variable(&name, &own);
             custom::put(&home, &name, own).map_err(anyhow::Error::msg)?;
             println!(
-                "added {name}. If it needs a key, set {key}. `ramharness models {name}` lists its models"
+                "added {name}. If it needs a key: `ramharness keys add {name}`, or set {key}. \
+                 `ramharness models {name}` lists its models"
             );
         }
         Some(ProviderAction::Remove { name }) => {
@@ -2022,6 +2060,115 @@ fn providers(action: Option<ProviderAction>, json: bool) -> anyhow::Result<()> {
             }
             for (name, own) in &all {
                 println!("{name}  {}  (key: {})", own.base_url, variable(name, own));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The provider people mean by `text`: its name, or the word its key is known
+/// by (`nvidia` for `NVIDIA_API_KEY`).
+fn key_of(text: &str) -> anyhow::Result<(&'static str, &'static str)> {
+    let all = ram_server::provider::with_keys();
+    let said = text.to_ascii_lowercase();
+    let known = |variable: &str| variable.to_ascii_lowercase().replace("_api_key", "");
+    all.iter()
+        .find(|(name, variable)| *name == said || known(variable) == said)
+        .copied()
+        .ok_or_else(|| {
+            let names: Vec<&str> = all.iter().map(|(name, _)| *name).collect();
+            anyhow::anyhow!(
+                "no provider {text:?} takes a key; there are {}",
+                names.join(", ")
+            )
+        })
+}
+
+/// A key typed or pasted without showing it, or piped in.
+fn ask_key(provider: &str) -> anyhow::Result<String> {
+    use crossterm::event::Event;
+    use crossterm::event::KeyCode;
+    use crossterm::event::KeyEventKind;
+    use crossterm::event::KeyModifiers;
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        return Ok(line);
+    }
+    eprint!("Key for {provider} (paste it; it is not shown): ");
+    crossterm::terminal::enable_raw_mode()?;
+    let mut key = String::new();
+    let typed = loop {
+        match crossterm::event::read() {
+            Ok(Event::Key(press)) if press.kind != KeyEventKind::Release => match press.code {
+                KeyCode::Enter => break Ok(()),
+                KeyCode::Esc => break Err(anyhow::anyhow!("nothing was saved")),
+                KeyCode::Char('c' | 'd') if press.modifiers.contains(KeyModifiers::CONTROL) => {
+                    break Err(anyhow::anyhow!("nothing was saved"));
+                }
+                KeyCode::Backspace => {
+                    key.pop();
+                }
+                KeyCode::Char(c) => key.push(c),
+                _ => {}
+            },
+            Ok(Event::Paste(text)) => key.push_str(&text),
+            Ok(_) => {}
+            Err(err) => break Err(err.into()),
+        }
+    };
+    crossterm::terminal::disable_raw_mode()?;
+    eprintln!();
+    typed.map(|()| key)
+}
+
+fn keys(action: Option<KeyAction>, json: bool) -> anyhow::Result<()> {
+    use ram_server::provider::keys;
+    match action {
+        Some(KeyAction::Add { provider }) => {
+            let (name, variable) = key_of(&provider)?;
+            let count = keys::add(variable, &ask_key(&provider)?).map_err(anyhow::Error::msg)?;
+            match count {
+                1 => println!("saved. `ramharness models {name}` lists its models"),
+                _ => println!("saved; {name} has {count} keys now"),
+            }
+            if keys::in_environment(variable) {
+                println!("{variable} is also set in this terminal, and that one is used here");
+            }
+        }
+        Some(KeyAction::Remove { provider, ending }) => {
+            let (name, variable) = key_of(&provider)?;
+            match keys::remove(variable, ending.as_deref()).map_err(anyhow::Error::msg)? {
+                0 => anyhow::bail!("no such key is saved for {name}"),
+                1 => println!("removed the key of {name}"),
+                count => println!("removed {count} keys of {name}"),
+            }
+        }
+        None => {
+            let mut list = Vec::new();
+            for (name, variable) in ram_server::provider::with_keys() {
+                let saved = keys::saved(variable).unwrap_or_default();
+                let environment = keys::in_environment(variable);
+                if json {
+                    list.push(json!({
+                        "provider": name,
+                        "variable": variable,
+                        "saved": saved,
+                        "environment": environment,
+                    }));
+                    continue;
+                }
+                let ends: Vec<String> = saved.iter().map(|end| format!("…{end}")).collect();
+                let state = match (environment, ends.is_empty()) {
+                    (true, _) => format!("from {variable}"),
+                    (false, true) => "none".to_string(),
+                    (false, false) => format!("saved: {}", ends.join(", ")),
+                };
+                println!("{name:<12} {state}");
+            }
+            if json {
+                println!("{}", json!({ "keys": list }));
             }
         }
     }
@@ -2571,10 +2718,29 @@ fn version(json: bool) -> anyhow::Result<()> {
 fn doctor(args: DoctorArgs) -> anyhow::Result<()> {
     let root = session_root(args.root)?;
     let workspace = std::env::current_dir()?;
-    let provider =
-        ProviderSpec::parse(&args.provider, args.model.as_deref()).map_err(ServerError::from)?;
+    let routing = RoutingArgs {
+        file: None,
+        fallback: Vec::new(),
+        summarizer: None,
+        escalate_to: None,
+    };
+    let found = routing.route(
+        args.provider.as_deref(),
+        args.model.as_deref(),
+        None,
+        ProviderSpec::first_ready().map_or("", |spec| spec.name()),
+    );
+    // A provider asked for by name has to exist; having none yet is a finding.
+    let (provider, none) = match found {
+        Ok(route) => (route.provider, None),
+        Err(err) if args.provider.is_some() => return Err(err),
+        Err(err) => (ProviderSpec::Echo, Some(err.to_string())),
+    };
     let config = ServerConfig::new(root, workspace).with_provider(provider);
-    let report = ram_server::doctor::report(&config, 0);
+    let mut report = ram_server::doctor::report(&config, 0);
+    if let Some(why) = &none {
+        report["provider"] = serde_json::json!({ "configured": false, "error": why });
+    }
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
@@ -2586,19 +2752,31 @@ fn doctor(args: DoctorArgs) -> anyhow::Result<()> {
         CURRENT_SCHEMA_VERSION
     );
     println!(
-        "root {} (writable {})",
+        "sessions {}{}",
         report["paths"]["root"].as_str().unwrap_or("-"),
-        report["paths"]["root_writable"]
+        if report["paths"]["root_writable"] == true {
+            ""
+        } else {
+            " (cannot be written: sessions are not kept)"
+        }
     );
     println!(
-        "workspace {}",
+        "folder {}",
         report["paths"]["workspace"].as_str().unwrap_or("-")
     );
-    println!(
-        "provider {} (configured {})",
-        report["provider"]["name"].as_str().unwrap_or("-"),
-        report["provider"]["configured"]
-    );
+    match &none {
+        Some(why) => println!("model none: {why}"),
+        None => println!(
+            "model {}:{}{}",
+            report["provider"]["name"].as_str().unwrap_or("-"),
+            report["provider"]["model"].as_str().unwrap_or("default"),
+            if report["provider"]["configured"] == true {
+                ""
+            } else {
+                " (its key is missing)"
+            }
+        ),
+    }
     if let Some(shells) = report["shells"].as_array() {
         for shell in shells {
             println!(

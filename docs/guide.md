@@ -135,12 +135,14 @@ Each provider's address can be changed with `RAMHARNESS_<NAME>_BASE_URL`, for ex
 `RAMHARNESS_RAMINFER_BASE_URL`.
 
 ```powershell
-$env:GEMINI_API_KEY = "..."
+ramharness keys add gemini      # asks for the key; nvidia, openai and openrouter work the same way
 ramharness chat --provider gemini --model gemini-3.5-flash-lite
 ```
 
-Keys are read from the environment only. They are never written to a session log. A key variable may
-hold several keys separated by commas. When one hits its limit or is refused, the next takes over.
+A saved key is kept in this computer's credential store, and the terminal, the app and VS Code all
+use it. The variable in the table wins when it is set, for scripts and CI. Keys are never written to
+a session log. With several keys for one provider, the next takes over when one hits its limit or is
+refused.
 
 **Your ChatGPT plan** (Plus or Pro). Sign in once, and ChatGPT's models use the plan you already pay for:
 

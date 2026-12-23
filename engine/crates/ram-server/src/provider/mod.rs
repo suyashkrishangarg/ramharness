@@ -5,13 +5,14 @@
 //! - Every other one is a [`ram_agent::OpenAiChatClient`], with the agent loop
 //!   around it or, for the `chat` profile, alone ([`text`]). Requests go
 //!   straight to the provider, there is no gateway in the engine path, and the
-//!   key is read from the environment, never stored in a session.
+//!   key ([`keys`]) is never stored in a session.
 //! - [`chatgpt`] has a person's own ChatGPT sign-in in place of a key.
 
 pub mod catalog;
 pub mod chatgpt;
 pub mod custom;
 pub mod echo;
+pub mod keys;
 pub mod text;
 
 use std::path::Path;
@@ -183,6 +184,14 @@ fn family(name: &str) -> Result<Family, ProviderError> {
         .ok_or_else(|| ProviderError::Unknown(name.to_string()))
 }
 
+/// The providers that take a key, with the variable that holds it.
+pub fn with_keys() -> Vec<(&'static str, &'static str)> {
+    families()
+        .iter()
+        .filter_map(|family| Some((family.name, family.key_env?)))
+        .collect()
+}
+
 /// Whether a ChatGPT plan can be used.
 fn signed_in() -> bool {
     user_home().is_some_and(|home| chatgpt::ChatGpt::new(&home).ready())
@@ -228,7 +237,7 @@ impl ProviderSpec {
         families()
             .iter()
             .filter(|family| {
-                family.key_env.and_then(read_key).is_some()
+                family.key_env.and_then(keys::read).is_some()
                     || (family.name == chatgpt::NAME && signed_in())
             })
             .find_map(|family| Self::parse(family.name, None).ok())
@@ -290,7 +299,7 @@ impl ProviderSpec {
                 key_env,
                 key_required,
                 ..
-            } => !key_required || key_env.is_some_and(|variable| read_key(variable).is_some()),
+            } => !key_required || key_env.is_some_and(|variable| keys::read(variable).is_some()),
         }
     }
 
@@ -305,7 +314,7 @@ impl ProviderSpec {
                 key_required,
                 ..
             } => {
-                let key = key_env.and_then(read_key);
+                let key = key_env.and_then(keys::read);
                 if key.is_none() && *key_required {
                     return Err(ProviderError::MissingKey {
                         provider: name.to_string(),
@@ -1088,12 +1097,6 @@ pub fn workspace_key(workspace: &Path) -> String {
         .take(32)
         .collect();
     format!("{name}-{hash:016x}")
-}
-
-fn read_key(variable: &str) -> Option<String> {
-    std::env::var(variable)
-        .ok()
-        .filter(|value| !value.trim().is_empty())
 }
 
 /// Plugins' `bin/` folders: they go first on the shell tools' PATH.

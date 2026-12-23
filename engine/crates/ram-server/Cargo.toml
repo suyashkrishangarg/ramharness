@@ -18,6 +18,7 @@ axum = { workspace = true, default-features = false, features = [
 ] }
 futures = { workspace = true, features = ["std"] }
 jsonwebtoken = { workspace = true }
+keyring = { workspace = true }
 ram-agent = { workspace = true }
 ram-checkpoint = { workspace = true }
 ram-computer = { workspace = true }

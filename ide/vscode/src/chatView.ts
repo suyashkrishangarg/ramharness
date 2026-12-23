@@ -2,7 +2,7 @@
 // The session logic is in session.ts, the page in media/.
 
 import * as vscode from 'vscode';
-import { Command, Provider, commands, models } from './cli';
+import { Command, Provider, addKey, commands, keyProviders, models } from './cli';
 import { Diffs, activeContextBlock } from './editor';
 import { AgentSession, Approval, Question } from './session';
 import { Item, verb } from './transcript';
@@ -328,7 +328,7 @@ export class ChatView implements vscode.WebviewViewProvider {
   }
 
   async pickModel(): Promise<void> {
-    type Row = vscode.QuickPickItem & { route?: [string, string]; effort?: boolean };
+    type Row = vscode.QuickPickItem & { route?: [string, string]; effort?: boolean; key?: boolean; plan?: boolean };
     const pick = vscode.window.createQuickPick<Row>();
     const provider = this.config.get<string>('provider') ?? '';
     const model = this.config.get<string>('model') ?? '';
@@ -343,6 +343,13 @@ export class ChatView implements vscode.WebviewViewProvider {
           const used = p.name === provider && m.id === model;
           list.push({ label: m.name ?? m.id, description: [m.name && m.name !== m.id ? m.id : '', used ? 'in use' : ''].filter(Boolean).join(' · '), route: [p.name, m.id] });
         }
+      }
+      list.push(
+        { label: 'More models', kind: vscode.QuickPickItemKind.Separator },
+        { label: '$(key) Add a provider key…', description: 'NVIDIA, Gemini, OpenAI, OpenRouter', key: true, alwaysShow: true },
+      );
+      if (!providers.some((p) => p.name === 'chatgpt')) {
+        list.push({ label: '$(account) Sign in with ChatGPT…', description: 'use the plan you already pay for', plan: true, alwaysShow: true });
       }
       return list;
     };
@@ -360,7 +367,7 @@ export class ChatView implements vscode.WebviewViewProvider {
       .then((found) => {
         this.providers = found;
         fill(found);
-        if (!pick.items.length) pick.placeholder = 'No models yet. Add a provider key in the ramharness app, or start a local server.';
+        if (!found.some((p) => p.models.length)) pick.placeholder = 'No models yet: choose where they come from';
       })
       .catch((error) => this.showError(error))
       .finally(() => (pick.busy = false));
@@ -370,12 +377,43 @@ export class ChatView implements vscode.WebviewViewProvider {
     });
     pick.dispose();
     if (row?.effort) return this.pickEffort(provider);
+    if (row?.key) return this.addKey();
+    if (row?.plan) return this.signIn();
     if (!row?.route) return;
     const [name, id] = row.route;
     await this.session?.setModel(`${name}:${id}`);
     await this.save('provider', name);
     await this.save('model', id);
     this.draw();
+  }
+
+  /** Asks for a provider's key and offers its models. */
+  async addKey(): Promise<void> {
+    const list = await keyProviders(this.exe, this.folder());
+    const named: Record<string, string> = { nim: 'NVIDIA', gemini: 'Google Gemini', openai: 'OpenAI', openrouter: 'OpenRouter' };
+    const picked = await vscode.window.showQuickPick(
+      list
+        .filter((k) => k.provider !== 'compatible')
+        .map((k) => ({ label: named[k.provider] ?? k.provider, description: k.saved.length ? 'has a key' : '', name: k.provider })),
+      { title: 'Whose key?' },
+    );
+    if (!picked) return;
+    const key = await vscode.window.showInputBox({
+      title: `${picked.label} key`,
+      prompt: "Kept in this computer's credential store. The ramharness terminal and app use it too.",
+      password: true,
+      ignoreFocusOut: true,
+    });
+    if (!key?.trim()) return;
+    await addKey(this.exe, picked.name, key.trim());
+    this.providers = undefined;
+    await this.pickModel();
+  }
+
+  /** The browser sign-in, in a terminal, where it says what happens. */
+  private signIn(): void {
+    const terminal = vscode.window.createTerminal({ name: 'ChatGPT sign-in', shellPath: this.exe, shellArgs: ['chatgpt', 'login'] });
+    terminal.show();
   }
 
   private effortName(): string {
@@ -439,6 +477,11 @@ export class ChatView implements vscode.WebviewViewProvider {
       ? `The engine was not found (${this.exe}). Install ramharness, or set its full path in ramharness.path.`
       : error instanceof Error ? error.message : String(error);
     this.output.appendLine(`error: ${text}`);
+    if (/no model is set up|needs a key/.test(text)) {
+      this.post({ type: 'status', text: 'Choose a model first, then send again.', error: true });
+      void this.pickModel();
+      return;
+    }
     this.post({ type: 'status', text, error: true });
     if (!this.view?.visible || missing) {
       void vscode.window.showErrorMessage(`ramharness: ${text}`, ...(missing ? ['Get ramharness'] : [])).then((choice) => {

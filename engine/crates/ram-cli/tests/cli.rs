@@ -1191,3 +1191,39 @@ fn setup_hooks_run_for_init_only_and_maintenance() {
     let output = run(&[]);
     assert!(!output.status.success(), "run still needs a prompt");
 }
+
+/// A made-up key in a home of its own, so the entry is not one a person uses.
+#[cfg(windows)]
+#[test]
+fn a_saved_key_is_listed_by_its_end_and_removed() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let keys = |args: &[&str], typed: &str| {
+        let output = ramharness()
+            .env("RAMHARNESS_USER_HOME", home.path())
+            .env_remove("GEMINI_API_KEY")
+            .arg("keys")
+            .args(args)
+            .write_stdin(typed)
+            .output()
+            .expect("keys runs");
+        assert!(output.status.success(), "{}", stderr(&output));
+        assert!(!stdout(&output).contains("made-up"));
+        stdout(&output)
+    };
+    let saved = || {
+        let list: Value = serde_json::from_str(&keys(&["--json"], "")).expect("json");
+        let all = list["keys"].as_array().expect("a list").clone();
+        all.iter()
+            .find(|key| key["provider"] == "gemini")
+            .expect("gemini takes a key")["saved"]
+            .clone()
+    };
+    assert_eq!(saved(), json!([]));
+    keys(&["add", "gemini"], "made-up-key-aaaa\n");
+    keys(&["add", "gemini"], "made-up-key-bbbb\n");
+    assert_eq!(saved(), json!(["aaaa", "bbbb"]));
+    keys(&["remove", "gemini", "--ending", "aaaa"], "");
+    assert_eq!(saved(), json!(["bbbb"]));
+    keys(&["remove", "gemini"], "");
+    assert_eq!(saved(), json!([]));
+}

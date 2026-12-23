@@ -101,9 +101,9 @@ cargo build --release -p ramharness-cli
 Pick a model and start:
 
 ```powershell
-# Cloud
-$env:GEMINI_API_KEY = "..."
-ramharness chat --provider gemini
+# Cloud: save a key once (or use your ChatGPT plan: ramharness chatgpt login)
+ramharness keys add gemini
+ramharness
 
 # Local, with raminfer serving a model on 127.0.0.1:8080
 ramharness chat --provider raminfer
@@ -118,12 +118,13 @@ Then run `ramharness doctor` to check the sandbox, shells and keys.
 
 | Command | What it does |
 |---|---|
-| `ramharness chat` | Interactive terminal UI; or the [VS Code extension](ide/vscode/README.md) |
+| `ramharness` or `ramharness chat` | Interactive terminal UI; or the [VS Code extension](ide/vscode/README.md) |
 | `ramharness run "PROMPT"` | One turn; `--continue` or `--resume` to go on with a session |
 | `ramharness serve` | JSON-RPC server for editors, apps and SDKs |
 | `ramharness rewind` | Restore the workspace to a checkpoint |
 | `ramharness sessions`, `log ID --full` | List sessions; replay exactly what the model saw |
 | `ramharness mcp`, `connectors` | Add MCP servers, or well-known ones by name |
+| `ramharness keys add nvidia` | Save a provider's key for the terminal, the app and VS Code |
 | `ramharness providers add` | Use any OpenAI-compatible server: Groq, DeepSeek, LM Studio, your own |
 | `ramharness plugins look`, `add`, `update`, `off`, `remove` | See what a plugin or skill collection holds, and add from it |
 | `ramharness skills`, `hooks`, `commands`, `agents`, `plugins`, `permissions` | See what a session in this folder loads |

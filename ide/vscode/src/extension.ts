@@ -19,6 +19,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('ramharness.cancel', () => view.cancel()),
     vscode.commands.registerCommand('ramharness.pastChats', () => view.pickChat()),
     vscode.commands.registerCommand('ramharness.pickModel', () => view.pickModel()),
+    vscode.commands.registerCommand('ramharness.addKey', () => view.addKey()),
     vscode.commands.registerCommand('ramharness.pickMode', () => view.pickMode()),
     { dispose: () => view.dispose() },
     vscode.commands.registerCommand('ramharness.checkForUpdates', () => checkForUpdates(context, true)),

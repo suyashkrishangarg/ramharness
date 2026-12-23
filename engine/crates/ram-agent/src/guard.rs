@@ -102,6 +102,8 @@ pub struct RepeatGuard {
     /// with a denied edit (2026-12-16).
     denials: u32,
     last_denied: Option<String>,
+    /// How many commands ended in each error, since the last change to a file.
+    errors: HashMap<String, u32>,
     /// The last result of each succeeding call.
     results: HashMap<(String, String), Seen>,
     /// The tool calls whose output the model still sees in full.
@@ -157,6 +159,7 @@ impl RepeatGuard {
         }
         if !failed {
             if Self::CHANGES.contains(&tool) {
+                self.errors.clear();
                 self.failures.clear();
                 self.worst = None;
                 self.denials = 0;
@@ -179,6 +182,25 @@ impl RepeatGuard {
         (count >= Self::WARN_AT).then(|| {
             format!(
                 "\n[ramharness] This `{tool}` call has now failed {count} times. Do not send it again: read the error above and change the command or the approach."
+            )
+        })
+    }
+
+    /// Records the output of a failed command, and says so when different
+    /// commands keep ending in one error. A 30B model imported a name that
+    /// does not exist eight times, each time in another script (2026-12-23):
+    /// the same call never came twice.
+    pub fn observe_error(&mut self, output: &str) -> Option<String> {
+        let line = output
+            .lines()
+            .map(str::trim)
+            .rfind(|line| !line.is_empty() && !line.starts_with('['))
+            .filter(|line| !line.starts_with("exit="))?;
+        let count = self.errors.entry(line.to_string()).or_insert(0);
+        *count += 1;
+        (*count >= Self::WARN_AT).then(|| {
+            format!(
+                "\n[ramharness] {count} commands have now ended in this same error. Writing the command another way will not change it: look up what the error names, or do without it."
             )
         })
     }
@@ -387,7 +409,7 @@ impl RepeatGuard {
         self.asked_why += 1;
         let calls = std::mem::take(&mut self.unedited);
         Some(format!(
-            "[harness] That was {calls} calls in a row without an edit. Make no tool call in this step. Answer in a few sentences: what do you know now about the task, what is still unknown, and which place have you not looked at that could hold the answer? If you know enough to make the change, say which edit comes next; if the task needs no edit, say what is left to do."
+            "[harness] That was {calls} calls in a row without an edit. Make no tool call in this step. Answer in a few sentences: what do you know now about the task, what is still unknown, and what would settle it: something you have not run yet, a place you have not looked at, or the change itself? If the task needs no edit, say what is left to do."
         ))
     }
 
@@ -693,6 +715,26 @@ fn normalize(arguments: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn different_commands_with_one_error_are_told_so() {
+        let mut guard = RepeatGuard::default();
+        let missing = "exit=1 duration=9ms\nstderr:\nImportError: cannot import name 'a' from 'b'\n\n[cwd] /x";
+        assert!(guard.observe_error(missing).is_none());
+        assert!(guard.observe_error(missing).is_none());
+        assert!(guard.observe_error("exit=1\nNameError: x").is_none());
+        let note = guard
+            .observe_error(missing)
+            .expect("the third is one too many");
+        assert!(note.contains("3 commands"), "{note}");
+        // A command that says nothing is no pattern.
+        for _ in 0..4 {
+            assert!(guard.observe_error("exit=1 duration=9ms\n").is_none());
+        }
+        // A change to a file may fix it.
+        guard.observe("edit", "{}", false);
+        assert!(guard.observe_error(missing).is_none());
+    }
 
     #[test]
     fn a_failed_test_run_is_asked_about_once_unless_one_passed_or_the_model_looked() {

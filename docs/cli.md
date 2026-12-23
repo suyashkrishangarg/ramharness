@@ -171,8 +171,8 @@ object.
 ### `ramharness doctor [--json] [--provider NAME] [--model ID] [--root DIR]`
 
 Reports the engine and protocol version, host OS/architecture, session root and
-workspace writability, number of sessions on disk, provider name/model/base URL
-and whether its key is present, available sandbox backends, discovered shells
+workspace writability, number of sessions on disk, the model a session would start on
+(or what is missing for one) and whether its key is present, available sandbox backends, discovered shells
 and live session count. Secrets are never printed: the report says whether a
 key is configured, not what it is.
 
@@ -273,7 +273,7 @@ Any server that speaks the OpenAI Chat Completions API can answer:
 
 ```bash
 ramharness providers add groq --title Groq --url https://api.groq.com/openai/v1
-export RAMHARNESS_GROQ_API_KEY=...        # not needed for most local servers
+ramharness keys add groq                  # not needed for most local servers
 ramharness models groq
 ramharness chat --provider groq --model MODEL
 ```
@@ -285,9 +285,24 @@ models. `providers remove NAME` forgets one, and `providers [--json]` lists them
 as `NAME:MODEL`. In the desktop app they are under Settings, Providers, where the key goes to the
 computer's credential store.
 
+### Provider keys (`ramharness keys`)
+
+```bash
+ramharness keys                            # which providers have one; --json for programs
+ramharness keys add nvidia                 # asks for the key without showing it
+ramharness keys remove nvidia              # forget it; --ending 1a2b for one of several
+```
+
+Keys are kept in the computer's credential store: the Windows Credential Manager, the macOS Keychain
+or the Secret Service on Linux. The desktop app and the VS Code extension use the same entries.
+`keys add` also reads a key from a pipe, and never takes one as an argument, which would stay in the
+shell's history. A key variable (`NVIDIA_API_KEY` and so on) wins over the saved key when it is set,
+also when it is empty. A computer without a credential store, such as most servers, needs the
+variable. With `RAMHARNESS_USER_HOME` set, the saved keys are that home's own.
+
 ### Several keys for one provider
 
-A key variable may hold more than one key, separated by commas:
+Add another with `ramharness keys add`, or separate them by commas in the variable:
 
 ```bash
 export NVIDIA_API_KEY=first-key,second-key

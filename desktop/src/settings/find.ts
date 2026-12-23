@@ -38,7 +38,7 @@ export const INDEX: { page: SettingsPage; where: string; file: string; titles: s
   { page: 'hooks', where: 'Plugins', file: 'Addons', titles: ['Hooks'] },
   {
     page: 'engine', where: 'Engine', file: 'Engine',
-    titles: ['ramharness executable|path location', 'Restart engines', 'Step budget|max steps limit', 'Agent teams', 'Extra variables for the engine|environment proxy', 'Sandbox, shell and provider checks|doctor diagnostics'],
+    titles: ['ramharness executable|path location', 'Restart engines', 'Step budget|max steps limit', 'Agent teams', 'Extra variables for the engine|environment proxy', 'Check|doctor diagnostics sandbox shell health'],
   },
   { page: 'shortcuts', where: 'Keyboard', file: 'About', titles: ['Keyboard|shortcuts keys hotkeys', 'Yours to change|shortcuts rebind'] },
   { page: 'about', where: 'About', file: 'About', titles: ['Updates|version', 'Chats are stored in|folder data', 'Open source|licence license'] },

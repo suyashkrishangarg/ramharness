@@ -34,6 +34,21 @@ export function cliJson<T>(command: string, args: string[], cwd: string): Promis
   });
 }
 
+/** Saves a provider key where the terminal and the desktop app find it too. It goes through a pipe:
+ * a command line can be read by other programs. */
+export function addKey(command: string, provider: string, key: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(command, ['keys', 'add', provider], { windowsHide: true }, (error, _stdout, stderr) =>
+      error ? reject(new Error(stderr.trim() || error.message)) : resolve(),
+    );
+    child.stdin?.on('error', () => {});
+    child.stdin?.end(`${key}\n`);
+  });
+}
+
+export const keyProviders = (command: string, cwd: string): Promise<{ provider: string; saved: string[] }[]> =>
+  cliJson<{ keys: { provider: string; saved: string[] }[] }>(command, ['keys', '--json'], cwd).then((r) => r.keys);
+
 export const models = (command: string, cwd: string): Promise<Provider[]> =>
   cliJson<{ providers: Provider[] }>(command, ['models', '--json'], cwd).then((r) => r.providers.filter((p) => p.configured));
 

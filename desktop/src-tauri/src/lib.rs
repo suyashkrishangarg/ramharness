@@ -88,8 +88,15 @@ fn prepare(cmd: &mut Command) {
     own_env::restore(cmd);
 }
 
+/// The entries the engine reads too (engine/crates/ram-server/src/provider/keys.rs),
+/// so a key saved here also works in the terminal and VS Code. Another user
+/// home, as tests use, has its own.
 fn secret_entry(name: &str) -> Result<keyring::Entry, String> {
-    keyring::Entry::new(KEYRING_SERVICE, name).map_err(|err| err.to_string())
+    let service = match std::env::var("RAMHARNESS_USER_HOME") {
+        Ok(home) if !home.trim().is_empty() => format!("{KEYRING_SERVICE} {home}"),
+        _ => KEYRING_SERVICE.to_string(),
+    };
+    keyring::Entry::new(&service, name).map_err(|err| err.to_string())
 }
 
 /// The key variables of the providers the user added, as the engine names

@@ -25,6 +25,7 @@
       { "command": "ramharness.newSession", "title": "New Chat", "category": "ramharness", "icon": "$(add)" },
       { "command": "ramharness.pastChats", "title": "Past Chats", "category": "ramharness", "icon": "$(history)" },
       { "command": "ramharness.pickModel", "title": "Choose a Model", "category": "ramharness" },
+      { "command": "ramharness.addKey", "title": "Add a Provider Key", "category": "ramharness" },
       { "command": "ramharness.pickMode", "title": "Choose What It May Do", "category": "ramharness" },
       { "command": "ramharness.cancel", "title": "Stop", "category": "ramharness", "icon": "$(debug-stop)" },
       { "command": "ramharness.checkForUpdates", "title": "Check for Updates", "category": "ramharness" }

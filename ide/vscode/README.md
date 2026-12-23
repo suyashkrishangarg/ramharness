@@ -6,8 +6,9 @@ local or cloud, and runs every command in ramharness's sandbox.
 ## Requirements
 
 `ramharness` on your PATH, or its full path in the `ramharness.path` setting. See the main
-[README](https://github.com/suyashkrishangarg/ramharness#quick-start) to install it, and set your
-provider's key (for example `GEMINI_API_KEY`) in the environment VS Code starts with.
+[README](https://github.com/suyashkrishangarg/ramharness#quick-start) to install it. Then click the
+model under the message box: it lists what you have set up, and **Add a provider key** or **Sign in
+with ChatGPT** adds more. Keys saved in the ramharness terminal or app work here too.
 
 ## Use
 

@@ -179,7 +179,7 @@ export function Providers() {
     void store.loadCatalog();
   };
   return (
-    <Page title="Providers" lead="Where models come from. Keys are kept in this computer's credential store, never in a file, and handed only to the engine this app starts.">
+    <Page title="Providers" lead="Where models come from. Keys are kept in this computer's credential store, never in a file. The ramharness terminal and VS Code extension use the same ones.">
       <ChatGpt />
       <Section title="Your own" lead="Any server that speaks the OpenAI Chat Completions API, in the cloud or on this computer." action={form === null && <button className="btn sm" onClick={() => setForm('')}><Icon.Plus size={13} /> Add a provider</button>}>
         {form === '' && <ServerForm onDone={() => setForm(null)} />}
