@@ -126,7 +126,7 @@ impl Shell {
 /// drive too. Off Windows, and wherever PowerShell got there, nothing happens.
 pub const POWERSHELL_LOCATION: &str = concat!(
     "& { $d = [Environment]::CurrentDirectory; ",
-    "if ([IO.Path]::DirectorySeparatorChar -ne '\\' -or $PWD.ProviderPath.TrimEnd('\\') -eq $d.TrimEnd('\\')) { return }; ",
+    "if ([IO.Path]::DirectorySeparatorChar -ne '\\' -or ([string]$PWD.ProviderPath).TrimEnd('\\') -eq $d.TrimEnd('\\')) { return }; ",
     "$r = $d; while ($true) { $up = [IO.Path]::GetDirectoryName($r); if (-not $up) { break }; ",
     "try { $null = [IO.Directory]::GetDirectories($up) } catch { break }; $r = $up }; ",
     "try { $null = New-PSDrive -Name work -PSProvider FileSystem -Root $r -Scope Global -ErrorAction Stop; ",

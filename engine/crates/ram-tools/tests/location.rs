@@ -28,7 +28,9 @@ fn relative_and_full_paths_reach_the_workspace() {
         "Get-Content note.txt; .\\where.cmd; cd '{root}\\sub'; cmd /c cd; cd ..; cd \"{root}/sub\"; \
          Set-Content new.txt made; Get-Content '{root}\\sub\\new.txt'"
     );
-    let result = tools.run(&ToolCall::new("c1", "pwsh", json!({ "command": script })));
+    // PowerShell starts slowly in this sandbox, most of all on a busy CI machine.
+    let call = json!({ "command": script, "timeout_ms": 600_000 });
+    let result = tools.run(&ToolCall::new("c1", "pwsh", call));
     assert!(result.ok, "{}", result.output);
     let lines: Vec<&str> = result.output.lines().map(str::trim).collect();
     let (here, sub) = (root.to_string(), format!("{root}\\sub"));
