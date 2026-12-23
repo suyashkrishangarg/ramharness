@@ -1,19 +1,16 @@
-## What's new in v0.4.6
+## What's new in v0.4.7
 
 **The agent**
 
-- When a test fails with a change and passes without it, or when code was changed and none of the project's tests were run, ramharness asks the model to look before the turn ends.
-- An edit or a patch that changes nothing is refused, with a hint. A patch like that used to count as done, and some models sent it again and again.
-- `/src/main.rs` finds the project's file when the drive has no such file, and `/c/Users/...` works on Windows.
-- A few refused calls no longer end a turn that is making progress.
-- Undo points are taken even when a temporary file goes away at the wrong moment.
-- Less is read twice when a model is asked to stop and think: its tools stay, and so does the provider's cache.
+- **A dropped connection no longer ends a turn.** When a provider closes an answer before it begins, ramharness asks again. It used to take that as an empty reply.
+- A path outside the project that ends like one of its files is answered with the right path. A few wrong guesses used to end the turn as "refused".
+- The same failing edit is counted while the model reads in between, so it is told sooner to try something else.
 
-**The app, the terminal and VS Code**
+**The app**
 
-- **Approvals say what a command is for**, in the model's words, above the command itself.
-- **An edit that needs your approval shows the change**, line by line.
-- The terminal shows the whole command before it asks, not only its first line.
+- **Teammates in the Tasks panel.** With agent teams on, you see who is working and can write to each one.
+- **Code colours**: Moss, Classic or Plain, in Settings, General.
+- A provider's bad address is explained in plain words.
 
 ## Install (Windows 10/11, x64)
 
