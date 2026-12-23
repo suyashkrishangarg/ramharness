@@ -91,6 +91,10 @@ pub struct RepeatGuard {
     looked: Option<(String, u32)>,
     /// How often the model was asked to stop and think this turn.
     steered: u32,
+    /// Looks in a row, with no edit and no command between them.
+    looking: u32,
+    /// How often the model was asked where all its looking leads.
+    asked_why: u32,
 }
 
 /// A call's result, and how often it came back the same.
@@ -118,6 +122,11 @@ impl RepeatGuard {
     /// The same failing edit keeps its count until a file changes: looking
     /// at the file again does not make it fit.
     pub fn observe(&mut self, tool: &str, arguments: &str, failed: bool) -> Option<String> {
+        if Self::LOOKS.contains(&tool) {
+            self.looking += 1;
+        } else if !Self::NOT_PROGRESS.contains(&tool) {
+            self.looking = 0;
+        }
         if !failed && Self::NOT_PROGRESS.contains(&tool) {
             return None;
         }
@@ -328,6 +337,11 @@ impl RepeatGuard {
     /// Repeats of one call after which the model is asked to stop and think.
     pub const STEER_AT: u32 = 4;
 
+    /// Looks in a row after which the model is asked where they lead: a 35B
+    /// model whose fix did not work read 130 places one after another, no two
+    /// the same, until its steps ran out (2026-12-23).
+    pub const WANDERS_AT: u32 = 30;
+
     /// How often a turn is steered out of a circle before it is given up.
     pub const STEERS: u32 = 3;
 
@@ -336,6 +350,21 @@ impl RepeatGuard {
     /// known break it. The tools stay in the request: taking them out changes
     /// its first bytes, and the provider reads the whole conversation anew.
     pub fn circling(&mut self) -> Option<String> {
+        self.circle().or_else(|| self.wandering())
+    }
+
+    fn wandering(&mut self) -> Option<String> {
+        if self.looking < Self::WANDERS_AT || self.asked_why >= Self::STEERS {
+            return None;
+        }
+        self.asked_why += 1;
+        let looks = std::mem::take(&mut self.looking);
+        Some(format!(
+            "[harness] You have looked at {looks} places in a row and tried nothing in between. Make no tool call in this step. Answer in a few sentences: what do you know now about the task, what is still unknown, and which one edit or command would settle it? If the task is to read all this, say what is left to read."
+        ))
+    }
+
+    fn circle(&mut self) -> Option<String> {
         if self.steered >= Self::STEERS {
             return None;
         }
@@ -879,6 +908,29 @@ mod tests {
         guard.observe_result("write", "{}", "e", "written");
         guard.observe_result("pwsh", "{}", "c", "exit=0 duration=7ms\nok");
         assert!(guard.circling().is_some());
+    }
+
+    #[test]
+    fn a_long_row_of_looks_is_asked_about_until_something_is_tried() {
+        let mut guard = RepeatGuard::default();
+        let look = |guard: &mut RepeatGuard, times: u32| {
+            for n in 0..times {
+                guard.observe("read", &format!("{{\"offset\":{n}}}"), false);
+            }
+            guard.circling()
+        };
+        assert_eq!(look(&mut guard, 29), None);
+        guard.observe("todo_write", "{}", false);
+        let ask = look(&mut guard, 1).expect("asked");
+        assert!(ask.contains("30 places in a row"), "{ask}");
+        assert_eq!(look(&mut guard, 29), None);
+        guard.observe("pwsh", "{}", false);
+        assert_eq!(look(&mut guard, 29), None);
+        // It is asked three times in one turn, and never stopped for it.
+        assert!(look(&mut guard, 30).is_some());
+        assert!(look(&mut guard, 30).is_some());
+        assert_eq!(look(&mut guard, 60), None);
+        assert!(guard.stopped().is_none());
     }
 
     #[test]

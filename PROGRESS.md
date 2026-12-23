@@ -2732,3 +2732,9 @@ At every checkpoint:
   `usage`, both looked inside it, and the engine's test used a made-up shape. Both read it now.
 - The usage chart is one keyboard control (Tab, then the arrow keys) instead of up to 90. The accessibility
   check finds nothing on any page, light or dark.
+- Round h7 with those fixes: the 35B model solves 23262 with 670,084 tokens (1,018,472 before) and 15599,
+  which OpenCode and Claude Code fail with it. It loses 19783 again: its fix did not work, and it then read 130
+  places in a row, no two the same, until its 200 steps ran out (10.7 million tokens). After 30 looks without an
+  edit or a command the agent is now asked what it knows and what would settle the rest.
+- The prompt says that paths are relative and that commands start in the project. A 120B model wrote the full
+  path into every call.
