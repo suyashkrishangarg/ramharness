@@ -527,7 +527,7 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
             </button>
           )}
           {chat.busy && !canSend ? (
-            <button className="send" title="Stop (Esc)" onClick={() => void store.cancel(chat)}><Icon.Stop size={16} /></button>
+            <button className="send stop" title="Stop (Esc)" onClick={() => void store.cancel(chat)}><Icon.Stop size={16} /></button>
           ) : (
             <button className="send" title={chat.busy ? 'Send now: it reads this at its next step' : 'Send'} disabled={!canSend} onClick={() => void submit()}><Icon.ArrowUp size={17} /></button>
           )}

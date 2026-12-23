@@ -9,7 +9,7 @@ import { store } from '../lib/store';
 import { MANAGE_USAGE, modelName } from '../lib/models';
 import { speech } from '../lib/speech';
 import { ArtifactCard, InlineDiagram } from './Artifacts';
-import { CopyButton, DiffView, Markdown, confirmAction, formatDuration, formatTokens } from './common';
+import { CopyButton, DiffView, Elapsed, Markdown, confirmAction, formatDuration, formatTokens } from './common';
 import * as Icon from './icons';
 import { Bubble, UserMessage } from './UserMessage';
 
@@ -176,6 +176,7 @@ function Thinking({ item, live }: { item: Extract<Item, { kind: 'thinking' }>; l
       <button className={`steps-head ${shown ? 'open' : ''}`} onClick={() => setOpen(!open)} aria-expanded={shown}>
         <Icon.Chevron size={14} className="chev" />
         <span>{live ? 'Thinking…' : time ? `Thought for ${time}` : 'Thought it through'}</span>
+        {live && <Elapsed since={item.startedAt} />}
       </button>
       {shown && (
         <div className={`thought ${live && !open ? 'live' : ''}`} ref={box}>
@@ -398,6 +399,7 @@ export function Thread({ chat }: { chat: Chat }) {
             <Icon.Mark size={22} />
           </span>
           <span>{chat.approvals.length ? 'Waiting for your approval' : chat.questions.length ? 'Waiting for your answer' : t.activity || 'Thinking'}</span>
+          <Elapsed key={`${t.items.length}/${t.activity}`} />
         </div>
       )}
     </>

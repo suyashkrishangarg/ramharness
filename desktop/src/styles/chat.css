@@ -136,6 +136,7 @@
 .turn-end .facts { opacity: 0; transition: opacity 0.12s; }
 .turn-end:hover .facts, .turn-end.last .facts { opacity: 1; }
 .thinking { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: var(--t-m); margin: 14px 0; }
+.elapsed { color: var(--muted); font-size: var(--t-s); font-variant-numeric: tabular-nums; }
 .thinking .mark-anim { animation: sway 1.6s steps(2, jump-none) infinite; display: inline-grid; }
 @keyframes sway { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
 

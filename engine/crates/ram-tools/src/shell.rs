@@ -139,11 +139,13 @@ pub const POWERSHELL_LOCATION: &str = concat!(
     "catch { [Console]::Error.WriteLine('ramharness: PowerShell could not open ' + $d + ', so relative paths start at ' + $PWD.Path + '. Use full paths.') } }; "
 );
 
-/// `head`, `tail`, `grep` and `wc` for Windows, as much of them as is used on
-/// the output of another command.
+/// `head`, `tail`, `grep`, `wc` and `timeout` for Windows, as much of them as
+/// is used around another command.
 ///
 /// Models write them by habit. Windows has none of them, and the ones that
-/// come with Git cannot start in the sandbox and fail without a word.
+/// come with Git cannot start in the sandbox and fail without a word. Its own
+/// `timeout` only waits; ours runs the command and leaves the limit to the
+/// tool, which has one anyway.
 pub const POWERSHELL_FILTERS: &str = include_str!("filters.ps1");
 
 /// What PowerShell runs when its script comes on stdin.

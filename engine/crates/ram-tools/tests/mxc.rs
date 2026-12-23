@@ -171,6 +171,15 @@ fn pwsh_runs_through_mxc() {
     ));
     assert!(result.output.contains("two here"), "{}", result.output);
     assert!(!result.output.contains("one"), "{}", result.output);
+    let result = tools.run(&ToolCall::new(
+        "c5",
+        "pwsh",
+        json!({ "command": "timeout -k 5 10 cmd /c 'echo in time& exit 3'; \"code $LASTEXITCODE\"; 'b','a' | timeout 9s sort.exe" }),
+    ));
+    let lines: Vec<&str> = result.output.lines().map(str::trim).collect();
+    for wanted in ["in time", "code 3", "a"] {
+        assert!(lines.contains(&wanted), "{wanted}: {}", result.output);
+    }
 }
 
 #[test]

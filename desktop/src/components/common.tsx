@@ -205,6 +205,18 @@ export function formatTokens(n: number): string {
   return String(n);
 }
 
+/** How long something has been going on, once that is worth saying. */
+export function Elapsed({ since }: { since?: number }) {
+  const [start] = useState(since ?? Date.now());
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const ms = now - (since ?? start);
+  return ms < 10000 ? null : <span className="elapsed" aria-hidden="true">{formatDuration(Math.floor(ms / 1000) * 1000)}</span>;
+}
+
 export function formatDuration(ms?: number): string {
   if (ms === undefined || ms < 0) return '';
   if (ms < 1000) return `${ms}ms`;
