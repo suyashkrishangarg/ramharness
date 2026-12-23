@@ -1,18 +1,19 @@
-## What's new in v0.4.8
+## What's new in v0.4.9
 
 **The agent**
 
-- **It keeps what it has read for longer.** Old tool output was cleared too early, so a model could read the same files again and again.
-- **It sees a bug happen before it changes code**, and runs the same input again afterwards.
-- A search that shows nothing new says so, and so does an edit that only brings back an earlier one.
-- A missing test runner no longer counts as a failed test.
-- On Windows, `NAME=value command` and `export NAME=value` work in PowerShell.
+- **It gets unstuck by itself.** Thinking that goes round in circles is stopped, and a long row of searches with nothing tried is asked about. The model is told what happened and what to do next.
+- **It knows when no test ran.** A missing test runner, or a test file that was only loaded, is said clearly, with where to look instead.
+- Paths in tool calls are shorter: the prompt says that every command already starts in the project.
 
-**The app and the terminal**
+**The app**
 
-- **The share read from the prompt cache is right.** Settings, Usage, the note under a reply and `ramharness usage` always said 0%.
-- Steps say what a search looked for and which lines were read.
-- The usage chart works with Tab and the arrow keys.
+- **Skills, commands and subagents can be used from the Plugins page**: use one in a chat, open its file, or have the agent write a new one.
+- **Connectors are tidier**, with one menu for each server. Text you typed stays when a server cannot be added, a quoted path with spaces works, and a second server of the same name no longer replaces the first.
+
+**The terminal and VS Code**
+
+- Steps say what a search looked for and which lines were read, as the app does.
 
 ## Install (Windows 10/11, x64)
 
