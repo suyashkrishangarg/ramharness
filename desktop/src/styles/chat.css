@@ -128,7 +128,7 @@
 .diff .hunk { color: var(--muted); padding-left: 12px; }
 .diff .file { font-weight: 600; padding: 4px 12px; background: var(--sunk); }
 
-.note { margin: 10px 0; padding-left: 14px; border-left: 3px solid var(--line-strong); font-size: var(--t-m); color: var(--muted); }
+.note { margin: 10px 0; padding-left: 14px; border-left: 3px solid var(--line-strong); font-size: var(--t-m); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .status-line { margin: 12px 0; padding: 10px 14px; border-radius: var(--r); font-size: var(--t-m); white-space: pre-wrap; background: var(--sunk); color: var(--muted); }
 .status-line.error { background: var(--del-bg); color: var(--del); }
 .status-line .line { display: flex; gap: 10px; align-items: flex-start; }

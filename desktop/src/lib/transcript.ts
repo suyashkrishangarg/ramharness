@@ -101,6 +101,9 @@ export interface EngineEvent {
 
 const OUTPUT_LIMIT = 20000;
 const SHOWN_NOTES = new Set(['team', 'monitor', 'jobs']);
+/** What a teammate wrote, as the engine words it for the model. */
+const MATE_NOTE = /^\[message from ([^\]]+)\] (?:\[idle; its final reply\] )?([^]*)$/;
+const MATE_SPLIT = /\n\n(?=\[message from )/;
 const STEER_PREFIX = '[the user, while you worked] ';
 const STEER_SPLIT = /\n(?=\[the user, while you worked\] )/;
 
@@ -413,7 +416,10 @@ export class Transcript {
           return true;
         }
         if (!SHOWN_NOTES.has(source)) return false;
-        this.items.push({ kind: 'note', id: this.id(), source, text: message });
+        for (const part of message.split(MATE_SPLIT)) {
+          const [, name, text] = MATE_NOTE.exec(part) ?? [];
+          this.items.push({ kind: 'note', id: this.id(), source: name ?? source, text: text ?? part });
+        }
         return true;
       }
       case 'system.notice': {

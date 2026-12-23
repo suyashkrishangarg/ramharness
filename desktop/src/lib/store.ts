@@ -1340,6 +1340,18 @@ export class Store {
     await engine?.request('session/cancel', { session_id: chat.sessionId }).catch(() => undefined);
   }
 
+  /** The teammates the chat's agent started, if any. */
+  async team(chat: Chat): Promise<{ name: string; agent_type?: string | null; working: boolean }[]> {
+    const engine = this.engines.get(chat.project);
+    if (!engine || !chat.sessionId) return [];
+    return engine.request<{ members: [] }>('team/list', { session_id: chat.sessionId }).then((r) => r.members, () => []);
+  }
+
+  async writeToMate(chat: Chat, to: string, message: string): Promise<boolean> {
+    const sent = this.engines.get(chat.project)?.request('team/message', { session_id: chat.sessionId, to, message });
+    return sent ? sent.then(() => true, (e) => (this.toast(String(e), 'error'), false)) : false;
+  }
+
   async resolveApproval(chat: Chat, id: number, approve: boolean, always = false): Promise<void> {
     if (approve && always) {
       const tool = chat.approvals.find((a) => a.id === id)?.tool;

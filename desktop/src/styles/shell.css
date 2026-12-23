@@ -117,6 +117,10 @@ button.title:hover, button.title.open { background: var(--hover); }
 .todo.completed .txt { color: var(--muted); text-decoration: line-through; }
 .todo.in_progress .box { border-color: var(--accent-text); }
 .todo.in_progress .txt { font-weight: 500; }
+.team { margin-bottom: 18px; } .team .d { color: var(--muted); }
+.mate { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 2px; font-size: var(--t-m); border-bottom: 1px solid var(--line); }
+.mate .txt { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mate form { display: flex; gap: 6px; width: 100%; } .mate .input { flex: 1; min-width: 0; }
 .kv { display: grid; grid-template-columns: 100px 1fr; gap: 9px 12px; font-size: 13px; margin: 6px 0 0; }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; overflow-wrap: anywhere; }

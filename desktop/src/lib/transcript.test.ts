@@ -186,6 +186,12 @@ describe('context notes', () => {
     t.apply({ seq: 1, kind: 'context.note', payload: { source: 'team', message: 'reviewer: done' } });
     expect(t.items.map((i) => (i as { text?: string }).text)).toEqual(['reviewer: done']);
   });
+
+  it('shows who wrote, once per teammate', () => {
+    const t = new Transcript();
+    t.apply({ seq: 0, kind: 'context.note', payload: { source: 'team', message: '[message from ann] [idle; its final reply] Done.\n\nAll green.\n\n[message from bob] half way' } });
+    expect(t.items).toMatchObject([{ kind: 'note', source: 'ann', text: 'Done.\n\nAll green.' }, { kind: 'note', source: 'bob', text: 'half way' }]);
+  });
 });
 
 describe('a message that could not be sent', () => {

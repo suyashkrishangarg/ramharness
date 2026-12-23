@@ -350,7 +350,7 @@ export function Thread({ chat }: { chat: Chat }) {
             );
           case 'note':
             return (
-              <div key={it.id} className="note">{it.source}: {it.text}</div>
+              <div key={it.id} className="note"><b>{it.source}</b> {it.text}</div>
             );
           case 'status':
             return it.tone === 'error' ? <ErrorLine key={it.id} text={it.text} /> : (

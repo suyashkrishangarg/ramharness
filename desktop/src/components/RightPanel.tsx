@@ -1,6 +1,7 @@
-import { Suspense, lazy, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener';
 import type { LineNote } from '../lib/attach';
+import type { Chat } from '../lib/chat';
 import { joinPath, native } from '../lib/bridge';
 import { highlight, languageOf } from '../lib/markdown';
 import { useStore } from '../lib/store';
@@ -181,13 +182,63 @@ function Changes() {
   );
 }
 
+interface Mate { name: string; agent_type?: string | null; working: boolean }
+
+/** The agent's teammates, with a line to each. */
+function Team({ mates, chat }: { mates: Mate[]; chat: Chat }) {
+  const s = useStore();
+  const [to, setTo] = useState('');
+  const [text, setText] = useState('');
+  const send = async () => {
+    if (!text.trim() || !(await s.writeToMate(chat, to, text.trim()))) return;
+    setTo('');
+    setText('');
+  };
+  return (
+    <section className="team" aria-label="Teammates">
+      <div className="d">Teammates</div>
+      {mates.map((m) => (
+        <div key={m.name} className="mate">
+          <Icon.Bot size={15} />
+          <span className="txt">{m.name}{m.agent_type && <span className="d"> {m.agent_type}</span>}</span>
+          <span className="d">{m.working ? 'Working' : 'Waiting'}</span>
+          <button className="btn sm" aria-expanded={to === m.name} onClick={() => setTo(to === m.name ? '' : m.name)}>Write</button>
+          {to === m.name && (
+            <form onSubmit={(e) => { e.preventDefault(); void send(); }}>
+              <input className="input" autoFocus aria-label={`Message to ${m.name}`} placeholder={`Message to ${m.name}`} value={text} onChange={(e) => setText(e.target.value)} />
+              <button className="btn sm" disabled={!text.trim()}>Send</button>
+            </form>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function Tasks() {
   const s = useStore();
-  const todos = s.active()?.transcript.todos ?? [];
-  if (!todos.length) return <div className="empty-note">When the agent plans its work with a task list, you can follow it here.</div>;
+  const chat = s.active();
+  const [mates, setMates] = useState<Mate[]>([]);
+  const teams = s.settings.agentTeams;
+  useEffect(() => {
+    setMates([]);
+    if (!teams || !chat) return;
+    let on = true;
+    const look = () => void s.team(chat).then((list) => on && setMates(list));
+    look();
+    const timer = setInterval(look, 2000);
+    return () => {
+      on = false;
+      clearInterval(timer);
+    };
+  }, [teams, chat, s]);
+  const todos = chat?.transcript.todos ?? [];
+  const team = chat && mates.length > 0 && <Team mates={mates} chat={chat} />;
+  if (!todos.length) return team || <div className="empty-note">When the agent plans its work with a task list, you can follow it here.</div>;
   const done = todos.filter((t) => t.status === 'completed').length;
   return (
     <>
+      {team}
       <div className="d">{done} of {todos.length} done</div>
       {todos.map((t, i) => (
         <div key={i} className={`todo ${t.status}`}>
