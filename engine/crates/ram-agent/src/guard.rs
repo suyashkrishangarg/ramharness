@@ -451,8 +451,9 @@ pub struct TestGuard {
 }
 
 impl TestGuard {
-    /// Records one finished shell command.
-    pub fn observe(&mut self, command: &str, output: &str, failed: bool) {
+    /// Records one finished shell command, and returns a note for its result
+    /// when it looks like a test run and was none.
+    pub fn observe(&mut self, command: &str, output: &str, failed: bool) -> Option<&'static str> {
         // Whether the command's tests ran without the change.
         let mut without = None;
         for part in parts(command) {
@@ -464,15 +465,20 @@ impl TestGuard {
             } else if part.contains("git worktree") {
                 // The project as it was, in another folder: the model looked.
                 self.failing = None;
-                return;
+                return None;
             } else if runs_tests(part) {
                 without = Some(self.stashed);
             }
         }
-        let Some(without) = without else { return };
+        let without = without?;
         // Nothing ran: that says nothing about the change.
         if runner_missing(output) {
-            return;
+            return None;
+        }
+        if !failed && only_loaded(command, output) {
+            return Some(
+                "\n[ramharness] This printed nothing: a test file that is only loaded runs none of its tests. Run them the way the project does, and look for the number that passed.",
+            );
         }
         self.ran = true;
         let failed = failed || reports_failures(output);
@@ -486,6 +492,7 @@ impl TestGuard {
             self.ours = false;
             self.failing = failed.then(|| command.trim().chars().take(160).collect());
         }
+        None
     }
 
     /// What to ask, once a turn, before it ends: about a failure that is the
@@ -583,6 +590,22 @@ fn runs_tests(part: &str) -> bool {
         .any(|talk| part.to_ascii_lowercase().starts_with(talk))
         && !LOOKING.contains(&program.to_ascii_lowercase().as_str())
         && part.to_ascii_lowercase().contains("test")
+}
+
+/// Whether `command` named a test file and nothing came out. A 120B model
+/// took that for a pass, and so did [`TestGuard`] (2026-12-23).
+fn only_loaded(command: &str, output: &str) -> bool {
+    let quiet = output
+        .strip_prefix("exit=0 ")
+        .and_then(|rest| rest.split_once('\n'))
+        .is_some_and(|(_, printed)| printed.trim().is_empty());
+    // A call such as `test_x()` is a test run; `> file` keeps the output.
+    quiet
+        && !command.contains('(')
+        && !command.replace("2>&1", "").contains('>')
+        && command
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| ["test", "tests", "spec"].contains(&word.to_ascii_lowercase().as_str()))
 }
 
 /// Whether the program that runs the tests is not there. A module the code
@@ -724,6 +747,32 @@ mod tests {
         assert!(missing.contains("ran none of the project's tests"));
         let broken = ask("Traceback (most recent call last):\nNo module named 'b'");
         assert!(broken.contains("The last test run failed"));
+    }
+
+    #[test]
+    fn a_test_file_that_is_only_loaded_is_no_test_run() {
+        let root = tempfile::tempdir().expect("folder");
+        std::fs::create_dir_all(root.path().join("tests")).expect("folder");
+        let run = |command: &str, output: &str| {
+            let mut guard = TestGuard::default();
+            let note = guard.observe(command, output, false);
+            let asked = guard.unanswered(&BTreeSet::from(["a.py".to_string()]), root.path());
+            (note.is_some(), asked.is_some())
+        };
+        let silent = "exit=0 duration=9ms backend=x\n";
+        assert_eq!(
+            run("python tests/test_a.py 2>&1 | tail -3", silent),
+            (true, true)
+        );
+        assert_eq!(
+            run("pytest tests", &format!("{silent}3 passed")),
+            (false, false)
+        );
+        assert_eq!(
+            run("python -c 'from tests.test_a import f; f()'", silent),
+            (false, false)
+        );
+        assert_eq!(run("pytest tests > out.txt", silent), (false, false));
     }
 
     #[test]

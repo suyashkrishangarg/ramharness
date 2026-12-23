@@ -2738,7 +2738,9 @@ impl AgentLoop {
                 && let Some(command) = shell_command(&call.name, &call.arguments)
             {
                 let failed = status == ToolStatus::Failed;
-                guards.tests.observe(&command, &text, failed);
+                if let Some(note) = guards.tests.observe(&command, &text, failed) {
+                    text.push_str(note);
+                }
             }
             if status != ToolStatus::Completed {
                 guards.failures += 1;
