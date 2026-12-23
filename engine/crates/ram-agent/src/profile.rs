@@ -174,7 +174,8 @@ impl Profile {
             .join(", ");
         let runtime = format!(
             "You are running inside ramharness on {os}. Your working directory is {} and it \
-             is the only place you can write. Commands run inside a sandbox with your user's \
+             is the only place you can write. Write paths relative to it; every command \
+             already starts there. Commands run inside a sandbox with your user's \
              files outside the workspace read-only or hidden. Available shell tool(s): \
              {shell_names}.",
             workspace.display()
