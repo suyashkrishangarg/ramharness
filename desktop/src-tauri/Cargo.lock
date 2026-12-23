@@ -2411,7 +2411,7 @@ dependencies = [
 
 [[package]]
 name = "num-bigint"
-version = "0.4.9"
+version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367"
 dependencies = [
@@ -4921,7 +4921,7 @@ dependencies = [
 
 [[package]]
 name = "wasm-bindgen-futures"
-version = "0.4.90"
+version = "0.4.80"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5e14e0327cb5368ad60ccb22d04a9827a693c95a926d8d125e9fa39e0baec501"
 dependencies = [
