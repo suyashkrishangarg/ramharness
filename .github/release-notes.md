@@ -1,6 +1,18 @@
 ## What's new in v0.5.0
 
-We put ramharness next to OpenCode, Claude Code and Codex, gave all four the same model and the same work, and fixed whatever cost it a step.
+We put ramharness next to other coding agents, gave all of them the same model and the same work, and fixed whatever cost it a step.
+
+**On 23 real bugs we had not tuned on**, all with Nemotron 3.5 Super VL 120B:
+
+| | ramharness | OpenCode 2.6.7 | Claude Code 2.1.358 |
+|---|---|---|---|
+| Solved | 16 | 15 | 13 |
+| Tokens | 16.0 M | 22.6 M | 29.3 M |
+| Time | 1 h 56 min | 2 h 49 min | 3 h 03 min |
+
+On 14 everyday tasks with four models, it got as many right as OpenCode (47 of 56; Claude Code 42) with 1.6 M tokens against 4.1 M and 6.9 M.
+
+This compares the harnesses on one model. It does not show how Claude Code does with Claude, and one bug more or less is luck. [All numbers, and where we do not lead](https://github.com/suyashkrishangarg/ramharness/blob/main/docs/benchmarks.md).
 
 **Less wasted work**
 

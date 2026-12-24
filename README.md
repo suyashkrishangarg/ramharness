@@ -40,7 +40,7 @@ It is written in Rust and runs on Windows, Linux and macOS.
 - **Context that lasts.** A cache-stable prompt, plus four ways to free context: the agent
   clears outputs itself (keeping notes), automatic clearing, output caps, and compaction.
 - **Steer while it works.** Type during a turn and the agent reads it at its next step.
-- **Built to be measured.** The same tasks, on the same model, go through ramharness, OpenCode and Claude Code.
+- **Built to be measured.** The same tasks, on the same model, go through ramharness, OpenCode and Claude Code ([results](docs/benchmarks.md)).
   `evolve` tunes the harness for each model and keeps only changes that score better.
 - **In VS Code and Desktop.** A sidebar chat extension ([ide/vscode](ide/vscode/README.md)) with
   active-file/selection context, a diff view and undo for each turn, plus a desktop app
@@ -176,6 +176,7 @@ with sources and dates, is in [docs/comparison.md](docs/comparison.md).
 - [User guide](docs/guide.md): every feature, how it works and how to use it.
 - [CLI and protocol reference](docs/cli.md): every flag, the NDJSON schema, exit codes and the
   JSON-RPC methods.
+- [Benchmarks](docs/benchmarks.md) against OpenCode and Claude Code on the same model.
 - [Comparison](docs/comparison.md) with Claude Code, Codex CLI, Gemini CLI and OpenCode.
 - [Server and SDKs](docs/server.md): transports, authentication, multi-client sessions and
   approvals.
