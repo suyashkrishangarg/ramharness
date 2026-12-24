@@ -1,4 +1,35 @@
-## What's new in v0.4.15
+## What's new in v0.5.0
+
+We put ramharness next to OpenCode, Claude Code and Codex, gave all four the same model and the same work, and fixed whatever cost it a step.
+
+**Less wasted work**
+
+- **It knows how your project runs its tests.** When the project's own files say so (`tox.ini`, `package.json`, a Makefile, `bin/test`), the agent is told at the start instead of guessing.
+- **It stops when it is done.** After eight steps without an edit it is reminded that it may answer, and a check that already passed is not repeated in other words.
+- **An edit that breaks a file says so at once,** also without a language server.
+- **A wrong folder is an error with the nearest right one,** not "nothing found".
+- **Your environment reaches its commands.** Variables such as `PYTHONPATH`, `VIRTUAL_ENV` and `JAVA_HOME` do, keys never do. Name others in `RAMHARNESS_SANDBOX_ENV`.
+- **Rarely used tools load only when needed.** Every request is about 930 tokens smaller.
+- **It knows which programs you have,** so it does not ask first.
+- **PowerShell tables are no longer lost** when the last command of a script fails.
+- Everyday Unix commands work in PowerShell: `ls -la`, `mkdir -p a b`, `rm -rf a b`, `a || b`, `grep -A 3`.
+
+**Better at everything that is not code**
+
+- **Long web pages can be searched.** The agent looks for a phrase and gets the passages that hold it, instead of reading the page part by part.
+- **Excel files read right.** Every row shows its cell name, so formulas point at the right rows, and dates show as dates.
+- **Reports and letters stay with their sources.** The agent is told to check each claim against them, and to add no fact or promise of its own.
+- **Word files can be changed, not only made.** Placeholders, new clauses and deletions keep the look of everything else.
+
+**New things it can do**
+
+- **Answer a command that asks something.** It can type into a command that is running.
+- **Skills can run on their own.** A skill with `context: fork` works in the background as a subagent and brings back its result.
+- **One small program instead of many calls.** With two or more MCP tools, a model can write a program that calls them and get only the result.
+- Thinking stays with its steps in later messages, which providers such as DeepSeek ask for.
+- `ramharness exec` ends as soon as the answer is there, even when a background command is still running.
+
+## From v0.4.15, the day before
 
 We read how OpenCode, Codex and Claude Code work and closed the gaps we found.
 
@@ -39,45 +70,6 @@ We read how OpenCode, Codex and Claude Code work and closed the gaps we found.
 - **PDFs on the web can be read**, such as court orders, circulars and papers, and Word, Excel and PowerPoint files too.
 - **ChatGPT plans:** the requests of a chat now say which chat they belong to, so ChatGPT can reuse what it has already read. This should make long chats faster and use less of your plan.
 - The Preview and Code switch in the artifacts panel stays in one row beside a long title.
-
-## From v0.4.12
-
-- **Skills that are yours to start stay yours.** A skill with `disable-model-invocation: true` is now hidden from the model, which can no longer load it. You start it by typing `/name`.
-- **Typing `/skill words` works better.** Your words go into the skill's text where it says `$ARGUMENTS`, or after it, and the agent starts one step sooner.
-- **An agent file's `disallowedTools` count.** Those tools are taken away from that agent. Before, the line was ignored.
-- A skill without a `name` uses its folder's name instead of being skipped.
-
-## From v0.4.11
-
-- **The agent remembers what it thought.** During a task a model now gets its own thinking back between steps, so it does not have to work the same thing out again. Another model never gets it, and it is dropped once the task is done.
-- **A finished agent stops.** A model that had finished could keep checking its own work until its steps ran out. It is now told that it may answer.
-- "Edit project" is called "Edit files", which also fits a chat without a folder.
-
-## From v0.4.10, earlier the same day
-
-**Your keys, once**
-
-- **Save a key in one place and use it everywhere.** The app, the terminal and VS Code now share the keys in your computer's credential store. In the terminal: `ramharness keys add nvidia`. It asks for the key without showing it.
-- A refused key is reported in plain words.
-
-**The app**
-
-- **An easier first start.** With nothing set up, the start page offers your ChatGPT plan, a key, a local model or another server. What you typed stays in the box.
-- **A check of the setup** under Settings, Engine: model, sandbox, shells and chats, with a report you can copy.
-
-**The agent**
-
-- **It no longer empties a file by accident.** A write that would delete most of a file is stopped once and asked about.
-- **It notices when it is stuck**: after 30 steps without an edit, or when different commands keep ending in the same error, it is told to look elsewhere.
-- Fewer tokens for every failed command.
-
-**The terminal**
-
-- `ramharness` alone opens the chat, `ramharness doctor` says which model you would use, and the help is plainer.
-
-**VS Code**
-
-- With no model set up, your message used to come back as an echo. Now you choose a model, add a key or sign in with ChatGPT, and the message is sent.
 
 ## Install (Windows 10/11, x64)
 

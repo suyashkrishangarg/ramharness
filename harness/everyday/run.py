@@ -25,7 +25,7 @@ from threading import Lock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "swe"))
 
 from gateway import Gateway, Pace  # noqa: E402
-from run import HARNESSES, command_for, new_folder, remove, say, stay_awake, stop_tree  # noqa: E402
+from run import HARNESSES, command_for, new_folder, remove, say, stay_awake, stop_tree, wait_for_room  # noqa: E402
 from tasks import TASKS, decoded, words  # noqa: E402
 
 TIMEOUT = 900
@@ -154,6 +154,7 @@ def run(args) -> None:
 
     def one(job) -> None:
         trial, task, harness = job
+        wait_for_room()
         try:
             result = attempt(args, gateway, harness, task, trial)
         except Exception as err:  # noqa: BLE001 - one broken task must not end the run

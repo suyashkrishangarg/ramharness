@@ -81,6 +81,36 @@ def remove(folder: Path) -> None:
     shutil.rmtree(folder, onexc=writable)
 
 
+def free_memory() -> float:
+    """Free memory in GB; plenty where it cannot be told."""
+    if sys.platform == "win32":
+        import ctypes
+
+        # MEMORYSTATUSEX: two 32-bit numbers, then seven 64-bit ones; the second of those is what is free.
+        status = (ctypes.c_uint64 * 8)()
+        status[0] = ctypes.sizeof(status)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
+        return status[2] / 2**30
+    try:
+        found = re.search(r"MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text())
+        return int(found[1]) / 2**20 if found else 99.0
+    except OSError:
+        return 99.0
+
+
+STARTING = Lock()
+
+
+def wait_for_room(need: float = 3.0) -> None:
+    """One more agent on a full computer slows them all down, or ends them."""
+    with STARTING:
+        for _ in range(120):
+            if free_memory() >= need:
+                break
+            time.sleep(5)
+        time.sleep(1)
+
+
 def stay_awake() -> None:
     """Keeps Windows from sleeping while this process lives. Changes no setting."""
     if os.name == "nt":
@@ -436,6 +466,7 @@ def run(args) -> None:
 
     def one(job) -> None:
         trial, task, harness = job
+        wait_for_room()
         try:
             result = attempt(args, gateway, harness, task, trial)
         except Exception as err:  # noqa: BLE001 - one broken task must not end the run
