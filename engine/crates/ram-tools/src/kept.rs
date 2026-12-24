@@ -38,9 +38,13 @@ impl KeptOutputs {
         }
     }
 
-    /// Whether `path` is one of the kept outputs.
+    /// Whether `path` is one of the kept outputs. One with `..` in it never
+    /// is: where a part does not exist, it cannot be resolved for certain.
     pub fn holds(&self, path: &Path) -> bool {
-        crate::path::canonicalize_best_effort(path).starts_with(&self.dir)
+        !path
+            .components()
+            .any(|part| part == std::path::Component::ParentDir)
+            && crate::path::canonicalize_best_effort(path).starts_with(&self.dir)
     }
 
     /// Writes `text` to a new file; `None` when it cannot be written, and the
@@ -108,6 +112,7 @@ mod tests {
         assert!(one.holds(&path));
         assert!(!two.holds(&path));
         assert!(!one.holds(&path.join("../../../elsewhere.txt")));
+        assert!(!one.holds(&path.with_file_name("missing/../../elsewhere.txt")));
     }
 
     #[test]
