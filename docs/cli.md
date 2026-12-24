@@ -484,7 +484,9 @@ Network (`run`, `exec`, `serve`): commands start with the network off. `web_sear
 mode becomes `allow`) and `web_fetch` open any page. `web_fetch` reads one
 https page (or http on localhost) and returns it as text: scripts and styles are
 dropped, headings, lists, links and tables are kept, and long pages come in
-parts (`offset`, `max_chars`, default 20 000 characters). Redirects are followed
+parts (`offset`, `max_chars`, default 20 000 characters). `find` returns only the passages
+that hold a phrase, or the closest ones, with their places. The newest pages are kept for 15 minutes, so reading on
+does not download again. Redirects are followed
 up to five times, each one checked again. The page is wrapped in
 `<page-content untrusted="true">` so the model treats it as data. A session
 with a permission mode (`--permission-mode`) also gets `web_fetch`: the call is

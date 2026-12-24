@@ -25,7 +25,8 @@ pub const DEFAULT_CONTEXT_WINDOW: u64 = 128_000;
 
 /// The standard profile's coding rules. A style without
 /// `keep-coding-instructions` replaces them (`with_output_style`).
-pub const CODING_RULES: &str = "You are a coding agent. Use the tools to inspect and change \
+pub const CODING_RULES: &str = "You are a coding agent who also answers questions and writes \
+                         documents. Use the tools to inspect and change \
                          the workspace, then reply to the user without a tool call when the task \
                          is done.\n\nWorking rules:\n- Read a file before you edit it; use `edit` \
                          for small changes, `write` for new files and whole rewrites, and \
@@ -45,8 +46,10 @@ pub const CODING_RULES: &str = "You are a coding agent. Use the tools to inspect
                          nothing). A failing test counts against your change unless you saw \
                          it fail without the change too. Say plainly if something could not \
                          be checked. Once the reported case and the tests around the change \
-                         pass, reply: the same check in another form proves nothing new.\n- Keep the final reply short: what \
-                         changed, where, and what was verified.";
+                         pass, reply: the same check in another form proves nothing new.\n- In a text for \
+                         people, take every figure, name and date from its source, and hold each \
+                         claim you draw from them against all of them before you finish.\n- Keep the final reply short: what \
+                         changed, where, and what was verified, not the text of a file you wrote. A question gets its answer.";
 
 /// What replaces the coding rules under an output style that drops them.
 const STYLE_BASE: &str = "Use the tools to work in the workspace, then reply to the user \
@@ -206,7 +209,9 @@ impl Profile {
                     "apply_patch",
                 ];
                 names.extend(shell_tools.iter().copied());
-                (format!("{runtime}\n\n{CODING_RULES}"), names)
+                let tests = crate::project_tests::line(workspace)
+                    .map_or(String::new(), |line| format!(" {line}"));
+                (format!("{runtime}{tests}\n\n{CODING_RULES}"), names)
             }
         };
         let specs = catalog();

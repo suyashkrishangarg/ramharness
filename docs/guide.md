@@ -251,7 +251,7 @@ undone. Install the `.vsix` from the release with
 | `task`, `send_message` | Start a subagent, or continue a finished one (ADR 0020) |
 | `skill` | Load a skill's instructions |
 | `ask_user` | Ask you a question with options (ADR 0034) |
-| `web_fetch`, `web_search` | Read a page, search the web (§5, The network) |
+| `web_fetch`, `web_search` | Read a page, or only the passages that hold a phrase (`find`); search the web (§5, The network) |
 | `view_image` | Look at an image file (vision models) |
 | `computer` | Screenshots, mouse and keyboard (`--computer-use`) |
 | `lsp` | Go to definition, references, hover, symbols, diagnostics |

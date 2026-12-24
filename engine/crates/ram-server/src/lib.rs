@@ -40,6 +40,7 @@ pub mod team;
 mod title;
 pub mod transport;
 pub mod web;
+mod web_find;
 pub mod web_search;
 pub mod worktree;
 

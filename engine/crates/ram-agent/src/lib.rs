@@ -45,6 +45,7 @@ pub mod plan_exit;
 pub mod plugins;
 pub mod profile;
 pub mod program;
+mod project_tests;
 pub mod prompt_shell;
 mod repair;
 pub mod responses;

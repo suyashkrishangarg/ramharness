@@ -127,7 +127,13 @@ fn attribute(tag: &BytesStart<'_>, name: &[u8]) -> Option<String> {
     tag.attributes()
         .flatten()
         .find(|attribute| attribute.key.local_name().as_ref() == name)
-        .map(|attribute| String::from_utf8_lossy(&attribute.value).into_owned())
+        .map(|attribute| {
+            let value = String::from_utf8_lossy(&attribute.value).into_owned();
+            match quick_xml::escape::unescape(&value) {
+                Ok(plain) => plain.into_owned(),
+                Err(_) => value,
+            }
+        })
 }
 
 /// The paragraphs of a Word or PowerPoint part: headings start with `#`, list
@@ -225,8 +231,10 @@ fn slides(archive: &mut Archive<'_>) -> Result<String, String> {
     Ok(text)
 }
 
-/// Each sheet as rows of tab-separated values. A formula follows its result,
-/// or stands alone in a file no spreadsheet program has calculated yet.
+/// Each sheet as rows of tab-separated values, each after the name of its
+/// first cell: from line numbers alone a model took row 2 for row 3 and wrote
+/// its formulas for the wrong rows. A formula follows its result, or stands
+/// alone in a file no spreadsheet program has calculated yet.
 fn excel(archive: &mut Archive<'_>) -> Result<String, String> {
     let mut shared: Vec<String> = Vec::new();
     if let Ok(xml) = part(archive, "xl/sharedStrings.xml") {
@@ -269,8 +277,11 @@ fn excel(archive: &mut Archive<'_>) -> Result<String, String> {
         }
     })?;
 
+    let dates = date_styles(archive)?;
     let mut text = String::new();
     for (name, part_name) in sheets {
+        let mut number = 0usize;
+        let mut dated = false;
         text.push_str(&format!("== Sheet: {name} ==\n"));
         let mut row: Vec<String> = Vec::new();
         let mut kind = String::new();
@@ -280,7 +291,15 @@ fn excel(archive: &mut Archive<'_>) -> Result<String, String> {
         let mut in_formula = false;
         walk(&part(archive, &part_name)?, |node| match node {
             Node::Open(tag) => match tag.local_name().as_ref() {
+                b"row" => {
+                    number = attribute(tag, b"r")
+                        .and_then(|number| number.parse().ok())
+                        .unwrap_or(number + 1);
+                }
                 b"c" => {
+                    dated = attribute(tag, b"s")
+                        .and_then(|style| style.parse::<usize>().ok())
+                        .is_some_and(|style| dates.get(style) == Some(&true));
                     kind = attribute(tag, b"t").unwrap_or_default();
                     value.clear();
                     formula.clear();
@@ -304,7 +323,10 @@ fn excel(archive: &mut Archive<'_>) -> Result<String, String> {
                         .and_then(|index| shared.get(index).cloned())
                         .unwrap_or_default()
                 } else {
-                    value.clone()
+                    (dated && matches!(kind.as_str(), "" | "n"))
+                        .then(|| date_of(&value))
+                        .flatten()
+                        .unwrap_or_else(|| value.clone())
                 };
                 let shown = match (shown.is_empty(), formula.is_empty()) {
                     (_, true) => shown,
@@ -314,8 +336,10 @@ fn excel(archive: &mut Archive<'_>) -> Result<String, String> {
                 row.push(shown.replace(['\n', '\t'], " "));
             }
             Node::Close(b"row") => {
-                text.push_str(row.join("\t").trim_end());
-                text.push('\n');
+                let cells = row.join("\t");
+                if !cells.trim_end().is_empty() {
+                    text.push_str(&format!("A{number}\t{}\n", cells.trim_end()));
+                }
                 row.clear();
             }
             Node::Text(piece) if inside => value.push_str(piece),
@@ -325,6 +349,82 @@ fn excel(archive: &mut Archive<'_>) -> Result<String, String> {
         text.push('\n');
     }
     Ok(text)
+}
+
+/// For each cell style, whether it shows its number as a date or a time.
+fn date_styles(archive: &mut Archive<'_>) -> Result<Vec<bool>, String> {
+    let Ok(xml) = part(archive, "xl/styles.xml") else {
+        return Ok(Vec::new());
+    };
+    let mut own = std::collections::HashSet::new();
+    let mut styles = Vec::new();
+    let mut inside = false;
+    walk(&xml, |node| match node {
+        Node::Open(tag) => match tag.local_name().as_ref() {
+            b"numFmt" => {
+                // Without its literal text and colours, such as "[Red]".
+                let code = attribute(tag, b"formatCode").unwrap_or_default();
+                let mut plain = String::new();
+                let mut until = None;
+                for c in code.to_ascii_lowercase().chars() {
+                    match until {
+                        Some(end) if c == end => until = None,
+                        Some(_) => {}
+                        None if c == '"' => until = Some('"'),
+                        None if c == '[' => until = Some(']'),
+                        None => plain.push(c),
+                    }
+                }
+                if plain.contains(['y', 'd', 'h'])
+                    && let Some(id) = attribute(tag, b"numFmtId")
+                {
+                    own.insert(id);
+                }
+            }
+            b"cellXfs" => inside = true,
+            b"xf" if inside => {
+                let id = attribute(tag, b"numFmtId").unwrap_or_default();
+                let known = matches!(id.parse::<u32>(), Ok(14..=22 | 45..=47));
+                styles.push(known || own.contains(&id));
+            }
+            _ => {}
+        },
+        Node::Close(b"cellXfs") => inside = false,
+        _ => {}
+    })?;
+    Ok(styles)
+}
+
+/// The day (and time) a spreadsheet's number stands for: days since the end
+/// of 1899. A time alone stays a number.
+fn date_of(value: &str) -> Option<String> {
+    let value: f64 = value.parse().ok()?;
+    // Below 61 lies a day that never was, 29 February 1900.
+    if !(61.0..2_958_466.0).contains(&value) {
+        return None;
+    }
+    let minutes = (value.fract() * 1440.0).round() as u32;
+    // Days to a date, after Howard Hinnant's `civil_from_days`.
+    let days = value.trunc() as i64 + i64::from(minutes / 1440) - 25_569 + 719_468;
+    let era = days / 146_097;
+    let day_of_era = days % 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted + 2) / 5 + 1;
+    let month = if shifted < 10 {
+        shifted + 3
+    } else {
+        shifted - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    let date = format!("{year:04}-{month:02}-{day:02}");
+    let minutes = minutes % 1440;
+    Some(match minutes {
+        0 => date,
+        _ => format!("{date} {:02}:{:02}", minutes / 60, minutes % 60),
+    })
 }
 
 /// The column of a cell name, from 0: `C7` is 2.
@@ -406,7 +506,40 @@ mod tests {
         );
         assert_eq!(
             text,
-            "== Sheet: Costs ==\nItem\t\tPrice\nTea\t\t2 (=1+1)\n\n== Sheet: Sums ==\n=SUM(Costs!C2)\n\n"
+            "== Sheet: Costs ==\nA1\tItem\t\tPrice\nA2\tTea\t\t2 (=1+1)\n\n== Sheet: Sums ==\nA1\t=SUM(Costs!C2)\n\n"
+        );
+    }
+
+    #[test]
+    fn a_date_reads_as_a_date_and_a_row_keeps_its_number() {
+        let text = read(
+            "a.xlsx",
+            &archive(&[
+                (
+                    "xl/workbook.xml",
+                    r#"<workbook><sheets><sheet name="R&amp;D" r:id="a"/></sheets></workbook>"#,
+                ),
+                (
+                    "xl/_rels/workbook.xml.rels",
+                    r#"<Relationships><Relationship Id="a" Target="worksheets/sheet1.xml"/></Relationships>"#,
+                ),
+                (
+                    "xl/styles.xml",
+                    r##"<styleSheet><numFmts><numFmt numFmtId="164" formatCode="dd/mm/yyyy hh:mm"/><numFmt numFmtId="165" formatCode="[Red]0.0 &quot;days&quot;"/></numFmts>
+                    <cellStyleXfs><xf numFmtId="14"/></cellStyleXfs>
+                    <cellXfs><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs></styleSheet>"##,
+                ),
+                (
+                    "xl/worksheets/sheet1.xml",
+                    r#"<worksheet><sheetData>
+                    <row r="4"><c r="A4" s="1"><v>46081</v></c><c r="B4" s="2"><v>45351.75</v></c><c r="C4" s="3"><v>46081</v></c><c r="D4"><v>46081</v></c></row>
+                    </sheetData></worksheet>"#,
+                ),
+            ]),
+        );
+        assert_eq!(
+            text,
+            "== Sheet: R&D ==\nA4\t2026-02-28\t2024-02-29 18:00\t46081\t46081\n\n"
         );
     }
 

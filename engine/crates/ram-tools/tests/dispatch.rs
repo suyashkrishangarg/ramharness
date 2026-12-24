@@ -58,6 +58,35 @@ fn read_returns_numbered_lines() {
     assert!(result.metadata.duration_ms.is_some());
 }
 
+/// The model writes paths the way results name them.
+#[test]
+fn results_name_a_workspace_file_by_its_short_path() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    write(&temp, "src/main.rs", "fn main() {}\n");
+    let tools = dispatcher(&temp);
+    let full = temp.path().join("src/main.rs").display().to_string();
+    for (tool, arguments, start) in [
+        (
+            "read",
+            json!({ "path": full }),
+            "src/main.rs (lines 1-1 of 1)",
+        ),
+        (
+            "edit",
+            json!({ "path": full, "old_string": "{}", "new_string": "{ }" }),
+            "edited src/main.rs: 1 replacement(s)",
+        ),
+        (
+            "write",
+            json!({ "path": "src/new.rs", "content": "x" }),
+            "created src/new.rs (1 bytes)",
+        ),
+    ] {
+        let result = tools.run(&ToolCall::new("c1", tool, arguments));
+        assert!(result.output.starts_with(start), "{}", result.output);
+    }
+}
+
 #[test]
 fn unknown_tools_list_alternatives() {
     let temp = tempfile::tempdir().expect("tempdir");

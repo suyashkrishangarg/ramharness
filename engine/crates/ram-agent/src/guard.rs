@@ -579,6 +579,10 @@ impl TestGuard {
                 "\n[ramharness] This printed nothing: a test file that is only loaded runs none of its tests. Run them the way the project does, and look for the number that passed.",
             );
         }
+        // A script the model wrote stumbled before any test did.
+        if failed && !reports_failures(output) && own_script_broke(output) {
+            return None;
+        }
         self.ran = true;
         let failed = failed || reports_failures(output);
         if without {
@@ -742,6 +746,13 @@ fn runner_missing(output: &str) -> bool {
         ]
         .iter()
         .any(|words| output.contains(words))
+}
+
+/// Whether a script given on the command line ended in an error of its own.
+fn own_script_broke(output: &str) -> bool {
+    ["File \"<string>\"", "File \"<stdin>\"", "[eval]:"]
+        .iter()
+        .any(|place| output.contains(place))
 }
 
 /// Whether a test runner's summary counts failures. The exit code is lost
@@ -909,6 +920,21 @@ mod tests {
         assert!(missing.contains("ran none of the project's tests"));
         let broken = ask("Traceback (most recent call last):\nNo module named 'b'");
         assert!(broken.contains("The last test run failed"));
+    }
+
+    #[test]
+    fn a_script_that_stumbles_is_not_a_failed_test() {
+        let mut guard = TestGuard::default();
+        let script = "python -c \"from tests.a import T\nunittest.main()\"";
+        let broke = "exit=1\nTraceback (most recent call last):\n  File \"<string>\", line 1, in <module>\nImportError: no T";
+        guard.observe(script, broke, true);
+        assert!(guard.failing.is_none() && !guard.ran);
+        guard.observe(
+            script,
+            "exit=1\n  File \"<string>\"\nFAILED (failures=1)",
+            true,
+        );
+        assert!(guard.failing.is_some());
     }
 
     #[test]

@@ -1,0 +1,36 @@
+# Everyday work
+
+Not everything asked of an assistant is code. These 14 tasks are the rest: a short chat, a question
+answered from a folder of papers or a web page, meeting and lecture notes, a report, a Word file, a
+workbook, a PDF, an email and a letter. ramharness, OpenCode, Claude Code and Codex get the same words,
+the same files and the same model.
+
+```powershell
+uv venv office; uv pip install --python office python-docx openpyxl reportlab pypdf
+$env:NVIDIA_API_KEY = "..."
+office\Scripts\python run.py run --cache D:\day --exe ramharness=..\..\engine\target\release\ramharness.exe --out results
+office\Scripts\python run.py judge results --cache D:\day --model thinkingmachines/inkling-2-small
+office\Scripts\python run.py report results
+```
+
+## How a result is judged
+
+- **Right or wrong.** `tasks.py` checks each result: the sum is right, the file opens, every fact asked
+  for is there, no fact is made up, the word limit is kept, the customer is not told what was internal.
+  The people, firms and figures are invented, so no model knows the answers.
+- **How good.** For chat, notes, reports and drafts, a model from another maker also scores the four
+  results from 1 to 10. It does not know which is whose, and reads them twice, in opposite orders.
+- **What it cost.** Tokens and calls as the provider counts them, and the time without the queue.
+
+## What keeps it fair
+
+The rules of [the coding benchmark](../swe/README.md) hold here too: one model and one set of settings
+for all, each harness as it ships with an empty profile, no add-ons, and no text in any harness about
+these tasks. The Python on `PATH` has the office libraries, for all four.
+
+Web search is off for all. Claude Code's and Codex's own search runs at their makers and does not work
+with this model, so it would only have made them look bad. Reading a web page is allowed in the one task
+that names a page.
+
+Fourteen tasks show where a harness is weak, not which is best by a few percent. Use `--trials` before
+you believe a small difference.

@@ -2824,3 +2824,10 @@ At every checkpoint:
 - Also: build variables that hold no secret (`PYTHONPATH`, `VIRTUAL_ENV`, `JAVA_HOME`, `CFLAGS` and the like, and those named in
   `RAMHARNESS_SANDBOX_ENV`) reach sandboxed commands; provider keys never do. `grep -A/-B/-C` works in PowerShell. 1,152
   engine tests and 117 desktop tests pass.
+- Also: a second benchmark, `harness/everyday`: 14 tasks of chat, research, notes, documents and drafts for the four
+  harnesses, each checked by a program and the written ones scored blind by a model from another maker.
+- Found with it and fixed: `web_fetch` can `find` a phrase in a long page and keeps the page for the session (it paged through
+  500,000 characters, downloading them each time). A workbook's rows carry their cell names, since line numbers alone led to formulas
+  for the wrong rows, and its dates read as dates. Results name workspace files by their short path. The system prompt says
+  how the project runs its tests when its own files do (tox.ini, package.json, a Makefile, `bin/test`): models spent six
+  to ten calls finding out.

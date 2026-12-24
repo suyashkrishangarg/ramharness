@@ -657,6 +657,12 @@ impl ToolDispatcher {
 
     /// Resolves one patch path and rejects two sections that normalize to the
     /// same file. The parser only catches identical spellings.
+    /// A path as results name it: relative inside the workspace. The model
+    /// writes paths the way it reads them, and a long one costs at each step.
+    fn shown(&self, path: &Path) -> String {
+        crate::glob::relative_path(path, self.workspace.root())
+    }
+
     fn resolve_patch_path(
         &self,
         raw: &str,
@@ -905,7 +911,14 @@ impl ToolDispatcher {
         };
         let result = match plan.action {
             ToolAction::Read(request) => crate::read::read(&request, &self.limits)
-                .map(|(output, truncated)| (output, truncated, None, None))
+                .map(|(output, truncated)| {
+                    let path = request.path.display().to_string();
+                    let output = match output.strip_prefix(&path) {
+                        Some(rest) => format!("{}{rest}", self.shown(&request.path)),
+                        None => output,
+                    };
+                    (output, truncated, None, None)
+                })
                 .map_err(|mut failure| {
                     if failure.code == ToolErrorCode::NotFound
                         && let Some(near) = crate::list_dir::near(&request.path, &self.workspace)
@@ -922,7 +935,7 @@ impl ToolDispatcher {
                         format!(
                             "{} {} ({bytes} bytes)\n",
                             if created { "created" } else { "wrote" },
-                            request.path.display()
+                            self.shown(&request.path)
                         ),
                         false,
                         None,
@@ -944,13 +957,13 @@ impl ToolDispatcher {
                         if outcome.created {
                             format!(
                                 "created {} ({} bytes)\n",
-                                request.path.display(),
+                                self.shown(&request.path),
                                 outcome.bytes_written
                             )
                         } else {
                             format!(
                                 "edited {}: {} replacement(s) using {} match; first match at line {}\n{}",
-                                request.path.display(),
+                                self.shown(&request.path),
                                 outcome.replacements,
                                 outcome.strategy.as_str(),
                                 outcome.first_line,
