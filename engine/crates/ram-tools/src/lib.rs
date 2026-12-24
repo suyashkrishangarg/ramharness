@@ -39,6 +39,7 @@ pub mod scheduler;
 pub mod shell;
 pub mod spec;
 mod standby;
+pub mod syntax;
 pub mod text;
 pub mod write;
 

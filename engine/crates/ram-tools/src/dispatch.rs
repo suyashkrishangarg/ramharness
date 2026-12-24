@@ -879,6 +879,18 @@ impl ToolDispatcher {
 
     fn execute_with(&self, plan: ToolPlan, cancel: Option<&CancelToken>) -> ToolResult {
         let started = Instant::now();
+        // Whether the files about to change parse, to tell when they no longer do.
+        let parsed = match &plan.action {
+            ToolAction::Edit(_) | ToolAction::Write(_) | ToolAction::ApplyPatch(_) => {
+                Some(crate::syntax::Before::of(plan.resources.iter().filter_map(
+                    |resource| match resource {
+                        Resource::Path { path, .. } => Some(path.clone()),
+                        _ => None,
+                    },
+                )))
+            }
+            _ => None,
+        };
         // Files a successful read or change leaves as the session saw them.
         let seen: Vec<PathBuf> = match &plan.action {
             ToolAction::Read(_) | ToolAction::Edit(_) | ToolAction::ApplyPatch(_) => plan
@@ -965,6 +977,9 @@ impl ToolDispatcher {
             Ok((mut output, truncated, metadata, failure)) => {
                 let (reduced, cut) = cap_bytes(&output, self.limits.max_output_bytes);
                 output = reduced;
+                if let Some(parsed) = parsed {
+                    output.push_str(&parsed.news());
+                }
                 let mut metadata = metadata.unwrap_or_default();
                 metadata.duration_ms = Some(duration_ms);
                 metadata.truncated = metadata.truncated || truncated || cut;

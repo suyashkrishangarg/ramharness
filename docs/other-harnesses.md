@@ -32,6 +32,7 @@ our own code and words, and test each one before it stays.
 | OpenCode and Codex reconnect to an MCP server | Its tools were lost for the rest of the chat | Started again by the next call; a server that keeps stopping gets longer pauses (v0.4.15) |
 | Claude Code's search lists files first, lines when asked | Lines only | `files_only` (v0.4.15) |
 | OpenCode shows the closest lines when an edit does not match | Yes | |
+| Not seen in the parts we read: a syntax check after an edit | Only with a language server | Also without one (after v0.4.15, ADR 0067) |
 | OpenCode sends earlier thinking back | Within a turn, since v0.4.11 | |
 | OpenCode starts a tool while the reply is still coming in | After the whole reply | Open. Saves time only when a reply has several calls |
 | OpenCode writes the summary ahead, in the background | The turn waits | No: it saves one short wait in a long chat, and is paid for in vain when the chat ends first |
@@ -97,9 +98,7 @@ These are observations in our own words. Its prompts are Anthropic's text, so we
 
 ## Open, most promising first
 
-1. Say at once when an edit leaves a file that no longer parses, without a language server. In a benchmark run a 30B model
-   broke a file and found out about 20 steps later (10 million tokens in all).
-2. Keep thinking across turns for providers that read it.
-3. Type into a running command.
-4. Start tools while the reply is still coming in.
-5. Check that nothing that changes stands before what does not in our requests.
+1. Keep thinking across turns for providers that read it.
+2. Type into a running command.
+3. Start tools while the reply is still coming in.
+4. Check that nothing that changes stands before what does not in our requests.
