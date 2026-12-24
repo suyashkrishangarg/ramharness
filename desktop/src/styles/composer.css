@@ -5,7 +5,7 @@
 .composer:focus-within { border-color: color-mix(in srgb, var(--muted) 55%, transparent); }
 .composer.drag { border: 1px dashed var(--accent-text); background: var(--accent-soft); }
 .composer textarea { display: block; width: 100%; resize: none; border: 0; outline: none; background: transparent; padding: 15px 18px 4px; max-height: 300px; line-height: 1.55; user-select: text; }
-.composer-bar { display: flex; align-items: center; gap: 2px; padding: 6px 10px 10px; min-width: 0; }
+.composer-bar { display: flex; align-items: center; gap: 2px; padding: 6px 10px 10px; min-width: 0; container-type: inline-size; }
 .composer-bar > * { min-width: 0; }
 .composer-bar .icon-btn, .composer-bar .send { flex: none; }
 .composer-bar .send { margin-left: 6px; }
@@ -22,6 +22,8 @@
 .chip-btn.on { color: var(--accent-text); }
 .chip-btn .name { color: var(--text); }
 .chip-btn .tuned { flex: none; }
+/* A narrow box keeps the model's name; folder and mode are their icons, with the words on hover. */
+@container (max-width: 460px) { .composer-bar .chip-btn > span:not(.name, .tuned) { display: none; } }
 
 .suggest { position: absolute; z-index: 40; left: -1px; right: -1px; bottom: calc(100% + 6px); max-height: 320px; cursor: default; }
 .suggest .group { font-size: 12px; color: var(--muted); padding: 7px 9px 3px; }

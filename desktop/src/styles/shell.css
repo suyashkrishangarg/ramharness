@@ -1,7 +1,7 @@
 /* The window: sidebar, the strip along the top, and the panel beside the chat. */
 
 .window { height: 100%; display: flex; }
-.main { flex: 1; min-width: 0; display: flex; }
+.main { position: relative; flex: 1; min-width: 0; display: flex; }
 
 .topbar { height: var(--bar-h); flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px; min-width: 0; }
 /* The window buttons lie over the bar that reaches the right edge. */
@@ -75,7 +75,9 @@ button.title:hover, button.title.open { background: var(--hover); }
 .update-note:hover:not(:disabled) { border-color: var(--line-strong); }
 
 /* the panel beside the chat */
-.right { position: relative; flex: none; max-width: 70vw; min-width: 0; border-left: 1px solid var(--line); display: flex; flex-direction: column; }
+.right { position: relative; flex: none; max-width: calc(100% - 420px); min-width: 0; border-left: 1px solid var(--line); display: flex; flex-direction: column; }
+/* No room for both: the panel lies over the chat. */
+@media (max-width: 1020px) { .right { position: absolute; z-index: 5; inset: 0 0 0 auto; max-width: calc(100% - 40px); background: var(--bg); box-shadow: var(--shadow-pop); } }
 .right-body { flex: 1; overflow: auto; padding: 2px 14px 20px; user-select: text; }
 .grip { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 5; touch-action: none; }
 .grip:hover::after, .grip:focus-visible::after, .dragging .grip::after { content: ''; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: var(--accent); }

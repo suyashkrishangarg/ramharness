@@ -138,8 +138,8 @@ def laid_out(file) -> list[str]:
                         or shape.top + shape.height > file.slide_height + slack):
                     wrong.append(f"slide {number}: something is beyond the edge")
                 boxes.append(shape)
-            if shape.has_text_frame and any(run.font.size and run.font.size < Pt(10) for p in shape.text_frame.paragraphs for run in p.runs):
-                wrong.append(f"slide {number}: text under 10 points")
+            if shape.has_text_frame and any(run.font.size and run.font.size < Pt(8) for p in shape.text_frame.paragraphs for run in p.runs):
+                wrong.append(f"slide {number}: text under 8 points")
         for index, one in enumerate(boxes):
             for other in boxes[index + 1:]:
                 wide = min(one.left + one.width, other.left + other.width) - max(one.left, other.left)

@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { ChatView } from './components/ChatView';
+import { Guard } from './components/Guard';
 import { Palette, Toasts } from './components/Palette';
 import { RightPanel } from './components/RightPanel';
 import { Topbar, WindowButtons } from './components/Chrome';
@@ -68,24 +69,24 @@ export function App() {
     <div className="window">
       {s.ready && (
         <>
-          <Sidebar />
+          <Guard on=""><Sidebar /></Guard>
           <main className={`main ${s.view === 'chat' && s.rightPanel ? 'with-panel' : ''}`}>
             {s.view === 'chat' ? (
               <>
-                <ChatView />
-                <RightPanel />
+                <Guard on={s.activeChat}><ChatView /></Guard>
+                <Guard on={`${s.activeChat} ${s.rightPanel}`}><RightPanel /></Guard>
               </>
             ) : (
               <div className="chat">
                 <Topbar />
-                {s.view === 'library' ? <Library /> : s.view === 'plugins' ? <Addons /> : <Scheduled />}
+                <Guard on={s.view}>{s.view === 'library' ? <Library /> : s.view === 'plugins' ? <Addons /> : <Scheduled />}</Guard>
               </div>
             )}
           </main>
         </>
       )}
       <WindowButtons />
-      <Settings />
+      <Guard on={`settings ${s.settingsPage}`}><Settings /></Guard>
       <Palette />
       <Toasts />
     </div>

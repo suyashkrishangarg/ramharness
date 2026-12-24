@@ -138,6 +138,9 @@ input, textarea, [contenteditable] { user-select: text; }
 .toast { background: var(--ink); color: var(--on-ink); padding: 9px 14px; border-radius: var(--r); font-size: var(--t-m); box-shadow: var(--shadow-pop); max-width: 420px; white-space: pre-wrap; overflow-wrap: anywhere; animation: pop-in 0.16s var(--ease); }
 .toast.error { background: var(--raised); color: var(--del); border: 1px solid var(--del); }
 
+.guard { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 28px; text-align: center; color: var(--muted); }
+.guard strong { color: var(--text); }
+.guard code { max-width: 100%; overflow-wrap: anywhere; font-size: 12px; }
 .empty-note { color: var(--muted); font-size: 13px; padding: 28px 12px; text-align: center; line-height: 1.6; }
 .blank { display: grid; justify-items: center; gap: 4px; padding: 64px 20px; color: var(--muted); font-size: 14px; text-align: center; }
 .blank b { color: var(--text); font-weight: 500; margin-top: 8px; }
