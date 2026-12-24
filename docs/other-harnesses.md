@@ -33,7 +33,7 @@ our own code and words, and test each one before it stays.
 | Claude Code's search lists files first, lines when asked | Lines only | `files_only` (v0.4.15) |
 | OpenCode shows the closest lines when an edit does not match | Yes | |
 | Not seen in the parts we read: a syntax check after an edit | Only with a language server | Also without one (after v0.4.15, ADR 0067) |
-| OpenCode sends earlier thinking back | Within a turn, since v0.4.11 | |
+| OpenCode sends earlier thinking back | Within a turn, since v0.4.11 | In later turns too (after v0.4.15, ADR 0068). DeepSeek refused a second message without it |
 | OpenCode starts a tool while the reply is still coming in | After the whole reply | Open. Saves time only when a reply has several calls |
 | OpenCode writes the summary ahead, in the background | The turn waits | No: it saves one short wait in a long chat, and is paid for in vain when the chat ends first |
 | Codex can type into a running command | No | Open: a program that asks a question must be started again |
@@ -98,7 +98,8 @@ These are observations in our own words. Its prompts are Anthropic's text, so we
 
 ## Open, most promising first
 
-1. Keep thinking across turns for providers that read it.
-2. Type into a running command.
-3. Start tools while the reply is still coming in.
-4. Check that nothing that changes stands before what does not in our requests.
+1. Type into a running command.
+2. Start tools while the reply is still coming in.
+
+Checked: in our requests what never changes stands first. The date, the folder's contents and the notes come last in the
+instructions and are read once per session.

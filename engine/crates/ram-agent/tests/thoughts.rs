@@ -18,6 +18,16 @@ use tokio::io::AsyncWriteExt;
 
 const HELLO: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
 const NO: &str = "{\"error\":{\"message\":\"Unknown field: reasoning_content\"}}";
+const MORE: &str = "{\"error\":{\"message\":\"The `reasoning_content` in the thinking mode must be passed back to the API.\"}}";
+
+/// What the provider thinks of earlier thinking.
+#[derive(Clone, Copy)]
+enum Provider {
+    Takes,
+    Refuses,
+    /// Refuses a reply that lost it.
+    Wants,
+}
 
 /// The body of one request, read to its end.
 async fn body(socket: &mut tokio::net::TcpStream) -> Value {
@@ -37,7 +47,7 @@ async fn body(socket: &mut tokio::net::TcpStream) -> Value {
 }
 
 /// Asks twice; returns what was sent as `reasoning_content`, per request.
-async fn sent(strict: bool) -> Vec<Vec<Option<String>>> {
+async fn sent(provider: Provider) -> Vec<Vec<Option<String>>> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
@@ -47,16 +57,22 @@ async fn sent(strict: bool) -> Vec<Vec<Option<String>>> {
     tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
             let body = body(&mut socket).await;
-            let thoughts: Vec<Option<String>> = body["messages"]
-                .as_array()
-                .expect("messages")
+            let messages = body["messages"].as_array().expect("messages");
+            let lost = messages.iter().any(|message| {
+                message["role"] == "assistant" && !message["reasoning_content"].is_string()
+            });
+            let thoughts: Vec<Option<String>> = messages
                 .iter()
                 .map(|message| message["reasoning_content"].as_str().map(str::to_string))
                 .collect();
-            let refuse = strict && thoughts.iter().any(Option::is_some);
+            let refuse = match provider {
+                Provider::Takes => None,
+                Provider::Refuses => thoughts.iter().any(Option::is_some).then_some(NO),
+                Provider::Wants => lost.then_some(MORE),
+            };
             log.lock().expect("lock").push(thoughts);
-            let (status, kind, text) = if refuse {
-                ("400 Bad Request", "application/json", NO)
+            let (status, kind, text) = if let Some(why) = refuse {
+                ("400 Bad Request", "application/json", why)
             } else {
                 ("200 OK", "text/event-stream", HELLO)
             };
@@ -103,12 +119,22 @@ async fn sent(strict: bool) -> Vec<Vec<Option<String>>> {
 #[tokio::test]
 async fn a_model_gets_its_own_thinking_back_and_nobody_elses() {
     let mine = vec![None, Some("mine".to_string()), None];
-    assert_eq!(sent(false).await, vec![mine.clone(), mine]);
+    assert_eq!(sent(Provider::Takes).await, vec![mine.clone(), mine]);
 }
 
 #[tokio::test]
 async fn a_provider_that_refuses_it_is_asked_without_it_from_then_on() {
     let mine = vec![None, Some("mine".to_string()), None];
     let none = vec![None, None, None];
-    assert_eq!(sent(true).await, vec![mine, none.clone(), none]);
+    assert_eq!(
+        sent(Provider::Refuses).await,
+        vec![mine, none.clone(), none]
+    );
+}
+
+#[tokio::test]
+async fn a_provider_that_wants_all_of_it_gets_an_empty_field_where_it_is_gone() {
+    let mine = vec![None, Some("mine".to_string()), None];
+    let all = vec![None, Some("mine".to_string()), Some(String::new())];
+    assert_eq!(sent(Provider::Wants).await, vec![mine, all.clone(), all]);
 }

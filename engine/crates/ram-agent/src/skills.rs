@@ -156,8 +156,18 @@ impl Skills {
              skill's description, load it with the `skill` tool before you start, and \
              follow it.\n",
         );
-        for skill in self.skills.iter().filter(|skill| !skill.user_only) {
-            text.push_str(&format!("- {}: {}\n", skill.name, skill.description));
+        let listed: Vec<&Skill> = self
+            .skills
+            .iter()
+            .filter(|skill| !skill.user_only)
+            .collect();
+        let lengths: Vec<usize> = (listed.iter())
+            .map(|skill| skill.description.chars().count())
+            .collect();
+        let limit = room_for_each(&lengths);
+        for skill in listed {
+            let description = one_line(&skill.description, limit);
+            text.push_str(&format!("- {}: {description}\n", skill.name));
         }
         text
     }
@@ -375,20 +385,56 @@ pub fn skill_schema() -> ToolSchema {
     }
 }
 
-/// Reads `dir/SKILL.md`; `None` when it is missing or has no description.
+/// Characters of description the prompt may hold for all skills together:
+/// about 1,500 tokens in every call.
+const LIST_ROOM: usize = 6_000;
+/// What a skill's description keeps however many skills there are.
+const LEAST_ROOM: usize = 300;
+/// The longest description the skills format allows.
+const MOST_ROOM: usize = 1_024;
+
+/// The longest description every skill may have so that the list fits
+/// [`LIST_ROOM`]. A few skills keep the end of a long one, which often says
+/// when to use the skill; many skills share the room.
+fn room_for_each(lengths: &[usize]) -> usize {
+    let fits = |limit: usize| {
+        lengths
+            .iter()
+            .map(|length| (*length).min(limit))
+            .sum::<usize>()
+            <= LIST_ROOM
+    };
+    (LEAST_ROOM..=MOST_ROOM)
+        .rev()
+        .find(|limit| fits(*limit))
+        .unwrap_or(LEAST_ROOM)
+}
+
+/// The first line of words in a skill's text, for one that has no
+/// description.
+fn first_words(body: &str) -> Option<String> {
+    body.lines()
+        .map(str::trim)
+        .find(|line| line.starts_with(|c: char| c.is_alphanumeric()))
+        .map(str::to_string)
+}
+
+/// Reads `dir/SKILL.md`; `None` when it is missing or says nothing.
 fn load(dir: &Path) -> Option<Skill> {
     let text = std::fs::read_to_string(dir.join("SKILL.md")).ok()?;
-    let (front, _) = split_front_matter(&text)?;
+    let (front, body) = split_front_matter(&text).unwrap_or(("", &text));
     let name = field(front, "name").or_else(|| Some(dir.file_name()?.to_str()?.to_string()))?;
-    let description = field(front, "description")?;
+    let description = field(front, "description")
+        .filter(|text| !text.is_empty())
+        .or_else(|| first_words(body))?;
     let valid_name = !name.is_empty()
         && name.len() <= 64
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    (valid_name && !description.is_empty()).then(|| Skill {
+    valid_name.then(|| Skill {
         name,
-        description: one_line(&description, 300),
+        description: one_line(&description, MOST_ROOM),
         dir: dir.to_path_buf(),
         vars: Vec::new(),
         source: "builtin",
@@ -613,7 +659,7 @@ mod tests {
             workspace.path(),
             ".claude/skills",
             "broken",
-            "no front matter here",
+            "---\nname: not a name\ndescription: Broken\n---\nNothing.",
         );
         let skills = Skills::discover(workspace.path(), Some(home.path()));
         let asked = skills.expansion("/deploy to staging").expect("a skill");
@@ -669,6 +715,35 @@ mod tests {
         assert!(typed.prompt.contains("Release v2 now."), "{}", typed.prompt);
         assert_eq!(typed.shell, vec!["git status"]);
         assert!(typed.from_workspace);
+    }
+
+    #[test]
+    fn a_long_description_is_kept_while_there_is_room() {
+        assert_eq!(room_for_each(&[]), MOST_ROOM);
+        assert_eq!(room_for_each(&[900; 6]), MOST_ROOM);
+        assert_eq!(room_for_each(&[900; 10]), 600);
+        assert_eq!(room_for_each(&[900; 40]), LEAST_ROOM);
+        // Short ones leave their room to the long ones.
+        assert_eq!(
+            room_for_each(&[100, 100, 100, 100, 1000, 1000, 1000, 1000, 1000, 1000]),
+            933
+        );
+    }
+
+    #[test]
+    fn a_skill_without_a_description_is_listed_by_its_first_words() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        for (name, text) in [
+            ("plain", "# Plain\n\nCheck the links.\nThen more."),
+            ("named", "---\nname: named\n---\n## Steps\nCount the words."),
+            ("empty", "---\nname: empty\n---\n"),
+        ] {
+            write_skill(workspace.path(), ".ramharness/skills", name, text);
+        }
+        let index = Skills::discover(workspace.path(), None).index();
+        assert!(index.contains("- plain: Check the links.\n"), "{index}");
+        assert!(index.contains("- named: Count the words.\n"), "{index}");
+        assert!(!index.contains("empty"), "{index}");
     }
 
     #[test]

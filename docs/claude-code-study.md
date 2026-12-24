@@ -26,8 +26,8 @@ The first three change what a user can rely on, so they come before new features
 | 4, *closed* | A server's own instructions are not passed on | The model does not learn what a server is for, which matters most when its tools are deferred | `ram-mcp/src/lib.rs` |
 | 5, *closed* | A long result loses its middle | Claude Code keeps all of it in a file | `ram-tools/src/reduce.rs` |
 | 6, *closed* | Skill arguments are not filled in | `$ARGUMENTS` stays as it is in a skill. Our commands do fill it in | `skills.rs`, `instructions` |
-| 7, *closed for the name* | A skill without `name` or `description` is skipped | Claude Code uses the folder name and the first line. We now use the folder name; the description is still needed | `skills.rs`, `load` |
-| 8 | Skill descriptions are cut at 300 characters | Claude Code cuts at 1,536, with `when_to_use` added. Longer costs tokens in every call, so measure first | `skills.rs`, `load` |
+| 7, *closed* | A skill without `name` or `description` is skipped | Claude Code uses the folder name and the first line. So do we: the folder name since v0.4.12, the first words after v0.4.15 | `skills.rs`, `load` |
+| 8, *closed* | Skill descriptions are cut at 300 characters | Claude Code cuts at 1,536, with `when_to_use` added. 16 of the 29 descriptions we measured were longer than 300. Now up to 1,024 each while the whole list stays under 6,000, and never less than 300 | `skills.rs`, `load` |
 | 9, *closed* | Tool list changes during a session are not followed | A server that adds a tool later needs a new session | `ram-mcp/src/lib.rs` |
 | 10, *closed* | An MCP call stops after 120 seconds. Now 600, or the server's `timeout` | Claude Code waits longer and moves long calls to the background | `ram-agent/src/external.rs` |
 
@@ -115,5 +115,5 @@ The first three change what a user can rely on, so they come before new features
 
 ## Order of work
 
-1. Gap 8, with a measurement.
+1. ~~Gap 8, with a measurement.~~ Done after v0.4.15.
 2. Later: `context: fork` for skills, `paths`, "always load", roots.

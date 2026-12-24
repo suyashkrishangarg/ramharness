@@ -71,6 +71,20 @@ pub struct TurnToolCall {
     pub extra: Option<serde_json::Value>,
 }
 
+/// A model's thinking, for the model itself to read in its next steps. A 120B
+/// model that did not get it back worked the same problem out five times, in
+/// 14,000 to 18,000 tokens each (2026-12-23). It stays for later turns too:
+/// some providers refuse a conversation that lost it, and the start of the
+/// next request stays the one their cache has (ADR 0068).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Thought {
+    pub text: String,
+    /// The field the provider sent it in, which it is sent back in.
+    pub field: &'static str,
+    /// `provider:model`; no other model gets it.
+    pub model: String,
+}
+
 /// One prior message a provider needs to answer the current prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnMessage {
@@ -84,6 +98,8 @@ pub struct TurnMessage {
     pub images: Vec<String>,
     /// A user message the harness added (`context.note`), not a prompt.
     pub note: bool,
+    /// What the model thought before this message.
+    pub thought: Option<Thought>,
 }
 
 impl TurnMessage {
@@ -95,6 +111,7 @@ impl TurnMessage {
             tool_call_id: None,
             images: Vec::new(),
             note: false,
+            thought: None,
         }
     }
 
@@ -187,6 +204,8 @@ pub enum TurnEvent {
         cached_input_tokens: u64,
         text: String,
         tool_calls: Vec<TurnToolCall>,
+        /// The thinking to send back with this step, if it is worth it.
+        thought: Option<Thought>,
         /// Why the model stopped: `stop`, `tool_calls`, `length` (the output
         /// limit cut it short), `repetition` (a loop was stopped), or the
         /// provider's own word. `None` when the provider did not say.

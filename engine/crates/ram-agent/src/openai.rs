@@ -210,9 +210,12 @@ impl OpenAiChatClient {
             return responses::body(&self.model, request, &sampling, thoughts);
         }
         let mut messages: Vec<Value> = request.messages.iter().map(message_json).collect();
+        let wanted = self.lock_refused().contains(THOUGHTS_WANTED);
         for (wire, thought) in messages.iter_mut().zip(self.own_thoughts(request)) {
             if let Some(thought) = thought {
                 wire[thought.field] = json!(thought.text);
+            } else if wanted && wire["role"] == "assistant" {
+                wire["reasoning_content"] = json!("");
             }
         }
         if !self.takes_extra_content() {
@@ -280,6 +283,29 @@ impl OpenAiChatClient {
             let thought = message.thought.as_ref()?;
             (taken && thought.model == own).then_some(thought)
         })
+    }
+
+    /// What to do about a refusal over earlier thinking: send it nowhere, or
+    /// send the field with every reply. Each is tried once.
+    fn thinking_trouble(&self, request: &ModelRequest, body: &str) -> Option<&'static str> {
+        let said = body.to_ascii_lowercase();
+        // The effort setting is another matter.
+        let said = said
+            .replace("reasoning_effort", "")
+            .replace("reasoning effort", "");
+        if !said.contains("reasoning") {
+            return None;
+        }
+        let missing = ["passed back", "pass back", "missing", "required"];
+        if missing.iter().any(|word| said.contains(word)) {
+            let mut refused = self.lock_refused();
+            refused.remove(THOUGHTS);
+            return (refused.insert(THOUGHTS_WANTED.to_string()))
+                .then_some("it wants its earlier thinking with every reply");
+        }
+        self.own_thoughts(request).flatten().next()?;
+        self.lock_refused().insert(THOUGHTS.to_string());
+        Some("it does not take its earlier thinking")
     }
 
     /// `sampling` without the settings this model has refused.
@@ -393,13 +419,9 @@ impl OpenAiChatClient {
                 return Err(attempt);
             }
             if matches!(status.as_u16(), 400 | 422)
-                && body.to_ascii_lowercase().contains("reasoning")
-                && self.own_thoughts(request).flatten().next().is_some()
+                && let Some(reason) = self.thinking_trouble(request, &body)
             {
-                self.lock_refused().insert(THOUGHTS.to_string());
-                return Err(Attempt::Retryable(
-                    "it does not take its earlier thinking".to_string(),
-                ));
+                return Err(Attempt::Retryable(reason.to_string()));
             }
             return Err(Attempt::answered(
                 status.as_u16(),
@@ -783,6 +805,10 @@ fn mark_cache_breakpoint(message: &mut Value) {
 
 /// In a client's `refused` once a provider does not take thinking back.
 const THOUGHTS: &str = "thoughts";
+
+/// Marks a model that refuses a conversation in which a reply has lost its
+/// thinking. An empty field does where the thinking is gone.
+const THOUGHTS_WANTED: &str = "thoughts wanted";
 
 fn message_json(message: &ChatMessage) -> Value {
     match message.role {

@@ -2807,3 +2807,7 @@ At every checkpoint:
   pictures, instructions and changed tools. A stopped MCP server is started again, `grep` has `files_only`. At the owner's
   direction, web search asks nobody and sandboxed commands read their project's kept outputs (ADR 0066). Tested with stand-in servers; not benchmarked. Open: thinking across turns,
   typing into a running command, tools that start while the reply comes in.
+- After v0.4.15 (next release): an edit that breaks a file says so (ADR 0067), and a model's thinking stays with its steps in
+  later turns (ADR 0068). DeepSeek refuses a conversation without it, so every second message failed there.
+  A skill keeps up to 1,024 characters of description while the list has room, and one without any is listed by its
+  first words.

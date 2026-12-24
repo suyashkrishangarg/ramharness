@@ -844,19 +844,22 @@ impl AgentLoop {
                     note: message.note,
                     ..ChatMessage::user(message.text.clone())
                 },
-                TurnRole::Assistant => ChatMessage::assistant(
-                    message.text.clone(),
-                    message
-                        .tool_calls
-                        .iter()
-                        .map(|call| ModelToolCall {
-                            id: call.id.clone(),
-                            name: call.name.clone(),
-                            arguments: call.arguments.clone(),
-                            extra: call.extra.clone(),
-                        })
-                        .collect(),
-                ),
+                TurnRole::Assistant => ChatMessage {
+                    thought: message.thought.clone(),
+                    ..ChatMessage::assistant(
+                        message.text.clone(),
+                        message
+                            .tool_calls
+                            .iter()
+                            .map(|call| ModelToolCall {
+                                id: call.id.clone(),
+                                name: call.name.clone(),
+                                arguments: call.arguments.clone(),
+                                extra: call.extra.clone(),
+                            })
+                            .collect(),
+                    )
+                },
                 TurnRole::Tool => ChatMessage::tool(
                     message.tool_call_id.clone().unwrap_or_default(),
                     message.text.clone(),
@@ -1430,6 +1433,7 @@ impl AgentLoop {
                 .clone()
                 .unwrap_or_else(|| crate::route::label(client.as_ref()));
             self.model_answered(&answered).await;
+            let thought = self.thought_to_keep(&reply, answered);
             emit(
                 &events,
                 &cancel,
@@ -1443,6 +1447,7 @@ impl AgentLoop {
                     ),
                     usage: reply.usage,
                     cached_input_tokens: reply.cached_input_tokens,
+                    thought: thought.clone(),
                     finish_reason: reply.finish_reason.clone(),
                     settings: settings_json(&sampling, &reply.sampling),
                     text: reply.text.clone(),
@@ -1472,7 +1477,7 @@ impl AgentLoop {
                 last_text = reply.text.clone();
             }
             messages.push(ChatMessage {
-                thought: self.thought_to_keep(&reply, answered),
+                thought,
                 ..ChatMessage::assistant(reply.text.clone(), reply.tool_calls.clone())
             });
             let thought = std::mem::take(&mut guards.thinking);

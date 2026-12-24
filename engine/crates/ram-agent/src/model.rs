@@ -61,18 +61,7 @@ pub struct ChatMessage {
     pub thought: Option<Thought>,
 }
 
-/// A model's thinking, for the model itself to read in its next steps. A 120B
-/// model that did not get it back worked the same problem out five times, in
-/// 14,000 to 18,000 tokens each (2026-12-23). It stays in the turn: chat
-/// templates leave out what came before the newest message anyway.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Thought {
-    pub text: String,
-    /// The field the provider sent it in, which it is sent back in.
-    pub field: &'static str,
-    /// `provider:model`; no other model gets it.
-    pub model: String,
-}
+pub use ram_core::Thought;
 
 impl ChatMessage {
     fn plain(role: ChatRole, content: impl Into<String>) -> Self {

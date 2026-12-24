@@ -17,6 +17,7 @@ use ram_events::segment::OpenTurn;
 use ram_events::segment::replay_session;
 
 use crate::error::CoreError;
+use crate::provider::Thought;
 use crate::provider::TurnMessage;
 use crate::provider::TurnToolCall;
 use serde_json::Value;
@@ -126,6 +127,16 @@ pub fn apply_summary(out: &mut Vec<TurnMessage>, summary: &str, keep_from_call: 
 #[derive(Debug, Default, Clone)]
 pub struct TranscriptBuilder {
     turn_has_steps: bool,
+    /// The thinking streamed since the last `model.call`.
+    thinking: String,
+}
+
+/// How `model.call` names its thinking. The text itself is in the log already,
+/// as the last `bytes` of the `reasoning.delta` events before it.
+pub(crate) fn thinking_json(thought: &Thought) -> Value {
+    serde_json::json!({
+        "field": thought.field, "bytes": thought.text.len(), "model": thought.model
+    })
 }
 
 impl TranscriptBuilder {
@@ -140,8 +151,12 @@ impl TranscriptBuilder {
         use crate::provider::ToolStatus;
         use crate::provider::TurnEvent;
         match event {
+            TurnEvent::ReasoningDelta { delta, .. } => self.thinking.push_str(delta),
             TurnEvent::ModelCall {
-                text, tool_calls, ..
+                text,
+                tool_calls,
+                thought,
+                ..
             } => {
                 let calls: Vec<Value> = tool_calls
                     .iter()
@@ -155,7 +170,10 @@ impl TranscriptBuilder {
                         logged
                     })
                     .collect();
-                let payload = serde_json::json!({ "text": text, "tool_calls": calls });
+                let mut payload = serde_json::json!({ "text": text, "tool_calls": calls });
+                if let Some(thought) = thought {
+                    payload["thinking"] = thinking_json(thought);
+                }
                 self.apply(kinds::MODEL_CALL, &payload, out);
             }
             TurnEvent::ToolFinished {
@@ -187,17 +205,36 @@ impl TranscriptBuilder {
         }
     }
 
+    /// The thinking a `model.call` names, taken from what streamed before it.
+    fn thought(&mut self, named: &Value) -> Option<Thought> {
+        let streamed = std::mem::take(&mut self.thinking);
+        let start = (streamed.len() as u64).checked_sub(named["bytes"].as_u64()?)?;
+        Some(Thought {
+            text: streamed.get(start as usize..)?.to_string(),
+            field: match named["field"].as_str()? {
+                "reasoning" => "reasoning",
+                _ => "reasoning_content",
+            },
+            model: named["model"].as_str()?.to_string(),
+        })
+    }
+
     pub fn apply(&mut self, kind: &str, payload: &Value, out: &mut Vec<TurnMessage>) {
         let text = |key: &str| payload.get(key).and_then(Value::as_str);
         match kind {
             kinds::TURN_STARTED => {
                 self.turn_has_steps = false;
+                self.thinking.clear();
                 if let Some(prompt) = text("prompt") {
                     out.push(TurnMessage::user(prompt));
                 }
             }
+            kinds::REASONING_DELTA => {
+                self.thinking.push_str(text("delta").unwrap_or_default());
+            }
             kinds::MODEL_CALL => {
                 self.turn_has_steps = true;
+                let thought = self.thought(&payload["thinking"]);
                 let calls: Vec<TurnToolCall> = payload
                     .get("tool_calls")
                     .and_then(Value::as_array)
@@ -227,7 +264,10 @@ impl TranscriptBuilder {
                     .unwrap_or_default();
                 let step_text = text("text").unwrap_or_default();
                 if !step_text.is_empty() || !calls.is_empty() {
-                    out.push(TurnMessage::assistant_with_tools(step_text, calls));
+                    out.push(TurnMessage {
+                        thought,
+                        ..TurnMessage::assistant_with_tools(step_text, calls)
+                    });
                 }
             }
             kinds::TOOL_COMPLETED | kinds::TOOL_FAILED | kinds::TOOL_DENIED => {
@@ -281,6 +321,14 @@ impl TranscriptBuilder {
                     .and_then(Value::as_array)
                     .map(|ids| ids.iter().filter_map(Value::as_str).collect())
                     .unwrap_or_default();
+                // The thinking about them went too.
+                let cleared = |message: &TurnMessage| {
+                    (message.tool_call_id.as_deref()).is_some_and(|id| ids.contains(&id))
+                };
+                let last = out.iter().rposition(cleared).unwrap_or(0);
+                for message in out.iter_mut().take(last) {
+                    message.thought = None;
+                }
                 for message in out.iter_mut() {
                     if message.role == crate::provider::TurnRole::Tool
                         && message
@@ -418,6 +466,53 @@ mod tests {
         );
         assert!(history.messages[1].text.contains("1 tool(s)"));
         assert!(history.messages[1].text.contains("nothing was re-run"));
+    }
+
+    #[test]
+    fn a_step_gets_its_own_thinking_back_until_its_output_is_cleared() {
+        let thinking = json!({"field": "reasoning", "bytes": 5, "model": "p:m"});
+        let call = |id: &str| json!([{"id": id, "name": "read", "arguments": "{}"}]);
+        let mut builder = TranscriptBuilder::default();
+        let mut out = Vec::new();
+        for (kind, payload) in [
+            (kinds::TURN_STARTED, json!({"prompt": "go"})),
+            // A request that broke off and was sent again.
+            (kinds::REASONING_DELTA, json!({"delta": "lost "})),
+            (kinds::REASONING_DELTA, json!({"delta": "fi"})),
+            (kinds::REASONING_DELTA, json!({"delta": "rst"})),
+            (
+                kinds::MODEL_CALL,
+                json!({"text": "", "tool_calls": call("a"), "thinking": thinking}),
+            ),
+            (
+                kinds::TOOL_COMPLETED,
+                json!({"call_id": "a", "output": "x"}),
+            ),
+            // Thinking not worth keeping is not named.
+            (kinds::REASONING_DELTA, json!({"delta": "round and round"})),
+            (kinds::MODEL_CALL, json!({"text": "done", "tool_calls": []})),
+            (kinds::TURN_STARTED, json!({"prompt": "more"})),
+            (kinds::REASONING_DELTA, json!({"delta": "again"})),
+            (
+                kinds::MODEL_CALL,
+                json!({"text": "yes", "thinking": thinking}),
+            ),
+        ] {
+            builder.apply(kind, &payload, &mut out);
+        }
+        let thoughts = |out: &[TurnMessage]| -> Vec<Option<String>> {
+            out.iter()
+                .map(|message| message.thought.as_ref().map(|thought| thought.text.clone()))
+                .collect()
+        };
+        let (first, again) = (Some("first".to_string()), Some("again".to_string()));
+        assert_eq!(
+            thoughts(&out),
+            vec![None, first, None, None, None, again.clone()]
+        );
+        let cleared = json!({"reduction": "tool_outputs_cleared", "cleared_call_ids": ["a"]});
+        builder.apply(kinds::CONTEXT_REDUCED, &cleared, &mut out);
+        assert_eq!(thoughts(&out), vec![None, None, None, None, None, again]);
     }
 
     #[test]

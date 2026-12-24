@@ -1178,17 +1178,13 @@ fn record_turn_event(
             )?;
         }
         TurnEvent::ReasoningDelta { item_id, delta } => {
-            record(
-                log,
-                bus,
-                kinds::REASONING_DELTA,
-                json!({
-                    "turn_id": turn_id,
-                    "item_id": item_id,
-                    "delta": delta,
-                }),
-                false,
-            )?;
+            let payload = json!({
+                "turn_id": turn_id,
+                "item_id": item_id,
+                "delta": delta,
+            });
+            transcript.apply(kinds::REASONING_DELTA, &payload, steps);
+            record(log, bus, kinds::REASONING_DELTA, payload, false)?;
         }
         TurnEvent::ToolInput {
             item_id,
@@ -1396,6 +1392,7 @@ fn record_turn_event(
             cached_input_tokens,
             text,
             tool_calls,
+            thought,
             finish_reason,
             settings,
         } => {
@@ -1420,6 +1417,9 @@ fn record_turn_event(
             });
             if let Some(model) = model {
                 payload["model"] = json!(model);
+            }
+            if let Some(thought) = thought {
+                payload["thinking"] = crate::history::thinking_json(&thought);
             }
             if let Some(reason) = finish_reason {
                 payload["finish_reason"] = json!(reason);

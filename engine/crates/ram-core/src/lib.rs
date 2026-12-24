@@ -44,6 +44,7 @@ pub use history::summary_notice;
 pub use provider::ContextChange;
 pub use provider::DurableAck;
 pub use provider::ProviderFuture;
+pub use provider::Thought;
 pub use provider::TokenUsage;
 pub use provider::ToolStatus;
 pub use provider::TurnEvent;
