@@ -98,7 +98,7 @@ pub fn cap_keeping(
     let cut = text.len() - max_bytes;
     let marker = match keep(text) {
         Some(path) => format!(
-            "\n... [{cut} bytes cut. All {} lines are in {}: grep it, or read it with offset and limit] ...\n",
+            "\n... [{cut} bytes cut. All {} lines are in {}. Search it with the grep tool, or read a range with the read tool; a sandboxed command cannot open it] ...\n",
             text.lines().count(),
             path.display()
         ),

@@ -528,7 +528,7 @@ fn a_long_output_is_kept_whole_for_the_file_tools() {
     let path = result
         .output
         .split_once(" lines are in ")
-        .and_then(|(_, rest)| rest.split_once(": grep it"))
+        .and_then(|(_, rest)| rest.split_once(". Search it"))
         .map(|(path, _)| path.to_string())
         .expect("the file is named");
 
