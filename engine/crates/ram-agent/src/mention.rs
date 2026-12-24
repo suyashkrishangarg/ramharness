@@ -6,11 +6,53 @@
 //! `a.rs`. The loop resolves each mention inside the workspace, checks it
 //! with the policy as a read, and adds the file as a logged note: text
 //! inline, an image as a picture for models that see images.
+//!
+//! A small file the prompt names without `@` (`summarize notes.txt`) comes
+//! along as well: opening it is what the model would do first, in a step that
+//! sends everything again.
 
 /// Mentions read from one prompt; more are ignored.
 pub const MAX_MENTIONS: usize = 10;
 /// Bytes of one mentioned text file that are inlined.
 pub const MAX_TEXT_BYTES: usize = 100 * 1024;
+
+/// Files named without `@` that come along; the model opens others itself.
+pub const MAX_NAMED: usize = 5;
+/// The most such a file may add. A longer one is read in parts, or searched.
+pub const MAX_NAMED_BYTES: usize = 12 * 1024;
+
+/// Words of `prompt` that could be a file of the workspace, in order, without
+/// repeats: they have an ending and are no address. Whether they exist is for
+/// the caller to see.
+pub fn named(prompt: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for word in
+        prompt.split(|c: char| c.is_whitespace() || matches!(c, '"' | '`' | '(' | ')' | ','))
+    {
+        let word = word.trim_matches(|c: char| {
+            matches!(
+                c,
+                '\'' | '*' | '[' | ']' | '{' | '}' | '<' | '>' | ';' | ':' | '!' | '?'
+            )
+        });
+        let word = word.trim_end_matches(['.', '\'']);
+        let ending = word
+            .rsplit(['/', '\\'])
+            .next()
+            .and_then(|name| name.rsplit_once('.'))
+            .is_some_and(|(_, ending)| {
+                (1..=8).contains(&ending.len()) && ending.chars().all(|c| c.is_ascii_alphanumeric())
+            });
+        if ending
+            && !word.contains("://")
+            && !word.contains('@')
+            && !found.iter().any(|known| known == word)
+        {
+            found.push(word.to_string());
+        }
+    }
+    found
+}
 
 /// The paths mentioned in `prompt`, in order, without repeats.
 pub fn mentions(prompt: &str) -> Vec<String> {
@@ -92,6 +134,21 @@ mod tests {
             vec!["../x.txt", ".env"]
         );
         assert!(mentions("no mentions @ here").is_empty());
+    }
+
+    #[test]
+    fn files_named_in_passing_are_found() {
+        assert_eq!(
+            named(
+                "Merge mon.txt, `wed.txt` and (docs/fri.md). Is x.y in it? See https://a.io/b.html or @c.rs."
+            ),
+            vec!["mon.txt", "wed.txt", "docs/fri.md", "x.y"]
+        );
+        assert!(
+            named("Tell me about 3 things... and e.g. this")
+                .iter()
+                .all(|w| w == "e.g")
+        );
     }
 
     #[test]

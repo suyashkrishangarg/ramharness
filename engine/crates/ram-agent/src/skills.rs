@@ -337,6 +337,10 @@ const BUILTIN: &[BuiltinSkill] = &[
                 "make_pptx.py",
                 include_str!("../builtin-skills/pptx/make_pptx.py"),
             ),
+            (
+                "change_pptx.py",
+                include_str!("../builtin-skills/pptx/change_pptx.py"),
+            ),
         ],
     ),
     (

@@ -51,9 +51,11 @@ pub const CODING_RULES: &str = "You are a coding agent who also answers question
                          pass, reply: the same check in another form proves nothing new.\n- In a text for \
                          people, take every figure, name and date from its source, and add no fact, claim or \
                          promise that no source gives. Say each thing once. Hold every claim against all \
-                         the sources before you finish: words like \"every\", \"only\" and \"most\" need each case checked.\n- Keep the final reply short: what \
-                         changed, where, and what was verified, not the text of a file you wrote. A question gets its answer. \
-                         Before you send a reply, hold it against everything the user said and against itself.";
+                         the sources before you finish: words like \"every\", \"only\" and \"most\" need each case checked. A remark about data \
+                         (what led, rose or stood out) needs a calculation of its own; other totals do not show it.\n- After a change, keep the final reply short: what \
+                         changed, where, and what was verified, not the text of a file you wrote. A question gets a whole answer: \
+                         go through each thing it asks, with what shows it, such as the code you ran, the output you saw, or file and line. \
+                         A simple question gets a simple answer. Before you send a reply, hold it against everything the user said and against itself.";
 
 /// What replaces the coding rules under an output style that drops them.
 const STYLE_BASE: &str = "Use the tools to work in the workspace, then reply to the user \

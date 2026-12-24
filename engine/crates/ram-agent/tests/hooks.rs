@@ -145,7 +145,7 @@ async fn every_hook_point_acts_and_replays_identically() {
     )
     .expect("spawn");
     let summary = session
-        .prompt("make x.txt and read a.txt")
+        .prompt("make a file and read the other")
         .await
         .expect("prompt")
         .wait()
@@ -288,7 +288,7 @@ async fn session_start_pre_compact_and_notification_hooks_run() {
             .expect("dispatcher"),
     );
     let mut profile =
-        Profile::build(ProfileKind::Standard, workspace.path(), &shells).with_context_window(1500);
+        Profile::build(ProfileKind::Standard, workspace.path(), &shells).with_context_window(1700);
     profile.clear_tool_outputs_at = None;
     profile.compact_at = Some(0.5);
     profile.keep_steps_on_compact = 1;
@@ -330,7 +330,7 @@ async fn session_start_pre_compact_and_notification_hooks_run() {
         SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("start"),
     )
     .expect("spawn");
-    for prompt in ["read a.txt", "again"] {
+    for prompt in ["read it", "again"] {
         let summary = session
             .prompt(prompt)
             .await

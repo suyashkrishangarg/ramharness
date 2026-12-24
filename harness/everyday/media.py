@@ -99,7 +99,10 @@ NUMBERS = """Facts for the talk to the board, harvest 2026
 def deck(file: Path):
     from pptx import Presentation
     try:
-        return Presentation(file), []
+        found = Presentation(file)
+        for slide in found.slides:  # a slide can be broken in a file that opens
+            said_on(slide)
+        return found, []
     except Exception as err:  # noqa: BLE001
         return None, [f"{file.name} does not open: {err}"]
 

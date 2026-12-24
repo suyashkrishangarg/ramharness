@@ -20,6 +20,7 @@
 pub mod args;
 pub mod bashisms;
 pub mod chain;
+pub mod definition;
 pub mod dispatch;
 pub mod document;
 mod docx_edit;

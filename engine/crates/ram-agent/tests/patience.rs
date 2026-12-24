@@ -127,3 +127,69 @@ async fn an_answer_that_broke_off_keeps_what_was_said() {
         assert_eq!(asked, 1, "what was shown is not asked for again");
     }
 }
+
+/// A provider whose picture service is down: every request with a picture
+/// fails, any other is answered.
+#[tokio::test]
+async fn pictures_a_provider_cannot_take_are_left_out() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap_or_else(|err| panic!("bind: {err}"));
+    let address = listener
+        .local_addr()
+        .unwrap_or_else(|err| panic!("address: {err}"));
+    let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = asked.clone();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut buffer = vec![0; 65536];
+            let mut got = 0;
+            // The head and the body may come apart.
+            while !String::from_utf8_lossy(&buffer[..got]).contains("\"messages\"") {
+                match socket.read(&mut buffer[got..]).await {
+                    Ok(more) if more > 0 => got += more,
+                    _ => break,
+                }
+            }
+            let body = String::from_utf8_lossy(&buffer[..got]).into_owned();
+            let picture = body.contains("image_url");
+            log.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push((picture, body.contains("left out")));
+            let answer = if picture {
+                "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 4\r\nconnection: close\r\n\r\ndown".to_string()
+            } else {
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n{HELLO}"
+                )
+            };
+            let _ = socket.write_all(answer.as_bytes()).await;
+        }
+    });
+    let client = OpenAiChatClient::new("test", format!("http://{address}/v1"), "m", None);
+    for _ in 0..2 {
+        let (events, _kept) = tokio::sync::mpsc::channel(64);
+        let mut message = ChatMessage::user("look");
+        message.images = vec!["data:image/png;base64,AAAA".to_string()];
+        let request = ModelRequest {
+            messages: vec![message],
+            tools: Vec::new(),
+            sampling: Default::default(),
+        };
+        let target = StreamTarget {
+            events,
+            item_id: "a".to_string(),
+        };
+        let reply = client.complete(request, target, Default::default()).await;
+        assert_eq!(reply.unwrap_or_else(|err| panic!("{err}")).text, "hello");
+    }
+    let asked = asked
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    // Two tries with the picture, one without, and the next step knows.
+    assert_eq!(
+        asked,
+        [(true, false), (true, false), (false, true), (false, true)]
+    );
+}

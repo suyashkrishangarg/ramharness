@@ -4,16 +4,20 @@
 Usage: python make_pptx.py SPEC.json OUT.pptx
 """
 import datetime
+import io
 import json
 import re
 import sys
 import zipfile
+from xml.dom import minidom
 from xml.sax.saxutils import escape
 
 A = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
 R = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
 P = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
 NS = f"{A} {R} {P}"
+C = 'xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"'
+CHART_LINK = "rId2"  # behind the layout, which every slide links first
 HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
 RELS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 CT = "application/vnd.openxmlformats-officedocument.presentationml"
@@ -75,11 +79,13 @@ class Shapes:
         self.next_id += 1
         return self.next_id - 1
 
-    def box(self, x, y, cx, cy, paragraphs, fill=None, anchor="t", inset=91440):
+    def box(self, x, y, cx, cy, paragraphs, fill=None, anchor="t", inset=91440, title=False):
         ident = self._id()
+        name, kind = (f"Title {ident}", '<p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr>') if title else (
+            f"TextBox {ident}", '<p:cNvSpPr txBox="1"/><p:nvPr/>')
         fill_xml = f'<a:solidFill><a:srgbClr val="{fill}"/></a:solidFill>' if fill else "<a:noFill/>"
         self.items.append(
-            f'<p:sp><p:nvSpPr><p:cNvPr id="{ident}" name="TextBox {ident}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>'
+            f'<p:sp><p:nvSpPr><p:cNvPr id="{ident}" name="{name}"/>{kind}</p:nvSpPr>'
             f'<p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>'
             f'<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{fill_xml}</p:spPr>'
             f'<p:txBody><a:bodyPr wrap="square" lIns="{inset}" rIns="{inset}" anchor="{anchor}"><a:noAutofit/></a:bodyPr>'
@@ -93,6 +99,15 @@ class Shapes:
             f'<p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>'
             f'<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="{fill}"/></a:solidFill>'
             '<a:ln><a:noFill/></a:ln></p:spPr></p:sp>'
+        )
+
+    def chart(self, x, y, cx, cy):
+        ident = self._id()
+        self.items.append(
+            f'<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{ident}" name="Chart {ident}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>'
+            f'<p:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></p:xfrm><a:graphic>'
+            '<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">'
+            f'<c:chart {C} r:id="{CHART_LINK}"/></a:graphicData></a:graphic></p:graphicFrame>'
         )
 
     def table(self, x, y, cx, rows, header, accent):
@@ -127,6 +142,132 @@ class Shapes:
         )
 
 
+def letter(column):
+    return (letter(column // 26 - 1) if column >= 26 else "") + chr(65 + column % 26)
+
+
+def workbook(rows):
+    """The numbers of a chart as .xlsx: what PowerPoint opens for "Edit data"."""
+    def cell(row, column, value):
+        at = f"{letter(column)}{row + 1}"
+        if isinstance(value, (int, float)):
+            return f'<c r="{at}"><v>{value}</v></c>'
+        return f'<c r="{at}" t="inlineStr"><is><t>{escape(str(value if value is not None else ""))}</t></is></c>'
+
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    lines = "".join(f'<row r="{r + 1}">{"".join(cell(r, c, v) for c, v in enumerate(row))}</row>' for r, row in enumerate(rows))
+    kind = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+    files = {
+        "[Content_Types].xml": f'{HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        f'<Override PartName="/xl/workbook.xml" ContentType="{kind}.sheet.main+xml"/>'
+        f'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="{kind}.worksheet+xml"/></Types>',
+        "_rels/.rels": rels([("officeDocument", "xl/workbook.xml")]),
+        "xl/workbook.xml": f'{HEAD}<workbook xmlns="{main}" {R}><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": rels([("worksheet", "worksheets/sheet1.xml")]),
+        "xl/worksheets/sheet1.xml": f'{HEAD}<worksheet xmlns="{main}"><sheetData>{lines}</sheetData></worksheet>',
+    }
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, content in files.items():
+            archive.writestr(name, content)
+    return out.getvalue()
+
+
+def chart_parts(spec):
+    """A native chart and its workbook, from {"type", "categories", "series": {name: numbers}}."""
+    kind = spec.get("type", "column")
+    names = [str(name) for name in spec.get("categories") or []]
+    series = spec.get("series") or {}
+    if isinstance(series, list):
+        series = {"Series 1": series}
+    if kind not in ("column", "bar", "line", "pie") or not names or not series:
+        raise SystemExit('a chart needs "type" (column, bar, line or pie), "categories" and "series"')
+    for name, values in series.items():
+        if len(values) != len(names):
+            raise SystemExit(f"{name!r} has {len(values)} numbers for {len(names)} categories")
+    text = f'<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1400"><a:solidFill><a:srgbClr val="{MUTED}"/></a:solidFill></a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>'
+    last = len(names) + 1
+    points = "".join(f'<c:pt idx="{i}"><c:v>{escape(name)}</c:v></c:pt>' for i, name in enumerate(names))
+    label_place = {"column": "outEnd", "bar": "outEnd", "line": "t", "pie": "bestFit"}[kind]
+    plots = []
+    for i, (name, values) in enumerate(series.items()):
+        column = letter(i + 1)
+        numbers = "".join(f'<c:pt idx="{n}"><c:v>{value}</c:v></c:pt>' for n, value in enumerate(values) if value is not None)
+        fill = f'<a:solidFill><a:schemeClr val="accent{i % 6 + 1}"/></a:solidFill>'
+        look = "" if kind == "pie" else f"<c:spPr>{f'<a:ln w={chr(34)}34925{chr(34)}>{fill}</a:ln>' if kind == 'line' else fill}</c:spPr>"
+        plots.append(
+            f'<c:ser><c:idx val="{i}"/><c:order val="{i}"/><c:tx><c:strRef><c:f>Sheet1!${column}$1</c:f><c:strCache><c:ptCount val="1"/>'
+            f'<c:pt idx="0"><c:v>{escape(str(name))}</c:v></c:pt></c:strCache></c:strRef></c:tx>{look}'
+            f'{"<c:invertIfNegative val=" + chr(34) + "0" + chr(34) + "/>" if kind in ("column", "bar") else ""}'
+            f'<c:dLbls>{text}<c:dLblPos val="{label_place}"/><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls>'
+            f'<c:cat><c:strRef><c:f>Sheet1!$A$2:$A${last}</c:f><c:strCache><c:ptCount val="{len(names)}"/>{points}</c:strCache></c:strRef></c:cat>'
+            f'<c:val><c:numRef><c:f>Sheet1!${column}$2:${column}${last}</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="{len(names)}"/>{numbers}</c:numCache></c:numRef></c:val>'
+            f'{"<c:smooth val=" + chr(34) + "0" + chr(34) + "/>" if kind == "line" else ""}</c:ser>'
+        )
+    body = "".join(plots)
+    if kind == "pie":
+        plot = f'<c:pieChart><c:varyColors val="1"/>{body}<c:firstSliceAng val="0"/></c:pieChart>'
+    else:
+        axes = '<c:axId val="111"/><c:axId val="222"/>'
+        if kind == "line":
+            plot = f'<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>{body}<c:marker val="1"/>{axes}</c:lineChart>'
+        else:
+            plot = f'<c:barChart><c:barDir val="{"bar" if kind == "bar" else "col"}"/><c:grouping val="clustered"/><c:varyColors val="0"/>{body}<c:gapWidth val="60"/>{axes}</c:barChart>'
+        turn = "maxMin" if kind == "bar" else "minMax"
+        plot += (
+            f'<c:catAx><c:axId val="111"/><c:scaling><c:orientation val="{turn}"/></c:scaling><c:delete val="0"/><c:axPos val="{"l" if kind == "bar" else "b"}"/>'
+            f'<c:numFmt formatCode="General" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="low"/>{text}<c:crossAx val="222"/></c:catAx>'
+            # Every bar carries its number, so the value axis only has to start at zero.
+            f'<c:valAx><c:axId val="222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="1"/><c:axPos val="{"b" if kind == "bar" else "l"}"/>'
+            '<c:numFmt formatCode="General" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="none"/><c:crossAx val="111"/></c:valAx>'
+        )
+    legend = f'<c:legend><c:legendPos val="b"/><c:overlay val="0"/>{text}</c:legend>' if len(series) > 1 or kind == "pie" else ""
+    xml = (
+        f'{HEAD}<c:chartSpace {C} {A} {R}><c:roundedCorners val="0"/><c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:layout/>{plot}</c:plotArea>{legend}'
+        '<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart><c:externalData r:id="rId1"><c:autoUpdate val="0"/></c:externalData></c:chartSpace>'
+    )
+    return xml, workbook([["", *series], *([name, *(values[i] for values in series.values())] for i, name in enumerate(names))])
+
+
+def charts_of(document):
+    return [n for n in document.getElementsByTagName("*") if n.localName == "chart"]
+
+
+def slide_faults(document):
+    """What anyone would see at a glance: text beyond the edge or half across other text, or more words than room."""
+    boxes, faults = [], []
+    for shape in document.getElementsByTagName("*"):
+        if shape.localName not in ("sp", "graphicFrame", "pic"):
+            continue
+        words = "".join(t.firstChild.data for t in shape.getElementsByTagName("a:t") if t.firstChild)
+        spot = next((n for n in shape.getElementsByTagName("*") if n.localName == "xfrm"), None)
+        if spot is None or (shape.localName == "sp" and not words.strip()):
+            continue
+        at, size = ([n for n in spot.childNodes if getattr(n, "localName", None) == part] for part in ("off", "ext"))
+        if at and size:
+            x, y = (int(at[0].getAttribute(k)) for k in ("x", "y"))
+            boxes.append((x, y, x + int(size[0].getAttribute("cx")), y + int(size[0].getAttribute("cy")), words[:40] or shape.localName, shape))
+    for i, one in enumerate(boxes):
+        if one[0] < 0 or one[1] < 0 or one[2] > WIDTH or one[3] > HEIGHT:
+            faults.append(f"{one[4]!r} goes beyond the edge")
+        for other in boxes[i + 1:]:
+            wide, high = min(one[2], other[2]) - max(one[0], other[0]), min(one[3], other[3]) - max(one[1], other[1])
+            small = min((b[2] - b[0]) * (b[3] - b[1]) for b in (one, other))
+            if wide > 0 and high > 0 and small and 0.1 < wide * high / small < 0.95:
+                faults.append(f"{one[4]!r} and {other[4]!r} overlap")
+        need = 0
+        for paragraph in one[5].getElementsByTagName("a:p") if one[5].localName == "sp" else []:
+            sizes = [int(n.getAttribute("sz")) for n in paragraph.getElementsByTagName("a:rPr") if n.getAttribute("sz")]
+            said = "".join(t.firstChild.data for t in paragraph.getElementsByTagName("a:t") if t.firstChild)
+            if sizes:
+                tall = max(sizes) * 127  # a hundredth of a point, in the units of the page
+                need += (len(said) * tall * 0.5 // max(one[2] - one[0] - 400000, 1) + 1) * tall * 1.25
+        if need > (one[3] - one[1]) * 1.1:
+            faults.append(f"{one[4]!r} has more words than room")
+    return faults
+
+
 def bullet_paragraphs(items, size=2400):
     out = []
     for item in items:
@@ -143,20 +284,26 @@ def slide_xml(slide, accent):
     background = ""
     title = slide.get("title", "")
     if layout == "title":
-        shapes.box(838200, 2000000, 10515600, 1470025, [paragraph(title, 4400, DARK, True, "ctr")], anchor="b")
+        shapes.box(838200, 2000000, 10515600, 1470025, [paragraph(title, 4400, DARK, True, "ctr")], anchor="b", title=True)
         shapes.rect(5486400, 3581400, 1219200, 45720, accent)
         if slide.get("subtitle"):
             shapes.box(838200, 3750000, 10515600, 1200000, [paragraph(slide["subtitle"], 2400, MUTED, align="ctr")])
     elif layout == "section":
         background = f'<p:bg><p:bgPr><a:solidFill><a:srgbClr val="{accent}"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>'
-        shapes.box(838200, 2743200, 10515600, 1371600, [paragraph(title, 4000, WHITE, True, "ctr")], anchor="ctr")
+        shapes.box(838200, 2743200, 10515600, 1371600, [paragraph(title, 4000, WHITE, True, "ctr")], anchor="ctr", title=True)
         if slide.get("subtitle"):
             shapes.box(838200, 4114800, 10515600, 914400, [paragraph(slide["subtitle"], 2000, WHITE, align="ctr")])
     elif layout == "content":
         shapes.rect(0, 0, WIDTH, 1143000, accent)
-        shapes.box(457200, 0, WIDTH - 914400, 1143000, [paragraph(title, 3200, WHITE, True)], anchor="ctr")
+        shapes.box(457200, 0, WIDTH - 914400, 1143000, [paragraph(title, 3200, WHITE, True)], anchor="ctr", title=True)
         x, y, cx, cy = 609600, 1417320, WIDTH - 1219200, HEIGHT - 1417320 - 457200
-        if "table" in slide:
+        if "chart" in slide:
+            beside = slide.get("bullets")
+            wide = cx * 3 // 5 if beside else cx
+            shapes.chart(x, y, wide, cy)
+            if beside:
+                shapes.box(x + wide + 304800, y, cx - wide - 304800, cy, bullet_paragraphs(beside, 2000))
+        elif "table" in slide:
             spec = slide["table"]
             shapes.table(x, y, cx, spec.get("rows", []), spec.get("header", True), accent)
         elif "left" in slide or "right" in slide:
@@ -211,6 +358,16 @@ def theme(accent):
     )
 
 
+def notes_master(theme_name):
+    """The parts that notes need once in a deck, with their content types."""
+    return {
+        "ppt/notesMasters/notesMaster1.xml": (
+            f"{HEAD}<p:notesMaster {NS}><p:cSld><p:spTree>{GROUP}</p:spTree></p:cSld><p:clrMap {CLRMAP}/></p:notesMaster>", f"{CT}.notesMaster+xml"),
+        "ppt/notesMasters/_rels/notesMaster1.xml.rels": (rels([("theme", f"../theme/{theme_name}")]), None),
+        f"ppt/theme/{theme_name}": (theme("1F4E79"), "application/vnd.openxmlformats-officedocument.theme+xml"),
+    }
+
+
 def rels(items):
     body = "".join(
         f'<Relationship Id="rId{i + 1}" Type="{RELS}/{kind}" Target="{target}"/>' for i, (kind, target) in enumerate(items)
@@ -232,6 +389,13 @@ def write(spec, out):
         files[f"ppt/slides/slide{index}.xml"] = slide_xml(slide, accent)
         items = [("slideLayout", "../slideLayouts/slideLayout1.xml")]
         overrides.append((f"/ppt/slides/slide{index}.xml", f"{CT}.slide+xml"))
+        if "chart" in slide:
+            xml, book = chart_parts(slide["chart"])
+            files[f"ppt/charts/chart{index}.xml"] = xml
+            files[f"ppt/charts/_rels/chart{index}.xml.rels"] = rels([("package", f"../embeddings/chart{index}.xlsx")])
+            files[f"ppt/embeddings/chart{index}.xlsx"] = book
+            overrides.append((f"/ppt/charts/chart{index}.xml", "application/vnd.openxmlformats-officedocument.drawingml.chart+xml"))
+            items.append(("chart", f"../charts/chart{index}.xml"))  # CHART_LINK
         if slide.get("notes"):
             files[f"ppt/notesSlides/notesSlide{index}.xml"] = notes_xml(slide["notes"])
             files[f"ppt/notesSlides/_rels/notesSlide{index}.xml.rels"] = rels(
@@ -246,13 +410,9 @@ def write(spec, out):
     if has_notes:
         pres_rels.append(("notesMaster", "notesMasters/notesMaster1.xml"))
         notes_list = f'<p:notesMasterIdLst><p:notesMasterId r:id="rId{len(pres_rels)}"/></p:notesMasterIdLst>'
-        files["ppt/notesMasters/notesMaster1.xml"] = (
-            f"{HEAD}<p:notesMaster {NS}><p:cSld><p:spTree>{GROUP}</p:spTree></p:cSld><p:clrMap {CLRMAP}/></p:notesMaster>"
-        )
-        files["ppt/notesMasters/_rels/notesMaster1.xml.rels"] = rels([("theme", "../theme/theme2.xml")])
-        files["ppt/theme/theme2.xml"] = theme(accent)
-        overrides += [("/ppt/notesMasters/notesMaster1.xml", f"{CT}.notesMaster+xml"),
-                      ("/ppt/theme/theme2.xml", "application/vnd.openxmlformats-officedocument.theme+xml")]
+        for name, (content, kind) in notes_master("theme2.xml").items():
+            files[name] = content
+            overrides += [(f"/{name}", kind)] if kind else []
     pres_rels += [("theme", "theme/theme1.xml"), ("presProps", "presProps.xml"),
                   ("viewProps", "viewProps.xml"), ("tableStyles", "tableStyles.xml")]
     files["ppt/presentation.xml"] = (
@@ -320,22 +480,27 @@ def write(spec, out):
         f'{HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
         '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>'
         + "".join(f'<Override PartName="{name}" ContentType="{kind}"/>' for name, kind in overrides)
         + "</Types>"
     )
     order = ["[Content_Types].xml", "_rels/.rels"]
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
         for name in order + sorted(set(files) - set(order)):
-            archive.writestr(name, files[name].encode("utf-8"))
+            archive.writestr(name, files[name])
 
 
 def main():
     if len(sys.argv) != 3:
         raise SystemExit("usage: python make_pptx.py SPEC.json OUT.pptx")
-    with open(sys.argv[1], encoding="utf-8") as handle:
+    with open(sys.argv[1], encoding="utf-8-sig") as handle:
         spec = json.load(handle)
     write(spec, sys.argv[2])
     print(f"wrote {sys.argv[2]} ({len(spec['slides'])} slides)")
+    accent = color((spec.get("theme") or {}).get("accent"), "1F4E79")
+    for number, slide in enumerate(spec["slides"], 1):
+        for fault in slide_faults(minidom.parseString(slide_xml(slide, accent))):
+            print(f"slide {number}, look at this: {fault}")
 
 
 if __name__ == "__main__":

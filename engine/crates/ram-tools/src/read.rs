@@ -8,6 +8,9 @@ use crate::error::ToolFailure;
 use crate::reduce::looks_binary;
 use crate::spec::Limits;
 
+/// The most lines one read may ask for.
+pub const MAX_LINES: usize = 5000;
+
 /// A normalized read request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadRequest {
@@ -15,6 +18,10 @@ pub struct ReadRequest {
     /// 1-based first line.
     pub offset: usize,
     pub limit: usize,
+    /// No range was asked for: a long file of code is told by its outline.
+    /// 16 of 449 reads brought in a whole long file, and carrying those made
+    /// up a tenth of all input (coding runs, December 2026).
+    pub outline: bool,
 }
 
 /// Reads a text file and renders numbered lines.
@@ -48,6 +55,7 @@ pub fn read(request: &ReadRequest, limits: &Limits) -> Result<(String, bool), To
             "Use bash with `xxd`, `od` or `file` to inspect binary data.",
         ));
     }
+    let outline = request.outline && document.is_none();
     let mut text = document.unwrap_or_else(|| String::from_utf8_lossy(&bytes).into_owned());
     // A notebook reads as its cells and outputs, not its JSON.
     if crate::notebook::is_notebook(&request.path)
@@ -59,6 +67,19 @@ pub fn read(request: &ReadRequest, limits: &Limits) -> Result<(String, bool), To
     let total = lines.len();
     if total == 0 {
         return Ok((format!("{} is empty", request.path.display()), false));
+    }
+
+    if outline
+        && total <= MAX_LINES
+        && let Some(outline) = crate::definition::outline(&text)
+    {
+        return Ok((
+            format!(
+                "{} is long: {total} lines. Its definitions:\n{outline}[Read the part you need with offset and limit; limit={total} shows all of it.]\n",
+                request.path.display()
+            ),
+            true,
+        ));
     }
 
     let start = request.offset.saturating_sub(1).min(total);
@@ -120,6 +141,7 @@ mod tests {
             path,
             offset: 2,
             limit: 2,
+            outline: false,
         };
         let (output, truncated) = read(&request, &limits()).expect("read");
         assert!(truncated);
@@ -138,6 +160,7 @@ mod tests {
             path,
             offset: 1,
             limit: 2000,
+            outline: false,
         };
         let (output, truncated) = read(&request, &limits()).expect("read");
         assert!(truncated);
@@ -154,6 +177,7 @@ mod tests {
             path: dir.path().to_path_buf(),
             offset: 1,
             limit: 10,
+            outline: false,
         };
         let failure = read(&request, &limits()).expect_err("directory");
         assert_eq!(failure.code, ToolErrorCode::NotAFile);
@@ -168,6 +192,7 @@ mod tests {
             path,
             offset: 1,
             limit: 10,
+            outline: false,
         };
         let failure = read(&request, &limits()).expect_err("binary");
         assert_eq!(failure.code, ToolErrorCode::Unsupported);
@@ -185,6 +210,7 @@ mod tests {
             path,
             offset: 1,
             limit: 1,
+            outline: false,
         };
         let (output, _) = read(&request, &limits).expect("read");
         assert!(output.contains("[line truncated]"));

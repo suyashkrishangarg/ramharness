@@ -246,12 +246,79 @@ fn numbered(archive: &Archive<'_>, stem: &str) -> Vec<(u32, String)> {
     found
 }
 
+/// Where a part's links lead: id, kind and file.
+fn links(archive: &mut Archive<'_>, of: &str) -> Vec<(String, String, String)> {
+    let (folder, name) = of.rsplit_once('/').unwrap_or(("", of));
+    let Ok(xml) = part(archive, &format!("{folder}/_rels/{name}.rels")) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    let _ = walk(&xml, |node| {
+        if let Node::Open(tag) = node
+            && tag.local_name().as_ref() == b"Relationship"
+            && let (Some(id), Some(kind), Some(target)) = (
+                attribute(tag, b"Id"),
+                attribute(tag, b"Type"),
+                attribute(tag, b"Target"),
+            )
+        {
+            let file = match target.strip_prefix('/') {
+                Some(whole) => whole.to_string(),
+                None => {
+                    let mut at: Vec<&str> = folder.split('/').collect();
+                    for step in target.split('/') {
+                        if step == ".." {
+                            at.pop();
+                        } else {
+                            at.push(step);
+                        }
+                    }
+                    at.join("/")
+                }
+            };
+            found.push((id, kind, file));
+        }
+    });
+    found
+}
+
+/// The slides in the order they are shown, which is not that of their files.
+fn shown(archive: &mut Archive<'_>) -> Vec<String> {
+    let of = links(archive, "ppt/presentation.xml");
+    let mut found = Vec::new();
+    if let Ok(xml) = part(archive, "ppt/presentation.xml") {
+        let _ = walk(&xml, |node| {
+            if let Node::Open(tag) = node
+                && tag.local_name().as_ref() == b"sldId"
+                // It has an `id` of its own beside that of the link.
+                && let Some(id) = (tag.attributes().flatten()).find(|attribute| {
+                    attribute.key.prefix().is_some()
+                        && attribute.key.local_name().as_ref() == b"id"
+                })
+                && let Some((_, _, file)) =
+                    (of.iter()).find(|(known, _, _)| known.as_bytes() == id.value.as_ref())
+            {
+                found.push(file.clone());
+            }
+        });
+    }
+    if found.is_empty() {
+        found = (numbered(archive, "ppt/slides/slide").into_iter())
+            .map(|(_, name)| name)
+            .collect();
+    }
+    found
+}
+
 fn slides(archive: &mut Archive<'_>) -> Result<String, String> {
     let mut text = String::new();
-    for (number, name) in numbered(archive, "ppt/slides/slide") {
+    for (index, name) in shown(archive).into_iter().enumerate() {
         let slide = paragraphs(&part(archive, &name)?)?;
-        text.push_str(&format!("== Slide {number} ==\n{}\n", slide.trim()));
-        if let Ok(xml) = part(archive, &format!("ppt/notesSlides/notesSlide{number}.xml")) {
+        text.push_str(&format!("== Slide {} ==\n{}\n", index + 1, slide.trim()));
+        let notes = (links(archive, &name).into_iter())
+            .find(|(_, kind, _)| kind.ends_with("/notesSlide"))
+            .map(|(_, _, file)| file);
+        if let Some(xml) = notes.and_then(|file| part(archive, &file).ok()) {
             let notes = paragraphs(&xml)?;
             if !notes.trim().is_empty() {
                 text.push_str(&format!("Notes: {}\n", notes.trim()));
@@ -582,12 +649,43 @@ mod tests {
             &archive(&[
                 ("ppt/slides/slide10.xml", &slide("last")),
                 ("ppt/slides/slide2.xml", &slide("second")),
-                ("ppt/notesSlides/notesSlide2.xml", &slide("say hi")),
+            ]),
+        );
+        assert_eq!(text, "== Slide 1 ==\nsecond\n\n== Slide 2 ==\nlast\n\n");
+        // The order they are shown in counts, not that of the files.
+        let link = |id: &str, kind: &str, to: &str| {
+            format!(r#"<Relationship Id="{id}" Type="x/{kind}" Target="{to}"/>"#)
+        };
+        let text = read(
+            "a.pptx",
+            &archive(&[
+                (
+                    "ppt/presentation.xml",
+                    r#"<p><sldIdLst><sldId id="256" r:id="b"/><sldId id="257" r:id="a"/></sldIdLst></p>"#,
+                ),
+                (
+                    "ppt/_rels/presentation.xml.rels",
+                    &format!(
+                        "<Relationships>{}{}</Relationships>",
+                        link("a", "slide", "slides/slide1.xml"),
+                        link("b", "slide", "/ppt/slides/slide7.xml")
+                    ),
+                ),
+                ("ppt/slides/slide1.xml", &slide("last")),
+                ("ppt/slides/slide7.xml", &slide("first")),
+                (
+                    "ppt/slides/_rels/slide7.xml.rels",
+                    &format!(
+                        "<Relationships>{}</Relationships>",
+                        link("n", "notesSlide", "../notesSlides/notesSlide1.xml")
+                    ),
+                ),
+                ("ppt/notesSlides/notesSlide1.xml", &slide("say hi")),
             ]),
         );
         assert_eq!(
             text,
-            "== Slide 2 ==\nsecond\nNotes: say hi\n\n== Slide 10 ==\nlast\n\n"
+            "== Slide 1 ==\nfirst\nNotes: say hi\n\n== Slide 2 ==\nlast\n\n"
         );
     }
 

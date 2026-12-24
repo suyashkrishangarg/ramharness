@@ -905,6 +905,29 @@ async fn mentioned_files_come_with_the_prompt_and_replay_identically() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_small_file_the_prompt_names_comes_along() {
+    let (requests, rebuilt, _sessions) = run_and_replay(
+        "named",
+        "Compare part/deep/a.txt with part/AGENTS.md, then write new.txt.",
+        vec![text_reply("done")],
+        |_| {},
+    )
+    .await;
+    let messages = &requests[0].messages;
+    let notes: Vec<&str> = messages
+        .iter()
+        .map(|m| m.content.as_str())
+        .filter(|text| text.contains("done for you"))
+        .collect();
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(notes[0].starts_with(
+        "[`read` of part/deep/a.txt, done for you: whole and current. Work from it.]\n"
+    ));
+    assert!(notes[1].contains("Tabs here."), "{}", notes[1]);
+    assert_eq!(&rebuilt[..messages.len()], &messages[..]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_model_that_goes_in_a_circle_gets_one_step_to_think() {
     let look = |n: u32| {
         tools_reply(vec![call(
@@ -1873,4 +1896,33 @@ async fn a_subfolders_instructions_come_once_with_its_first_file() {
             .starts_with("[instructions part/AGENTS.md]")
     );
     assert_eq!(&rebuilt[..last.len()], &last[..]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_says_what_file_it_made() {
+    let shells = ShellInventory::discover();
+    let profile = Profile::build(ProfileKind::Standard, std::path::Path::new("."), &shells);
+    let (shell, command) = if profile.allows("pwsh") {
+        ("pwsh", "Set-Content part.stl nothing")
+    } else {
+        ("bash", "echo nothing > part.stl")
+    };
+    let arguments = serde_json::json!({ "command": command }).to_string();
+    let replies = vec![
+        tools_reply(vec![call("s1", shell, &arguments)]),
+        text_reply("Done."),
+    ];
+    let (requests, _, _sessions) = run_and_replay("made", "make a part", replies, |_| {}).await;
+    let last = &requests.last().expect("request").messages;
+    let result = last
+        .iter()
+        .find(|m| m.tool_call_id.as_deref() == Some("s1"))
+        .expect("result");
+    assert!(
+        result
+            .content
+            .contains("[ramharness] part.stl: not a readable STL file."),
+        "{}",
+        result.content
+    );
 }

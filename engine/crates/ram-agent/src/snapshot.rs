@@ -43,14 +43,20 @@ pub fn enabled() -> bool {
 }
 
 /// The snapshot text. `git` runs only when `run_git` is set: a workspace's
-/// git config can name programs that git runs (ADR 0043).
-pub fn take(workspace: &Path, run_git: bool) -> String {
+/// git config can name programs that git runs (ADR 0043). `reach` is the PATH
+/// commands get, which a sandbox makes shorter than the computer's own.
+pub fn take(workspace: &Path, run_git: bool, reach: Option<std::ffi::OsString>) -> String {
     let mut out = format!(
         "Workspace snapshot, taken when this session started (it is not updated):\n{}",
         date_line(&chrono::Local::now())
     );
     out.push_str(&entries(workspace));
-    out.push_str(&programs(&std::env::var_os("PATH").unwrap_or_default()));
+    let here = std::env::var_os("PATH").unwrap_or_default();
+    let reach = reach.as_ref().unwrap_or(&here);
+    out.push_str(&programs(reach, &here));
+    if without_pytest(workspace, reach) {
+        out.push_str("- pytest is not installed for `python`\n");
+    }
     if run_git && let Some(git) = git(workspace) {
         out.push_str(&git);
     }
@@ -104,9 +110,28 @@ fn entries(workspace: &Path) -> String {
     )
 }
 
-/// Which of [`PROGRAMS`] are on `path`. Only looks for the files; runs
-/// nothing.
-fn programs(path: &std::ffi::OsStr) -> String {
+/// Which of [`PROGRAMS`] commands can start, and which are on this computer
+/// but out of their reach. Only looks for the files; runs nothing.
+fn programs(reach: &std::ffi::OsStr, here: &std::ffi::OsStr) -> String {
+    let usable = on_path(reach);
+    let beyond: Vec<&str> = on_path(here)
+        .into_iter()
+        .filter(|name| !usable.contains(name))
+        .collect();
+    let mut out = String::new();
+    if !usable.is_empty() {
+        out = format!("- Installed programs include: {}\n", usable.join(", "));
+    }
+    if !beyond.is_empty() {
+        out.push_str(&format!(
+            "- Installed, but the sandbox keeps commands from them: {}. Full access would allow them.\n",
+            beyond.join(", ")
+        ));
+    }
+    out
+}
+
+fn on_path(path: &std::ffi::OsStr) -> Vec<&'static str> {
     // The Microsoft Store's `python.exe` in WindowsApps only opens the store.
     let dirs: Vec<_> = std::env::split_paths(path)
         .filter(|dir| dir.is_absolute() && !dir.ends_with("WindowsApps"))
@@ -116,7 +141,7 @@ fn programs(path: &std::ffi::OsStr) -> String {
     } else {
         &[""]
     };
-    let found: Vec<&str> = PROGRAMS
+    PROGRAMS
         .iter()
         .copied()
         .filter(|name| {
@@ -126,11 +151,50 @@ fn programs(path: &std::ffi::OsStr) -> String {
                     .any(|ending| dir.join(format!("{name}{ending}")).is_file())
             })
         })
-        .collect();
-    if found.is_empty() {
-        return String::new();
+        .collect()
+}
+
+/// Whether this is a Python project and the `python` that commands start has
+/// no pytest. Models try it first whatever the project uses: 17 of 121 test
+/// runs in 28 coding tasks ended there (December 2026).
+fn without_pytest(workspace: &Path, reach: &std::ffi::OsStr) -> bool {
+    let project = [
+        "setup.py",
+        "setup.cfg",
+        "tox.ini",
+        "pyproject.toml",
+        "conftest.py",
+    ]
+    .iter()
+    .any(|name| workspace.join(name).is_file());
+    let python = if cfg!(windows) {
+        "python.exe"
+    } else {
+        "python3"
+    };
+    let folder = std::env::split_paths(reach)
+        .filter(|dir| dir.is_absolute() && !dir.ends_with("WindowsApps"))
+        .find(|dir| dir.join(python).is_file());
+    let (true, Some(folder)) = (project, folder) else {
+        return false;
+    };
+    // Beside python.exe, or above the folder of programs of an environment.
+    let above = folder.parent().unwrap_or(&folder);
+    let mut places = vec![
+        folder.join("Lib/site-packages"),
+        above.join("Lib/site-packages"),
+    ];
+    for lib in ["lib", "lib64", "local/lib"] {
+        let versions = std::fs::read_dir(above.join(lib));
+        for entry in versions.into_iter().flatten().flatten() {
+            if entry.file_name().to_string_lossy().starts_with("python3") {
+                places.push(entry.path().join("site-packages"));
+                places.push(entry.path().join("dist-packages"));
+            }
+        }
     }
-    format!("- Installed programs include: {}\n", found.join(", "))
+    places.retain(|place| place.is_dir());
+    !places.is_empty() && !places.iter().any(|place| place.join("pytest").is_dir())
 }
 
 fn git(workspace: &Path) -> Option<String> {
@@ -206,6 +270,28 @@ mod tests {
     use super::*;
 
     #[test]
+    #[allow(clippy::expect_used)] // a test: a failed setup should panic
+    fn a_missing_pytest_is_noticed() {
+        let dir = tempfile::tempdir().expect("dir");
+        let bin = dir.path().join("env/bin");
+        let packages = dir.path().join("env/lib/python3.12/site-packages");
+        std::fs::create_dir_all(&bin).expect("bin");
+        std::fs::create_dir_all(&packages).expect("packages");
+        let python = if cfg!(windows) {
+            "python.exe"
+        } else {
+            "python3"
+        };
+        std::fs::write(bin.join(python), "").expect("python");
+        assert!(!without_pytest(dir.path(), bin.as_os_str()));
+        std::fs::write(dir.path().join("setup.py"), "").expect("setup");
+        assert!(without_pytest(dir.path(), bin.as_os_str()));
+        assert!(!without_pytest(dir.path(), std::ffi::OsStr::new("")));
+        std::fs::create_dir(packages.join("pytest")).expect("pytest");
+        assert!(!without_pytest(dir.path(), bin.as_os_str()));
+    }
+
+    #[test]
     fn installed_programs_are_named_and_store_stubs_are_not() {
         let temp = tempfile::tempdir().expect("tempdir");
         let ending = if cfg!(windows) { ".exe" } else { "" };
@@ -217,11 +303,17 @@ mod tests {
         let path = |dirs: &[&str]| {
             std::env::join_paths(dirs.iter().map(|dir| temp.path().join(dir))).expect("path")
         };
+        let all = path(&["bin", "WindowsApps"]);
         assert_eq!(
-            programs(&path(&["bin", "WindowsApps"])),
+            programs(&all, &all),
             "- Installed programs include: python, node\n"
         );
-        assert_eq!(programs(&path(&["WindowsApps"])), "");
+        let none = path(&["WindowsApps"]);
+        assert_eq!(programs(&none, &none), "");
+        assert_eq!(
+            programs(&none, &all),
+            "- Installed, but the sandbox keeps commands from them: python, node. Full access would allow them.\n"
+        );
     }
 
     #[test]
@@ -231,7 +323,7 @@ mod tests {
         std::fs::write(dir.path().join("b.txt"), "").expect("file");
         std::fs::create_dir(dir.path().join("Src")).expect("dir");
         std::fs::create_dir(dir.path().join("node_modules")).expect("dir");
-        let text = take(dir.path(), false);
+        let text = take(dir.path(), false, None);
         assert!(text.contains("- Today is "), "{text}");
         assert!(
             text.contains("- Top-level entries (2): b.txt, Src/\n"),
@@ -274,13 +366,13 @@ mod tests {
         git(&["commit", "-q", "-m", "first commit"]).expect("commit");
         std::fs::write(dir.path().join("a.txt"), "2").expect("file");
         std::fs::write(dir.path().join("new.txt"), "").expect("file");
-        let text = take(dir.path(), true);
+        let text = take(dir.path(), true, None);
         assert!(text.contains("- Git branch: trunk\n"), "{text}");
         assert!(
             text.contains("- Git status (2 changed):\n   M a.txt\n  ?? new.txt\n"),
             "{text}"
         );
         assert!(text.contains("first commit"), "{text}");
-        assert!(!take(dir.path(), false).contains("Git"));
+        assert!(!take(dir.path(), false, None).contains("Git"));
     }
 }

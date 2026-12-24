@@ -507,7 +507,10 @@ impl ProviderSpec {
         // steps looking (ADR 0043). Git runs only in a trusted workspace.
         if kind == ProfileKind::Standard && ram_agent::snapshot::enabled() {
             let trusted = options.trust == ram_policy::ProjectTrust::Trusted;
-            profile = profile.with_snapshot(&ram_agent::snapshot::take(&root, trusted));
+            let reach = (dispatcher.policy().environment.iter())
+                .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
+                .map(|(_, path)| std::ffi::OsString::from(path));
+            profile = profile.with_snapshot(&ram_agent::snapshot::take(&root, trusted, reach));
         }
         if cfg!(windows) && dispatcher.backend_name() == "mxc" {
             // Git Bash cannot start inside an MXC ProcessContainer (ADR 0007).

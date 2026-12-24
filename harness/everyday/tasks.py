@@ -19,7 +19,8 @@ def words(text: str) -> int:
 
 
 def plain(text: str) -> str:
-    """Lower case, without markdown marks and the commas inside numbers."""
+    """Lower case, without markdown marks, the commas inside numbers, and a printer's spaces and hyphens."""
+    text = re.sub("[\u00a0\u2009\u202f]", " ", re.sub("[\u2010-\u2013]", "-", text))
     text = re.sub(r"(?<=\d),(?=\d)", "", text.lower().replace("’", "'"))
     return re.sub(r"[*_`]", "", text)
 

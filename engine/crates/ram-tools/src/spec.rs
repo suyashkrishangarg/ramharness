@@ -84,7 +84,7 @@ pub fn catalog() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: "read",
-            description: "Read a file from the workspace: text, or the text of a PDF, Word, Excel or PowerPoint file. Returns numbered lines and records the path for later edits.",
+            description: "Read a file from the workspace: text, or the text of a PDF, Word, Excel or PowerPoint file. Returns numbered lines. A long file of code comes as its outline unless you give a range.",
             class: ToolClass::ReadOnly,
             parameters: json!({
                 "type": "object",
@@ -113,7 +113,7 @@ pub fn catalog() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "grep",
-            description: "Search file contents with a regular expression. Returns path:line:text matches. Skips files .gitignore leaves out, unless `path` names their folder.",
+            description: "Search file contents with a regular expression. Returns path:line:text matches, and the code too when it finds just one or two definitions. Skips files .gitignore leaves out, unless `path` names their folder.",
             class: ToolClass::ReadOnly,
             parameters: json!({
                 "type": "object",

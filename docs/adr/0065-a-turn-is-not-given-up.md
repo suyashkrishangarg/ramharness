@@ -34,3 +34,10 @@ call with a number sent as text, a command past its time limit, and an output to
 
 Tests in `ram-agent/tests/loop.rs`, `jobs.rs`, `patience.rs`, `ram-tools/tests/dispatch.rs` and `ram-mcp/tests/hub.rs`. No
 benchmark has been run on these changes, so nothing is claimed about scores or cost.
+
+## Addendum, 25 December 2026: pictures
+
+NVIDIA's check of pictures was down for a while: each request with one failed or stayed silent for ten minutes, and text went on
+working. As the picture stays in the conversation, so did every later step. After the second failure (the first, when it was
+silence) the request now goes out without its pictures, each replaced by a word that says so. When that is answered, pictures
+stay out for five minutes and are then tried again. A request with pictures waits in a provider's queue for three minutes at most.

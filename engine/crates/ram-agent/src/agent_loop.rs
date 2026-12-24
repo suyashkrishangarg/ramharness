@@ -368,6 +368,51 @@ impl AgentLoop {
         note("mention", text, messages, events, cancel).await
     }
 
+    /// Adds a small file the prompt names without `@`, as `read` shows it.
+    /// Nobody asked for it to be attached, so one that is large, not text,
+    /// not in the workspace or not plainly allowed is left to the model.
+    async fn attach_named(
+        &self,
+        raw: &str,
+        messages: &mut Vec<ChatMessage>,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<bool, CoreError> {
+        let Ok(path) = self.dispatcher.workspace().resolve_existing(raw) else {
+            return Ok(false);
+        };
+        let id = format!("named-{raw}");
+        let request =
+            PolicyRequest::new(id.clone(), "read", ToolClass::ReadOnly).with_resources(vec![
+                ram_tools::Resource::path(path.clone(), ram_tools::ResourceAccess::Read),
+            ]);
+        let head = format!("[`read` of {raw}, done for you: whole and current. Work from it.]\n");
+        if !path.is_file()
+            || crate::image::load(&path).is_ok()
+            || messages
+                .iter()
+                .any(|message| message.content.starts_with(&head))
+            || (self.policy.as_ref()).is_some_and(|policy| !policy.evaluate(&request).is_allowed())
+        {
+            return Ok(false);
+        }
+        let dispatcher = self.dispatcher.clone();
+        // With a limit it is the text, never the outline of a long file.
+        let whole = serde_json::json!({ "path": raw, "limit": 2000 });
+        let call = ToolCall::new(id, "read", whole);
+        let read = tokio::task::spawn_blocking(move || dispatcher.run(&call))
+            .await
+            .map_err(|err| CoreError::Provider(err.to_string()))?;
+        // Never more than about an eighth of what the model can hold.
+        let most = crate::mention::MAX_NAMED_BYTES
+            .min(usize::try_from(self.profile.context_window / 2).unwrap_or(usize::MAX));
+        if !read.ok || read.output.len() > most {
+            return Ok(false);
+        }
+        note("mention", head + &read.output, messages, events, cancel).await?;
+        Ok(true)
+    }
+
     /// Resolves, checks and reads the image a `view_image` call names. The
     /// inner error is the model-visible answer.
     async fn view_image(
@@ -407,7 +452,72 @@ impl AgentLoop {
             .unwrap_or(&path)
             .to_string_lossy()
             .replace('\\', "/");
+        if crate::page::is_page(&shown) {
+            let Some(look) = self.page(&path).await else {
+                return Ok(Err(format!(
+                    "unsupported: {shown} could not be opened in a browser: there is none here, or it is no whole page."
+                )));
+            };
+            let image = crate::image::from_bytes(path, look.picture);
+            return Ok(image.map(|image| (shown, image)));
+        }
         Ok(crate::image::load(&path).map(|image| (shown, image)))
+    }
+
+    /// Opens a page of the workspace in the browser of this computer. It is
+    /// given the files the agent may read without a question, no others.
+    async fn page(&self, file: &std::path::Path) -> Option<crate::page::Look> {
+        let root = self.dispatcher.workspace().root();
+        crate::page::look(root, file, Arc::new(self.may_read())).await
+    }
+
+    /// What is worth knowing about the files a command made since `before`
+    /// ([`crate::made`]), one line each; empty when it made none.
+    async fn made(&self, before: std::time::SystemTime) -> String {
+        let root = self.dispatcher.workspace().root().to_path_buf();
+        let may_read = self.may_read();
+        let looked = tokio::task::spawn_blocking(move || {
+            let mut out = Vec::new();
+            for file in crate::made::since(&root, before) {
+                if may_read(&file) {
+                    let facts = crate::made::facts(&file);
+                    let name = file.strip_prefix(&root).unwrap_or(&file);
+                    let name = name.to_string_lossy().replace('\\', "/");
+                    out.push((name, file, facts));
+                }
+            }
+            out
+        })
+        .await
+        .unwrap_or_default();
+        let mut lines = Vec::new();
+        for (name, file, facts) in looked {
+            let said = match facts {
+                Some(facts) => format!("[ramharness] {name}: {facts}."),
+                None => match self.page(&file).await {
+                    Some(look) => look
+                        .words()
+                        .replacen("Opened", &format!("{name}: opened"), 1),
+                    None => continue,
+                },
+            };
+            lines.push(said);
+        }
+        lines.join("\n")
+    }
+
+    /// Whether the agent may read a file without being asked about it.
+    fn may_read(&self) -> impl Fn(&std::path::Path) -> bool + Send + Sync + 'static {
+        let policy = self.policy.clone();
+        move |file: &std::path::Path| {
+            let request =
+                PolicyRequest::new("page", "read", ToolClass::ReadOnly).with_resources(vec![
+                    ram_tools::Resource::path(file.to_path_buf(), ram_tools::ResourceAccess::Read),
+                ]);
+            policy
+                .as_ref()
+                .is_none_or(|policy| policy.evaluate(&request).is_allowed())
+        }
     }
 
     fn hooks_for(&self, event: HookEvent, tool: Option<&str>) -> Option<&Hooks> {
@@ -1207,6 +1317,21 @@ impl AgentLoop {
             self.attach_mention(index, &raw, &mut messages, &events, &cancel)
                 .await?;
         }
+        // A hook that watches `read` sees every read, so then the model asks.
+        let watched = (self.hooks.as_ref())
+            .is_some_and(|hooks| hooks.has(HookEvent::PreToolUse, Some("read")));
+        if self.profile.offers("read") && !watched {
+            let mut left = crate::mention::MAX_NAMED;
+            for raw in crate::mention::named(&request.prompt) {
+                if left > 0
+                    && self
+                        .attach_named(&raw, &mut messages, &events, &cancel)
+                        .await?
+                {
+                    left -= 1;
+                }
+            }
+        }
         // Images sent with the prompt (pasted in chat): one logged note, so
         // a resumed session sees them too. `[Image #N]` in the prompt names
         // the Nth.
@@ -1563,10 +1688,11 @@ impl AgentLoop {
                     note("harness", message, &mut messages, &events, &cancel).await?;
                     continue;
                 }
-                if let Some(message) = guards
-                    .tests
-                    .unanswered(&guards.changed, self.dispatcher.workspace().root())
-                {
+                if let Some(message) = guards.tests.unanswered(
+                    &guards.changed,
+                    &guards.created,
+                    self.dispatcher.workspace().root(),
+                ) {
                     guards.repeats.replied();
                     note("harness", message, &mut messages, &events, &cancel).await?;
                     continue;
@@ -3048,6 +3174,7 @@ impl AgentLoop {
             }
         }
 
+        let before = std::time::SystemTime::now();
         if !plans.is_empty() {
             // A command alone in its step that takes longer than it may is
             // not lost: it goes on in the background.
@@ -3225,7 +3352,29 @@ impl AgentLoop {
                 let arguments =
                     serde_json::from_str::<Value>(&call.arguments).unwrap_or(Value::Null);
                 let files = edited_files(&call.name, &arguments);
+                if text.starts_with("created ") {
+                    let new = files.iter().filter(|file| !guards.changed.contains(*file));
+                    guards.created.extend(new.cloned());
+                }
                 guards.changed.extend(files.iter().cloned());
+                if let Some(page) = files.iter().find(|file| crate::page::is_page(file))
+                    && let Ok(page) = self.dispatcher.workspace().resolve_existing(page)
+                    && let Some(look) = self.page(&page).await
+                {
+                    text.truncate(text.trim_end().len());
+                    text.push_str("\n\n");
+                    text.push_str(&look.words());
+                }
+                if call.name == "write"
+                    && let Some(file) = files.first()
+                    && prose(file)
+                    && guards.claims.insert(file.clone())
+                    && let Some(note) = arguments["content"].as_str().and_then(crate::claims::note)
+                {
+                    text.truncate(text.trim_end().len());
+                    text.push_str("\n\n");
+                    text.push_str(&note);
+                }
                 if !files.is_empty()
                     && let Some(feedback) = &self.edit_feedback
                     && let Some(found) = feedback.after_edit(files).await
@@ -3238,6 +3387,12 @@ impl AgentLoop {
             if matches!(status, ToolStatus::Completed | ToolStatus::Failed)
                 && let Some(command) = shell_command(&call.name, &call.arguments)
             {
+                let made = self.made(before).await;
+                if !made.is_empty() {
+                    text.truncate(text.trim_end().len());
+                    text.push_str("\n\n");
+                    text.push_str(&made);
+                }
                 let failed = status == ToolStatus::Failed;
                 let error = if failed {
                     let root = self.dispatcher.workspace().root();
@@ -3498,6 +3653,15 @@ fn pace(step: u32, budget: u32, changed: &BTreeSet<String>) -> Option<String> {
     })
 }
 
+/// Whether a file is a text for people.
+fn prose(file: &str) -> bool {
+    file.rsplit_once('.').is_some_and(|(_, ending)| {
+        ["md", "txt", "rst", "tex"]
+            .iter()
+            .any(|text| ending.eq_ignore_ascii_case(text))
+    })
+}
+
 /// The command when the call runs one in a shell.
 fn shell_command(tool: &str, arguments: &str) -> Option<String> {
     ["bash", "pwsh", "cmd"].contains(&tool).then_some(())?;
@@ -3519,6 +3683,10 @@ struct TurnGuards {
     warmed: bool,
     /// Files the edit tools changed this turn, for [`pace`].
     changed: BTreeSet<String>,
+    /// Those of them that were not there before.
+    created: BTreeSet<String>,
+    /// Texts whose claims were pointed out ([`crate::claims`]), once each.
+    claims: BTreeSet<String>,
     /// Tool calls in the turn that did not complete (escalation signal).
     failures: u32,
     /// Tools that take `run_in_background`.

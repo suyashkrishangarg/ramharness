@@ -403,7 +403,7 @@ impl ToolDispatcher {
             ));
         }
         let limit = args.limit.unwrap_or(self.limits.max_read_lines);
-        if limit == 0 || limit > 5000 {
+        if limit == 0 || limit > crate::read::MAX_LINES {
             return Err(ToolFailure::invalid(
                 format!("limit must be between 1 and 5000, got {limit}"),
                 "Use a limit between 1 and 5000, or omit it for the default 2000.",
@@ -419,6 +419,7 @@ impl ToolDispatcher {
                 path,
                 offset,
                 limit,
+                outline: args.offset.is_none() && args.limit.is_none(),
             }),
         })
     }
@@ -933,9 +934,10 @@ impl ToolDispatcher {
                 crate::write::write(&request, &self.reads).map(|(created, bytes)| {
                     (
                         format!(
-                            "{} {} ({bytes} bytes)\n",
+                            "{} {} ({bytes} bytes{}), exactly as you sent it\n",
                             if created { "created" } else { "wrote" },
-                            self.shown(&request.path)
+                            self.shown(&request.path),
+                            words_in(&request.path)
                         ),
                         false,
                         None,
@@ -956,14 +958,16 @@ impl ToolDispatcher {
                     (
                         if outcome.created {
                             format!(
-                                "created {} ({} bytes)\n",
+                                "created {} ({} bytes{})\n",
                                 self.shown(&request.path),
-                                outcome.bytes_written
+                                outcome.bytes_written,
+                                words_in(&request.path)
                             )
                         } else {
                             format!(
-                                "edited {}: {} replacement(s) using {} match; first match at line {}\n{}",
+                                "edited {}{}: {} replacement(s) using {} match; first match at line {}\n{}",
                                 self.shown(&request.path),
+                                words_in(&request.path),
                                 outcome.replacements,
                                 outcome.strategy.as_str(),
                                 outcome.first_line,
@@ -1189,6 +1193,72 @@ impl ToolDispatcher {
     }
 }
 
+/// The length of a text for people, as `, 145 words`. A person asks for "at
+/// most 150 words", and the model took a step to count them.
+fn words_in(path: &Path) -> String {
+    let prose = path.extension().is_some_and(|ending| {
+        ["md", "txt", "rst", "tex"]
+            .iter()
+            .any(|text| ending.eq_ignore_ascii_case(text))
+    });
+    match std::fs::read_to_string(path) {
+        Ok(text) if prose => format!(", {} words", text.split_whitespace().count()),
+        _ => String::new(),
+    }
+}
+
+/// What went wrong, without the frame Windows PowerShell draws around it: the
+/// command again, a wavy line and two lines of its own names. With `2>&1` it
+/// frames even the first line a program writes to stderr, so a progress
+/// message looks like a failure; of that one only the program's words stay.
+fn plain_errors(stderr: &str) -> String {
+    let lines: Vec<&str> = stderr.lines().collect();
+    let mut kept: Vec<&str> = Vec::with_capacity(lines.len());
+    let mut at = 0;
+    while at < lines.len() {
+        // `At line:1 char:1`, or the path of a script with the same ending.
+        let place = lines[at].starts_with("At ") && lines[at].contains(" char:");
+        // The names wrap when the window is narrow.
+        let end = lines[at..]
+            .iter()
+            .take(12)
+            .position(|line| line.trim_start().starts_with("+ FullyQualifiedErrorId"));
+        let (true, Some(end)) = (place, end) else {
+            kept.push(lines[at]);
+            at += 1;
+            continue;
+        };
+        let frame = &lines[at..=at + end];
+        if frame[end].contains("NativeCommandError") {
+            // `python : its words` were only its words.
+            if let Some(first) = kept.last_mut()
+                && let Some((program, words)) = first.split_once(" : ")
+                && frame.iter().any(|line| line.contains(program))
+            {
+                *first = words;
+            }
+        } else {
+            kept.push(lines[at]);
+            kept.extend(
+                frame
+                    .iter()
+                    .skip(1)
+                    .take_while(|line| !line.trim_start().starts_with("+ CategoryInfo"))
+                    .filter(|line| !line.trim_start_matches(['+', ' ']).starts_with('~')),
+            );
+        }
+        at += end + 1;
+        if lines.get(at).is_some_and(|line| line.trim().is_empty()) {
+            at += 1;
+        }
+    }
+    let mut text = kept.join("\n");
+    if stderr.ends_with('\n') {
+        text.push('\n');
+    }
+    text
+}
+
 fn shell_result(
     tool: &str,
     outcome: &CommandOutcome,
@@ -1210,7 +1280,12 @@ fn shell_result(
             output.push('\n');
         }
         output.push_str("stderr:\n");
-        output.push_str(&crate::reduce::fold_repeats(&outcome.stderr_lossy()));
+        let stderr = outcome.stderr_lossy();
+        if tool == "pwsh" {
+            output.push_str(&crate::reduce::fold_repeats(&plain_errors(&stderr)));
+        } else {
+            output.push_str(&crate::reduce::fold_repeats(&stderr));
+        }
     }
 
     let explanations: Vec<_> = outcome
@@ -1403,6 +1478,18 @@ fn access_name(access: ResourceAccess) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn powershells_frame_around_an_error_is_dropped() {
+        let native = "python : warn: careful\r\nAt line:1 char:1\r\n+ python err.py 2>&1 | x\r\n+ ~~~~~~~~\r\n    + CategoryInfo          : NotSpecified: (warn: careful:String) [], RemoteException\r\n    + FullyQualifiedErrorId : NativeCommandError\r\n \r\nsecond line\r\n";
+        assert_eq!(plain_errors(native), "warn: careful\nsecond line\n");
+        let own = "Get-Item : Cannot find path 'C:\\x'.\nAt line:2 char:3\n+   Get-Item C:\\x\n+   ~~~~~~~~\n    + CategoryInfo          : ObjectNotFound: (C:\\x:String) [Get-Item], \n   ItemNotFoundException\n    + FullyQualifiedErrorId : PathNotFound\n \n";
+        assert_eq!(
+            plain_errors(own),
+            "Get-Item : Cannot find path 'C:\\x'.\nAt line:2 char:3\n+   Get-Item C:\\x\n"
+        );
+        assert_eq!(plain_errors("At last char: no\n"), "At last char: no\n");
+    }
 
     fn outcome(stderr: &str, code: i32) -> CommandOutcome {
         CommandOutcome {

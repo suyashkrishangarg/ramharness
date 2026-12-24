@@ -102,6 +102,8 @@ pub fn grep(
     let mut skipped_large = 0usize;
     let mut skipped_binary = 0usize;
     let mut truncated = false;
+    // The definitions among the lines, while there are few enough to show.
+    let mut definitions: Vec<(&PathBuf, usize)> = Vec::new();
 
     // In batches, so that a search that is full early does not read it all.
     for batch in files.chunks(BATCH) {
@@ -145,6 +147,9 @@ pub fn grep(
             truncated |= lines.len() > room;
             for (number, line) in lines.iter().take(room) {
                 output.push_str(&format!("{relative}:{number}:{line}\n"));
+                if definitions.len() <= crate::definition::MOST && crate::definition::begins(line) {
+                    definitions.push((file, *number));
+                }
             }
             matches += lines.len().min(room);
             files_with_matches += usize::from(room > 0 && !lines.is_empty());
@@ -173,6 +178,20 @@ pub fn grep(
 
     let mut header = format!("{matches} match(es) in {files_with_matches} file(s)\n");
     header.push_str(&output);
+    if definitions.len() == matches && matches <= crate::definition::MOST && !truncated {
+        for (file, line) in definitions {
+            let code = std::fs::read(file).ok().and_then(|bytes| {
+                let text = String::from_utf8_lossy(&bytes);
+                crate::definition::code(&text, line, limits.max_line_chars)
+            });
+            if let Some(code) = code {
+                let relative = relative_path(file, workspace.root());
+                header.push_str(&format!(
+                    "\n{relative} from line {line}, no need to read it again:\n{code}"
+                ));
+            }
+        }
+    }
     if truncated {
         header.push_str(&if request.files_only {
             format!(
@@ -322,6 +341,31 @@ mod tests {
             max_matches: 200,
             protected: ProtectedPaths::with_home(workspace.root(), None),
         }
+    }
+
+    #[test]
+    fn a_search_for_a_definition_shows_its_code() {
+        let (temp, workspace) = workspace();
+        std::fs::write(
+            temp.path().join("a.py"),
+            "import b\n\ndef total(x):\n    y = x + 1\n    return y\n\nprint(total(1))\n",
+        )
+        .expect("file");
+        let run = |pattern: &str| {
+            grep(
+                &request(&workspace, pattern),
+                &workspace,
+                &Limits::default(),
+            )
+            .expect("grep")
+            .0
+        };
+        assert_eq!(
+            run("def total"),
+            "1 match(es) in 1 file(s)\na.py:3:def total(x):\n\na.py from line 3, no need to read it again:\n3\tdef total(x):\n4\t    y = x + 1\n5\t    return y\n"
+        );
+        // A search for every use is about the uses.
+        assert!(!run("total").contains("from line"));
     }
 
     #[test]

@@ -79,9 +79,41 @@ pub struct OpenAiChatClient {
     /// Settings this model refused, and `effort=LEVEL` for a level it does
     /// not take; they are not sent again.
     refused: std::sync::Arc<std::sync::Mutex<BTreeSet<String>>>,
+    /// Until when to leave pictures out, once the provider answered only
+    /// without them. A picture service can be down while the model is not.
+    blind_until: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
     /// Set for a ChatGPT plan: its account's tokens, and the Responses API
     /// in place of Chat Completions.
     plan: Option<Plan>,
+}
+
+const SILENT: &str = "the provider stopped streaming";
+
+/// How long pictures are left out after that.
+const BLIND_FOR: Duration = Duration::from_secs(300);
+/// The longest a request with pictures waits in a provider's queue.
+const PICTURE_QUEUE: Duration = Duration::from_secs(180);
+
+/// The request without its pictures, each replaced by a word; `None` when it
+/// has none.
+fn without_pictures(request: &ModelRequest) -> Option<ModelRequest> {
+    if request
+        .messages
+        .iter()
+        .all(|message| message.images.is_empty())
+    {
+        return None;
+    }
+    let mut request = request.clone();
+    for message in &mut request.messages {
+        let count = std::mem::take(&mut message.images).len();
+        if count > 0 {
+            message.content.push_str(&format!(
+                "\n[{count} picture(s) left out: the provider takes none at the moment, so you have not seen them. Go on by other means, and say so in the end if it matters.]"
+            ));
+        }
+    }
+    Some(request)
 }
 
 #[derive(Clone)]
@@ -151,6 +183,7 @@ impl OpenAiChatClient {
             rate_limit_attempts: RATE_LIMIT_ATTEMPTS,
             extra: serde_json::Map::new(),
             refused: std::sync::Arc::default(),
+            blind_until: Arc::default(),
             plan: None,
         }
     }
@@ -448,15 +481,23 @@ impl OpenAiChatClient {
             .map(|_| responses::Reader::new(&self.model));
         let mut whole = reader.is_none();
         let mut done = false;
+        let mut patience = self.patience;
+        if request
+            .messages
+            .iter()
+            .any(|message| !message.images.is_empty())
+        {
+            patience.queued = patience.queued.min(PICTURE_QUEUE);
+        }
         loop {
             let next = tokio::select! {
                 _ = cancel.cancelled() => return Err(Attempt::Fatal(CoreError::Cancelled)),
-                next = next_part(&mut events, &heard, asked, last, self.patience) => next,
+                next = next_part(&mut events, &heard, asked, last, patience) => next,
             };
             last = Some(Instant::now());
             let event = match next {
                 Err(Silent) => {
-                    return broken_off(acc, "the provider stopped streaming", sent);
+                    return broken_off(acc, SILENT, sent);
                 }
                 Ok(None) => break,
                 Ok(Some(Err(err))) => {
@@ -670,9 +711,24 @@ impl ModelClient for OpenAiChatClient {
             let mut dropped: Option<Sampling> = None;
             let asked = client.accepted(&request.sampling);
             let mut request = request;
+            let mut blind = false;
+            let blind_until = || {
+                client
+                    .blind_until
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            };
+            if blind_until().is_some_and(|until| std::time::Instant::now() < until)
+                && let Some(without) = without_pictures(&request)
+            {
+                request = without;
+            }
             loop {
                 match client.stream_once(&request, &stream, &cancel).await {
                     Ok(reply) => {
+                        if blind {
+                            *blind_until() = Some(std::time::Instant::now() + BLIND_FOR);
+                        }
                         // The call works without them: this model refuses them.
                         if let Some(left) = dropped {
                             let gone = asked.without(left.names());
@@ -754,6 +810,17 @@ impl ModelClient for OpenAiChatClient {
                     Err(Attempt::Retryable(reason)) if attempt < client.max_attempts => {
                         let delay = backoff(attempt);
                         attempt += 1;
+                        // One failure can be the line; a second may be the pictures.
+                        if (attempt > 2 || reason == SILENT)
+                            && let Some(without) = without_pictures(&request)
+                        {
+                            request = without;
+                            blind = true;
+                            ram_events::notice!(
+                                "{} does not answer a request with pictures; asking without them",
+                                client.name
+                            );
+                        }
                         ram_events::notice!(
                             "{} did not answer ({reason}); trying again ({attempt} of {})",
                             client.name,

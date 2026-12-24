@@ -162,6 +162,7 @@ fn plan(index: usize, resources: Vec<Resource>) -> ToolPlan {
             path,
             offset: 1,
             limit: 10,
+            outline: false,
         }),
     }
 }

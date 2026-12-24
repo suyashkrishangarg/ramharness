@@ -22,7 +22,7 @@ pub fn line(root: &Path) -> Option<String> {
             .into_iter()
             .flatten(),
     );
-    for (command, file) in scripts(root).into_iter().chain(pytest(root)) {
+    for (command, file) in scripts(root) {
         // A script that another file already calls is no second way.
         let name = command
             .trim_matches('`')
@@ -36,6 +36,11 @@ pub fn line(root: &Path) -> Option<String> {
         if !known {
             ways.push((command, file));
         }
+    }
+    // A project with a runner of its own often has settings for pytest too,
+    // and does not need it.
+    if ways.is_empty() {
+        ways.extend(pytest(root));
     }
     ways.truncate(MOST);
     let ways: Vec<String> = ways

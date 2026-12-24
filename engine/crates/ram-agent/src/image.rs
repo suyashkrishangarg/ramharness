@@ -27,16 +27,21 @@ const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
 const MAX_SIDE: u32 = 2048;
 
 pub fn schema() -> ToolSchema {
+    let page = if crate::page::browser().is_some() {
+        ", or at an `.html` file as a browser shows it"
+    } else {
+        ""
+    };
     ToolSchema {
         name: IMAGE_TOOL.to_string(),
-        description: "Look at an image file in the workspace (PNG, JPEG, GIF or WebP): \
-a screenshot, a diagram, a rendered page. The picture is shown to you right after the \
-result."
-            .to_string(),
+        description: format!(
+            "Look at an image file in the workspace (PNG, JPEG, GIF or WebP): \
+a screenshot, a diagram{page}. The picture is shown to you right after the result."
+        ),
         parameters: serde_json::json!({
             "type": "object",
             "properties": {
-                "path": { "type": "string", "description": "The image file, relative to the workspace." }
+                "path": { "type": "string", "description": "The file, relative to the workspace." }
             },
             "required": ["path"],
             "additionalProperties": false
@@ -78,6 +83,12 @@ pub fn load(path: &Path) -> Result<LoadedImage, String> {
         return Err(too_large());
     }
     let bytes = std::fs::read(path).map_err(|err| format!("io: {}: {err}", path.display()))?;
+    from_bytes(path.to_path_buf(), bytes)
+}
+
+/// A picture already in memory; `path` is what it is called.
+pub fn from_bytes(path: PathBuf, bytes: Vec<u8>) -> Result<LoadedImage, String> {
+    let size = bytes.len();
     let mime = mime_of(&bytes).ok_or_else(|| {
         format!(
             "unsupported: {} is not a PNG, JPEG, GIF or WebP image.",
@@ -86,14 +97,18 @@ pub fn load(path: &Path) -> Result<LoadedImage, String> {
     })?;
     let (mime, bytes) = smaller(&bytes).unwrap_or((mime, bytes));
     if bytes.len() as u64 > MAX_IMAGE_BYTES {
-        return Err(too_large());
+        return Err(format!(
+            "too_large: {} is {} KB. Make a smaller copy first.",
+            path.display(),
+            size / 1024
+        ));
     }
     let data_url = format!(
         "data:{mime};base64,{}",
         base64::engine::general_purpose::STANDARD.encode(&bytes)
     );
     Ok(LoadedImage {
-        path: path.to_path_buf(),
+        path,
         mime,
         bytes: bytes.len(),
         data_url,

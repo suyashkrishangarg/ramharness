@@ -581,3 +581,32 @@ fn a_long_output_is_kept_whole_for_the_file_tools() {
         .with_kept_outputs(ram_tools::kept::KeptOutputs::new(&root, elsewhere.path()));
     assert!(!run(&other, "read", json!({ "path": path })).ok);
 }
+
+#[test]
+fn a_text_says_how_many_words_it_has() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dispatcher = dispatcher(&temp);
+    let run = |id: &str, tool: &str, arguments: serde_json::Value| {
+        dispatcher.run(&ToolCall::new(id, tool, arguments)).output
+    };
+    let written = run(
+        "w1",
+        "write",
+        json!({"path": "note.md", "content": "one two\nthree\n"}),
+    );
+    assert!(
+        written.starts_with("created note.md (14 bytes, 3 words)"),
+        "{written}"
+    );
+    let edited = run(
+        "e1",
+        "edit",
+        json!({"path": "note.md", "old_string": "two", "new_string": "2 2"}),
+    );
+    assert!(
+        edited.starts_with("edited note.md, 4 words: 1 replacement"),
+        "{edited}"
+    );
+    let code = run("w2", "write", json!({"path": "a.py", "content": "x = 1\n"}));
+    assert!(code.starts_with("created a.py (6 bytes)"), "{code}");
+}

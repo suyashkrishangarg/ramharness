@@ -600,8 +600,18 @@ impl TestGuard {
 
     /// What to ask, once a turn, before it ends: about a failure that is the
     /// last word on the tests, or about tests nobody ran. `changed` are the
-    /// files changed in this turn, `root` is the workspace.
-    pub fn unanswered(&mut self, changed: &BTreeSet<String>, root: &Path) -> Option<String> {
+    /// files changed in this turn, `created` those of them that are new,
+    /// `root` is the workspace.
+    pub fn unanswered(
+        &mut self,
+        changed: &BTreeSet<String>,
+        created: &BTreeSet<String>,
+        root: &Path,
+    ) -> Option<String> {
+        // A script written to try something and deleted since is no change.
+        let changed: Vec<&String> = (changed.iter())
+            .filter(|file| root.join(file).exists())
+            .collect();
         if self.asked || changed.is_empty() {
             return None;
         }
@@ -613,7 +623,9 @@ impl TestGuard {
                 "The last test run failed, and none has passed since:\n{command}\nIf you have not seen the same failure without your change, look now: set the change aside for a moment (for example with `git stash`, then `git stash pop`) and run the test again. A failure your change causes is yours to fix. If it was there before, say so."
             ),
             None if !self.ran => {
-                let file = changed.iter().find(|file| has_tests(root, file))?;
+                // The tests that are there cannot cover a file that was not.
+                let file = (changed.iter())
+                    .find(|file| !created.contains(**file) && has_tests(root, file))?;
                 format!(
                     "You changed {file} and ran none of the project's tests. Run those that cover the change, the way the project runs them, and fix what it broke."
                 )
@@ -621,7 +633,9 @@ impl TestGuard {
             None => return None,
         };
         self.asked = true;
-        Some(format!("[harness] {ask} Then give your whole reply again."))
+        Some(format!(
+            "[harness] {ask} Then give your whole reply again, to the user, who does not see this note."
+        ))
     }
 }
 
@@ -692,7 +706,28 @@ fn runs_tests(part: &str) -> bool {
         .iter()
         .any(|talk| part.to_ascii_lowercase().starts_with(talk))
         && !LOOKING.contains(&program.to_ascii_lowercase().as_str())
-        && part.to_ascii_lowercase().contains("test")
+        && names_tests(part)
+}
+
+/// Runners whose name holds `test` further in.
+const RUNNERS: &[&str] = &[
+    "autotest", "ctest", "doctest", "nextest", "nosetest", "pytest", "runtest", "unittest",
+    "vitest",
+];
+
+/// Whether `part` names tests: `test_x`, `runTests`, `pytest`. A word that only
+/// ends that way, such as `latest` or `-shortest`, does not count.
+fn names_tests(part: &str) -> bool {
+    // PowerShell's own word for "is there such a file".
+    part.split(|c: char| c.is_whitespace() || c == '(')
+        .filter(|word| !word.eq_ignore_ascii_case("Test-Path"))
+        .flat_map(|word| word.split(|c: char| !c.is_ascii_alphanumeric()))
+        .any(|word| {
+            let lower = word.to_ascii_lowercase();
+            lower.starts_with("test")
+                || word.contains("Test")
+                || RUNNERS.iter().any(|runner| lower.starts_with(runner))
+        })
 }
 
 /// Whether `command` named a test file and nothing came out. A 120B model
@@ -821,15 +856,19 @@ mod tests {
 
     #[test]
     fn a_failed_test_run_is_asked_about_once_unless_one_passed_or_the_model_looked() {
+        let root = tempfile::tempdir().expect("folder");
+        std::fs::write(root.path().join("a.py"), "").expect("file");
         let failing = |steps: &[(&str, &str, bool)]| {
             let mut guard = TestGuard::default();
             for (command, output, failed) in steps {
                 guard.observe(command, output, *failed);
             }
             let changed = BTreeSet::from(["a.py".to_string()]);
-            let nowhere = Path::new("no-such-folder");
-            let first = guard.unanswered(&changed, nowhere);
-            assert_eq!(guard.unanswered(&changed, nowhere), None);
+            let first = guard.unanswered(&changed, &BTreeSet::new(), root.path());
+            assert_eq!(
+                guard.unanswered(&changed, &BTreeSet::new(), root.path()),
+                None
+            );
             first
         };
         let failing_with = |steps: &[(&str, &str, bool)], words: &str| {
@@ -910,12 +949,17 @@ mod tests {
     fn a_missing_test_runner_is_not_a_failed_test() {
         let root = tempfile::tempdir().expect("folder");
         std::fs::create_dir_all(root.path().join("tests")).expect("folder");
+        std::fs::write(root.path().join("a.py"), "").expect("file");
         let ask = |output: &str| {
             let mut guard = TestGuard::default();
             let note = guard.observe("python -m pytest tests", output, true);
             assert_eq!(note.is_some(), output.starts_with("python.exe"));
             guard
-                .unanswered(&BTreeSet::from(["a.py".to_string()]), root.path())
+                .unanswered(
+                    &BTreeSet::from(["a.py".to_string()]),
+                    &BTreeSet::new(),
+                    root.path(),
+                )
                 .expect("asked")
         };
         let missing = ask("python.exe: No module named pytest");
@@ -953,10 +997,15 @@ mod tests {
     fn a_test_file_that_is_only_loaded_is_no_test_run() {
         let root = tempfile::tempdir().expect("folder");
         std::fs::create_dir_all(root.path().join("tests")).expect("folder");
+        std::fs::write(root.path().join("a.py"), "").expect("file");
         let run = |command: &str, output: &str| {
             let mut guard = TestGuard::default();
             let note = guard.observe(command, output, false);
-            let asked = guard.unanswered(&BTreeSet::from(["a.py".to_string()]), root.path());
+            let asked = guard.unanswered(
+                &BTreeSet::from(["a.py".to_string()]),
+                &BTreeSet::new(),
+                root.path(),
+            );
             (note.is_some(), asked.is_some())
         };
         let silent = "exit=0 duration=9ms backend=x\n";
@@ -1022,16 +1071,33 @@ mod tests {
         for folder in ["app/tests", "site"] {
             std::fs::create_dir_all(root.path().join(folder)).expect("folder");
         }
+        for file in ["app/core/a.py", "app/README.md", "site/a.js"] {
+            let path = root.path().join(file);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+            std::fs::write(path, "").expect("file");
+        }
         let ask = |file: &str, command: &str| {
             let mut guard = TestGuard::default();
             guard.observe(command, "", false);
-            guard.unanswered(&BTreeSet::from([file.to_string()]), root.path())
+            guard.unanswered(
+                &BTreeSet::from([file.to_string()]),
+                &BTreeSet::new(),
+                root.path(),
+            )
         };
         let asked = ask("app/core/a.py", "python -c 'f()'").expect("asked");
         assert!(asked.contains("You changed app/core/a.py"), "{asked}");
         assert_eq!(ask("app/core/a.py", "pytest app"), None);
         assert_eq!(ask("app/README.md", "ls"), None);
         assert_eq!(ask("site/a.js", "ls"), None);
+        // Written to try something, and gone again.
+        assert_eq!(ask("app/core/probe.py", "ls"), None);
+        // No test that is there covers a file that is new.
+        let new = BTreeSet::from(["app/core/a.py".to_string()]);
+        assert_eq!(
+            TestGuard::default().unanswered(&new, &new, root.path()),
+            None
+        );
     }
 
     #[test]
@@ -1193,6 +1259,30 @@ mod tests {
             }
         }
         assert_eq!((asked, calls), (RepeatGuard::STEERS, 14));
+    }
+
+    #[test]
+    fn a_word_that_ends_in_test_is_no_test() {
+        for run in [
+            "pytest -q",
+            "python -m unittest",
+            "npm test",
+            "npx vitest run",
+            "./runTests.sh",
+            "python tests/run.py",
+            "cargo nextest run",
+            "test_x()",
+            "tox -e TEST",
+        ] {
+            assert!(runs_tests(run), "{run}");
+        }
+        for other in [
+            "ffmpeg -i a.mp4 -shortest b.mp4",
+            "docker pull app:latest",
+            "if (Test-Path a.txt) { 1 }",
+        ] {
+            assert!(!runs_tests(other), "{other}");
+        }
     }
 
     #[test]
