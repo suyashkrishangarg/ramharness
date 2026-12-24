@@ -31,6 +31,7 @@ fn notes_server(python: String) -> ServerConfig {
         env: Default::default(),
         url: None,
         headers: Default::default(),
+        timeout: None,
         source: Default::default(),
         auth_dir: None,
     }
@@ -50,6 +51,7 @@ async fn tools_are_listed_called_and_errors_reported() {
         env: Default::default(),
         url: None,
         headers: Default::default(),
+        timeout: None,
         source: Default::default(),
         auth_dir: None,
     };
@@ -359,4 +361,46 @@ async fn a_server_asks_and_hooks_or_the_user_answer() {
     assert_eq!(by_hook, Ok(r#"accept {"name": "Hook"}"#.to_string()));
     // An ElicitationResult hook turns the user's answer into a decline.
     assert_eq!(result_refused, Ok("decline".to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_shows_pictures_explains_itself_and_changes_its_tools() {
+    let Some(python) = python() else {
+        eprintln!("skipped: no python on PATH");
+        return;
+    };
+    let workspace = tempfile::tempdir().expect("workspace");
+    let mut server = notes_server(python);
+    server.env.insert("NOTES_MORE".to_string(), "1".to_string());
+    server.timeout = Some(std::time::Duration::from_secs(7));
+    let hub = McpHub::new(vec![server], workspace.path());
+    assert_eq!(hub.guidance(), None);
+    let before = hub.schemas().await.len();
+    let guidance = hub.guidance().expect("guidance");
+    assert!(
+        guidance.ends_with("[MCP server notes] Look codes up before you guess."),
+        "{guidance}"
+    );
+    assert_eq!(hub.timeout("mcp__notes__picture").as_secs(), 7);
+
+    let answer = hub
+        .call_with_images("mcp__notes__picture", json!({}))
+        .await
+        .expect("picture");
+    assert_eq!(answer.text, "one pixel");
+    assert_eq!(answer.images.len(), 1);
+    assert!(answer.images[0].starts_with("data:image/png;base64,"));
+
+    let grown = hub.call("mcp__notes__grow", json!({})).await;
+    assert_eq!(grown, Ok("grown".to_string()));
+    let mut names = Vec::new();
+    for _ in 0..50 {
+        names = hub.schemas().await.into_iter().map(|s| s.name).collect();
+        if names.len() > before {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(names.len(), before + 1);
+    assert!(names.contains(&"mcp__notes__grown".to_string()));
 }

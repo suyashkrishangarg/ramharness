@@ -1477,7 +1477,7 @@ impl<W: Write> Ui<W> {
             }
         }
         if tell {
-            let kept = ram_agent::agent_loop::fit_output(output.to_string(), KEPT);
+            let kept = ram_agent::cap_bytes(output, KEPT).0;
             self.ran
                 .push(format!("[I ran `{command}` myself. It printed:]\n{kept}"));
         }

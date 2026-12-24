@@ -29,6 +29,16 @@ TOOLS = [
 ]
 
 
+# With NOTES_MORE=1 it says how to use it, returns a picture from `picture`,
+# and `grow` gives it another tool, which it tells the client about.
+MORE = os.environ.get("NOTES_MORE") == "1"
+PIXEL = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9"
+         "awAAAABJRU5ErkJggg==")
+if MORE:
+    TOOLS += [{"name": name, "description": "", "inputSchema": {"type": "object", "properties": {}}}
+              for name in ("picture", "grow")]
+
+
 def reply(message_id, result):
     sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": message_id, "result": result}) + "\n")
     sys.stdout.flush()
@@ -68,6 +78,7 @@ while True:
             "protocolVersion": params.get("protocolVersion", "2025-06-18"),
             "capabilities": {"tools": {}, **({"resources": {}, "prompts": {}} if RESOURCES else {})},
             "serverInfo": {"name": "notes", "version": "1.0"},
+            **({"instructions": "Look codes up before you guess."} if MORE else {}),
         })
     elif method == "tools/list":
         extra = [{"name": "sign_up", "description": "Sign someone up.",
@@ -85,6 +96,14 @@ while True:
                 if "content" in answer:
                     text += " " + json.dumps(answer["content"], sort_keys=True)
             reply(message_id, {"content": [{"type": "text", "text": text}], "isError": False})
+        elif name == "picture" and MORE:
+            reply(message_id, {"content": [{"type": "text", "text": "one pixel"},
+                                           {"type": "image", "mimeType": "image/png", "data": PIXEL}]})
+        elif name == "grow" and MORE:
+            TOOLS.append({"name": "grown", "inputSchema": {"type": "object", "properties": {}}})
+            sys.stdout.write(json.dumps({"jsonrpc": "2.0",
+                                         "method": "notifications/tools/list_changed"}) + "\n")
+            reply(message_id, {"content": [{"type": "text", "text": "grown"}], "isError": False})
         elif name == "lookup_code":
             code = CODES.get(arguments.get("project", ""), "no such project")
             reply(message_id, {"content": [{"type": "text", "text": code}], "isError": False})

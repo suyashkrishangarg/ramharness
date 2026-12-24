@@ -1,4 +1,26 @@
-## What's new in v0.4.14
+## What's new in v0.4.15
+
+We read how OpenCode, Codex and Claude Code work and closed the gaps we found.
+
+**The agent does not give up**
+
+- **A reply that was cut goes on.** When a model reaches its output limit or the connection breaks in the middle, it is asked for the rest, up to three times in a row, and you get the whole answer. Before, the turn ended with half of it, or failed.
+- **More patience with providers.** One that cannot be reached is tried for about 30 seconds instead of 3.
+- **Small mistakes in tool calls are repaired,** such as a number sent as text, instead of costing another step.
+- **A slow command is not stopped at its time limit.** It goes on in the background, for up to ten minutes, and the agent can wait for it.
+
+**Nothing long is lost**
+
+- **Long outputs are kept whole** in a file on your computer for seven days. The agent sees the start and the end, and searches the file for the rest instead of running the command again.
+- **Better summaries of long chats.** When the provider still has the chat in its cache, the summary is written from all of it, and it says which background commands are running.
+- An `AGENTS.md` or `CLAUDE.md` in a subfolder is read when the agent first opens a file there.
+
+**MCP servers**
+
+- Pictures they return are shown to models that take images, their own instructions reach the model, and tools they add or remove appear at your next message.
+- A call may take ten minutes, or what you set as `"timeout"` (in milliseconds) for that server.
+
+## From v0.4.14, earlier the same day
 
 - **More places to search.** Web search still needs no key. You can now add TinyFish, Jina, Tavily or Firecrawl for when the free ones fail, each with a free allowance: Settings, Providers, Web search, or `ramharness keys add tinyfish`. `RAMHARNESS_SEARCH` sets your own order.
 - **Pages that need JavaScript can be read.** When a page arrives almost empty, it is opened with Jina Reader, without a key. Only the page's address goes to Jina, and never a private one. `RAMHARNESS_READER=off` turns it off.

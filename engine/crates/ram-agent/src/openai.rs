@@ -132,6 +132,13 @@ impl OpenAiChatClient {
     ) -> Self {
         let (name, model) = (name.into(), model.into());
         let base_url = base_url.into().trim_end_matches('/').to_string();
+        // Six attempts take half a minute, which a dropped Wi-Fi or a
+        // provider's restart needs. A server on this computer that does not
+        // answer is not running.
+        let max_attempts = match Patience::is_near(&name, &base_url) {
+            true => 3,
+            false => 6,
+        };
         Self {
             patience: Patience::with(&name, &base_url),
             cache_breakpoints: needs_cache_breakpoints(&name, &model),
@@ -140,7 +147,7 @@ impl OpenAiChatClient {
             model,
             keys: Arc::new(Keys::new(api_key.as_deref())),
             client: connection(),
-            max_attempts: 3,
+            max_attempts,
             rate_limit_attempts: RATE_LIMIT_ATTEMPTS,
             extra: serde_json::Map::new(),
             refused: std::sync::Arc::default(),
@@ -415,6 +422,7 @@ impl OpenAiChatClient {
             .as_ref()
             .map(|_| responses::Reader::new(&self.model));
         let mut whole = reader.is_none();
+        let mut done = false;
         loop {
             let next = tokio::select! {
                 _ = cancel.cancelled() => return Err(Attempt::Fatal(CoreError::Cancelled)),
@@ -423,32 +431,29 @@ impl OpenAiChatClient {
             last = Some(Instant::now());
             let event = match next {
                 Err(Silent) => {
-                    return Err(Attempt::stream(
-                        "the provider stopped streaming",
-                        acc.emitted,
-                    ));
+                    return broken_off(acc, "the provider stopped streaming", sent);
                 }
                 Ok(None) => break,
                 Ok(Some(Err(err))) => {
-                    return Err(Attempt::stream(
-                        format!("SSE stream error: {err}"),
-                        acc.emitted,
-                    ));
+                    return broken_off(acc, format!("SSE stream error: {err}"), sent);
                 }
                 Ok(Some(Ok(event))) => event,
             };
             let data = event.data.trim();
             if data == "[DONE]" {
+                done = true;
                 break;
             }
             if data.is_empty() {
                 continue;
             }
-            let mut chunk: Value = serde_json::from_str(data).map_err(|err| {
-                Attempt::Fatal(CoreError::Provider(format!(
-                    "provider sent malformed JSON: {err}"
-                )))
-            })?;
+            let mut chunk: Value = match serde_json::from_str(data) {
+                Ok(chunk) => chunk,
+                Err(err) => {
+                    let reason = format!("provider sent malformed JSON: {err}");
+                    return broken_off(acc, reason, sent);
+                }
+            };
             if let Some(reader) = &mut reader {
                 chunk = match reader.read(&chunk) {
                     Step::Chunk(chunk) => chunk,
@@ -550,11 +555,12 @@ impl OpenAiChatClient {
                 break;
             }
         }
-        // A connection that closed before the answer began is a broken one,
-        // not a model with nothing to say: that comes with a finish reason.
+        // An answer comes with a finish reason, an end mark or its usage. A
+        // connection that closed without any broke, whatever came before.
+        let ended = done || acc.finish_reason.is_some() || acc.usage != TokenUsage::default();
         let silent = acc.finish_reason.is_none() && acc.text.is_empty() && acc.calls.is_empty();
-        if !whole || silent {
-            return Err(Attempt::stream("the answer ended early", acc.emitted));
+        if !whole || !ended || silent {
+            return broken_off(acc, "the answer ended early", sent);
         }
         if let Some(delta) = acc.take_reasoning(true) {
             send(
@@ -607,7 +613,8 @@ impl OpenAiChatClient {
             },
         }
         .map_err(|err| {
-            if err.is_connect() || err.is_timeout() {
+            // `is_request`: a kept connection that the other side had closed.
+            if err.is_connect() || err.is_timeout() || err.is_request() {
                 Attempt::Retryable(format!("request to {} failed: {err}", self.base_url))
             } else {
                 Attempt::Fatal(CoreError::Provider(format!("request failed: {err}")))
@@ -784,10 +791,15 @@ fn message_json(message: &ChatMessage) -> Value {
                 .tool_calls
                 .iter()
                 .map(|call| {
+                    // Servers whose template reads the arguments refuse the
+                    // whole conversation over one broken call in it. The
+                    // call's result says what was wrong.
+                    let whole = serde_json::from_str::<serde::de::IgnoredAny>(&call.arguments);
+                    let arguments = whole.map_or("{}", |_| call.arguments.as_str());
                     let mut wire = json!({
                         "id": call.id,
                         "type": "function",
-                        "function": { "name": call.name, "arguments": call.arguments },
+                        "function": { "name": call.name, "arguments": arguments },
                     });
                     if let Some(extra) = call.extra.as_ref().filter(|e| !responses::is_ours(e)) {
                         wire["extra_content"] = extra.clone();
@@ -1060,6 +1072,30 @@ impl Accumulator {
     }
 }
 
+/// The finish reason of an answer whose connection broke part way.
+pub const BROKEN_OFF: &str = "broken_off";
+
+/// What to do with a stream that broke: ask again when nothing was shown yet,
+/// else hand over the text there is, for the loop to have it continued. A
+/// tool call that was not finished is dropped.
+fn broken_off(
+    mut acc: Accumulator,
+    reason: impl std::fmt::Display,
+    sent: Sampling,
+) -> Result<ModelReply, Attempt> {
+    if acc.finish_reason.is_none() {
+        if !acc.emitted {
+            return Err(Attempt::Retryable(reason.to_string()));
+        }
+        ram_events::notice!("the connection broke within an answer ({reason})");
+        acc.calls.clear();
+        acc.finish_reason = Some(BROKEN_OFF.to_string());
+    }
+    let mut reply = acc.finish();
+    reply.sampling = sent;
+    Ok(reply)
+}
+
 enum Attempt {
     /// HTTP 400 to a request with settings: the error, and what is left of
     /// them for another try.
@@ -1141,7 +1177,7 @@ impl Attempt {
                     Self::RateLimited(message, wait)
                 }
             }
-            500..=599 => Self::Retryable(message),
+            408 | 409 | 500..=599 => Self::Retryable(message),
             400 | 422 if !sent.is_default() => Self::Refused(message, sent.without_refused(body)),
             _ => Self::Fatal(CoreError::Provider(message)),
         }

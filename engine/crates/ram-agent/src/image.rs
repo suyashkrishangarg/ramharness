@@ -100,6 +100,17 @@ pub fn load(path: &Path) -> Result<LoadedImage, String> {
     })
 }
 
+/// A picture a tool returned as base64, made small enough to send. `None`
+/// when it is not a picture models take.
+pub fn from_base64(data: &str) -> Option<String> {
+    let engine = &base64::engine::general_purpose::STANDARD;
+    let bytes = engine.decode(data.trim()).ok()?;
+    let mime = mime_of(&bytes)?;
+    let (mime, bytes) = smaller(&bytes).unwrap_or((mime, bytes));
+    (bytes.len() as u64 <= MAX_IMAGE_BYTES)
+        .then(|| format!("data:{mime};base64,{}", engine.encode(&bytes)))
+}
+
 /// A copy that fits [`MAX_SIDE`] and [`MAX_IMAGE_BYTES`], or `None` when the
 /// picture already does or cannot be decoded.
 fn smaller(bytes: &[u8]) -> Option<(&'static str, Vec<u8>)> {

@@ -26,6 +26,7 @@ pub mod edit;
 pub mod error;
 pub mod glob;
 pub mod grep;
+pub mod kept;
 pub mod list_dir;
 pub mod notebook;
 pub mod patch;

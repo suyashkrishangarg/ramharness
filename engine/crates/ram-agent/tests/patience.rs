@@ -8,8 +8,10 @@ use std::time::Duration;
 
 use ram_agent::model::ChatMessage;
 use ram_agent::model::ModelClient;
+use ram_agent::model::ModelReply;
 use ram_agent::model::ModelRequest;
 use ram_agent::model::StreamTarget;
+use ram_agent::openai::BROKEN_OFF;
 use ram_agent::openai::OpenAiChatClient;
 use ram_agent::patience::Patience;
 use tokio::io::AsyncReadExt;
@@ -22,7 +24,9 @@ const ROLE: &str = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n
 
 /// Sends `lines`, each after its wait in milliseconds. The first request gets
 /// no more than that; a second one is answered at once.
-async fn answered(lines: Vec<(u64, &'static str)>) -> (bool, usize) {
+async fn reply_to(
+    lines: Vec<(u64, &'static str)>,
+) -> (Result<ModelReply, ram_core::CoreError>, usize) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .unwrap_or_else(|err| panic!("bind: {err}"));
@@ -73,8 +77,12 @@ async fn answered(lines: Vec<(u64, &'static str)>) -> (bool, usize) {
         item_id: "a".to_string(),
     };
     let reply = client.complete(request, target, Default::default()).await;
-    let said = reply.is_ok_and(|reply| reply.text == "hello");
-    (said, asked.load(Ordering::SeqCst))
+    (reply, asked.load(Ordering::SeqCst))
+}
+
+async fn answered(lines: Vec<(u64, &'static str)>) -> (bool, usize) {
+    let (reply, asked) = reply_to(lines).await;
+    (reply.is_ok_and(|reply| reply.text == "hello"), asked)
 }
 
 #[tokio::test]
@@ -98,4 +106,24 @@ async fn only_a_lost_answer_is_asked_for_again() {
     assert_eq!(lost, (true, 2), "nothing at all");
     assert_eq!(for_ever, (true, 2), "a queue without an end");
     assert_eq!(cut_off, (true, 2), "closed before the answer began");
+}
+
+#[tokio::test]
+async fn an_answer_that_broke_off_keeps_what_was_said() {
+    const HALF: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"hel\"}}]}\n\n";
+    const WHOLE: &str =
+        "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"},\"finish_reason\":\"stop\"}]}\n\n";
+    for (lines, text, reason) in [
+        (vec![(0, HALF), (50, CLOSED)], "hel", BROKEN_OFF),
+        (vec![(0, HALF), (0, "data: {\"cho\n\n")], "hel", BROKEN_OFF),
+        (vec![(0, HALF)], "hel", BROKEN_OFF),
+        // It was finished; only the end mark is missing.
+        (vec![(0, WHOLE), (50, CLOSED)], "hello", "stop"),
+    ] {
+        let (reply, asked) = reply_to(lines).await;
+        let reply = reply.unwrap_or_else(|err| panic!("{err}"));
+        assert_eq!(reply.text, text);
+        assert_eq!(reply.finish_reason.as_deref(), Some(reason));
+        assert_eq!(asked, 1, "what was shown is not asked for again");
+    }
 }

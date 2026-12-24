@@ -355,9 +355,10 @@ impl ProviderSpec {
         if others.is_empty() {
             return Ok(Arc::new(primary));
         }
-        // Give up on a rate limit after one retry: the fallback answers.
-        let mut chain: Vec<Arc<dyn ram_agent::ModelClient>> =
-            vec![Arc::new(primary.with_rate_limit_attempts(2))];
+        // Give up early: the fallback answers.
+        let mut chain: Vec<Arc<dyn ram_agent::ModelClient>> = vec![Arc::new(
+            primary.with_rate_limit_attempts(2).with_max_attempts(3),
+        )];
         chain.extend(others);
         Ok(Arc::new(ram_agent::route::FallbackClient::new(chain)))
     }
@@ -1170,6 +1171,10 @@ pub fn agent_dispatcher(
     };
     let dispatcher =
         ToolDispatcher::new(workspace, policy, backend).map_err(|failure| failure.render())?;
+    let dispatcher = match user_home() {
+        Some(home) => dispatcher.with_kept_outputs(&home.join(".ramharness").join("outputs")),
+        None => dispatcher,
+    };
     Ok((dispatcher, shells))
 }
 

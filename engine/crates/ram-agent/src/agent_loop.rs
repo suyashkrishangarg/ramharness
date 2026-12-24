@@ -23,6 +23,7 @@ use ram_core::cleared_stub;
 use ram_policy::PolicyEngine;
 use ram_policy::PolicyRequest;
 use ram_sandbox::CancelToken;
+use ram_tools::ToolAction;
 use ram_tools::ToolCall;
 use ram_tools::ToolClass;
 use ram_tools::ToolDispatcher;
@@ -155,6 +156,19 @@ pub struct AgentLoop {
     /// The turn's profile without plan mode, kept while plan mode is on so
     /// an approved `exit_plan_mode` gives the editing tools back mid-turn.
     unplanned: Option<Box<Profile>>,
+}
+
+/// How often in a row a reply that stops in the middle is continued.
+const MAX_CUT_REPLIES: u32 = 3;
+
+/// `(call id, model text)` in call order, and `(tool, picture)` for the
+/// pictures external tools returned.
+type ToolAnswers = (Vec<(String, String)>, Vec<(String, String)>);
+
+/// The call before a compaction, whose input the provider still has.
+struct LastCall<'a> {
+    client: &'a dyn ModelClient,
+    tools: Vec<crate::model::ToolSchema>,
 }
 
 /// What a plan-mode session answers to a call that would change something.
@@ -578,7 +592,7 @@ impl AgentLoop {
                 arguments: serde_json::json!({ "command": command }).to_string(),
                 extra: None,
             };
-            let outputs = self
+            let (outputs, _) = self
                 .run_tools(
                     std::slice::from_ref(&call),
                     &[None],
@@ -898,6 +912,14 @@ impl AgentLoop {
                 );
             }
         }
+        for external in &self.external {
+            if tools.iter().any(|tool| external.handles(&tool.name))
+                && let Some(text) = external.guidance()
+                && let Some(system) = messages.first_mut()
+            {
+                system.content.push_str(&text);
+            }
+        }
         let mut loaded = crate::deferred::loaded_in(&messages, &deferral);
         let mut guards = TurnGuards {
             background: tools
@@ -911,6 +933,8 @@ impl AgentLoop {
         let mut bytes_at_call: usize = 0;
         let mut compacted_at_bytes: Option<usize> = None;
         let mut compactions: u32 = 0;
+        // Whether the provider still had most of the last call's input.
+        let mut warm = false;
 
         if !self
             .session_started
@@ -1081,6 +1105,7 @@ impl AgentLoop {
                     &mut messages,
                     Trigger::Manual(focus),
                     input,
+                    None,
                     &mut total,
                     &events,
                     &cancel,
@@ -1250,11 +1275,16 @@ impl AgentLoop {
                     && compactions < self.profile.max_compactions_per_turn
                     && estimate > (self.window() as f64 * share) as u64
                 {
+                    let last = LastCall {
+                        client: client.as_ref(),
+                        tools: self.offered(&deferral, &tools, &loaded),
+                    };
                     if self
                         .compact(
                             &mut messages,
                             Trigger::Threshold,
                             estimate,
+                            warm.then_some(last),
                             &mut total,
                             &events,
                             &cancel,
@@ -1353,16 +1383,7 @@ impl AgentLoop {
                     .complete(
                         ModelRequest {
                             messages: self.sendable(&messages),
-                            // `job_output` and `job_stop` cost every call
-                            // about 185 tokens and do nothing before the
-                            // session's first background job.
-                            tools: deferral
-                                .offered(&tools, &loaded)
-                                .into_iter()
-                                .filter(|tool| {
-                                    !self.jobs.is_empty() || !crate::jobs::is_job_tool(&tool.name)
-                                })
-                                .collect(),
+                            tools: self.offered(&deferral, &tools, &loaded),
                             sampling: sampling.clone(),
                         },
                         StreamTarget {
@@ -1384,6 +1405,7 @@ impl AgentLoop {
                                 &mut messages,
                                 Trigger::Overflow,
                                 input,
+                                None,
                                 &mut total,
                                 &events,
                                 &cancel,
@@ -1399,7 +1421,9 @@ impl AgentLoop {
             };
             crate::written::take_calls(&mut reply, &tools, step);
             crate::written::take_ending(&mut reply, &tools, &last_text);
+            crate::repair::calls(&mut reply, &tools);
             last_input = reply.usage.input_tokens;
+            warm = last_input > 0 && reply.cached_input_tokens * 2 >= last_input;
             total.add(reply.usage);
             let answered = reply
                 .model
@@ -1454,8 +1478,36 @@ impl AgentLoop {
             let thought = std::mem::take(&mut guards.thinking);
             if !reply.tool_calls.is_empty() {
                 guards.empty_nudges = 0;
+                guards.cut_replies = 0;
+                guards.said.clear();
             }
             if reply.tool_calls.is_empty() {
+                // Text that stops in the middle is not the end of the task.
+                let broken = reply.finish_reason.as_deref() == Some(crate::openai::BROKEN_OFF);
+                let cut = match reply.finish_reason.as_deref() {
+                    Some("length" | "max_tokens") => Some("reached the output limit"),
+                    _ if broken => Some("broke off with the connection"),
+                    _ => None,
+                };
+                if let Some(how) = cut.filter(|_| !reply.text.trim().is_empty()) {
+                    if guards.cut_replies < MAX_CUT_REPLIES {
+                        guards.cut_replies += 1;
+                        guards.said.push_str(&reply.text);
+                        let message = format!(
+                            "[harness] Your reply {how}. Go on exactly where it stopped, without repeating what is there. Do what is left in smaller parts."
+                        );
+                        note("harness", message, &mut messages, &events, &cancel).await?;
+                        continue;
+                    }
+                    if broken {
+                        return Err(CoreError::Provider(format!(
+                            "the connection broke within the answer {} times in a row",
+                            MAX_CUT_REPLIES + 1
+                        )));
+                    }
+                }
+                guards.cut_replies = 0;
+                let whole = std::mem::take(&mut guards.said) + &reply.text;
                 if thought && !reply.text.trim().is_empty() {
                     let message = "[harness] Good. Do that now. If nothing is left to do, reply with the result."
                         .to_string();
@@ -1543,7 +1595,7 @@ impl AgentLoop {
                             None,
                             serde_json::json!({
                                 "stop_hook_active": stop_continues > 0,
-                                "last_assistant_message": reply.text,
+                                "last_assistant_message": whole,
                             }),
                         )
                         .await;
@@ -1561,7 +1613,7 @@ impl AgentLoop {
                     }
                 }
                 return Ok(TurnOutcome {
-                    message: reply.text,
+                    message: whole,
                     usage: total,
                 });
             }
@@ -1758,7 +1810,7 @@ impl AgentLoop {
                 guards.warmed = true;
                 self.warm_checkpoint();
             }
-            let results = self
+            let (results, shown) = self
                 .run_tools(
                     &reply.tool_calls,
                     &internal,
@@ -1770,6 +1822,32 @@ impl AgentLoop {
                 .await?;
             for (call_id, output) in results {
                 messages.push(ChatMessage::tool(call_id, output));
+            }
+            images.extend(shown);
+            if self.profile.kind == crate::profile::ProfileKind::Standard {
+                let workspace = self.dispatcher.workspace();
+                let resolve = |raw: &str| workspace.resolve_existing(raw).ok();
+                let found =
+                    crate::nested::found(workspace.root(), resolve, &reply.tool_calls, &messages);
+                for (file, text) in found {
+                    if let Some(hooks) =
+                        self.hooks_for(HookEvent::InstructionsLoaded, Some("nested_traversal"))
+                    {
+                        let loaded = serde_json::json!({
+                            "file_path": file.to_string_lossy(),
+                            "memory_type": "Project",
+                            "load_reason": "nested_traversal",
+                        });
+                        hooks
+                            .run(
+                                HookEvent::InstructionsLoaded,
+                                Some("nested_traversal"),
+                                loaded,
+                            )
+                            .await;
+                    }
+                    note("instructions", text, &mut messages, &events, &cancel).await?;
+                }
             }
             if !images.is_empty() {
                 let (names, urls): (Vec<String>, Vec<String>) = images.into_iter().unzip();
@@ -2234,11 +2312,27 @@ impl AgentLoop {
 
     /// Summarizes older context (see [`crate::compact`]). Returns false when
     /// there was nothing to summarize.
+    /// The tools the next call offers. `job_output` and `job_stop` cost
+    /// every call about 185 tokens and do nothing before the session's first
+    /// background job.
+    fn offered(
+        &self,
+        deferral: &crate::deferred::Deferral,
+        tools: &[crate::model::ToolSchema],
+        loaded: &BTreeSet<String>,
+    ) -> Vec<crate::model::ToolSchema> {
+        let mut offered = deferral.offered(tools, loaded);
+        offered.retain(|tool| !self.jobs.is_empty() || !crate::jobs::is_job_tool(&tool.name));
+        offered
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn compact(
         &self,
         messages: &mut Vec<ChatMessage>,
         trigger: Trigger<'_>,
         input_tokens: u64,
+        warm: Option<LastCall<'_>>,
         total: &mut TokenUsage,
         events: &TurnEventSender,
         cancel: &CancellationToken,
@@ -2279,26 +2373,43 @@ impl AgentLoop {
         };
         let mut usage = TokenUsage::default();
         let mut summary = String::new();
+        // Asked at the end of the conversation itself, the summary is written
+        // from all of it, and the provider reads it from its cache.
+        let here = warm.filter(|_| self.summarizer.is_none()).map(|last| {
+            let mut asked = self.sendable(messages);
+            asked.push(ChatMessage::user(compact::ask_here()));
+            let request = ModelRequest {
+                messages: asked,
+                tools: last.tools,
+                sampling: self.sampling.get(),
+            };
+            (last.client, request)
+        });
         // One more try when the model carries on with the conversation or
         // says nothing; then a plain list of what was done.
-        for _ in 0..2 {
+        let apart = || {
+            let client: &dyn ModelClient =
+                self.summarizer.as_ref().unwrap_or(&self.client).as_ref();
+            let request = ModelRequest {
+                messages: vec![
+                    ChatMessage::system(system.clone()),
+                    ChatMessage::user(input.clone()),
+                ],
+                tools: Vec::new(),
+                sampling: Default::default(),
+            };
+            (client, request)
+        };
+        let tries = [Some(here.unwrap_or_else(&apart)), None];
+        for asked in tries {
+            let (client, request) = asked.unwrap_or_else(&apart);
             // The summarizing call streams into a sink: it is not a reply to
             // the user.
             let (sink, mut drain) = tokio::sync::mpsc::channel(64);
             let drainer = tokio::spawn(async move { while drain.recv().await.is_some() {} });
-            let reply = self
-                .summarizer
-                .as_ref()
-                .unwrap_or(&self.client)
+            let reply = client
                 .complete(
-                    ModelRequest {
-                        messages: vec![
-                            ChatMessage::system(system.clone()),
-                            ChatMessage::user(input.clone()),
-                        ],
-                        tools: Vec::new(),
-                        sampling: Default::default(),
-                    },
+                    request,
                     StreamTarget {
                         events: sink,
                         item_id: "summary".to_string(),
@@ -2309,7 +2420,11 @@ impl AgentLoop {
             drainer.abort();
             let reply = reply?;
             usage.add(reply.usage);
-            if compact::is_summary(&reply.text) {
+            let whole = !matches!(
+                reply.finish_reason.as_deref(),
+                Some("length" | "max_tokens" | "repetition" | crate::openai::BROKEN_OFF)
+            );
+            if whole && reply.tool_calls.is_empty() && compact::is_summary(&reply.text) {
                 summary = reply.text.trim().to_string();
                 break;
             }
@@ -2327,6 +2442,13 @@ impl AgentLoop {
         {
             summary.push_str("\n\n");
             summary.push_str(&todos);
+        }
+        let running = self.jobs.running();
+        if !running.is_empty() {
+            summary.push_str(&format!(
+                "\n\nStill running in the background: {}. Read them with job_output; do not start them again.",
+                running.join(", ")
+            ));
         }
         emit(
             events,
@@ -2365,7 +2487,8 @@ impl AgentLoop {
         guards: &mut TurnGuards,
         events: &TurnEventSender,
         cancel: &CancellationToken,
-    ) -> Result<Vec<(String, String)>, CoreError> {
+    ) -> Result<ToolAnswers, CoreError> {
+        let mut shown: Vec<(String, String)> = Vec::new();
         let mut outputs: Vec<Option<(ToolStatus, String)>> = vec![None; calls.len()];
         let mut plans = Vec::new();
         let mut plan_slots = Vec::new();
@@ -2379,9 +2502,13 @@ impl AgentLoop {
             let arguments: Value = match serde_json::from_str(&call.arguments) {
                 Ok(value) => value,
                 Err(err) => {
-                    let text = format!(
-                        "invalid_arguments: the arguments are not valid JSON ({err}).\nRemedy: send one JSON object that matches the tool's schema."
-                    );
+                    let text = if err.is_eof() {
+                        "invalid_arguments: the call broke off before its end, so nothing ran. It was longer than one reply may be.\nRemedy: do it in smaller parts: write the first part of a long file, then add the rest with edits.".to_string()
+                    } else {
+                        format!(
+                            "invalid_arguments: the arguments are not valid JSON ({err}).\nRemedy: send one JSON object that matches the tool's schema."
+                        )
+                    };
                     outputs[index] = Some((ToolStatus::Failed, text));
                     continue;
                 }
@@ -2658,7 +2785,22 @@ impl AgentLoop {
         }
 
         if !plans.is_empty() {
-            let sandbox_cancel = CancelToken::new();
+            // A command alone in its step that takes longer than it may is
+            // not lost: it goes on in the background.
+            let mut allowed = None;
+            if let [plan] = plans.as_mut_slice()
+                && guards.background.contains(&plan.tool)
+                && let ToolAction::Shell(request) = &mut plan.action
+            {
+                allowed = Some(request.timeout);
+                let longest = std::time::Duration::from_millis(BACKGROUND_TIMEOUT_MS);
+                request.timeout = request.timeout.max(longest);
+            }
+            let sandbox_cancel = match allowed {
+                Some(_) => CancelToken::with_output_tap(),
+                None => CancelToken::new(),
+            };
+            let token = sandbox_cancel.clone();
             let watcher = {
                 let token = sandbox_cancel.clone();
                 let cancel = cancel.clone();
@@ -2669,15 +2811,51 @@ impl AgentLoop {
             };
             let dispatcher = self.dispatcher.clone();
             let options = self.schedule;
-            let outcome = tokio::task::spawn_blocking(move || {
+            let mut run = tokio::task::spawn_blocking(move || {
                 scheduler::run(dispatcher.as_ref(), plans, options, &sandbox_cancel)
-            })
-            .await
-            .map_err(|err| CoreError::Provider(format!("tool batch panicked: {err}")))?;
+            });
+            let outcome = match allowed {
+                None => Some((&mut run).await),
+                Some(allowed) => tokio::time::timeout(allowed, &mut run).await.ok(),
+            };
             watcher.abort();
-
-            for (slot, result) in plan_slots.into_iter().zip(outcome.results) {
-                outputs[slot] = Some((status_of(&result), result.output));
+            match outcome {
+                Some(outcome) => {
+                    let outcome = outcome.map_err(|err| {
+                        CoreError::Provider(format!("tool batch panicked: {err}"))
+                    })?;
+                    for (slot, result) in plan_slots.into_iter().zip(outcome.results) {
+                        outputs[slot] = Some((status_of(&result), result.output));
+                    }
+                }
+                None => {
+                    let slot = plan_slots[0];
+                    let call = &calls[slot];
+                    let arguments =
+                        serde_json::from_str::<Value>(&call.arguments).unwrap_or(Value::Null);
+                    let work = async move {
+                        let result = run.await.ok();
+                        match result.and_then(|outcome| outcome.results.into_iter().next()) {
+                            Some(result) => (status_of(&result), result.output),
+                            None => (ToolStatus::Failed, "the job did not run.".to_string()),
+                        }
+                    };
+                    let (stop, tap) = (token.clone(), token);
+                    let id = self.jobs.start_with_peek(
+                        &call.name,
+                        &job_summary(&arguments),
+                        work,
+                        move || stop.cancel(),
+                        Some(Box::new(move || tap.tapped())),
+                    );
+                    let so_far = self.jobs.output(Some(&id), std::time::Duration::ZERO).await;
+                    let text = format!(
+                        "Not finished after {} s, so it goes on in the background as {id}, for {} s at most. Do not start it again.\n{so_far}",
+                        allowed.unwrap_or_default().as_secs(),
+                        BACKGROUND_TIMEOUT_MS / 1000,
+                    );
+                    outputs[slot] = Some((ToolStatus::Completed, text));
+                }
             }
         }
 
@@ -2686,7 +2864,7 @@ impl AgentLoop {
             for (slot, source, name, arguments) in external_calls {
                 let external = &self.external[source];
                 let limit = external.timeout(&name);
-                let future = external.call(&name, arguments);
+                let future = external.call_with_images(&name, arguments);
                 running.spawn(async move {
                     let result = tokio::time::timeout(limit, future).await;
                     (slot, result.map_err(|_| limit))
@@ -2703,7 +2881,21 @@ impl AgentLoop {
                 let Some(joined) = next else { break };
                 let Ok((slot, result)) = joined else { continue };
                 outputs[slot] = Some(match result {
-                    Ok(Ok(text)) => (ToolStatus::Completed, text),
+                    Ok(Ok(mut answer)) => {
+                        let count = answer.images.len();
+                        if count > 0 && !self.profile.sees_images {
+                            answer.text.push_str(&format!(
+                                "\n[{count} picture(s) left out: this model does not take images]"
+                            ));
+                        } else if count > 0 {
+                            answer
+                                .text
+                                .push_str(&format!("\n[{count} picture(s) follow]"));
+                            let name = &calls[slot].name;
+                            shown.extend(answer.images.into_iter().map(|url| (name.clone(), url)));
+                        }
+                        (ToolStatus::Completed, answer.text)
+                    }
                     Ok(Err(text)) => (ToolStatus::Failed, text),
                     Err(limit) => (
                         ToolStatus::Failed,
@@ -2753,7 +2945,14 @@ impl AgentLoop {
                     *note = format!("[{} hook] {note}", event.name());
                 }
             }
-            let mut text = fit_output(text, self.profile.max_output_bytes());
+            let (mut text, _) =
+                ram_tools::reduce::cap_keeping(&text, self.profile.max_output_bytes(), |whole| {
+                    // What a file tool shows is in its file already.
+                    let file = matches!(call.name.as_str(), "read" | "grep" | "glob" | "list_dir");
+                    (!file)
+                        .then(|| self.dispatcher.keep_output(whole))
+                        .flatten()
+                });
             for note in notes {
                 text.push_str("\n\n");
                 text.push_str(&note);
@@ -2859,7 +3058,7 @@ impl AgentLoop {
         if cancel.is_cancelled() {
             return Err(CoreError::Cancelled);
         }
-        Ok(results)
+        Ok((results, shown))
     }
 }
 
@@ -3042,6 +3241,10 @@ fn shell_command(tool: &str, arguments: &str) -> Option<String> {
 /// workspace was already snapshotted.
 #[derive(Debug, Default)]
 struct TurnGuards {
+    /// How often in a row a reply stopped in the middle.
+    cut_replies: u32,
+    /// The text of those replies, which the final message begins with.
+    said: String,
     repeats: RepeatGuard,
     checkpointed: bool,
     /// Whether the files are being stored ahead of the snapshot.
@@ -3086,29 +3289,6 @@ fn text_tool_call<'a>(text: &str, tools: &'a [crate::model::ToolSchema]) -> Opti
         .iter()
         .find(|tool| tool.name == name)
         .map(|tool| tool.name.as_str())
-}
-
-/// Cuts an output longer than `cap` bytes to its head and tail with a note,
-/// so one result cannot fill the window by itself. The cut text is what is
-/// logged.
-pub fn fit_output(text: String, cap: usize) -> String {
-    if text.len() <= cap {
-        return text;
-    }
-    let floor = |mut at: usize| {
-        while !text.is_char_boundary(at) {
-            at -= 1;
-        }
-        at
-    };
-    let head = floor(cap * 3 / 5);
-    let tail = floor(text.len() - cap * 2 / 5);
-    format!(
-        "{}\n[... {} bytes cut to fit the context window; use a narrower command, or read a range with offset and limit ...]\n{}",
-        &text[..head],
-        tail - head,
-        &text[tail..]
-    )
 }
 
 /// The calls whose output is in the conversation as it was, not cleared.
@@ -3476,17 +3656,6 @@ mod tests {
             ]
         );
         assert!(closed[3].content.starts_with("[no result"));
-    }
-
-    #[test]
-    fn a_long_output_keeps_its_head_and_tail() {
-        let text = format!("HEAD{}TAIL", "x".repeat(10_000));
-        let cut = fit_output(text, 1000);
-        assert!(cut.len() < 1200);
-        assert!(cut.starts_with("HEAD"));
-        assert!(cut.ends_with("TAIL"));
-        assert!(cut.contains("bytes cut to fit the context window"));
-        assert_eq!(fit_output("short".to_string(), 1000), "short");
     }
 
     #[test]

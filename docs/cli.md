@@ -246,6 +246,10 @@ server. Write secrets as `${ENV_VAR}`, so they are read from the environment and
 checked the same way a session checks it before it is written, so plain `http://` to another
 host is refused.
 
+In the file, `"timeout"` sets how long one call to a server may take, in milliseconds (default: ten
+minutes). Pictures a server returns are shown to models that take images, and what a server says
+about how to use it goes into the prompt (up to 2,000 characters).
+
 `ramharness mcp login NAME` signs in to an HTTP server that asks for OAuth. It opens the
 browser (`--no-browser` prints the address instead) and waits up to five minutes for the
 redirect to a loopback port. The tokens are kept in `~/.ramharness/mcp-auth/`, one file per

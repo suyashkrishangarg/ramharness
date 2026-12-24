@@ -33,10 +33,15 @@ pub struct Patience {
 }
 
 impl Patience {
+    /// Whether the endpoint is on this computer or its network.
+    pub fn is_near(name: &str, base_url: &str) -> bool {
+        !HOSTED.contains(&name) && is_local(base_url)
+    }
+
     /// A local model on a laptop can think for minutes before its first
     /// token, so loopback and private-network endpoints get longer.
     pub fn with(name: &str, base_url: &str) -> Self {
-        let local = !HOSTED.contains(&name) && is_local(base_url);
+        let local = Self::is_near(name, base_url);
         Self {
             start: if local { LOCAL } else { CLOUD },
             within: LOCAL,

@@ -574,6 +574,10 @@ async fn run_and_replay(
     )
     .expect("seed");
     std::fs::write(workspace.path().join("pixel.png"), PIXEL).expect("seed image");
+    let part = workspace.path().join("part");
+    std::fs::create_dir_all(part.join("deep")).expect("seed folder");
+    std::fs::write(part.join("AGENTS.md"), "Tabs here.\n").expect("seed rules");
+    std::fs::write(part.join("deep/a.txt"), "a\n").expect("seed file");
     let shells = ShellInventory::discover();
     let new_dispatcher = || {
         let mut policy = workspace_policy(workspace.path(), &shells);
@@ -1756,4 +1760,117 @@ async fn a_rejected_plan_keeps_plan_mode_and_changes_nothing() {
         "{}",
         result("e1")
     );
+}
+
+fn cut(text: &str, reason: &str) -> ModelReply {
+    ModelReply {
+        finish_reason: Some(reason.to_string()),
+        ..text_reply(text)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reply_that_stops_in_the_middle_is_continued() {
+    let replies = vec![
+        cut("one, ", "length"),
+        cut("two, ", ram_agent::openai::BROKEN_OFF),
+        text_reply("three"),
+    ];
+    let (requests, rebuilt, sessions) = run_and_replay("cut", "count", replies, |_| {}).await;
+    assert_eq!(requests.len(), 3);
+    for (request, words) in requests[1..].iter().zip(["output limit", "connection"]) {
+        let note = &request.messages.last().expect("note").content;
+        assert!(note.contains(words), "{note}");
+    }
+    let last = &requests[2].messages;
+    assert_eq!(&rebuilt[..last.len()], &last[..]);
+    // The turn's answer is the whole of it.
+    let replay = replay_session(sessions.path().join("cut"), false).expect("replay");
+    let whole = "one, two, three";
+    assert!((replay.events.iter()).any(|event| event.payload.to_string().contains(whole)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_that_broke_off_is_explained_and_a_wrong_form_is_put_right() {
+    let replies = vec![
+        tools_reply(vec![
+            call("w1", "write", "{\"path\":\"a.txt\",\"content\":\"half of"),
+            call("r1", "read", "{\"file_path\":\"big.txt\",\"limit\":\"2\"}"),
+        ]),
+        text_reply("done"),
+    ];
+    let (requests, _, _sessions) = run_and_replay("forms", "go", replies, |_| {}).await;
+    let messages = &requests[1].messages;
+    let answer = |id: &str| {
+        let found = messages
+            .iter()
+            .find(|m| m.tool_call_id.as_deref() == Some(id));
+        found.expect("answer").content.clone()
+    };
+    assert!(
+        answer("w1").contains("broke off before its end"),
+        "{}",
+        answer("w1")
+    );
+    assert!(answer("r1").contains("lines 1-2 of 80"), "{}", answer("r1"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_summary_is_asked_for_where_the_provider_has_the_conversation() {
+    let used = |mut reply: ModelReply, cached: u64| {
+        reply.usage.input_tokens = 900;
+        reply.cached_input_tokens = cached;
+        reply
+    };
+    for (cached, here) in [(800, true), (0, false)] {
+        let replies = vec![
+            used(read_big("r0"), cached),
+            used(read_big("r1"), cached),
+            text_reply("Goal: read big.txt."),
+            text_reply("done"),
+        ];
+        let (requests, _, _sessions) = run_and_replay("warm", "read big.txt", replies, |profile| {
+            profile.clear_tool_outputs_at = None;
+            profile.context_window = 1200;
+            profile.max_output_share = 1.0;
+            profile.keep_steps_on_compact = 1;
+        })
+        .await;
+        let at = requests
+            .iter()
+            .position(|request| {
+                let last = request.messages.last().expect("message");
+                last.content.contains("Goal; Done so far") || request.tools.is_empty()
+            })
+            .expect("a summary was asked for");
+        let (before, asked) = (&requests[at - 1], &requests[at]);
+        let grown = asked.messages.starts_with(&before.messages);
+        assert_eq!(
+            grown && asked.tools == before.tools,
+            here,
+            "cached {cached}"
+        );
+        let last = requests.last().expect("request");
+        assert!(last.messages[1].content.contains("Goal: read big.txt."));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subfolders_instructions_come_once_with_its_first_file() {
+    let read = |id: &str, limit: u32| {
+        let arguments = format!("{{\"path\":\"part/deep/a.txt\",\"limit\":{limit}}}");
+        tools_reply(vec![call(id, "read", &arguments)])
+    };
+    let replies = vec![read("r1", 5), read("r2", 6), text_reply("done")];
+    let (requests, rebuilt, _sessions) = run_and_replay("nested", "go", replies, |_| {}).await;
+    let last = &requests[2].messages;
+    let told = |m: &&ram_agent::ChatMessage| m.content.contains("Tabs here.");
+    let notes: Vec<_> = last.iter().filter(told).collect();
+    assert_eq!(notes.len(), 1);
+    assert!(
+        notes[0]
+            .content
+            .starts_with("[instructions part/AGENTS.md]")
+    );
+    assert_eq!(&rebuilt[..last.len()], &last[..]);
 }

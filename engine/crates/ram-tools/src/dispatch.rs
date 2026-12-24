@@ -229,6 +229,8 @@ pub struct ToolDispatcher {
     reads: Arc<crate::write::ReadLedger>,
     /// Full access: no sandbox and no path limits ([`Self::unconfined`]).
     open: bool,
+    /// Where outputs too long to show are kept whole.
+    kept: Option<Arc<crate::kept::KeptOutputs>>,
 }
 
 impl std::fmt::Debug for ToolDispatcher {
@@ -268,6 +270,7 @@ impl ToolDispatcher {
             standby: Arc::new(crate::standby::Standby::new()),
             reads: Arc::new(crate::write::ReadLedger::default()),
             open: false,
+            kept: None,
         })
     }
 
@@ -290,6 +293,7 @@ impl ToolDispatcher {
             standby: Arc::new(crate::standby::Standby::new()),
             reads: self.reads.clone(),
             open: true,
+            kept: self.kept.clone(),
         }
     }
 
@@ -306,6 +310,7 @@ impl ToolDispatcher {
             standby: self.standby.clone(),
             reads: self.reads.clone(),
             open: self.open,
+            kept: self.kept.clone(),
         }
         .with_added_dirs(dirs)
     }
@@ -331,6 +336,19 @@ impl ToolDispatcher {
             )
         })?;
         Ok(self)
+    }
+
+    /// Keeps outputs too long to show under `root`, for the file tools to
+    /// read. Without this they are only cut.
+    pub fn with_kept_outputs(mut self, root: &Path) -> Self {
+        let kept = crate::kept::KeptOutputs::new(root, self.workspace.root());
+        self.kept = Some(Arc::new(kept));
+        self
+    }
+
+    /// Writes an output that is about to be cut to a file.
+    pub fn keep_output(&self, text: &str) -> Option<PathBuf> {
+        self.kept.as_ref()?.keep(text)
     }
 
     pub fn with_limits(mut self, limits: Limits) -> Self {
@@ -761,6 +779,14 @@ impl ToolDispatcher {
     }
 
     fn resolve(&self, raw: &str, access: ResourceAccess) -> Result<PathBuf, ToolFailure> {
+        // The session's own long outputs, whose paths it was given.
+        if access == ResourceAccess::Read
+            && let Some(kept) = &self.kept
+            && Path::new(raw).is_absolute()
+            && kept.holds(Path::new(raw))
+        {
+            return Ok(crate::path::canonicalize_best_effort(Path::new(raw)));
+        }
         match self.workspace.resolve(raw) {
             Ok(path) => {
                 if self.protected.is_protected(&path) {
@@ -1003,6 +1029,7 @@ impl ToolDispatcher {
             &self.limits,
             &self.policy,
             cancel,
+            |text| self.keep_output(text),
         ))
     }
 }
@@ -1107,6 +1134,7 @@ fn shell_result(
     limits: &Limits,
     policy: &SandboxPolicy,
     cancel: Option<&CancelToken>,
+    keep: impl FnOnce(&str) -> Option<PathBuf>,
 ) -> (String, bool, Option<ToolMetadata>, Option<ToolFailure>) {
     let exit = match outcome.outcome {
         ExitOutcome::Exited(code) => format!("exit={code}"),
@@ -1142,7 +1170,8 @@ fn shell_result(
         }
     }
 
-    let (mut output, truncated) = cap_bytes(&output, limits.max_command_bytes);
+    let (mut output, truncated) =
+        crate::reduce::cap_keeping(&output, limits.max_command_bytes, keep);
     let failure = if !outcome.success() {
         if outcome.outcome == ExitOutcome::Killed && cancel.is_some_and(CancelToken::is_cancelled) {
             Some(ToolFailure::new(

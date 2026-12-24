@@ -17,6 +17,16 @@ use crate::model::ToolSchema;
 pub type ExternalSchemasFuture<'a> = Pin<Box<dyn Future<Output = Vec<ToolSchema>> + Send + 'a>>;
 pub type ExternalCallFuture = Pin<Box<dyn Future<Output = Result<String, String>> + Send>>;
 
+/// What a call that may show pictures returned.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Answer {
+    pub text: String,
+    /// Pictures, as `data:` URLs.
+    pub images: Vec<String>,
+}
+
+pub type ExternalAnswerFuture = Pin<Box<dyn Future<Output = Result<Answer, String>> + Send>>;
+
 /// A set of tools reached outside the dispatcher.
 pub trait ExternalTools: Send + Sync {
     /// The tools on offer. Called at the start of each turn, so a source can
@@ -28,6 +38,24 @@ pub trait ExternalTools: Send + Sync {
 
     /// Runs one call; `Err` is a failed call whose text the model reads.
     fn call(&self, name: &str, arguments: Value) -> ExternalCallFuture;
+
+    /// [`Self::call`] with the pictures it returned.
+    fn call_with_images(&self, name: &str, arguments: Value) -> ExternalAnswerFuture {
+        let call = self.call(name, arguments);
+        Box::pin(async move {
+            let text = call.await?;
+            Ok(Answer {
+                text,
+                images: Vec::new(),
+            })
+        })
+    }
+
+    /// What the system prompt says about these tools, once
+    /// [`Self::schemas`] has answered.
+    fn guidance(&self) -> Option<String> {
+        None
+    }
 
     /// The policy class of a call; `None` skips the policy and the
     /// checkpoint, for tools whose own calls are checked (subagents).

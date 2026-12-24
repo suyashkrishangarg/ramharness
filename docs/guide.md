@@ -383,8 +383,9 @@ most drastic (ADR 0012, 0016):
    their bytes do not change between steps, and the provider's prompt cache keeps working
    (ADR 0031). A short workspace snapshot in the prompt saves the model's first exploring steps.
    In a Gemini test it took 33% fewer steps (ADR 0043).
-2. **Output caps.** One very long tool output is cut to its head and tail, with a note on how to
-   read less.
+2. **Long outputs go to a file.** Of a very long output the agent sees the start and the end. All of
+   it is kept in a file under `~/.ramharness/outputs` for seven days, which the agent searches or reads
+   instead of running the command again. A session reads only its own project's outputs.
 3. **The agent clears what it no longer needs.** The `forget` tool clears the outputs of earlier
    steps and keeps a `note` with what still matters, such as paths, line numbers or values. The
    note stays in the conversation.
@@ -392,6 +393,8 @@ most drastic (ADR 0012, 0016):
    behind the newest 25,000, the harness itself replaces the old ones with short stubs. It clears only when that frees a real share of the window, so the
    prompt cache is not broken for little gain.
 5. **Compaction.** Near the limit, the conversation is summarized and the summary replaces it.
+   When the provider still has the conversation in its cache, the summary is asked for at the end of
+   it, so it is written from everything and costs little.
    The user's constraints are carried into the summary. `/compact [focus]` does this on demand;
    `--summarizer ROUTE` uses a cheaper model for it.
 
@@ -399,7 +402,8 @@ Every reduction is logged, so a resume rebuilds the same conversation. `/context
 the window is.
 
 **Memory between sessions:**
-- `AGENTS.md` and `CLAUDE.md` files are read from the project and the home folder.
+- `AGENTS.md` and `CLAUDE.md` files are read from the project and the home folder. One in a
+  subfolder is read when the agent first reads a file there.
 - Auto memory keeps per-project notes the agent writes with the `memory` tool (ADR 0036).
   `RAMHARNESS_AUTO_MEMORY=0` turns auto memory off.
 
@@ -531,6 +535,8 @@ Fields we do not read yet are listed in [claude-code-study.md](claude-code-study
 
 - **Background commands.** `bash` and `pwsh` with `run_in_background: true` return at once.
   `job_output` reads the output, and `job_stop` stops the command (ADR 0022).
+- **Commands that take too long** are not stopped. After `timeout_ms` (two minutes by default) a command
+  goes on in the background, for ten minutes at most, and the agent works on or waits for it.
 - **Live output.** With `monitor: true`, the command's new output lines reach the agent before
   each step, so it can react to a dev server or a test watcher as it runs.
 - **Plugin monitors.** Plugins can stream such output as well (ADR 0039).
@@ -619,6 +625,7 @@ Their types are generated from the protocol schema.
 | `~/.ramharness/routing.json` | Routing |
 | `~/.ramharness/plugins/` | Plugins |
 | `~/.ramharness/projects/<key>/memory` | Auto memory |
+| `~/.ramharness/outputs/<key>/` | Long outputs, whole, for seven days |
 | `~/.ramharness/ram-events/` | Session logs, checkpoints, worktrees |
 | `.lsp.json` | Language servers |
 

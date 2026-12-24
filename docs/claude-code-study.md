@@ -9,27 +9,27 @@ Written 23 December 2026, for people and agents who work on ramharness. It goes 
   MCP server. We read what it sent.
 - *docs*: its public documentation (code.claude.com), read that day.
 - *our code*: ramharness at `f581f4c`, read the same day. We have not run a test for each row. Gaps 1, 2, 6 and 7 were closed the same day,
-  after v0.4.11, with tests.
+  after v0.4.11, with tests, and gaps 3, 4, 5, 9 and 10 in v0.4.15.
 
 Everything is in our own words. We did not see the claude.ai side (the artifact viewer, the connector service), because
 that needs an account; for those there is only the documentation.
 
 ## Gaps this study found in ramharness
 
-The first three change what a user can rely on, so they come before new features. *Closed* means fixed in v0.4.12.
+The first three change what a user can rely on, so they come before new features. *Closed* means fixed, in v0.4.12 or v0.4.15.
 
 | # | Gap | What happened at v0.4.11 | Where |
 |---|---|---|---|
 | 1, *closed* | `disable-model-invocation` in a skill is ignored | A skill its author marked "only when a person asks" is listed for the model, which can load it | `ram-agent/src/skills.rs` |
 | 2, *closed* | `disallowedTools` in an agent file is ignored | The helper keeps tools its author took away. The permission policy still applies | `ram-agent/src/agents.rs` |
-| 3 | Pictures from MCP tools are dropped | The model reads "[image content omitted]", so a screenshot from a browser server is lost | `ram-mcp/src/lib.rs`, `render` |
-| 4 | A server's own instructions are not passed on | The model does not learn what a server is for, which matters most when its tools are deferred | `ram-mcp/src/lib.rs` |
-| 5 | A long result loses its middle | Claude Code keeps all of it in a file | `ram-tools/src/reduce.rs` |
+| 3, *closed* | Pictures from MCP tools are dropped | The model reads "[image content omitted]", so a screenshot from a browser server is lost | `ram-mcp/src/lib.rs`, `render` |
+| 4, *closed* | A server's own instructions are not passed on | The model does not learn what a server is for, which matters most when its tools are deferred | `ram-mcp/src/lib.rs` |
+| 5, *closed* | A long result loses its middle | Claude Code keeps all of it in a file | `ram-tools/src/reduce.rs` |
 | 6, *closed* | Skill arguments are not filled in | `$ARGUMENTS` stays as it is in a skill. Our commands do fill it in | `skills.rs`, `instructions` |
 | 7, *closed for the name* | A skill without `name` or `description` is skipped | Claude Code uses the folder name and the first line. We now use the folder name; the description is still needed | `skills.rs`, `load` |
 | 8 | Skill descriptions are cut at 300 characters | Claude Code cuts at 1,536, with `when_to_use` added. Longer costs tokens in every call, so measure first | `skills.rs`, `load` |
-| 9 | Tool list changes during a session are not followed | A server that adds a tool later needs a new session | `ram-mcp/src/lib.rs` |
-| 10 | An MCP call stops after 120 seconds | Claude Code waits longer and moves long calls to the background | `ram-agent/src/external.rs` |
+| 9, *closed* | Tool list changes during a session are not followed | A server that adds a tool later needs a new session | `ram-mcp/src/lib.rs` |
+| 10, *closed* | An MCP call stops after 120 seconds. Now 600, or the server's `timeout` | Claude Code waits longer and moves long calls to the background | `ram-agent/src/external.rs` |
 
 ## Skills
 
@@ -115,7 +115,5 @@ The first three change what a user can rely on, so they come before new features
 
 ## Order of work
 
-1. Gaps 3 and 4.
-2. Gap 5, also first in the list in [other-harnesses.md](other-harnesses.md).
-3. Gaps 9 and 10. Then 8, with a measurement.
-4. Later: `context: fork` for skills, `paths`, "always load", roots.
+1. Gap 8, with a measurement.
+2. Later: `context: fork` for skills, `paths`, "always load", roots.

@@ -1,0 +1,34 @@
+# ADR 0065: A turn is not given up, and nothing long is lost
+
+Status: Accepted, 24 December 2026. From reading OpenCode, Codex and Claude Code
+([other-harnesses.md](../other-harnesses.md)). Changes ADR 0022 (time limits) and the summary of ADR 0063.
+
+## Context
+
+Five things ended a turn or lost work where the others go on: a reply cut at the output limit, a connection that broke, a
+call with a number sent as text, a command past its time limit, and an output too long to show.
+
+## Decision
+
+- **A reply that was cut or broke off is continued.** What was said stays in the log, a `[harness]` note asks for the rest,
+  and the answer is all parts together. After three in a row the turn ends. A stream counts as broken when it ends
+  without a finish reason, `[DONE]` or usage. A call that was cut is never run.
+- **A provider that cannot be reached is tried 6 times, about 30 s; one on the same network 3 times.** With fallback
+  models set, the first model gets 3, since the next one is waiting.
+- **Arguments are repaired against the tool's schema** when there is one way to read them, before they are logged, checked
+  or run. Permissions therefore see what will run.
+- **A shell command past `timeout_ms` becomes a background job**, for ten minutes at most. This holds for a command that is
+  alone in its step; beside others it is stopped as before.
+- **A long output is kept whole** in `~/.ramharness/outputs/<project>/` for seven days, up to 2 MB. The model sees start and
+  end, 20,000 bytes instead of 30,000. Only `read` and `grep` reach the folder, only that of the same project; sandboxed
+  commands do not.
+- **The summary is asked for in the conversation itself** when the last call found at least half its input in the cache.
+  Else the separate, shortened request stays, because without a cache it is the cheaper one.
+- **An `AGENTS.md` or `CLAUDE.md` in a subfolder** is added as a note when the first file there is read, once per chat.
+- **MCP:** pictures are shown, a server's instructions go into the prompt (2,000 characters), changed tool lists are read
+  again at the next turn, and a call may take ten minutes or the server's `timeout`.
+
+## Consequences
+
+Tests in `ram-agent/tests/loop.rs`, `jobs.rs`, `patience.rs`, `ram-tools/tests/dispatch.rs` and `ram-mcp/tests/hub.rs`. No
+benchmark has been run on these changes, so nothing is claimed about scores or cost.

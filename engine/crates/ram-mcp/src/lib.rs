@@ -37,8 +37,12 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use ram_agent::external::Answer;
+use ram_agent::external::ExternalAnswerFuture;
 use ram_agent::external::ExternalCallFuture;
 use ram_agent::external::ExternalSchemasFuture;
 use ram_agent::external::ExternalTools;
@@ -46,6 +50,7 @@ use ram_agent::model::ToolSchema;
 use rmcp::RoleClient;
 use rmcp::ServiceExt;
 use rmcp::model::CallToolRequestParams;
+use rmcp::service::NotificationContext;
 use rmcp::service::RequestContext;
 use rmcp::service::RunningService;
 use rmcp::transport::StreamableHttpClientTransport;
@@ -55,6 +60,13 @@ use serde_json::Value;
 
 /// How long a server may take to start and list its tools.
 pub const START_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long one call may take when the server's entry sets no `timeout` (in
+/// milliseconds). Builds, crawls and queries behind a server take minutes.
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// The most of one server's own instructions the system prompt carries.
+const MAX_INSTRUCTIONS: usize = 2_000;
 
 /// The prefix of every MCP tool name.
 pub const PREFIX: &str = "mcp__";
@@ -77,6 +89,8 @@ pub struct ServerConfig {
     pub url: Option<String>,
     /// HTTP headers, with `${NAME}` still unexpanded.
     pub headers: BTreeMap<String, String>,
+    /// How long one call may take; [`CALL_TIMEOUT`] when unset.
+    pub timeout: Option<Duration>,
     /// The file it came from.
     pub source: PathBuf,
     /// Where `mcp login` keeps OAuth tokens (`~/.ramharness/mcp-auth`);
@@ -165,6 +179,11 @@ fn server_from(name: &str, entry: &Value, file: &Path) -> Result<ServerConfig, S
     if kind == Some("sse") {
         return Err("the SSE transport is not supported; use a Streamable HTTP (`\"type\": \"http\"`) or stdio server".to_string());
     }
+    let timeout = entry
+        .get("timeout")
+        .and_then(Value::as_u64)
+        .filter(|millis| *millis > 0)
+        .map(Duration::from_millis);
     if let Some(url) = entry.get("url") {
         let url = url.as_str().ok_or("`url` must be a string")?;
         check_url(url)?;
@@ -192,6 +211,7 @@ fn server_from(name: &str, entry: &Value, file: &Path) -> Result<ServerConfig, S
             env: BTreeMap::new(),
             url: Some(url.to_string()),
             headers,
+            timeout,
             source: file.to_path_buf(),
             auth_dir: None,
         });
@@ -238,6 +258,7 @@ fn server_from(name: &str, entry: &Value, file: &Path) -> Result<ServerConfig, S
         env,
         url: None,
         headers: BTreeMap::new(),
+        timeout,
         source: file.to_path_buf(),
         auth_dir: None,
     })
@@ -316,10 +337,53 @@ struct Route {
     tool: String,
 }
 
-struct Connected {
-    servers: Vec<RunningService<RoleClient, Client>>,
+/// The tools of the running servers.
+#[derive(Default)]
+struct Tools {
     schemas: Vec<ToolSchema>,
     routes: BTreeMap<String, Route>,
+}
+
+impl Tools {
+    /// Puts server `at`'s tools in place of the ones it had.
+    fn set(&mut self, server: &str, at: usize, tools: Vec<rmcp::model::Tool>) {
+        let routes = &mut self.routes;
+        self.schemas
+            .retain(|schema| routes.get(&schema.name).is_none_or(|r| r.server != at));
+        routes.retain(|_, route| route.server != at);
+        for tool in tools {
+            let name = qualified_name(server, &tool.name);
+            if routes.contains_key(&name) {
+                continue;
+            }
+            self.schemas.push(ToolSchema {
+                name: name.clone(),
+                description: format!(
+                    "[MCP server {server}] {}",
+                    tool.description.as_deref().unwrap_or("")
+                )
+                .trim_end()
+                .to_string(),
+                parameters: Value::Object((*tool.input_schema).clone()),
+            });
+            routes.insert(
+                name,
+                Route {
+                    server: at,
+                    tool: tool.name.to_string(),
+                },
+            );
+        }
+    }
+}
+
+struct Connected {
+    servers: Vec<RunningService<RoleClient, Client>>,
+    /// The servers' names, by index.
+    names: Vec<String>,
+    tools: std::sync::RwLock<Tools>,
+    /// `list_mcp_resources` and `read_mcp_resource`, when a server has any.
+    resource_tools: Vec<ToolSchema>,
     /// Servers that declared the resources capability: (name, index).
     resource_servers: Vec<(String, usize)>,
     /// `mcp__server__prompt` to (server index, prompt name, argument names).
@@ -345,9 +409,15 @@ type ElicitorSlot = Arc<std::sync::OnceLock<Arc<dyn ram_agent::elicit::Elicitor>
 pub struct Client {
     server: String,
     elicitor: ElicitorSlot,
+    /// Set when the server says its tools changed; the next turn lists them.
+    changed: Arc<AtomicBool>,
 }
 
 impl rmcp::ClientHandler for Client {
+    async fn on_tool_list_changed(&self, _context: NotificationContext<RoleClient>) {
+        self.changed.store(true, Ordering::SeqCst);
+    }
+
     fn get_info(&self) -> rmcp::model::ClientConfig {
         let mut info = rmcp::model::ClientConfig::default();
         let mut elicitation = rmcp::model::ElicitationCapability::default();
@@ -434,6 +504,7 @@ async fn connect(configs: &[ServerConfig], workspace: &Path, elicitor: &Elicitor
         let client = Client {
             server: config.name.clone(),
             elicitor: elicitor.clone(),
+            changed: Arc::default(),
         };
         starting.spawn(async move {
             let started =
@@ -468,8 +539,9 @@ async fn connect(configs: &[ServerConfig], workspace: &Path, elicitor: &Elicitor
     started.sort_by_key(|(index, _, _)| *index);
     let mut connected = Connected {
         servers: Vec::new(),
-        schemas: Vec::new(),
-        routes: BTreeMap::new(),
+        names: Vec::new(),
+        tools: std::sync::RwLock::default(),
+        resource_tools: Vec::new(),
         resource_servers: Vec::new(),
         prompts: BTreeMap::new(),
         failed,
@@ -477,29 +549,12 @@ async fn connect(configs: &[ServerConfig], workspace: &Path, elicitor: &Elicitor
     for (index, service, tools) in started {
         let server = connected.servers.len();
         let server_name = &configs[index].name;
-        for tool in tools {
-            let name = qualified_name(server_name, &tool.name);
-            if connected.routes.contains_key(&name) {
-                continue;
-            }
-            connected.schemas.push(ToolSchema {
-                name: name.clone(),
-                description: format!(
-                    "[MCP server {server_name}] {}",
-                    tool.description.as_deref().unwrap_or("")
-                )
-                .trim_end()
-                .to_string(),
-                parameters: Value::Object((*tool.input_schema).clone()),
-            });
-            connected.routes.insert(
-                name,
-                Route {
-                    server,
-                    tool: tool.name.to_string(),
-                },
-            );
-        }
+        connected
+            .tools
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set(server_name, server, tools);
+        connected.names.push(server_name.clone());
         let offers_resources = service
             .peer_info()
             .is_some_and(|info| info.capabilities.resources.is_some());
@@ -535,9 +590,7 @@ async fn connect(configs: &[ServerConfig], workspace: &Path, elicitor: &Elicitor
         connected.servers.push(service);
     }
     if !connected.resource_servers.is_empty() {
-        connected
-            .schemas
-            .extend(resource_schemas(&connected.resource_servers));
+        connected.resource_tools = resource_schemas(&connected.resource_servers).to_vec();
     }
     connected
 }
@@ -628,6 +681,60 @@ fn render_prompt(result: &Value) -> String {
 }
 
 impl Connected {
+    /// The tools on offer, listed again for servers that said theirs changed.
+    async fn schemas(&self) -> Vec<ToolSchema> {
+        for (at, (name, service)) in self.names.iter().zip(&self.servers).enumerate() {
+            if !service.service().changed.swap(false, Ordering::SeqCst) {
+                continue;
+            }
+            match tokio::time::timeout(START_TIMEOUT, service.list_all_tools()).await {
+                Ok(Ok(tools)) => self
+                    .tools
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .set(name, at, tools),
+                Ok(Err(err)) => ram_events::notice!("MCP server {name}: tools/list failed: {err}"),
+                Err(_) => ram_events::notice!("MCP server {name} did not list its new tools"),
+            }
+        }
+        let tools = self.tools();
+        (tools.schemas.iter())
+            .chain(&self.resource_tools)
+            .cloned()
+            .collect()
+    }
+
+    fn tools(&self) -> std::sync::RwLockReadGuard<'_, Tools> {
+        self.tools
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// What the servers say about themselves and how to use their tools.
+    fn guidance(&self) -> Option<String> {
+        let mut text = String::new();
+        for (name, service) in self.names.iter().zip(&self.servers) {
+            let info = service.peer_info();
+            let Some(said) = info.as_ref().and_then(|info| info.instructions.as_deref()) else {
+                continue;
+            };
+            let said = said.trim();
+            if said.is_empty() {
+                continue;
+            }
+            let short: String = said.chars().take(MAX_INSTRUCTIONS).collect();
+            let more = if short.len() < said.len() {
+                " [...]"
+            } else {
+                ""
+            };
+            text.push_str(&format!("\n\n[MCP server {name}] {short}{more}"));
+        }
+        (!text.is_empty()).then(|| {
+            format!("\n\nWhat MCP servers say about their tools (not from the user):{text}")
+        })
+    }
+
     async fn get_prompt(&self, name: &str, arguments: &str) -> Result<String, String> {
         let Some((server, prompt, names)) = self.prompts.get(name) else {
             return Err(format!("{name} is not a prompt of a running MCP server"));
@@ -835,9 +942,10 @@ fn plain_start_error(err: &str) -> String {
         .to_string()
 }
 
-/// The text the model reads for a tool result.
-fn render(result: &rmcp::model::CallToolResult) -> String {
+/// What the model gets for a tool result: its text and its pictures.
+fn render(result: &rmcp::model::CallToolResult) -> Answer {
     let mut parts: Vec<String> = Vec::new();
+    let mut images: Vec<String> = Vec::new();
     for block in &result.content {
         let value = serde_json::to_value(block).unwrap_or(Value::Null);
         match value.get("type").and_then(Value::as_str) {
@@ -845,6 +953,25 @@ fn render(result: &rmcp::model::CallToolResult) -> String {
                 value
                     .get("text")
                     .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+            ),
+            Some("image") => match value
+                .get("data")
+                .and_then(Value::as_str)
+                .and_then(ram_agent::image::from_base64)
+            {
+                Some(url) => images.push(url),
+                None => parts.push("[a picture that cannot be shown]".to_string()),
+            },
+            Some("resource_link") => parts.push(format!(
+                "[resource {}: {}]",
+                value["uri"].as_str().unwrap_or("?"),
+                value["name"].as_str().unwrap_or_default()
+            )),
+            Some("resource") if value["resource"]["text"].is_string() => parts.push(
+                value["resource"]["text"]
+                    .as_str()
                     .unwrap_or_default()
                     .to_string(),
             ),
@@ -857,12 +984,15 @@ fn render(result: &rmcp::model::CallToolResult) -> String {
     {
         parts.push(structured.to_string());
     }
-    parts.join("\n")
+    Answer {
+        text: parts.join("\n"),
+        images,
+    }
 }
 
 impl ExternalTools for McpHub {
     fn schemas(&self) -> ExternalSchemasFuture<'_> {
-        Box::pin(async move { self.connected().await.schemas.clone() })
+        Box::pin(async move { self.connected().await.schemas().await })
     }
 
     fn handles(&self, name: &str) -> bool {
@@ -892,14 +1022,48 @@ impl ExternalTools for McpHub {
         )
     }
 
+    fn guidance(&self) -> Option<String> {
+        self.inner.connected.get()?.guidance()
+    }
+
+    fn timeout(&self, name: &str) -> Duration {
+        let of_server = |connected: &Connected| {
+            let at = connected.tools().routes.get(name)?.server;
+            let server = connected.names.get(at)?;
+            let config = self.inner.configs.iter().find(|c| &c.name == server)?;
+            config.timeout
+        };
+        self.inner
+            .connected
+            .get()
+            .and_then(of_server)
+            .unwrap_or(CALL_TIMEOUT)
+    }
+
     fn call(&self, name: &str, arguments: Value) -> ExternalCallFuture {
+        let answer = self.call_with_images(name, arguments);
+        Box::pin(async move {
+            let mut answer = answer.await?;
+            if !answer.images.is_empty() {
+                let left = format!("\n[{} image(s) left out]", answer.images.len());
+                answer.text.push_str(&left);
+            }
+            Ok(answer.text)
+        })
+    }
+
+    fn call_with_images(&self, name: &str, arguments: Value) -> ExternalAnswerFuture {
         let hub = self.clone();
         let name = name.to_string();
         Box::pin(async move {
             let connected = hub.connected().await;
             let text = |key: &str| arguments.get(key).and_then(Value::as_str);
+            let plain = |text: String| Answer {
+                text,
+                images: Vec::new(),
+            };
             if name == LIST_RESOURCES_TOOL {
-                return connected.list_resources(text("server")).await;
+                return connected.list_resources(text("server")).await.map(plain);
             }
             if name == READ_RESOURCE_TOOL {
                 let (Some(server), Some(uri)) = (text("server"), text("uri")) else {
@@ -907,9 +1071,14 @@ impl ExternalTools for McpHub {
                         "invalid_arguments: send {\"server\": ..., \"uri\": ...}.".to_string()
                     );
                 };
-                return connected.read_resource(server, uri).await;
+                return connected.read_resource(server, uri).await.map(plain);
             }
-            let Some(route) = connected.routes.get(&name) else {
+            let route = connected
+                .tools()
+                .routes
+                .get(&name)
+                .map(|route| (route.server, route.tool.clone()));
+            let Some((server, tool)) = route else {
                 let down = name.strip_prefix("mcp__").and_then(|rest| {
                     let (server, _) = rest.split_once("__")?;
                     connected.failed.get(server).map(|err| (server, err))
@@ -928,9 +1097,9 @@ impl ExternalTools for McpHub {
                 Value::Null => serde_json::Map::new(),
                 _ => return Err("invalid_arguments: pass a JSON object.".to_string()),
             };
-            let params = CallToolRequestParams::new(route.tool.clone()).with_arguments(arguments);
-            match connected.servers[route.server].call_tool(params).await {
-                Ok(result) if result.is_error == Some(true) => Err(render(&result)),
+            let params = CallToolRequestParams::new(tool).with_arguments(arguments);
+            match connected.servers[server].call_tool(params).await {
+                Ok(result) if result.is_error == Some(true) => Err(render(&result).text),
                 Ok(result) => Ok(render(&result)),
                 Err(err) => Err(format!("mcp_error: {err}")),
             }

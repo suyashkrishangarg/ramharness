@@ -2801,3 +2801,8 @@ At every checkpoint:
   pages that need JavaScript (ADR 0026). Only Exa, DuckDuckGo and Jina Reader were tried against the real services; the
   keyed ones against stand-ins built from their documentation. Firecrawl without a key refused this network as a VPN.
   Search keys are now kept out of the environment of shell commands, like the models' keys.
+- v0.4.15, from reading OpenCode, Codex and Claude Code (`docs/other-harnesses.md`, ADR 0065): cut and broken replies are
+  continued, unreachable providers are tried for 30 s, arguments are repaired, slow commands go to the background, long
+  outputs are kept in files, summaries use the cached conversation, subfolder instructions are read, and MCP shows
+  pictures, instructions and changed tools. Tested with stand-in servers; not benchmarked. Open: thinking across turns,
+  summaries ahead of time, typing into a running command, tools that start while the reply comes in.

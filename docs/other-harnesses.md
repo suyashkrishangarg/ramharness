@@ -1,23 +1,51 @@
 # What other harnesses do that we can learn from
 
-Started 23 December 2026. Source read: OpenCode (`anomalyco/opencode`, main branch that day), partly. Next: the rest
-of OpenCode, Codex, and Claude Code (closed source: its documentation, and what it sends in our own benchmark runs).
-We take ideas, and test each one before it stays.
+Started 23 December 2026, second round on 24 December. Source read: the main parts of OpenCode (`anomalyco/opencode`,
+commit d203f076) and of Codex (`openai/codex`, commit c38deaa): the loop, summaries, outputs, tools, retries and MCP.
+Not their apps. Claude Code is closed source: its documentation, and what it sends to a server of ours. We take ideas, in
+our own code and words, and test each one before it stays.
 
-| OpenCode | ramharness | Worth it? |
+## What makes them good
+
+- **OpenCode does not give up on a turn.** A full context, a cut reply, a broken connection, an empty reply and a refused
+  picture each have an answer of their own. This, more than its prompt, is what a user feels.
+- **OpenCode and Codex guard the cache.** A summary is asked for at the end of the unchanged conversation. Facts that
+  change (folder, date, permissions, instructions) are added at the end as changes, never rewritten at the front.
+- **Codex treats a command as a session.** It answers after ten seconds at most with what there is, and the model can wait,
+  read on or type into it. No command is lost to a time limit.
+- **Claude Code shows little and keeps all.** 2 KB of a long output, the rest in a file.
+
+## Side by side
+
+| They | ramharness before | Now |
 |---|---|---|
-| Sends a model's earlier thinking back | Since v0.4.11, within a turn | Being measured |
-| Starts a tool while the reply is still coming in | Tools start after the whole reply | To test: saves time when a reply has several calls |
-| Writes the summary of a long chat in the background, before it is needed | The turn waits for the summary | To test: saves a wait in long chats |
-| Repairs a call: drops unknown fields, `"20"` becomes 20, `cwd` for `workdir`, `bash` for `shell` | Refuses the call and names the right fields | Small: 1 refused call for this in 33 recorded runs |
-| Tells the model to go on in smaller pieces after a reply hit the output limit | Asks again when the reply was empty | To compare |
-| Base prompt of about 1,100 characters | About 1,340 characters of coding rules | About the same |
+| OpenCode goes on after a reply cut at the output limit | The half reply ended the turn as if it were done | Goes on, up to 3 times in a row; the answer is the whole text (v0.4.15) |
+| OpenCode keeps the text of a broken connection and goes on | The turn failed | Same as above (v0.4.15) |
+| OpenCode tries about 84 s to reach a provider, Codex several times | 3 attempts in 3 s | 6 attempts in about 30 s; 3 for a server on the same network (v0.4.15) |
+| All three keep a long output whole in a file, or let the model ask for more | The middle was gone | A file the model reads or searches; 20,000 bytes shown instead of 30,000 (v0.4.15) |
+| OpenCode, Codex and Claude Code move a slow command to the background | Stopped, and its work was lost | Goes on in the background (v0.4.15) |
+| All three ask for the summary in the conversation itself | A separate request with a shortened copy | In the conversation when the provider has it cached, else as before, which costs less without a cache (v0.4.15) |
+| OpenCode tells the summary which background work runs | No | Yes (v0.4.15) |
+| OpenCode repairs a call: `"20"` is 20, a list sent as text, other names | Refused | Repaired when there is one reading of it, before it is logged (v0.4.15) |
+| OpenCode reads a subfolder's `AGENTS.md` with its first file | Only the project's own | Yes (v0.4.15) |
+| Both show MCP pictures and instructions, and follow tool changes | No | Yes (v0.4.15) |
+| OpenCode shows the closest lines when an edit does not match | Yes | |
+| OpenCode sends earlier thinking back | Within a turn, since v0.4.11 | |
+| OpenCode starts a tool while the reply is still coming in | After the whole reply | Open. Saves time only when a reply has several calls |
+| OpenCode writes the summary ahead, in the background | The turn waits | Open |
+| Codex can type into a running command | No | Open: a program that asks a question must be started again |
+| Codex takes a snapshot of the user's shell set-up once | To check | Open |
+| Codex learns from old chats in the background | The agent writes notes itself | Later: costs tokens nobody asked for |
+| OpenCode and Codex let a model write a small program that calls tools | No | Later |
 | Extra prompts for GPT, Claude, Kimi and others | None, by choice: one general prompt | No |
-| Keeps a provider's cache warm between messages (off by default) | No | Later: costs requests |
-| Lets the model write a small program that calls tools (behind a flag) | No | Later |
-| Shows the closest lines when an edit does not match | Yes | Have it |
-| Saves long outputs to a file and shows a part | Shows the start and the end; the middle is gone | To build |
-| No guard that I found against a model repeating itself | Notes, then a stop | We are ahead |
+| Keep a cache warm between messages, or warm it up at the start | No | Later: costs requests |
+| Nothing found against a model that repeats itself | Notes, then a stop | We are ahead |
+
+**Clearing old outputs, checked.** OpenCode no longer has such a step (its old `prune` setting is reported as unsupported). It
+breaks the cache from that place on, so we did the sum:
+with a cache at a tenth of the price, 25,000 tokens kept and 1,500 new ones per step, the cheapest moment to clear is at about
+28,000 old tokens. We clear at 20,000, where the cost is nearly the same, and without a cache it saves from the first step. It
+stays.
 
 ## Claude Code 2.1.309, seen from outside
 
@@ -47,14 +75,14 @@ These are observations in our own words. Its prompts are Anthropic's text, so we
 | Error text | One or two plain sentences, no advice | A sentence and a remedy |
 | Same file read again, unchanged | One line: look at the earlier result | The same idea |
 | Same command again, 25 times | Nothing said, runs each time | Notes, then a stop |
-| `"5000"` for a number | Taken as 5000 | Refused |
+| `"5000"` for a number | Taken as 5000 | Refused; taken since v0.4.15 |
 | A field that does not exist | Refused | Refused |
 | Edit text not found | Says so and repeats the text | Also shows the closest place |
-| Command output over about 30,000 characters | First 2 KB, all of it in a file | Start and end, 30,000 bytes together; the middle is gone |
+| Command output over about 30,000 characters | First 2 KB, all of it in a file | Start and end, 20,000 bytes together; all of it in a file since v0.4.15 |
 | File over 256 KB | Refused; read a part or ask for all | Reads a part |
 | Overwriting a file it has not read | Its tool text says it fails | Refused |
 | Search | File names only unless lines are asked for; 250 lines at most | Lines |
-| Long command | Moves to the background, reports when done | `job_output` |
+| Long command | Moves to the background, reports when done | The same since v0.4.15 |
 
 **Other parts**
 
@@ -65,13 +93,11 @@ These are observations in our own words. Its prompts are Anthropic's text, so we
   nine sections, and quotes the user's messages and safety rules word for word.
 - Notices from background work are marked as not coming from the user.
 
-## To test, most promising first
+## Open, most promising first
 
-1. Save a long output to a file the model can read and search, and show much less of it. Nothing is lost, no command has
-   to run again, and every later step is shorter.
-2. Keep thinking across turns for providers that read it.
-3. Start tools while the reply is still coming in.
-4. Take `"20"` for 20 and drop an unknown field when the call is otherwise complete, with a note.
+1. Keep thinking across turns for providers that read it.
+2. Write the summary of a long chat ahead of time.
+3. Type into a running command.
+4. Start tools while the reply is still coming in.
 5. File names first in `grep`, lines when asked.
-6. Write the summary of a long chat ahead of time.
-7. Check that nothing that changes stands before what does not in our requests.
+6. Check that nothing that changes stands before what does not in our requests.

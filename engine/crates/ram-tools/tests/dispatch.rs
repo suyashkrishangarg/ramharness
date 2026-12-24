@@ -500,3 +500,53 @@ fn an_added_folder_is_usable_and_protected_like_the_workspace() {
         "a missing folder is refused"
     );
 }
+
+#[test]
+fn a_long_output_is_kept_whole_for_the_file_tools() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let (root, elsewhere) = (
+        temp.path().join("kept"),
+        tempfile::tempdir().expect("other"),
+    );
+    let workspace = tempfile::tempdir().expect("workspace");
+    let tools = dispatcher(&workspace).with_kept_outputs(&root);
+    let (shell, command) = if cfg!(windows) {
+        ("pwsh", "1..4000 | ForEach-Object { \"line number $_\" }")
+    } else {
+        (
+            "bash",
+            "for i in $(seq 4000); do echo \"line number $i\"; done",
+        )
+    };
+    let run = |tools: &ToolDispatcher, name: &str, arguments: serde_json::Value| {
+        tools.run(&ToolCall::new("c1", name, arguments))
+    };
+    let result = run(&tools, shell, json!({ "command": command }));
+    assert!(result.ok, "{}", result.output);
+    assert!(result.output.len() <= 20_000);
+    assert!(!result.output.contains("line number 2000\n"));
+    let path = result
+        .output
+        .split_once(" lines are in ")
+        .and_then(|(_, rest)| rest.split_once(": grep it"))
+        .map(|(path, _)| path.to_string())
+        .expect("the file is named");
+
+    let read = run(
+        &tools,
+        "read",
+        json!({ "path": path, "offset": 2000, "limit": 3 }),
+    );
+    assert!(read.output.contains("line number 2000"), "{}", read.output);
+    let grep = run(
+        &tools,
+        "grep",
+        json!({ "path": path, "pattern": "number 2345$" }),
+    );
+    assert!(grep.output.contains("line number 2345"), "{}", grep.output);
+    // Reading is all, and only the workspace's own.
+    let write = run(&tools, "write", json!({ "path": path, "content": "x" }));
+    assert!(!write.ok);
+    let other = dispatcher(&elsewhere).with_kept_outputs(&root);
+    assert!(!run(&other, "read", json!({ "path": path })).ok);
+}

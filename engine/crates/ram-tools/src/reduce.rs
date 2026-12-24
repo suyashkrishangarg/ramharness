@@ -4,12 +4,14 @@
 //! flood the context window, and that truncation is explicit rather than
 //! silent.
 
+use std::path::PathBuf;
+
 /// Byte budget for one tool result.
 pub const MAX_OUTPUT_BYTES: usize = 50_000;
 
 /// Byte budget for what one command printed. Every later step of a turn sends
-/// it again.
-pub const MAX_COMMAND_BYTES: usize = 30_000;
+/// it again, and the whole of it is kept in a file ([`crate::kept`]).
+pub const MAX_COMMAND_BYTES: usize = 20_000;
 
 /// The longest run of lines looked for as a repeating block.
 const LONGEST_BLOCK: usize = 60;
@@ -80,13 +82,30 @@ pub fn cap_lines(text: &str, max_lines: usize) -> (String, bool) {
 
 /// Keeps a head and a tail of `text` within `max_bytes`.
 pub fn cap_bytes(text: &str, max_bytes: usize) -> (String, bool) {
+    cap_keeping(text, max_bytes, |_| None)
+}
+
+/// [`cap_bytes`], where `keep` may write the whole text to a file, which the
+/// note in place of the cut part then names.
+pub fn cap_keeping(
+    text: &str,
+    max_bytes: usize,
+    keep: impl FnOnce(&str) -> Option<PathBuf>,
+) -> (String, bool) {
     if text.len() <= max_bytes {
         return (text.to_string(), false);
     }
-    let marker = format!(
-        "\n... [{} bytes cut; use a narrower command to see them] ...\n",
-        text.len() - max_bytes
-    );
+    let cut = text.len() - max_bytes;
+    let marker = match keep(text) {
+        Some(path) => format!(
+            "\n... [{cut} bytes cut. All {} lines are in {}: grep it, or read it with offset and limit] ...\n",
+            text.lines().count(),
+            path.display()
+        ),
+        None => format!(
+            "\n... [{cut} bytes cut; use a narrower command, or read a range with offset and limit] ...\n"
+        ),
+    };
     let available = max_bytes.saturating_sub(marker.len());
     let head_bytes = available.saturating_mul(2) / 5;
     let tail_bytes = available.saturating_sub(head_bytes);
@@ -130,6 +149,19 @@ mod tests {
         assert!(truncated);
         assert!(capped.len() <= 100);
         assert!(capped.contains("900 bytes cut"));
+    }
+
+    #[test]
+    fn a_cut_text_names_the_file_that_has_all_of_it() {
+        let text = "a line\n".repeat(100);
+        let (capped, _) = cap_keeping(&text, 300, |whole| {
+            assert_eq!(whole, text);
+            Some(PathBuf::from("out.txt"))
+        });
+        assert!(capped.len() <= 300);
+        assert!(capped.contains("All 100 lines are in out.txt"), "{capped}");
+        let (same, cut) = cap_keeping("short", 300, |_| panic!("nothing to keep"));
+        assert_eq!((same.as_str(), cut), ("short", false));
     }
 
     #[test]

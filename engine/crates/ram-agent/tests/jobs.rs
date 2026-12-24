@@ -327,3 +327,29 @@ async fn a_monitored_command_streams_its_lines_before_each_step() {
     assert_eq!(late.matches("early-line").count(), 1, "{late}");
     assert!(late.contains("late-line"), "{late}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_past_its_time_goes_on_in_the_background() {
+    let (shell, command) = slow(4000, "finished-88");
+    let start = json!({"command": command, "timeout_ms": 1000}).to_string();
+    let (requests, _) = turn(vec![
+        tools(vec![call("c1", shell, &start)]),
+        tools(vec![call(
+            "o1",
+            "job_output",
+            r#"{"id":"job-1","wait_secs":60}"#,
+        )]),
+        text_reply("done"),
+    ])
+    .await;
+    let first = last_tool_result(&requests[1]);
+    assert!(
+        first.contains("goes on in the background as job-1"),
+        "{first}"
+    );
+    assert!(!first.contains("\nfinished-88"), "{first}");
+    assert!(requests[1].tools.iter().any(|t| t.name == "job_output"));
+    let read = last_tool_result(&requests[2]);
+    assert!(read.contains("completed after"), "{read}");
+    assert!(read.contains("finished-88"), "{read}");
+}

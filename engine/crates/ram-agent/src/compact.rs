@@ -21,6 +21,14 @@ starts with an earlier summary, carry all of its facts and progress forward and 
 happened after it; never report less progress than it does. Use only what the conversation \
 shows and say so when something is uncertain. Output only the summary.";
 
+/// [`SUMMARY_PROMPT`] as the next message of the conversation it is about.
+pub fn ask_here() -> String {
+    format!(
+        "[harness] The context is nearly full. Do not go on with the task and do not call tools: \
+this reply is only for a summary, which will stand in place of the conversation above.\n\n{SUMMARY_PROMPT}"
+    )
+}
+
 /// Longest tool output, in bytes, passed to the summarizer per call.
 const TOOL_OUTPUT_BYTES: usize = 1500;
 /// Longest assistant text or user message, in bytes, passed per message.

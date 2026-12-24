@@ -87,6 +87,7 @@ async fn login_then_the_hub_uses_and_refreshes_the_token() {
         url: Some(url.clone()),
         headers: Default::default(),
         source: Default::default(),
+        timeout: None,
         auth_dir: Some(tokens.path().to_path_buf()),
     };
 
