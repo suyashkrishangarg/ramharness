@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "swe"))
 
 from gateway import Gateway, Pace  # noqa: E402
 from run import HARNESSES, command_for, new_folder, remove, say, stay_awake, stop_tree, wait_for_room  # noqa: E402
+import media  # noqa: E402
 from tasks import TASKS, decoded, words  # noqa: E402
 
 TIMEOUT = 900
@@ -141,7 +142,7 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
 
 def run(args) -> None:
     stay_awake()
-    tasks = [t for t in TASKS if not args.only or t["id"] in args.only or t["group"] in args.only]
+    tasks = [t for t in (media.TASKS if args.media else TASKS) if not args.only or t["id"] in args.only or t["group"] in args.only]
     settings = json.loads(args.settings)
     data = {}
     for harness in args.harness:
@@ -290,6 +291,7 @@ def main() -> None:
     r.add_argument("--jobs", type=int, default=2, help="agents at once")
     r.add_argument("--parallel", type=int, default=2, help="model calls at once, of all agents together")
     r.add_argument("--per-minute", type=int, default=24, help="model calls a minute, of all agents together")
+    r.add_argument("--media", action="store_true", help="the tasks of media.py instead: slides, video, animation, 3D")
     r.add_argument("--only", nargs="*", default=[], help="tasks or groups")
     r.add_argument("--out", type=Path, required=True)
     j = sub.add_parser("judge")

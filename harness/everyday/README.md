@@ -35,3 +35,14 @@ that names a page.
 
 Fourteen tasks show where a harness is weak, not which is best by a few percent. Use `--trials` before
 you believe a small difference.
+
+## Slides, video, animation and 3D
+
+`run.py run --media` runs the nine tasks of `media.py` instead: a talk made from facts and a deck
+changed in place, silence cut out of a video, clips joined with crossfades, captions burned into an
+upright video, a bouncing ball, an orbit page, a planter for a 3D printer and a turning 3D town. What
+comes out is opened and measured: the length and size of the video, the place of the ball in every
+frame, whether the skin of the model is closed. It does not judge beauty.
+
+It needs ffmpeg, Edge or Chrome, and in the environment also `python-pptx`, `pillow` and `numpy`.
+`python media_selftest.py` shows that every check passes a right result and refuses an untouched folder.

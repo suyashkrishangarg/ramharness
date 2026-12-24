@@ -40,7 +40,7 @@ It is written in Rust and runs on Windows, Linux and macOS.
 - **Context that lasts.** A cache-stable prompt, plus four ways to free context: the agent
   clears outputs itself (keeping notes), automatic clearing, output caps, and compaction.
 - **Steer while it works.** Type during a turn and the agent reads it at its next step.
-- **Built to be measured.** The Harness Lab benchmarks ramharness against Codex and Claude Code.
+- **Built to be measured.** The same tasks, on the same model, go through ramharness, OpenCode and Claude Code.
   `evolve` tunes the harness for each model and keeps only changes that score better.
 - **In VS Code and Desktop.** A sidebar chat extension ([ide/vscode](ide/vscode/README.md)) with
   active-file/selection context, a diff view and undo for each turn, plus a desktop app

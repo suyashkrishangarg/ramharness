@@ -175,7 +175,14 @@ export class Store {
   artifactId: string | null = null;
   library: LibraryEntry[] = readJson<LibraryEntry[]>(LIBRARY_KEY, []);
   schedules: Schedule[] = readJson<Schedule[]>(SCHEDULES_KEY, []);
-  rightPanel: RightPanel = null;
+  /** The open panel of each chat: what stands beside one says nothing about the next. */
+  private panels = new Map<string, RightPanel>();
+  get rightPanel(): RightPanel {
+    return this.panels.get(this.activeChat ?? '') ?? null;
+  }
+  set rightPanel(panel: RightPanel) {
+    this.panels.set(this.activeChat ?? '', panel);
+  }
   lastPanel: Exclude<RightPanel, null> = 'files';
   settingsPage: SettingsPage | null = null;
   /** Which cloud keys are saved or in the environment, by key name. */
@@ -1058,7 +1065,6 @@ export class Store {
     chat.temporary = temporary;
     this.chats.set(key, chat);
     this.activeChat = key;
-    this.rightPanel = this.rightPanel === 'changes' || this.rightPanel === 'tasks' || this.rightPanel === 'artifacts' ? null : this.rightPanel;
     this.visit();
     this.emit();
   }
