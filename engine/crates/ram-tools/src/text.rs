@@ -134,7 +134,7 @@ pub fn decode(bytes: &[u8], path: &Path) -> Result<DecodedText, ToolFailure> {
         return Err(ToolFailure::new(
             ToolErrorCode::Unsupported,
             format!("{} looks like a binary file", path.display()),
-            "Use a shell tool with `xxd` or `od` to inspect binary data.",
+            crate::document::binary_remedy(path),
         ));
     }
 

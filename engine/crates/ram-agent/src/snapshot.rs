@@ -30,6 +30,13 @@ const SKIPPED: &[&str] = &[
     "venv",
 ];
 
+/// Programs worth naming when they are installed. Without the list, models
+/// spent a step or two asking which of them there are.
+const PROGRAMS: &[&str] = &[
+    "python", "python3", "uv", "node", "npm", "git", "cargo", "go", "java", "dotnet", "gcc",
+    "make", "ffmpeg", "pandoc",
+];
+
 /// Whether the snapshot is on (it is unless [`NO_SNAPSHOT_ENV`] is `1`).
 pub fn enabled() -> bool {
     std::env::var(NO_SNAPSHOT_ENV).map_or(true, |value| value != "1")
@@ -43,6 +50,7 @@ pub fn take(workspace: &Path, run_git: bool) -> String {
         date_line(&chrono::Local::now())
     );
     out.push_str(&entries(workspace));
+    out.push_str(&programs(&std::env::var_os("PATH").unwrap_or_default()));
     if run_git && let Some(git) = git(workspace) {
         out.push_str(&git);
     }
@@ -94,6 +102,35 @@ fn entries(workspace: &Path) -> String {
         "- Top-level entries ({total}): {}{more}\n",
         names.join(", ")
     )
+}
+
+/// Which of [`PROGRAMS`] are on `path`. Only looks for the files; runs
+/// nothing.
+fn programs(path: &std::ffi::OsStr) -> String {
+    // The Microsoft Store's `python.exe` in WindowsApps only opens the store.
+    let dirs: Vec<_> = std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute() && !dir.ends_with("WindowsApps"))
+        .collect();
+    let endings: &[&str] = if cfg!(windows) {
+        &[".exe", ".cmd"]
+    } else {
+        &[""]
+    };
+    let found: Vec<&str> = PROGRAMS
+        .iter()
+        .copied()
+        .filter(|name| {
+            dirs.iter().any(|dir| {
+                endings
+                    .iter()
+                    .any(|ending| dir.join(format!("{name}{ending}")).is_file())
+            })
+        })
+        .collect();
+    if found.is_empty() {
+        return String::new();
+    }
+    format!("- Installed programs include: {}\n", found.join(", "))
 }
 
 fn git(workspace: &Path) -> Option<String> {
@@ -167,6 +204,25 @@ fn run_git(workspace: &Path, args: &[&str]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installed_programs_are_named_and_store_stubs_are_not() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let ending = if cfg!(windows) { ".exe" } else { "" };
+        for (dir, name) in [("bin", "node"), ("bin", "python"), ("WindowsApps", "go")] {
+            let dir = temp.path().join(dir);
+            std::fs::create_dir_all(&dir).expect("dir");
+            std::fs::write(dir.join(format!("{name}{ending}")), "").expect("program");
+        }
+        let path = |dirs: &[&str]| {
+            std::env::join_paths(dirs.iter().map(|dir| temp.path().join(dir))).expect("path")
+        };
+        assert_eq!(
+            programs(&path(&["bin", "WindowsApps"])),
+            "- Installed programs include: python, node\n"
+        );
+        assert_eq!(programs(&path(&["WindowsApps"])), "");
+    }
 
     #[test]
     #[allow(clippy::expect_used)] // a test: a failed setup should panic

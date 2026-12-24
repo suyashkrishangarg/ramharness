@@ -5,8 +5,11 @@
 //! step, and three built-in tools (`web_fetch`, `todo_write`, `forget`)
 //! made up about 480 tokens of it while models called them 7 times in about
 //! 3,000 tool calls. Claude Code answers the same problem with tool search;
-//! this is that design. `task` stays loaded, as Claude Code's Agent tool
-//! does: its schema lists the custom agent types.
+//! this is that design. The tools for subagents, schedules and worktrees
+//! joined them on 24 December 2026: over 1,000 tokens in every call, for
+//! about one use in fifteen runs, and a subagent sent to look up one
+//! function took 452 s of a 1,482 s run. `task` stays loaded when the user
+//! has agent types of their own: its schema lists them.
 //!
 //! - deferred tools are named in the system prompt with one line each, and
 //!   their schemas are not sent;
@@ -42,7 +45,23 @@ pub const DEFERRED_BUILTINS: &[&str] = &[
     "notebook_edit",
     "memory",
     "lsp",
+    "task",
+    "send_message",
+    "cron_create",
+    "cron_list",
+    "cron_delete",
+    "enter_worktree",
 ];
+
+/// Whether a built-in tool is listed rather than sent.
+fn defers_builtin(tool: &ToolSchema) -> bool {
+    DEFERRED_BUILTINS.contains(&tool.name.as_str())
+        && !(tool.name == "task"
+            && tool
+                .parameters
+                .pointer("/properties/subagent_type")
+                .is_some())
+}
 
 /// The first line of a `tool_search` answer that loaded tools.
 const LOADED_PREFIX: &str = "Loaded tools: ";
@@ -91,9 +110,7 @@ impl Deferral {
             mode == Mode::On || (mcp_chars / 4) as f64 > context_window as f64 * MCP_SHARE;
         let deferred: Vec<ToolSchema> = tools
             .iter()
-            .filter(|tool| {
-                DEFERRED_BUILTINS.contains(&tool.name.as_str()) || (defer_mcp && is_mcp(&tool.name))
-            })
+            .filter(|tool| defers_builtin(tool) || (defer_mcp && is_mcp(&tool.name)))
             .cloned()
             .collect();
         Self { deferred }
@@ -338,6 +355,14 @@ mod tests {
         assert!(Deferral::new(&tools(), Mode::Off, 128_000).is_empty());
         // A context window the MCP schemas would crowd defers them in auto.
         assert!(Deferral::new(&tools(), Mode::Auto, 50).defers("mcp__wiki__ask"));
+    }
+
+    #[test]
+    fn the_subagent_tool_is_sent_when_the_user_has_agent_types() {
+        let mut task = tool("task", "Hand work to a subagent.");
+        assert!(Deferral::new(&[task.clone()], Mode::Auto, 128_000).defers("task"));
+        task.parameters = json!({"properties": {"subagent_type": {"enum": ["reviewer"]}}});
+        assert!(!Deferral::new(&[task], Mode::Auto, 128_000).defers("task"));
     }
 
     #[test]

@@ -431,7 +431,7 @@ def run(args) -> None:
         # Passed or failed: a run the provider broke says nothing about the harness.
         before = [r for r in before if not r.get("errors")]
         data[harness] = {"harness": harness, "model": args.model, "settings": settings, "results": before}
-    gateway = Gateway(args.upstream, os.environ[args.key_env], args.model, settings, args.parallel, args.per_minute)
+    gateway = Gateway(args.upstream, os.environ[args.key_env], args.model, settings, args.parallel, args.per_minute, args.key_env)
     lock = Lock()
 
     def one(job) -> None:

@@ -14,6 +14,8 @@ The model's thinking goes to each harness and comes back as each harness sends i
 from __future__ import annotations
 
 import json
+import sqlite3
+import tempfile
 import threading
 import time
 import urllib.error
@@ -21,6 +23,7 @@ import urllib.request
 import uuid
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 #: What a harness may not decide for itself here.
 SETTINGS = (
@@ -336,14 +339,44 @@ class ToResponses:
 
 # ---- the server --------------------------------------------------------------
 
+class Pace:
+    """One queue for all programs that use the same key: together they may send `per_minute` calls."""
+
+    def __init__(self, name: str, per_minute: int):
+        self.name, self.gap = name, 60 / per_minute
+        self.file = Path(tempfile.gettempdir()) / "ramharness-pace.sqlite"
+        self.run("CREATE TABLE IF NOT EXISTS pace (name TEXT PRIMARY KEY, at REAL)")
+
+    def run(self, *statements: str, **values) -> float | None:
+        base = sqlite3.connect(self.file, timeout=60, isolation_level=None)
+        try:
+            base.execute("BEGIN IMMEDIATE")
+            rows = [base.execute(statement, {"name": self.name, **values}).fetchone() for statement in statements]
+            base.execute("COMMIT")
+            return rows[-1][0] if rows[-1] else None
+        finally:
+            base.close()
+
+    def turn(self) -> None:
+        """Waits until the next call may go out."""
+        at = self.run("INSERT OR IGNORE INTO pace VALUES (:name, 0)",
+                      "UPDATE pace SET at = max(at, :now) + :gap WHERE name = :name",
+                      "SELECT at FROM pace WHERE name = :name", now=time.time(), gap=self.gap) - self.gap
+        time.sleep(max(0.0, at - time.time()))
+
+    def hold(self, seconds: float) -> None:
+        self.run("UPDATE pace SET at = max(at, :until) WHERE name = :name", until=time.time() + seconds)
+
+
 class Gateway:
-    def __init__(self, upstream: str, key: str, model: str, settings: dict, parallel: int = 3, per_minute: int = 38):
+    def __init__(self, upstream: str, key: str, model: str, settings: dict, parallel: int = 3, per_minute: int = 38,
+                 key_name: str | None = None):
         self.upstream, self.key, self.model, self.settings = upstream.rstrip("/"), key, model, settings
         self.usage: dict[str, dict] = {}
         self.states: dict[str, tuple] = {}
         self.lock = threading.Lock()
         self.slots = threading.Semaphore(parallel)
-        self.gap, self.next_at = 60 / per_minute, 0.0
+        self.pace = Pace(key_name or uuid.uuid4().hex, per_minute)
         self.refusals = 0
         gateway = self
 
@@ -429,17 +462,6 @@ class Gateway:
             cached=(usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0,
         )
 
-    def turn(self) -> None:
-        """Waits until the next call may go out."""
-        with self.lock:
-            at = max(time.monotonic(), self.next_at)
-            self.next_at = at + self.gap
-        time.sleep(max(0.0, at - time.monotonic()))
-
-    def hold(self, seconds: float) -> None:
-        with self.lock:
-            self.next_at = max(self.next_at, time.monotonic() + seconds)
-
     def refused(self) -> None:
         with self.lock:
             self.refusals += 1
@@ -479,7 +501,7 @@ class Gateway:
         self.state(run, queued=1)
         self.slots.acquire()
         for tried in range(TRIES):
-            self.turn()
+            self.pace.turn()
             if gone and gone.is_set():
                 break
             request = urllib.request.Request(
@@ -506,7 +528,7 @@ class Gateway:
                 failed = (502, {"error": {"message": str(err)}})
             self.state(run, queued=1, answering=-1)
             self.refused()
-            self.hold(min(BACK_OFF[0] * 2 ** min(tried, 8), BACK_OFF[1]))
+            self.pace.hold(min(BACK_OFF[0] * 2 ** min(tried, 8), BACK_OFF[1]))
         self.slots.release()
         self.state(run, queued=-1)
         if gone and gone.is_set():

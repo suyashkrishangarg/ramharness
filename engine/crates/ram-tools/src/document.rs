@@ -48,6 +48,22 @@ pub fn text_of(path: &Path, bytes: &[u8]) -> Option<Result<String, ToolFailure>>
     })
 }
 
+/// What to do instead of editing `path` as text. Models edit a document they
+/// have just read as text; "use `xxd`" sent them off to unpack it by hand.
+pub fn binary_remedy(path: &Path) -> &'static str {
+    let ending = path
+        .extension()
+        .and_then(|ending| ending.to_str())
+        .map(str::to_ascii_lowercase);
+    match ending.as_deref() {
+        Some("docx" | "xlsx" | "xlsm" | "pptx" | "pdf") => {
+            "The file tools change text files only. Load the skill for this kind of file and \
+             change it the way that says, or use a script."
+        }
+        _ => "Use a shell tool with `xxd` or `od` to inspect binary data.",
+    }
+}
+
 fn pdf(bytes: &[u8]) -> Result<String, String> {
     // The parser panics on some broken files; that must not end the session.
     let pages = std::panic::catch_unwind(AssertUnwindSafe(|| {
@@ -74,6 +90,15 @@ fn office(
 }
 
 fn part(archive: &mut Archive<'_>, name: &str) -> Result<String, String> {
+    if archive.index_for_name(name).is_none()
+        && archive.index_for_name(&name.replace('/', "\\")).is_some()
+    {
+        return Err(
+            "its parts are named with `\\` instead of `/`, so Word, Excel and PowerPoint cannot \
+             open it either. Windows' own zip tools do that; pack it again with Python's `zipfile`"
+                .to_string(),
+        );
+    }
     let file = archive
         .by_name(name)
         .map_err(|error| format!("{name}: {error}"))?;
@@ -577,6 +602,25 @@ mod tests {
             .expect_err("empty");
         assert!(failure.render().contains("no text in it"));
         assert!(text_of(Path::new("a.png"), b"x").is_none());
+    }
+
+    #[test]
+    fn a_document_packed_by_a_windows_zip_tool_says_what_is_wrong() {
+        let packed = archive(&[("word\\document.xml", "<w:document/>")]);
+        let failure = text_of(Path::new("a.docx"), &packed)
+            .expect("known")
+            .expect_err("no such part");
+        assert!(
+            failure.render().contains("named with `\\`"),
+            "{}",
+            failure.render()
+        );
+    }
+
+    #[test]
+    fn editing_a_document_as_text_points_to_its_skill() {
+        assert!(binary_remedy(Path::new("a.DOCX")).contains("skill"));
+        assert!(binary_remedy(Path::new("a.bin")).contains("xxd"));
     }
 
     #[test]

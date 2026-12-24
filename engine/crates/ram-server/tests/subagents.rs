@@ -122,18 +122,18 @@ async fn a_parent_runs_two_subagents_and_reads_their_answers() {
     assert!(root.join("parent-task-2").is_dir());
 
     let bodies: Vec<String> = bodies.try_iter().collect();
-    // The parent offered the task tool; the children did not.
+    // The parent listed the task tool; the children were not told of it.
     let parent_first = bodies
         .iter()
         .find(|b| b.contains("PARENT"))
         .expect("parent request");
-    assert!(parent_first.contains("\"name\":\"task\""));
+    assert!(parent_first.contains("- task: Hand"));
     for child in bodies
         .iter()
         .filter(|b| b.contains("CHILD-A: find") && !b.contains("PARENT"))
     {
         assert!(
-            !child.contains("\"name\":\"task\""),
+            !child.contains("- task: Hand") && !child.contains("\"name\":\"task\""),
             "a child was offered subagents"
         );
     }

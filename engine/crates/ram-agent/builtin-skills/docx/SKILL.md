@@ -1,6 +1,6 @@
 ---
 name: docx
-description: Create Word documents (.docx). Use when the user asks for a Word file, a .docx, or a document to download, email or print as Word. To read one, use the `read` tool.
+description: Create or change Word documents (.docx). Use when the user asks for a Word file, a document to email or print as Word, or a change to a .docx. To read one, use the `read` tool.
 ---
 
 # Word documents
@@ -9,6 +9,26 @@ description: Create Word documents (.docx). Use when the user asks for a Word fi
 nothing else. Run it where it is: the `Folder:` line above this text is this skill's folder.
 For example: `python "<Folder>/make_docx.py" spec.json out.docx`.
 Keep the spec and the output in the workspace. Do not copy the script.
+
+## Changing a document
+
+`python "<Folder>/edit_docx.py" in.docx edits.json out.docx` keeps the look of everything it does not
+change. `out.docx` may be the same file. The edits are done in order:
+
+```json
+[
+  {"replace": "[NAME]", "with": "Ada Moss"},
+  {"after": "text in a paragraph", "add": [
+    {"text": "5. Costs", "like": "4. Dates"},
+    {"text": "Each side pays its own."}
+  ]},
+  {"before": "text in a paragraph", "add": [{"text": "A new paragraph."}]},
+  {"delete": "text in a paragraph"}
+]
+```
+
+`like` names a paragraph whose style the new one takes; without it, that of its neighbour. When a text
+is not there, nothing is written and it says so. Check the result with `read` once.
 
 ## Making a document
 

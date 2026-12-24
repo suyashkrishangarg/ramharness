@@ -24,7 +24,7 @@ from threading import Lock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "swe"))
 
-from gateway import Gateway  # noqa: E402
+from gateway import Gateway, Pace  # noqa: E402
 from run import HARNESSES, command_for, new_folder, remove, say, stay_awake, stop_tree  # noqa: E402
 from tasks import TASKS, decoded, words  # noqa: E402
 
@@ -149,7 +149,7 @@ def run(args) -> None:
         kept.parent.mkdir(parents=True, exist_ok=True)
         before = json.loads(kept.read_text(encoding="utf-8"))["results"] if kept.exists() else []
         data[harness] = {"harness": harness, "model": args.model, "settings": settings, "results": before}
-    gateway = Gateway(args.upstream, os.environ[args.key_env], args.model, settings, args.parallel, args.per_minute)
+    gateway = Gateway(args.upstream, os.environ[args.key_env], args.model, settings, args.parallel, args.per_minute, args.key_env)
     lock = Lock()
 
     def one(job) -> None:
@@ -186,9 +186,11 @@ Weigh each result in a sentence or two. End with one line of JSON and nothing af
 def ask(args, prompt: str) -> str:
     # Streamed: a long thought without a word gets a call cut off on the way.
     body = {"model": args.model, "messages": [{"role": "user", "content": prompt}], "max_tokens": 8000, "temperature": 0.2, "stream": True}
+    body["reasoning_effort"] = args.effort
     request = urllib.request.Request(f"{args.upstream}/chat/completions", json.dumps(body).encode(), {
         "Authorization": f"Bearer {os.environ[args.key_env]}", "Content-Type": "application/json"})
     for tried in range(8):
+        Pace(args.key_env, 39).turn()
         try:
             said = ""
             with urllib.request.urlopen(request, timeout=120) as answer:
@@ -213,8 +215,8 @@ def judge(args) -> None:
             if all(f.exists() for f in files.values()):
                 order = HARNESSES[:]
                 random.Random(f"{task['id']}{trial}").shuffle(order)
-                # Each result is read once early and once late.
-                jobs += [(task, trial, files, order, 1), (task, trial, files, order[::-1], 2)]
+                # Each result stands once in each place.
+                jobs += [(task, trial, files, order[n:] + order[:n], n + 1) for n in range(len(order))]
     lock = Lock()
 
     def one(job) -> None:
@@ -239,6 +241,10 @@ def judge(args) -> None:
             say(f"{name} {scores[name]}")
         except (IndexError, ValueError, KeyError, TypeError):
             say(f"{name}: no score in the answer")
+            return
+        # Why, for whoever reads the scores; with the names back in place of the letters.
+        with lock, (args.out / "judged.txt").open("a", encoding="utf-8") as file:
+            file.write(f"== {name}: " + ", ".join(f"{letter} is {h}" for letter, h in zip("ABCD", order)) + f"\n{said}\n\n")
 
     with ThreadPoolExecutor(args.jobs) as pool:
         list(pool.map(one, jobs))
@@ -289,6 +295,7 @@ def main() -> None:
     j.add_argument("out", type=Path)
     j.add_argument("--model", required=True, help="not the model that did the work")
     j.add_argument("--jobs", type=int, default=2)
+    j.add_argument("--effort", default="low", help="how long the judge thinks")
     for p in (r, j):
         p.add_argument("--cache", type=Path, required=True)
         p.add_argument("--upstream", default="https://integrate.api.nvidia.com/v1")

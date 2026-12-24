@@ -169,9 +169,12 @@ pub const POWERSHELL_STDIN_BOOTSTRAP: &str = concat!(
     "if ($e.Count -gt 0) { ",
     "[Console]::Error.Write(((New-Object Management.Automation.ParseException (,$e)).ErrorRecord | Out-String)); ",
     "exit 1 }; ",
+    // Not `exit 1`: PowerShell holds a table back for a moment to measure its
+    // columns, and `exit` throws it away. A model asked which programs there
+    // are, got an empty failure and did without Python (2026-12-24).
     // Text on stderr that `2>&1` caught counts as a failure in Windows
     // PowerShell, even when the program says it succeeded.
-    "[ScriptBlock]::Create($s + \"`n\" + 'if (-not $?) { if ($LASTEXITCODE -eq 0 -and $Error[0].FullyQualifiedErrorId -like ''NativeCommandError*'') { exit 0 }; exit 1 }') }; ",
+    "[ScriptBlock]::Create($s + \"`n\" + 'if (-not $? -and -not ($LASTEXITCODE -eq 0 -and $Error[0].FullyQualifiedErrorId -like ''NativeCommandError*'')) { $host.SetShouldExit(1) }') }; ",
     ". $__ramh"
 );
 
@@ -334,6 +337,43 @@ mod tests {
             "line 1|line 2|line 3|--|line 8|line 9|line 10"
         );
         assert_eq!(run("grep 'line 1$'"), "line 1");
+    }
+
+    /// PowerShell holds a table back to measure its columns, and `exit` threw
+    /// it away.
+    #[cfg(windows)]
+    #[test]
+    fn a_table_is_shown_even_when_the_last_command_fails() {
+        use std::io::Write;
+        let run = |script: &str| {
+            let mut child = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command"])
+                .arg(POWERSHELL_STDIN_BOOTSTRAP)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .expect("powershell runs");
+            child
+                .stdin
+                .take()
+                .expect("stdin")
+                .write_all(script.as_bytes())
+                .expect("script");
+            let out = child.wait_with_output().expect("output");
+            (
+                String::from_utf8_lossy(&out.stdout).into_owned(),
+                out.status.code(),
+            )
+        };
+        let (shown, code) = run(
+            "Get-Command Get-Item, no-such-program -ErrorAction SilentlyContinue | Select-Object Name, Source",
+        );
+        assert!(shown.contains("Get-Item"), "{shown}");
+        assert_eq!(code, Some(1));
+        assert_eq!(run("exit 3").1, Some(3));
+        assert_eq!(run("cmd /c exit 4").1, Some(1));
+        assert_eq!(run("'fine'").1, Some(0));
     }
 
     #[test]

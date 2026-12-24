@@ -290,7 +290,7 @@ async fn a_session_moves_into_a_worktree_and_back() {
         seen[1].0
     );
     let offered = |index: usize, name: &str| seen[index].1.iter().any(|tool| tool == name);
-    assert!(offered(0, "enter_worktree") && !offered(0, "exit_worktree"));
+    assert!(!offered(0, "exit_worktree"), "not offered outside one");
     assert!(offered(1, "exit_worktree"), "offered inside the worktree");
     assert!(!offered(5, "exit_worktree"), "not offered once back");
     // The fresh agent heard that the folder and branch are gone.

@@ -2831,3 +2831,12 @@ At every checkpoint:
   for the wrong rows, and its dates read as dates. Results name workspace files by their short path. The system prompt says
   how the project runs its tests when its own files do (tox.ini, package.json, a Makefile, `bin/test`): models spent six
   to ten calls finding out.
+- Found in the second round and fixed: PowerShell threw a table away when a script's last command failed (`exit` drops what it
+  is still measuring), so a model that asked for Python saw an empty failure and went without it: one Word file cost 1.18
+  million tokens. Scripts now set the exit code instead. A `.docx` packed by Windows' own zip tools says what is wrong with it.
+  The `docx` skill can change a document (`edit_docx.py`) and keep its look. The snapshot names the installed programs. "OK
+  (expected failures=2)" no longer reads as a failed test run.
+- Also: `task`, `send_message`, the `cron_*` tools and `enter_worktree` are listed and loaded on demand (about 930 tokens
+  less in every call; `task` stays loaded when the user has agent types). The rule for written work says to add nothing no
+  source gives and to say things once: the judge took points for exactly that. Editing an Office file as text points to its
+  skill. The benchmark programs share one queue per key (`Pace`), so several can run at a key's full rate.

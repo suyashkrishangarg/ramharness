@@ -603,7 +603,7 @@ mod tests {
         assert_eq!(
             rewrite("cd x && python - <<'EOF'\nprint(\"a\")\nEOF\n", true).as_deref(),
             Some(
-                "$ramh_text = @'\nprint(\"a\")\n'@\ncd x; if ($?) { $ramh_text | python - } else { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }"
+                "$ramh_text = @'\nprint(\"a\")\n'@\ncd x; if ($?) { $ramh_text | python - } else { $host.SetShouldExit($(if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 })) }"
             )
         );
         let file = rewrite("cat > a.py << EOF\nx = 1\nEOF\npython a.py", true).expect("rewritten");

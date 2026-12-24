@@ -313,6 +313,10 @@ const BUILTIN: &[BuiltinSkill] = &[
                 "make_docx.py",
                 include_str!("../builtin-skills/docx/make_docx.py"),
             ),
+            (
+                "edit_docx.py",
+                include_str!("../builtin-skills/docx/edit_docx.py"),
+            ),
         ],
     ),
     (

@@ -762,13 +762,15 @@ fn reports_failures(output: &str) -> bool {
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|word| !word.is_empty())
         .collect();
-    words.windows(2).any(|pair| {
+    words.windows(2).enumerate().any(|(at, pair)| {
         let counts = |word: &str| word.parse::<u32>().is_ok_and(|count| count > 0);
         let fails = |word: &str| {
             ["failed", "failing", "failures"].contains(&word.to_ascii_lowercase().as_str())
         };
         // "2 failed", and unittest's "FAILED (failures=2)".
-        counts(pair[0]) && fails(pair[1]) || pair[0] == "failures" && counts(pair[1])
+        // A failure a project expects is a pass: "OK (expected failures=2)".
+        let expected = at > 0 && words[at - 1].eq_ignore_ascii_case("expected");
+        counts(pair[0]) && fails(pair[1]) || pair[0] == "failures" && counts(pair[1]) && !expected
     })
 }
 
@@ -920,6 +922,16 @@ mod tests {
         assert!(missing.contains("ran none of the project's tests"));
         let broken = ask("Traceback (most recent call last):\nNo module named 'b'");
         assert!(broken.contains("The last test run failed"));
+    }
+
+    #[test]
+    fn an_expected_failure_is_a_pass() {
+        assert!(!reports_failures(
+            "Ran 9 tests\n\nOK (skipped=1, expected failures=2)"
+        ));
+        assert!(reports_failures("FAILED (failures=1, expected failures=2)"));
+        assert!(reports_failures("FAILED (failures=3)"));
+        assert!(reports_failures("== 2 failed, 5 passed in 1s =="));
     }
 
     #[test]

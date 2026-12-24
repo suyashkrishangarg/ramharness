@@ -1,6 +1,6 @@
 ---
 name: xlsx
-description: Create Excel spreadsheets (.xlsx), with formulas, number formats and several sheets. Use when the user asks for a spreadsheet, an Excel file, a .xlsx or a table to open in Excel. To read one, use the `read` tool.
+description: Create or change Excel spreadsheets (.xlsx), with formulas, number formats and several sheets. Use when the user asks for a spreadsheet, an Excel file, a table to open in Excel, or a change to a .xlsx. To read one, use the `read` tool.
 ---
 
 # Excel spreadsheets
@@ -55,3 +55,10 @@ Cell and sheet rules:
 - **Calculation:** Excel and LibreOffice recalculate formulas when the file opens. Until then
   `read` shows formulas, not their results, for files this script made.
 - **Sheet names:** up to 31 characters, without `[ ] : * ? / \`.
+
+## Changing a workbook
+
+`make_xlsx.py` only makes new files. Change one with the Python package `openpyxl`
+(`load_workbook`, change cells, `save`), which keeps the other sheets, formulas and formats. If it is
+not installed, say so and offer to install it. `read` names the first cell of each row (`A7`): take
+the rows of a formula from there, and leave the header row out.

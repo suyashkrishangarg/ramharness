@@ -24,6 +24,8 @@ would add about 50 MB of packages to every machine, against the lean-storage rul
   - `make_docx.py`: title, headings 1 to 3, paragraphs with `**bold**`/`*italic*`/`` `code` ``,
     bullets, numbered lists (each restarting at 1), tables with a header row, quotes, page breaks,
     and A4 or Letter pages. `read_docx.py` prints Markdown.
+  - `edit_docx.py` (24 December 2026): replaces, adds and deletes paragraphs of a document that exists,
+    and leaves everything else as it was. Text split over several runs is found.
   - `make_xlsx.py`: several sheets, typed cells, formulas (recalculated on open), number formats
     by column, a bold, filtered header row, freeze panes and widths. `read_xlsx.py` prints CSV,
     with `--formulas` to show formulas.

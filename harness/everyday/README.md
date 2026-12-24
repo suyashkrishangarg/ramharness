@@ -19,7 +19,8 @@ office\Scripts\python run.py report results
   for is there, no fact is made up, the word limit is kept, the customer is not told what was internal.
   The people, firms and figures are invented, so no model knows the answers.
 - **How good.** For chat, notes, reports and drafts, a model from another maker also scores the four
-  results from 1 to 10. It does not know which is whose, and reads them twice, in opposite orders.
+  results from 1 to 10. It does not know which is whose, and reads them four times,
+  so that each result stands once in every place. `judged.txt` keeps its reasons.
 - **What it cost.** Tokens and calls as the provider counts them, and the time without the queue.
 
 ## What keeps it fair

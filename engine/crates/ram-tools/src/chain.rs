@@ -45,8 +45,9 @@ fn succeeded(command: &str) -> &'static str {
 
 fn nest(parts: &[Part], last: bool) -> String {
     // The script's exit code is its last statement's: a chain that stopped early must fail.
+    // `exit` would drop output PowerShell still holds back (see the stdin bootstrap).
     let otherwise = if last {
-        " else { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }"
+        " else { $host.SetShouldExit($(if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 })) }"
     } else {
         ""
     };
@@ -71,7 +72,7 @@ fn row(parts: &[Part], last: bool) -> String {
     }
     if last {
         out.push_str(
-            "; if ($ramh_ok) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
+            "; $host.SetShouldExit($(if ($ramh_ok) { 0 } elseif ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }))",
         );
     }
     out
@@ -166,7 +167,7 @@ mod tests {
         assert_eq!(
             and_chains(r"cd C:\w && python -m unittest").as_deref(),
             Some(
-                r"cd C:\w; if ($?) { python -m unittest } else { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }"
+                r"cd C:\w; if ($?) { python -m unittest } else { $host.SetShouldExit($(if ($LASTEXITCODE) { $LASTEXITCODE } else { 1 })) }"
             )
         );
         assert_eq!(
