@@ -2180,6 +2180,11 @@ pub fn tool_label(tool: &str) -> &str {
         "ask_user" => "Ask",
         "view_image" => "View image",
         "memory" => "Memory",
+        "run_program" => "Program",
+        "job_output" => "Check job",
+        "job_input" => "Answer job",
+        "job_stop" => "Stop job",
+        "tool_search" => "Load tools",
         other => other,
     }
 }

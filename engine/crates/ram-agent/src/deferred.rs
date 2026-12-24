@@ -279,7 +279,7 @@ pub fn loaded_in(messages: &[ChatMessage], deferral: &Deferral) -> BTreeSet<Stri
     loaded
 }
 
-fn is_mcp(name: &str) -> bool {
+pub(crate) fn is_mcp(name: &str) -> bool {
     name.starts_with("mcp__")
 }
 

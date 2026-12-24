@@ -156,6 +156,13 @@ pub fn workspace_policy(workspace: &Path, shells: &ShellInventory) -> SandboxPol
         PS_CACHE_ENV.to_string(),
         if cfg!(windows) { "nul" } else { "/dev/null" }.to_string(),
     );
+    for (name, value) in shared_environment(|name| std::env::var(name).ok()) {
+        // The sandbox's own PATH, HOME and folders stay.
+        let taken = |own: &String| own.eq_ignore_ascii_case(&name);
+        if !policy.environment.keys().any(taken) {
+            policy.environment.insert(name, value);
+        }
+    }
     policy.environment.insert("CI".to_string(), "1".to_string());
     policy
         .environment
@@ -522,6 +529,58 @@ pub fn host_environment() -> std::collections::BTreeMap<String, String> {
         .collect()
 }
 
+/// Variables that say how a project is built and run and hold no secrets.
+/// Without them a command that works in the user's terminal fails in the
+/// sandbox: a project found through `PYTHONPATH` could not be imported. They
+/// open nothing: a folder one of them names is readable only if it was.
+const SHARED: &[&str] = &[
+    "PYTHONPATH",
+    "PYTHONUTF8",
+    "PYTHONDONTWRITEBYTECODE",
+    "PYTHONWARNINGS",
+    "VIRTUAL_ENV",
+    "CONDA_PREFIX",
+    "DJANGO_SETTINGS_MODULE",
+    "FLASK_APP",
+    "NODE_ENV",
+    "NODE_PATH",
+    "RAILS_ENV",
+    "RUBYLIB",
+    "PERL5LIB",
+    "JAVA_HOME",
+    "CLASSPATH",
+    "GOROOT",
+    "GOFLAGS",
+    "CGO_ENABLED",
+    "RUSTFLAGS",
+    "DOTNET_ROOT",
+    "ANDROID_HOME",
+    "CC",
+    "CXX",
+    "CFLAGS",
+    "CXXFLAGS",
+    "LDFLAGS",
+    "PKG_CONFIG_PATH",
+    "CMAKE_PREFIX_PATH",
+    "INCLUDE",
+    "LIB",
+    "LIBPATH",
+    "TZ",
+];
+
+/// The variables of the user's own environment that commands in the sandbox
+/// get: [`SHARED`], and those `RAMHARNESS_SANDBOX_ENV` names (`NAME,NAME`).
+fn shared_environment(get: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    let named = get("RAMHARNESS_SANDBOX_ENV").unwrap_or_default();
+    SHARED
+        .iter()
+        .copied()
+        .chain(named.split([',', ';', ' ']).filter(|name| !name.is_empty()))
+        .filter(|name| !is_provider_key(name))
+        .filter_map(|name| Some((name.to_string(), get(name).filter(|v| !v.is_empty())?)))
+        .collect()
+}
+
 fn is_provider_key(name: &str) -> bool {
     let name = name.to_ascii_uppercase();
     matches!(
@@ -865,6 +924,24 @@ mod tests {
         );
         assert!(library_dirs(&jdk.join("lib")).is_empty());
         assert!(library_dirs(&root.join("other").join("bin")).is_empty());
+    }
+
+    #[test]
+    fn the_build_settings_of_the_user_are_shared_and_secrets_are_not() {
+        let get = |name: &str| {
+            let value = match name {
+                "PYTHONPATH" => "C:/work",
+                "RAMHARNESS_SANDBOX_ENV" => "MY_FLAG, OPENAI_API_KEY",
+                "MY_FLAG" => "on",
+                "OPENAI_API_KEY" | "AWS_SECRET_ACCESS_KEY" => "secret",
+                "CC" => "",
+                _ => return None,
+            };
+            Some(value.to_string())
+        };
+        let shared = shared_environment(get);
+        let names: Vec<&str> = shared.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["PYTHONPATH", "MY_FLAG"]);
     }
 
     #[test]

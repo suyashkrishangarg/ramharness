@@ -39,7 +39,7 @@ our own code and words, and test each one before it stays.
 | Codex can type into a running command | No | `interactive` and `job_input` (after v0.4.15, ADR 0069) |
 | Codex takes a snapshot of the user's shell set-up once | To check | Open |
 | Codex learns from old chats in the background | The agent writes notes itself | Later: costs tokens nobody asked for |
-| OpenCode and Codex let a model write a small program that calls tools | No | Open. On by default in OpenCode 2.6, for MCP tools and web requests; our shell does the rest |
+| OpenCode and Codex let a model write a small program that calls tools | Yes, for MCP tools: `run_program` (ADR 0070) | Closed. Our shell does the rest |
 | Extra prompts for GPT, Claude, Kimi and others | None, by choice: one general prompt | No |
 | Keep a cache warm between messages, or warm it up at the start | No | Later: costs requests |
 | Nothing found against a model that repeats itself | Notes, then a stop | We are ahead |
@@ -96,9 +96,9 @@ These are observations in our own words. Its prompts are Anthropic's text, so we
   nine sections, and quotes the user's messages and safety rules word for word.
 - Notices from background work are marked as not coming from the user.
 
-## Open, most promising first
+## Open
 
-1. A program that calls MCP tools, offered only when there are any.
+Nothing from this list. What we decided against is marked "No" in the tables.
 
 Checked: in our requests what never changes stands first. The date, the folder's contents and the notes come last in the
 instructions and are read once per session.

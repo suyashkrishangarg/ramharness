@@ -1,13 +1,19 @@
-//! `a && b` for Windows PowerShell 5.1, which does not have the operator.
+//! `a && b` and `a || b` for Windows PowerShell 5.1, which has neither operator.
 //!
 //! Models write it by habit, and each time the command did not run at all and cost a turn. The
-//! chain is rewritten as nested `if ($?)` blocks. Anything this small reader is not sure about
-//! (here-strings, comments, `||`, a chain inside brackets) is left as it was, so PowerShell's own
-//! error still reaches the model.
+//! chain is rewritten as nested `if ($?)` blocks, or as one `if` after another when it has `||`.
+//! Anything this small reader is not sure about (here-strings, comments, a chain inside brackets)
+//! is left as it was, so PowerShell's own error still reaches the model.
 
-/// `script` with its top-level `&&` chains rewritten, or `None` when nothing was changed.
+/// One command of a statement, and whether it runs when the one before it failed (`||`).
+struct Part {
+    text: String,
+    or: bool,
+}
+
+/// `script` with its top-level chains rewritten, or `None` when nothing was changed.
 pub fn and_chains(script: &str) -> Option<String> {
-    if !script.contains("&&") {
+    if !script.contains("&&") && !script.contains("||") {
         return None;
     }
     let statements = split(script)?;
@@ -18,12 +24,26 @@ pub fn and_chains(script: &str) -> Option<String> {
     let written: Vec<String> = statements
         .iter()
         .enumerate()
-        .map(|(index, parts)| nest(parts, index == last))
+        .map(|(index, parts)| match parts.iter().any(|part| part.or) {
+            true => row(parts, index == last),
+            false => nest(parts, index == last),
+        })
         .collect();
     Some(written.join("\n"))
 }
 
-fn nest(parts: &[String], last: bool) -> String {
+/// Whether the command that just ran succeeded. In 5.1 `2>&1` on a program makes `$?` false
+/// whenever it writes to stderr, so there its exit code is asked too.
+fn succeeded(command: &str) -> &'static str {
+    match command.contains("2>") {
+        true => {
+            "$? -or ($LASTEXITCODE -eq 0 -and $Error[0].FullyQualifiedErrorId -like 'NativeCommandError*')"
+        }
+        false => "$?",
+    }
+}
+
+fn nest(parts: &[Part], last: bool) -> String {
     // The script's exit code is its last statement's: a chain that stopped early must fail.
     let otherwise = if last {
         " else { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }"
@@ -31,16 +51,37 @@ fn nest(parts: &[String], last: bool) -> String {
         ""
     };
     let mut parts = parts.iter().rev();
-    let first = parts.next().cloned().unwrap_or_default();
-    parts.fold(first, |rest, part| {
-        format!("{part}; if ($?) {{ {rest} }}{otherwise}")
+    let first = parts.next().map(|part| part.text.clone());
+    parts.fold(first.unwrap_or_default(), |rest, part| {
+        let ok = succeeded(&part.text);
+        format!("{}; if ({ok}) {{ {rest} }}{otherwise}", part.text)
     })
 }
 
-/// Statements, each as the commands its `&&` join.
-fn split(script: &str) -> Option<Vec<Vec<String>>> {
+/// A chain with `||`: each command runs or not by how the last one that ran ended.
+fn row(parts: &[Part], last: bool) -> String {
+    let mut out = String::new();
+    for (index, part) in parts.iter().enumerate() {
+        let run = format!("{}; $ramh_ok = {}", part.text, succeeded(&part.text));
+        out.push_str(&match (index, part.or) {
+            (0, _) => run,
+            (_, true) => format!("; if (-not $ramh_ok) {{ {run} }}"),
+            (_, false) => format!("; if ($ramh_ok) {{ {run} }}"),
+        });
+    }
+    if last {
+        out.push_str(
+            "; if ($ramh_ok) { exit 0 }; if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1",
+        );
+    }
+    out
+}
+
+/// Statements, each as the commands its `&&` and `||` join.
+fn split(script: &str) -> Option<Vec<Vec<Part>>> {
     let mut statements = Vec::new();
-    let mut parts: Vec<String> = Vec::new();
+    let mut parts: Vec<Part> = Vec::new();
+    let mut or = false;
     let mut part = String::new();
     let mut depth = 0i32;
     let mut quote: Option<char> = None;
@@ -71,11 +112,12 @@ fn split(script: &str) -> Option<Vec<Vec<String>>> {
             '(' | '{' | '[' => depth += 1,
             ')' | '}' | ']' => depth -= 1,
             '&' | '|' if next == Some(c) => {
-                if c == '|' || depth != 0 {
+                if depth != 0 {
                     return None;
                 }
                 chars.next();
-                parts.push(take(&mut part)?);
+                parts.push(take(&mut part, or)?);
+                or = c == '|';
                 before = ' ';
                 continue;
             }
@@ -86,7 +128,8 @@ fn split(script: &str) -> Option<Vec<Vec<String>>> {
                         return None;
                     }
                 } else {
-                    parts.push(take(&mut part)?);
+                    parts.push(take(&mut part, or)?);
+                    or = false;
                     statements.push(std::mem::take(&mut parts));
                 }
                 before = ' ';
@@ -101,20 +144,17 @@ fn split(script: &str) -> Option<Vec<Vec<String>>> {
         return None;
     }
     if !part.trim().is_empty() {
-        parts.push(take(&mut part)?);
+        parts.push(take(&mut part, or)?);
         statements.push(parts);
     } else if !parts.is_empty() {
         return None;
     }
-    // In 5.1 `2>&1` on a program makes `$?` false whenever it writes to stderr, even when it
-    // succeeds, so the rest of the chain would be skipped without a word.
-    let early = |parts: &Vec<String>| parts[..parts.len() - 1].iter().any(|p| p.contains("2>"));
-    (!statements.iter().any(early)).then_some(statements)
+    Some(statements)
 }
 
-fn take(part: &mut String) -> Option<String> {
+fn take(part: &mut String, or: bool) -> Option<Part> {
     let text = std::mem::take(part).trim().to_string();
-    (!text.is_empty()).then_some(text)
+    (!text.is_empty()).then_some(Part { text, or })
 }
 
 #[cfg(test)]
@@ -140,12 +180,12 @@ mod tests {
         for script in [
             "echo 'a && b'",
             r#"echo "x `" && y""#,
-            "a || b",
-            "a && b || c",
+            "echo 'a || b'",
             "if ($x) { a && b }",
+            "if ($x) { a || b }",
+            "a ||",
             "a && b # then && c",
             "$t = @'\n&&\n'@",
-            "python t.py 2>&1 && echo ok",
             "a &&",
             "&& a",
             "a; b",
@@ -176,6 +216,21 @@ mod tests {
             ("three".into(), Some(0))
         );
         assert_eq!(run("echo one && cmd /c exit 4").1, Some(1));
+        assert_eq!(run("echo one || echo two"), ("one".into(), Some(0)));
+        assert_eq!(
+            run("cmd /c exit 3 || echo two && echo three"),
+            ("two\r\nthree".into(), Some(0))
+        );
+        assert_eq!(run("cmd /c exit 3 && echo two || echo no").0, "no");
+        assert_eq!(run("cmd /c exit 3 || cmd /c exit 4").1, Some(4));
+        // Text on stderr is no failure.
+        assert_eq!(run("cmd /c 'echo e 1>&2' 2>$null && echo two").0, "two");
+        assert_eq!(run("cmd /c 'exit 3' 2>&1 || echo two").0, "two");
+        assert!(
+            !run("cmd /c 'echo e 1>&2' 2>&1 || echo two")
+                .0
+                .contains("two")
+        );
         assert_eq!(
             run("cd C:\\no-such-folder && echo two"),
             (String::new(), Some(1))

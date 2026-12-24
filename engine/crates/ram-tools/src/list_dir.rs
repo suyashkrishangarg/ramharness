@@ -92,14 +92,43 @@ pub fn list_dir(
 /// A search or listing base that does not exist: say so, and where relative
 /// paths start (models often pass the workspace's own name as a path).
 pub(crate) fn missing_base(base: &std::path::Path, workspace: &Workspace) -> ToolFailure {
+    let near = near(base, workspace)
+        .map(|path| format!("Did you mean {path}? "))
+        .unwrap_or_default();
     ToolFailure::new(
         ToolErrorCode::NotFound,
         format!("{} does not exist", base.display()),
         format!(
-            "Relative paths start at the workspace root ({}); use \".\" for the root itself.",
+            "{near}Relative paths start at the workspace root ({}); use \".\" for the root itself.",
             workspace.root().display()
         ),
     )
+}
+
+/// A path that does exist and ends like `missing`: the same without its first
+/// folders, or below one of the workspace's top folders.
+pub(crate) fn near(missing: &std::path::Path, workspace: &Workspace) -> Option<String> {
+    let root = workspace.root();
+    let mut parts = missing.strip_prefix(root).ok()?.components();
+    let whole = parts.as_path().to_path_buf();
+    while parts.next().is_some() {
+        let rest = parts.as_path();
+        if rest.as_os_str().is_empty() {
+            break;
+        }
+        if root.join(rest).exists() {
+            return Some(relative_path(&root.join(rest), root));
+        }
+    }
+    let mut below: Vec<PathBuf> = std::fs::read_dir(root)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+        .map(|entry| entry.path().join(&whole))
+        .filter(|path| path.exists())
+        .collect();
+    // More than one is a guess.
+    (below.len() == 1).then(|| relative_path(&below.remove(0), root))
 }
 
 #[cfg(test)]
@@ -139,6 +168,19 @@ mod tests {
         let (output, _) = list_dir(&request, &workspace, &Limits::default()).expect("list");
         assert!(output.contains("main.rs"));
         assert!(!output.contains("config"));
+    }
+
+    #[test]
+    fn a_missing_path_points_to_one_that_ends_the_same() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(dir.path().join("tests").join("unit")).expect("mkdir");
+        std::fs::create_dir_all(dir.path().join("app").join("web")).expect("mkdir");
+        let workspace = Workspace::new(dir.path()).expect("workspace");
+        let near = |path: &str| near(&workspace.root().join(path), &workspace);
+        assert_eq!(near("app/tests/unit").as_deref(), Some("tests/unit"));
+        assert_eq!(near("app/tests").as_deref(), Some("tests"));
+        assert_eq!(near("web").as_deref(), Some("app/web"));
+        assert_eq!(near("nowhere/at/all"), None);
     }
 
     #[test]

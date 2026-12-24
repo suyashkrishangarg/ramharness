@@ -212,7 +212,8 @@ pub fn schema() -> ToolSchema {
     ToolSchema {
         name: MEMORY_TOOL.to_string(),
         description: "Save, read or delete a note in this project's memory, kept between \
-                      sessions. One fact per note; saving an existing name replaces it."
+                      sessions. One fact per note; saving an existing name replaces it. \
+                      Not for what the code or its history shows, such as a fix you made."
             .to_string(),
         parameters: json!({
             "type": "object",

@@ -891,6 +891,17 @@ impl AgentLoop {
                     .filter(|tool| self.profile.offers(&tool.name)),
             );
         }
+        // One MCP tool alone has nothing to pass on.
+        let mcp = tools
+            .iter()
+            .filter(|tool| crate::deferred::is_mcp(&tool.name));
+        let programs = mcp.count() > 1
+            && !self.profile.plan_mode
+            && self.profile.kind == crate::profile::ProfileKind::Standard
+            && self.profile.offers(crate::program::PROGRAM_TOOL);
+        if programs {
+            tools.push(crate::program::schema());
+        }
         let mut total = TokenUsage::default();
         let mut last_text = String::new();
         if tools.iter().any(|tool| tool.name == "pwsh") {
@@ -925,6 +936,7 @@ impl AgentLoop {
                 .filter(|tool| crate::jobs::offers_background(tool))
                 .map(|tool| tool.name.clone())
                 .collect(),
+            programs,
             ..TurnGuards::default()
         };
         let mut last_input: u64 = 0;
@@ -1555,6 +1567,7 @@ impl AgentLoop {
                     .tests
                     .unanswered(&guards.changed, self.dispatcher.workspace().root())
                 {
+                    guards.repeats.replied();
                     note("harness", message, &mut messages, &events, &cancel).await?;
                     continue;
                 }
@@ -2542,6 +2555,222 @@ impl AgentLoop {
         })
     }
 
+    /// The PreToolUse hooks' word on a call: what they decided, or why it does
+    /// not run. They may change its arguments.
+    async fn before_tool(
+        &self,
+        call: &ModelToolCall,
+        arguments: &mut Value,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<Result<Option<HookPermission>, String>, CoreError> {
+        let Some(hooks) = self.hooks_for(HookEvent::PreToolUse, Some(&call.name)) else {
+            return Ok(Ok(None));
+        };
+        let outcome = hooks
+            .run(
+                HookEvent::PreToolUse,
+                Some(&call.name),
+                serde_json::json!({
+                    "tool_name": call.name,
+                    "tool_input": arguments,
+                    "tool_use_id": call.id,
+                }),
+            )
+            .await;
+        if let Some(reason) = outcome.blocked {
+            emit(
+                events,
+                cancel,
+                TurnEvent::PolicyDecided {
+                    call_id: call.id.clone(),
+                    tool: call.name.clone(),
+                    decision: "deny".to_string(),
+                    reason: format!("PreToolUse hook: {reason}"),
+                },
+            )
+            .await?;
+            return Ok(Err(format!(
+                "denied: a PreToolUse hook blocked this call: {reason}\nRemedy: follow the hook's reason, or take another approach."
+            )));
+        }
+        if let Some(updated) = outcome.updated_input {
+            *arguments = updated;
+        }
+        Ok(Ok(outcome.decision))
+    }
+
+    /// Whether a call to `self.external[source]` may run: why not, or `None`.
+    /// The files are stored first, for it can change anything.
+    #[allow(clippy::too_many_arguments)]
+    async fn allow_external(
+        &self,
+        call: &ModelToolCall,
+        source: usize,
+        arguments: &mut Value,
+        preset: Option<HookPermission>,
+        guards: &mut TurnGuards,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<Option<String>, CoreError> {
+        let external = &self.external[source];
+        let Some(class) = external.policy_class(&call.name) else {
+            return Ok(None);
+        };
+        if self.profile.plan_mode && class == ToolClass::Mcp {
+            return Ok(Some("denied: plan mode does not call MCP tools, which may change things outside the workspace.\nRemedy: name the call in your plan instead.".to_string()));
+        }
+        let request = PolicyRequest::new(call.id.clone(), call.name.clone(), class)
+            .with_free(external.is_free(&call.name, arguments))
+            .with_arguments(arguments.clone());
+        let mut updated = None;
+        let denial = self
+            .check_policy(call, request, preset, &mut updated, events, cancel)
+            .await?;
+        if denial.is_some() {
+            return Ok(denial);
+        }
+        // A PermissionRequest hook's new input, checked again.
+        if let Some(new_arguments) = updated {
+            let request = PolicyRequest::new(call.id.clone(), call.name.clone(), class)
+                .with_arguments(new_arguments.clone());
+            if let Some(denial) = self.hard_denial(&request) {
+                return Ok(Some(denial));
+            }
+            *arguments = new_arguments;
+        }
+        if !guards.checkpointed {
+            guards.checkpointed = true;
+            self.checkpoint(events, cancel).await?;
+        }
+        Ok(None)
+    }
+
+    /// Runs a program of the model's and answers the tool calls it makes.
+    async fn run_program(
+        &self,
+        call: &ModelToolCall,
+        arguments: &Value,
+        guards: &mut TurnGuards,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<(ToolStatus, String), CoreError> {
+        let Some(code) = crate::program::code(arguments) else {
+            let error = "invalid_arguments: `code` is required.";
+            return Ok((ToolStatus::Failed, error.to_string()));
+        };
+        self.log_start(call, arguments.clone(), events, cancel)
+            .await?;
+        let (asks, mut asked) = tokio::sync::mpsc::channel::<crate::program::Ask>(1);
+        let stop = cancel.clone();
+        let running = tokio::task::spawn_blocking(move || {
+            crate::program::run(&code, asks, move || stop.is_cancelled())
+        });
+        let mut made: Vec<(String, u32)> = Vec::new();
+        let mut count = 0;
+        loop {
+            let ask = tokio::select! {
+                _ = cancel.cancelled() => return Err(CoreError::Cancelled),
+                ask = asked.recv() => ask,
+            };
+            let Some(ask) = ask else { break };
+            count += 1;
+            match made.iter_mut().find(|(name, _)| *name == ask.name) {
+                Some((_, times)) => *times += 1,
+                None => made.push((ask.name.clone(), 1)),
+            }
+            let answer = if count > crate::program::MAX_CALLS {
+                Err(format!(
+                    "a program may make {} calls",
+                    crate::program::MAX_CALLS
+                ))
+            } else {
+                let inner = ModelToolCall {
+                    id: format!("{}-{count}", call.id),
+                    name: ask.name,
+                    arguments: ask.arguments,
+                    extra: None,
+                };
+                self.call_from_program(&inner, guards, events, cancel)
+                    .await?
+            };
+            let _ = ask.answer.send(answer);
+        }
+        let made: Vec<String> = made
+            .iter()
+            .map(|(name, times)| format!("{name} x{times}"))
+            .collect();
+        let made = match made.is_empty() {
+            true => String::new(),
+            false => format!("[called {}]\n", made.join(", ")),
+        };
+        Ok(match running.await {
+            Ok(Ok(text)) => (ToolStatus::Completed, format!("{made}{text}")),
+            Ok(Err(text)) => (ToolStatus::Failed, format!("{made}{text}")),
+            Err(_) => (ToolStatus::Failed, "The program crashed.".to_string()),
+        })
+    }
+
+    /// One MCP call a program makes, with the hooks, the policy and the
+    /// approval of a direct one.
+    async fn call_from_program(
+        &self,
+        call: &ModelToolCall,
+        guards: &mut TurnGuards,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<Result<String, String>, CoreError> {
+        let source = self
+            .external
+            .iter()
+            .position(|external| external.handles(&call.name))
+            .filter(|_| crate::deferred::is_mcp(&call.name) && self.profile.offers(&call.name));
+        let Some(source) = source else {
+            return Ok(Err(format!(
+                "`{}` is not an MCP tool of this session",
+                call.name
+            )));
+        };
+        let mut arguments = serde_json::from_str::<Value>(&call.arguments).unwrap_or(Value::Null);
+        let preset = match self
+            .before_tool(call, &mut arguments, events, cancel)
+            .await?
+        {
+            Ok(preset) => preset,
+            Err(denial) => return Ok(Err(denial)),
+        };
+        if let Some(denial) = self
+            .allow_external(call, source, &mut arguments, preset, guards, events, cancel)
+            .await?
+        {
+            return Ok(Err(denial));
+        }
+        let external = &self.external[source];
+        let limit = external.timeout(&call.name);
+        let answer = tokio::select! {
+            _ = cancel.cancelled() => return Err(CoreError::Cancelled),
+            answer = tokio::time::timeout(limit, external.call(&call.name, arguments.clone())) => answer,
+        };
+        let answer =
+            answer.unwrap_or_else(|_| Err(format!("no answer within {} s", limit.as_secs())));
+        let (event, key, text) = match &answer {
+            Ok(text) => (HookEvent::PostToolUse, "tool_response", text),
+            Err(text) => (HookEvent::PostToolUseFailure, "error", text),
+        };
+        if let Some(hooks) = self.hooks_for(event, Some(&call.name)) {
+            let mut input = serde_json::json!({
+                "tool_name": call.name,
+                "tool_input": arguments,
+                "tool_use_id": call.id,
+            });
+            input[key] = Value::String(text.clone());
+            if let Some(reason) = hooks.run(event, Some(&call.name), input).await.blocked {
+                return Ok(Err(format!("[{} hook] {reason}", event.name())));
+            }
+        }
+        Ok(answer)
+    }
+
     /// Prepares every call, records the runnable ones durably, runs them with
     /// the conflict-aware scheduler and returns `(call_id, model text)` in
     /// call order.
@@ -2580,44 +2809,16 @@ impl AgentLoop {
                 }
             };
             let mut arguments = arguments;
-            let mut preset = None;
-            if let Some(hooks) = self.hooks_for(HookEvent::PreToolUse, Some(&call.name)) {
-                let outcome = hooks
-                    .run(
-                        HookEvent::PreToolUse,
-                        Some(&call.name),
-                        serde_json::json!({
-                            "tool_name": call.name,
-                            "tool_input": arguments,
-                            "tool_use_id": call.id,
-                        }),
-                    )
-                    .await;
-                if let Some(reason) = outcome.blocked {
-                    emit(
-                        events,
-                        cancel,
-                        TurnEvent::PolicyDecided {
-                            call_id: call.id.clone(),
-                            tool: call.name.clone(),
-                            decision: "deny".to_string(),
-                            reason: format!("PreToolUse hook: {reason}"),
-                        },
-                    )
-                    .await?;
-                    outputs[index] = Some((
-                        ToolStatus::Denied,
-                        format!(
-                            "denied: a PreToolUse hook blocked this call: {reason}\nRemedy: follow the hook's reason, or take another approach."
-                        ),
-                    ));
+            let preset = match self
+                .before_tool(call, &mut arguments, events, cancel)
+                .await?
+            {
+                Ok(decision) => decision,
+                Err(denial) => {
+                    outputs[index] = Some((ToolStatus::Denied, denial));
                     continue;
                 }
-                preset = outcome.decision;
-                if let Some(updated) = outcome.updated_input {
-                    arguments = updated;
-                }
-            }
+            };
             let mut flag = |name: &str| {
                 guards.background.contains(&call.name)
                     && arguments
@@ -2647,42 +2848,12 @@ impl AgentLoop {
                 .position(|external| external.handles(&call.name))
                 .filter(|_| self.profile.offers(&call.name))
             {
-                if self.profile.plan_mode
-                    && self.external[source].policy_class(&call.name) == Some(ToolClass::Mcp)
+                if let Some(denial) = self
+                    .allow_external(call, source, &mut arguments, preset, guards, events, cancel)
+                    .await?
                 {
-                    outputs[index] = Some((
-                        ToolStatus::Denied,
-                        "denied: plan mode does not call MCP tools, which may change things outside the workspace.\nRemedy: name the call in your plan instead.".to_string(),
-                    ));
+                    outputs[index] = Some((ToolStatus::Denied, denial));
                     continue;
-                }
-                if let Some(class) = self.external[source].policy_class(&call.name) {
-                    let request = PolicyRequest::new(call.id.clone(), call.name.clone(), class)
-                        .with_free(self.external[source].is_free(&call.name, &arguments))
-                        .with_arguments(arguments.clone());
-                    let mut updated = None;
-                    if let Some(denial) = self
-                        .check_policy(call, request, preset, &mut updated, events, cancel)
-                        .await?
-                    {
-                        outputs[index] = Some((ToolStatus::Denied, denial));
-                        continue;
-                    }
-                    // A PermissionRequest hook's new input, checked again.
-                    if let Some(new_arguments) = updated {
-                        let request = PolicyRequest::new(call.id.clone(), call.name.clone(), class)
-                            .with_arguments(new_arguments.clone());
-                        if let Some(denial) = self.hard_denial(&request) {
-                            outputs[index] = Some((ToolStatus::Denied, denial));
-                            continue;
-                        }
-                        arguments = new_arguments;
-                    }
-                    // An external tool can change anything: snapshot first.
-                    if !guards.checkpointed {
-                        guards.checkpointed = true;
-                        self.checkpoint(events, cancel).await?;
-                    }
                 }
                 self.log_start(call, arguments.clone(), events, cancel)
                     .await?;
@@ -2711,6 +2882,13 @@ impl AgentLoop {
                     continue;
                 }
                 external_calls.push((index, source, call.name.clone(), arguments));
+                continue;
+            }
+            if call.name == crate::program::PROGRAM_TOOL && guards.programs {
+                let answer = self
+                    .run_program(call, &arguments, guards, events, cancel)
+                    .await?;
+                outputs[index] = Some(answer);
                 continue;
             }
             if call.name == crate::jobs::JOB_INPUT_TOOL && self.profile.allows(&call.name) {
@@ -3062,7 +3240,9 @@ impl AgentLoop {
             {
                 let failed = status == ToolStatus::Failed;
                 let error = if failed {
-                    guards.repeats.observe_error(&text)
+                    let root = self.dispatcher.workspace().root();
+                    crate::guard::own_package(&text, root)
+                        .or_else(|| guards.repeats.observe_error(&text))
                 } else {
                     None
                 };
@@ -3343,6 +3523,8 @@ struct TurnGuards {
     failures: u32,
     /// Tools that take `run_in_background`.
     background: Vec<String>,
+    /// Whether `run_program` is offered.
+    programs: bool,
     /// Whether the model was reminded of running jobs before finishing.
     jobs_reminded: bool,
     /// How often in a row the model was asked to go on after an empty reply.

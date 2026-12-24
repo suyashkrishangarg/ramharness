@@ -44,6 +44,7 @@ pub mod permission_updates;
 pub mod plan_exit;
 pub mod plugins;
 pub mod profile;
+pub mod program;
 pub mod prompt_shell;
 mod repair;
 pub mod responses;

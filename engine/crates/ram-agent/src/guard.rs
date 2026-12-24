@@ -171,6 +171,16 @@ impl RepeatGuard {
         if !failed && Self::NOT_PROGRESS.contains(&tool) {
             return None;
         }
+        let checked = (!failed
+            && self.edited
+            && self.unedited > 0
+            && self.unedited.is_multiple_of(Self::CHECKS))
+        .then(|| {
+            format!(
+                "\n[meter] {} calls since your last edit. If the reported case and the tests around the change pass, reply now. If not, do only what is still missing.",
+                self.unedited
+            )
+        });
         if !failed {
             if Self::CHANGES.contains(&tool) {
                 self.errors.clear();
@@ -182,7 +192,7 @@ impl RepeatGuard {
                 self.failures.retain(|(tool, _), _| lasts(tool));
                 self.worst = self.worst.take().filter(|(tool, _)| lasts(tool));
             }
-            return None;
+            return checked;
         }
         let count = self
             .failures
@@ -406,6 +416,18 @@ impl RepeatGuard {
     /// passed 29 such calls (2026-12-23).
     pub const WANDERS_AT: u32 = 30;
 
+    /// Calls after an edit at which the result says how many there were. In 67
+    /// recorded runs half of all input tokens came after the last edit, 23
+    /// steps of them on average; of those that got this far without another
+    /// edit, six in ten never made one (2026-12-24).
+    pub const CHECKS: u32 = 8;
+
+    /// The model gave its final reply and was asked something: what it did
+    /// before says nothing about where it goes from here.
+    pub fn replied(&mut self) {
+        self.unedited = 0;
+    }
+
     /// How often a turn is steered out of a circle before it is given up.
     pub const STEERS: u32 = 3;
 
@@ -423,6 +445,11 @@ impl RepeatGuard {
         }
         self.asked_why += 1;
         let calls = std::mem::take(&mut self.unedited);
+        if self.edited {
+            return Some(Steer::Finish(format!(
+                "[harness] That was {calls} calls since your last edit. If the work is done, reply now with the result and make no tool call; that ends the task. If something is missing, name it and make the call or the edit that settles it."
+            )));
+        }
         Some(Steer::Think(format!(
             "[harness] That was {calls} calls in a row without an edit. Make no tool call in this step. Answer in a few sentences: what do you know now about the task, what is still unknown, and what would settle it: something you have not run yet, a place you have not looked at, or the change itself? If the task needs no edit, say what is left to do."
         )))
@@ -680,6 +707,28 @@ fn only_loaded(command: &str, output: &str) -> bool {
             .any(|word| ["test", "tests", "spec"].contains(&word.to_ascii_lowercase().as_str()))
 }
 
+/// A note for a command that failed because Python did not find a package that
+/// is in the workspace itself: it looks next to the script it runs, not in the
+/// folder it was started in. Models took five to eight calls to find that out.
+pub fn own_package(output: &str, root: &Path) -> Option<String> {
+    let (_, after) = output.rsplit_once("No module named ")?;
+    let name: String = after
+        .trim_start_matches(['\'', '"'])
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    if name.is_empty() {
+        return None;
+    }
+    let dir = [".", "src", "lib"].into_iter().find(|dir| {
+        let dir = root.join(dir);
+        dir.join(&name).join("__init__.py").is_file() || dir.join(format!("{name}.py")).is_file()
+    })?;
+    Some(format!(
+        "\n[ramharness] `{name}` is part of this workspace, but Python looks for it next to the script it runs. From the workspace root, start the command with `PYTHONPATH={dir} `."
+    ))
+}
+
 /// Whether the program that runs the tests is not there. A module the code
 /// itself cannot import comes with a traceback.
 fn runner_missing(output: &str) -> bool {
@@ -822,6 +871,26 @@ mod tests {
             ("grep -rn x tests/", "", true),
             ("cargo build", "", true)
         ]));
+    }
+
+    #[test]
+    fn a_package_of_the_workspace_that_python_misses_is_pointed_out() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for package in ["app", "src/web"] {
+            std::fs::create_dir_all(dir.path().join(package)).expect("mkdir");
+            std::fs::write(dir.path().join(package).join("__init__.py"), "").expect("write");
+        }
+        let note = |name: &str| {
+            own_package(
+                &format!("ModuleNotFoundError: No module named '{name}'"),
+                dir.path(),
+            )
+        };
+        assert!(note("app").is_some_and(|text| text.contains("`PYTHONPATH=. `")));
+        assert!(note("app.models").is_some_and(|text| text.contains("`app` is part")));
+        assert!(note("web").is_some_and(|text| text.contains("`PYTHONPATH=src `")));
+        assert_eq!(note("numpy"), None);
+        assert_eq!(own_package("all fine", dir.path()), None);
     }
 
     #[test]
@@ -1089,6 +1158,25 @@ mod tests {
     }
 
     #[test]
+    fn checks_after_an_edit_are_counted_out_loud() {
+        let mut guard = RepeatGuard::default();
+        let look = |guard: &mut RepeatGuard, n: u32| {
+            guard.observe("read", &format!("{{\"path\":\"f{n}\"}}"), false)
+        };
+        assert!(
+            (0..20).all(|n| look(&mut guard, n).is_none()),
+            "no edit yet"
+        );
+        guard.observe("edit", "{}", false);
+        let notes: Vec<u32> = (1..=20)
+            .filter(|n| look(&mut guard, *n).is_some())
+            .collect();
+        assert_eq!(notes, [8, 16]);
+        guard.observe("edit", "{}", false);
+        assert!((1..8).all(|n| look(&mut guard, n).is_none()), "counts anew");
+    }
+
+    #[test]
     fn a_long_row_of_calls_without_an_edit_is_asked_about() {
         let mut guard = RepeatGuard::default();
         let look = |guard: &mut RepeatGuard, times: u32| {
@@ -1111,7 +1199,8 @@ mod tests {
         assert_eq!(look(&mut guard, 27), None);
         guard.observe("edit", "{}", false);
         // It is asked three times in one turn, and never stopped for it.
-        assert!(look(&mut guard, 30).is_some());
+        // After an edit the reply may end the task.
+        assert!(matches!(look(&mut guard, 30), Some(Steer::Finish(_))));
         assert!(look(&mut guard, 30).is_some());
         assert_eq!(look(&mut guard, 60), None);
         assert!(guard.stopped().is_none());

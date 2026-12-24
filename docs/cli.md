@@ -711,6 +711,7 @@ drift-checked.
 | Variable | Effect |
 | --- | --- |
 | `RAMHARNESS_SANDBOX_TOOLCHAINS` | `0` hides the developer tools outside the workspace from sandboxed commands |
+| `RAMHARNESS_SANDBOX_ENV` | More of your environment variables that sandboxed commands get, as `NAME,NAME`. Common build settings without secrets (`PYTHONPATH`, `VIRTUAL_ENV`, `JAVA_HOME`, `CFLAGS` and others) are always passed on |
 | `RAMHARNESS_HOME` | base directory; sessions default to `$RAMHARNESS_HOME/ram-events` |
 | `NVIDIA_API_KEY` | key for `--provider nim`, or several separated by commas; never written to a session |
 | `RAMHARNESS_NIM_BASE_URL` | overrides the NIM base URL, for a local compatible server |

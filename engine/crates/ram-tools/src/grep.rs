@@ -75,6 +75,9 @@ pub fn grep(
         .as_ref()
         .is_some_and(|pattern| !pattern.contains('/') && !pattern.contains('\\'));
 
+    if !request.base.exists() {
+        return Err(crate::list_dir::missing_base(&request.base, workspace));
+    }
     let files: Vec<PathBuf> = if request.base.is_file() {
         vec![request.base.clone()]
     } else {
@@ -154,6 +157,11 @@ pub fn grep(
             request.pattern,
             request.base.display()
         );
+        if files.is_empty()
+            && let Some(include) = &request.include
+        {
+            message.push_str(&format!(" (no file there matches `{include}`)"));
+        }
         if skipped_large > 0 || skipped_binary > 0 {
             message.push_str(&format!(
                 " ({skipped_binary} binary and {skipped_large} large file(s) skipped)"
@@ -397,6 +405,20 @@ mod tests {
         request.base = workspace.root().join("out");
         let (output, _) = grep(&request, &workspace, &Limits::default()).expect("grep");
         assert!(output.contains("out/made.txt:1:needle"), "{output}");
+    }
+
+    #[test]
+    fn nothing_to_search_is_not_the_same_as_no_match() {
+        let (temp, workspace) = workspace();
+        let mut request = request(&workspace, "needle");
+        request.base = workspace.root().join("no").join("such");
+        let failure = grep(&request, &workspace, &Limits::default()).expect_err("missing");
+        assert_eq!(failure.code, ToolErrorCode::NotFound);
+        std::fs::write(temp.path().join("a.txt"), "needle").expect("write");
+        request.base = workspace.root().to_path_buf();
+        request.include = Some("*.rst".into());
+        let (output, _) = grep(&request, &workspace, &Limits::default()).expect("grep");
+        assert!(output.contains("no file there matches `*.rst`"), "{output}");
     }
 
     #[test]

@@ -1,7 +1,8 @@
-//! Four bash habits, rewritten for PowerShell on Windows. Each made the whole
+//! Bash habits, rewritten for PowerShell on Windows. Each made the whole
 //! command fail and cost the model a turn: `>/dev/null`, a here-document
-//! (`python - <<'EOF'`), `\"` inside a program's `-c "..."` text, and
-//! `NAME=value command`.
+//! (`python - <<'EOF'`), `\"` inside a program's `-c "..."` text,
+//! `NAME=value command`, `| cat`, `|| true`, and `ls`, `cat`, `mkdir` and `rm`
+//! with bash's flags or several paths.
 //! Anything this small reader is not sure about stays as it was.
 
 /// Programs whose inline script is often given in double quotes.
@@ -21,7 +22,7 @@ pub fn rewrite(script: &str, quotes: bool) -> Option<String> {
 }
 
 fn one_line_habits(script: &str, quotes: bool) -> String {
-    let script = &variables(script);
+    let script = &file_commands(&variables(script));
     match quotes {
         true => null_device(&inline_quotes(script)),
         false => null_device(script),
@@ -76,6 +77,139 @@ fn null_device(script: &str) -> String {
         }
         None
     })
+}
+
+/// `ls -la`, `cat a b`, `mkdir -p a b`, `rm -rf a b`, `| cat` and `|| true`.
+fn file_commands(script: &str) -> String {
+    // A line of a here-string only looks like a command.
+    if script.contains("@'") || script.contains("@\"") {
+        return script.to_string();
+    }
+    outside_quotes(script, |rest| {
+        if let Some(after) = rest.strip_prefix('|') {
+            // Only shows what is shown anyway.
+            let after = after.trim_start_matches(' ').strip_prefix("cat")?;
+            let end = after.trim_start_matches(' ');
+            let ends = end.is_empty() || end.starts_with(['\r', '\n', ';', '&', '|', ')', '}']);
+            return ends.then(|| (rest.len() - after.len(), String::new()));
+        }
+        let before = script[..script.len() - rest.len()].trim_end_matches([' ', '\t']);
+        if !(before.is_empty()
+            || before.ends_with(['\n', ';', '(', '{'])
+            || before.ends_with("&&")
+            || before.ends_with("||"))
+        {
+            return None;
+        }
+        let name = ["ls", "cat", "mkdir", "rm", "true"]
+            .into_iter()
+            .find(|name| {
+                rest.strip_prefix(name).is_some_and(|after| {
+                    after.is_empty() || after.starts_with([' ', '\r', '\n', ';', ')', '}'])
+                })
+            })?;
+        let (words, after) = words(&rest[name.len()..])?;
+        let width = rest.len() - after.len();
+        let (flags, paths): (Vec<&str>, Vec<&str>) =
+            words.into_iter().partition(|word| word.starts_with('-'));
+        let known = |letters: &str| {
+            flags
+                .iter()
+                .all(|flag| flag.len() > 1 && flag[1..].chars().all(|c| letters.contains(c)))
+        };
+        let has = |letters: &[char]| flags.iter().any(|flag| flag.contains(letters));
+        let list = paths.join(", ");
+        let with = match name {
+            "true" if flags.is_empty() && paths.is_empty() => "$($null)".to_string(),
+            "cat" if flags.is_empty() && paths.len() > 1 => format!("Get-Content {list}"),
+            // A lone `-r` is PowerShell's own short form of `-Recurse`.
+            "ls" if known("alhtrRS1FA")
+                && flags != ["-r"]
+                && (!flags.is_empty() || paths.len() > 1) =>
+            {
+                let mut with = String::from("Get-ChildItem");
+                if has(&['a', 'A']) {
+                    with.push_str(" -Force");
+                }
+                if has(&['R']) {
+                    with.push_str(" -Recurse");
+                }
+                if !paths.is_empty() {
+                    with.push(' ');
+                    with.push_str(&list);
+                }
+                if has(&['t']) && !after.starts_with(['>', '1', '2']) {
+                    with.push_str(" | Sort-Object LastWriteTime");
+                    if !has(&['r']) {
+                        with.push_str(" -Descending");
+                    }
+                }
+                with
+            }
+            "mkdir" if flags == ["-p"] && !paths.is_empty() => {
+                format!("New-Item -ItemType Directory -Force {list} | Out-Null")
+            }
+            "rm" if known("rRfv") && !flags.is_empty() && !paths.is_empty() => {
+                let recurse = if has(&['r', 'R']) { " -Recurse" } else { "" };
+                if has(&['f']) {
+                    // What is not there is no failure.
+                    let mut quoted = Vec::new();
+                    for path in &paths {
+                        quoted.push(match path.starts_with(['"', '\'']) {
+                            true => path.to_string(),
+                            false if path.contains(['"', '\'']) => return None,
+                            false => format!("\"{path}\""),
+                        });
+                    }
+                    format!(
+                        "{} | Where-Object {{ Test-Path $_ }} | Remove-Item{recurse} -Force",
+                        quoted.join(", ")
+                    )
+                } else {
+                    format!("Remove-Item{recurse} {list}")
+                }
+            }
+            _ => return None,
+        };
+        let gap = if after.is_empty() || after.starts_with(['\r', '\n', ';', ')']) {
+            ""
+        } else {
+            " "
+        };
+        Some((width, with + gap))
+    })
+}
+
+/// The words of one simple command and what follows it: a redirection or the
+/// end of the command. `None` when a word is more than a plain path or flag.
+fn words(text: &str) -> Option<(Vec<&str>, &str)> {
+    let mut words = Vec::new();
+    let mut rest = text;
+    loop {
+        rest = rest.trim_start_matches([' ', '\t']);
+        let redirects = rest.trim_start_matches(['1', '2', '*']).starts_with('>');
+        if rest.is_empty() || redirects || rest.starts_with(['\r', '\n', ';', '&', '|', ')', '}']) {
+            return Some((words, rest));
+        }
+        let end = match rest.chars().next()? {
+            quote @ ('"' | '\'') => rest[1..].find(quote)? + 2,
+            _ => rest
+                .find(|c: char| c.is_whitespace() || ";&|)}".contains(c))
+                .unwrap_or(rest.len()),
+        };
+        let (word, after) = rest.split_at(end);
+        let quoted = word.starts_with(['"', '\'']);
+        let glued = !after.is_empty()
+            && !after.starts_with([' ', '\t', '\r', '\n', ';', '&', '|', ')', '}']);
+        if (quoted && glued)
+            || word.contains('`')
+            || (!quoted && word.contains(['(', '{', '@', ',', '<', '>', '"', '\'']))
+        {
+            return None;
+        }
+        words.push(word);
+        rest = after;
+    }
 }
 
 /// `NAME=value command` and `export NAME=value` set a variable for a program.
@@ -140,9 +274,15 @@ fn assignment(text: &str) -> Option<(&str, String, &str)> {
     if ["$PWD", "$(pwd)"].contains(&value) {
         return Some((name, "\"$PWD\"".to_string(), after));
     }
+    // `C:\\folder`: bash would eat the backslashes, but it is plain what is meant.
+    let drive = value.len() > 2
+        && value.starts_with(|c: char| c.is_ascii_alphabetic())
+        && value[1..].starts_with([':'])
+        && value[2..].starts_with(['\\', '/']);
     // A list of folders is parted by `;` on Windows.
-    let list = name.ends_with("PATH") && value.contains(':');
-    (!list && !value.contains(['$', '`', '\'', '"', '\\', '(', '\n']))
+    let list = name.ends_with("PATH") && value[if drive { 2 } else { 0 }..].contains(':');
+    let slashes = value.contains('\\') && !drive;
+    (!list && !slashes && !value.contains(['$', '`', '\'', '"', '(', '\n']))
         .then(|| (name, format!("'{value}'"), after))
 }
 
@@ -316,6 +456,7 @@ mod tests {
             ("PYTHONPATH=$PWD run", "$env:PYTHONPATH=\"$PWD\"; run"),
             ("cd x && A=1 run", "cd x && $($env:A='1') && run"),
             ("export A=1 && run", "$($env:A='1') && run"),
+            (r"PYTHONPATH=C:\w\r run", r"$env:PYTHONPATH='C:\w\r'; run"),
         ] {
             assert_eq!(rewrite(bash, true).as_deref(), Some(powershell));
         }
@@ -324,12 +465,95 @@ mod tests {
             "run A=1 b",
             "$a=1; run",
             "PYTHONPATH=a:b run",
+            r"PYTHONPATH=C:\a:C:\b run",
+            r"A=x\ y run",
             "A=$B run",
             "python -c \"\nA=1 if x else 2\"",
             "$t = @'\nA=1 b\n'@",
         ] {
             assert_eq!(rewrite(same, true), None, "{same}");
         }
+    }
+
+    #[test]
+    fn file_commands_take_the_flags_and_paths_of_bash() {
+        for (bash, powershell) in [
+            ("ls -la", "Get-ChildItem -Force"),
+            (
+                "cd x && ls -la src 2>&1 | head -5",
+                "cd x && Get-ChildItem -Force src 2>&1 | head -5",
+            ),
+            (
+                "ls -lt | head -3",
+                "Get-ChildItem | Sort-Object LastWriteTime -Descending | head -3",
+            ),
+            ("ls a.ini b.cfg", "Get-ChildItem a.ini, b.cfg"),
+            ("cat a b", "Get-Content a, b"),
+            ("git diff x 2>&1 | cat", "git diff x 2>&1 "),
+            ("run || true", "run || $($null)"),
+            (
+                "mkdir -p a 'b c'; x",
+                "New-Item -ItemType Directory -Force a, 'b c' | Out-Null; x",
+            ),
+            (
+                "rm -rf a/b *.pyc && x",
+                "\"a/b\", \"*.pyc\" | Where-Object { Test-Path $_ } | Remove-Item -Recurse -Force && x",
+            ),
+            ("rm -r a", "Remove-Item -Recurse a"),
+        ] {
+            assert_eq!(rewrite(bash, true).as_deref(), Some(powershell), "{bash}");
+        }
+        for same in [
+            "ls",
+            "ls src",
+            "ls -r",
+            "ls -Recurse -Filter *.py",
+            "ls (Get-Item a)",
+            "cat a",
+            "cat a | head",
+            "x | catalog",
+            "rm a",
+            "rm -Recurse a",
+            "mkdir a",
+            "echo ls -la",
+            "git rm -rf a b",
+            "python -c \"\nrm -rf a\"",
+            "$t = @'\nls -la\n'@",
+        ] {
+            assert_eq!(rewrite(same, true), None, "{same}");
+        }
+    }
+
+    /// What it writes does in the real shell what bash would do.
+    #[cfg(windows)]
+    #[test]
+    fn windows_powershell_runs_the_file_commands() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let run = |script: &str| {
+            let text = rewrite(script, true).unwrap_or_else(|| script.to_string());
+            let text = crate::chain::and_chains(&text).unwrap_or(text);
+            let out = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &text])
+                .current_dir(dir.path())
+                .output()
+                .expect("powershell runs");
+            (
+                String::from_utf8_lossy(&out.stdout)
+                    .trim()
+                    .replace("\r\n", "\n"),
+                out.status.code(),
+            )
+        };
+        assert_eq!(run("mkdir -p a/b c && echo made"), ("made".into(), Some(0)));
+        assert!(dir.path().join("a").join("b").is_dir() && dir.path().join("c").is_dir());
+        assert_eq!(
+            run("rm -rf a missing && echo gone"),
+            ("gone".into(), Some(0))
+        );
+        assert!(!dir.path().join("a").exists() && dir.path().join("c").exists());
+        assert!(run("ls -la").0.contains('c'));
+        assert_eq!(run("echo hi | cat").0, "hi");
+        assert_eq!(run("cmd /c exit 3 || true").1, Some(0));
     }
 
     /// What it writes runs in the real shell, also in a chain.

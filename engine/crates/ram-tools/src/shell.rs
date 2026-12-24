@@ -312,6 +312,30 @@ fn git_root(bash: &Path) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn grep_shows_the_lines_around_a_match() {
+        let run = |command: &str| {
+            let script = format!(
+                "{POWERSHELL_FILTERS}\n$t = 1..12 | ForEach-Object {{ \"line $_\" }}; $t | {command}"
+            );
+            let out = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+                .output()
+                .expect("powershell runs");
+            String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .replace("\r\n", "|")
+        };
+        assert_eq!(run("grep -A 2 -n 'line 3$'"), "3:line 3|4-line 4|5-line 5");
+        assert_eq!(run("grep -B1 'line 5'"), "line 4|line 5");
+        assert_eq!(
+            run("grep -C1 -E 'line (2|9)$'"),
+            "line 1|line 2|line 3|--|line 8|line 9|line 10"
+        );
+        assert_eq!(run("grep 'line 1$'"), "line 1");
+    }
+
     #[test]
     fn bash_argv_is_exact_and_non_interactive() {
         let shell = Shell {

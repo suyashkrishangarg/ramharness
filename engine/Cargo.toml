@@ -9,6 +9,7 @@ edition = "2024"
 license = "Apache-2.0"
 
 [workspace.dependencies]
+rquickjs = { version = "0.15", default-features = false }
 ram-agent = { path = "crates/ram-agent" }
 ram-checkpoint = { path = "crates/ram-checkpoint" }
 ram-computer = { path = "crates/ram-computer" }

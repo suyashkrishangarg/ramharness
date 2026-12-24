@@ -261,6 +261,7 @@ undone. Install the `.vsix` from the release with
 | `exit_plan_mode` | Present a plan for approval |
 | `cron_create`, `cron_list`, `cron_delete` | Scheduled prompts (in `serve`) |
 | `list_mcp_resources`, `read_mcp_resource`, MCP tools | Tools from MCP servers |
+| `run_program` | A short JavaScript program that calls several MCP tools; offered when two or more are connected. Each call asks and obeys your rules like a direct one |
 | `tool_search` | Load a deferred tool |
 
 **Deferred tools.** Rarely used tools are not described in the prompt until the model asks for

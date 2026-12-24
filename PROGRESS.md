@@ -2815,3 +2815,12 @@ At every checkpoint:
   like any command. `ramharness exec` ends at once when a background command is still running; it could wait ten minutes.
   A skill with `context: fork` runs as a subagent's task, and the model can pass a skill arguments. Twenty public
   functions nobody called are gone. The benchmark can run Codex, and no longer drops Claude Code's thinking.
+- Also: a program that calls MCP tools (`run_program`, QuickJS, ADR 0070), offered only when there are two or more.
+  Measured on 67 recorded runs: half of all input tokens were spent after the last edit, 23 steps on average, against 3 to
+  15 in the other harnesses. The rules now say when to stop checking, and a result says so after 8 calls without an edit.
+  A search in a folder that does not exist is an error with the nearest real path, not "no matches" (one run lost six
+  searches to it). PowerShell takes `a || b`, `ls -la`, `mkdir -p a b`, `rm -rf a b` and `| cat`. A Python package of the
+  workspace that a script cannot import gets a hint.
+- Also: build variables that hold no secret (`PYTHONPATH`, `VIRTUAL_ENV`, `JAVA_HOME`, `CFLAGS` and the like, and those named in
+  `RAMHARNESS_SANDBOX_ENV`) reach sandboxed commands; provider keys never do. `grep -A/-B/-C` works in PowerShell. 1,152
+  engine tests and 117 desktop tests pass.

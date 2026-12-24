@@ -21,6 +21,7 @@ ram-policy = { workspace = true }
 ram-sandbox = { workspace = true }
 ram-tools = { workspace = true }
 regex-lite = { workspace = true }
+rquickjs = { workspace = true }
 reqwest = { workspace = true, features = ["json", "stream"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

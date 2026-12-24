@@ -905,7 +905,15 @@ impl ToolDispatcher {
         };
         let result = match plan.action {
             ToolAction::Read(request) => crate::read::read(&request, &self.limits)
-                .map(|(output, truncated)| (output, truncated, None, None)),
+                .map(|(output, truncated)| (output, truncated, None, None))
+                .map_err(|mut failure| {
+                    if failure.code == ToolErrorCode::NotFound
+                        && let Some(near) = crate::list_dir::near(&request.path, &self.workspace)
+                    {
+                        failure.remedy = format!("Did you mean {near}? {}", failure.remedy);
+                    }
+                    failure
+                }),
             ToolAction::Notebook(request) => crate::notebook::edit(&request, &self.reads)
                 .map(|report| (report, false, None, None)),
             ToolAction::Write(request) => {

@@ -71,7 +71,13 @@ const VERBS: [RegExp, string, string, string, string][] = [
   [/^skill/, 'Used', 'skill', 'Using', 'Use'],
   [/^exit_plan_mode/, 'Planned', '', 'Showing the plan', 'Show the plan'],
   [/^ask_user/, 'Asked you', '', 'Asking you', 'Ask you'],
-  [/^(agent|subagent|spawn)/, 'Delegated', 'task', 'Delegating', 'Delegate'],
+  [/^(agent|subagent|spawn|task$)/, 'Delegated', 'task', 'Delegating', 'Delegate'],
+  [/^run_program/, 'Ran', 'program', 'Running', 'Run'],
+  [/^job_output/, 'Checked on', 'background command', 'Checking on', 'Check on'],
+  [/^job_input/, 'Answered', 'running command', 'Answering', 'Answer'],
+  [/^job_stop/, 'Stopped', 'background command', 'Stopping', 'Stop'],
+  [/^tool_search/, 'Loaded more tools', '', 'Loading more tools', 'Load more tools'],
+  [/^memory/, 'Updated memory', '', 'Updating memory', 'Update memory'],
 ];
 
 /** A call that was denied, or a file change that failed: it did not do what it was asked to. */

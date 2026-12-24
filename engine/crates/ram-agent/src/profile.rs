@@ -44,7 +44,8 @@ pub const CODING_RULES: &str = "You are a coding agent. Use the tools to inspect
                          the tests the way the project runs them (importing a test file runs \
                          nothing). A failing test counts against your change unless you saw \
                          it fail without the change too. Say plainly if something could not \
-                         be checked.\n- Keep the final reply short: what \
+                         be checked. Once the reported case and the tests around the change \
+                         pass, reply: the same check in another form proves nothing new.\n- Keep the final reply short: what \
                          changed, where, and what was verified.";
 
 /// What replaces the coding rules under an output style that drops them.
