@@ -2,7 +2,7 @@
    and shadow from here and never write their own. */
 
 :root {
-  --font: 'Space Grotesk', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --font: 'Inter Variable', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
   --pixel: 'Pixelify Sans', var(--font);
   --spark: #f2d36b;
   /* Set by Settings → General → Code font. */
@@ -10,8 +10,8 @@
   --mono: var(--code-font), 'Cascadia Code', 'JetBrains Mono', 'SF Mono', Consolas, monospace;
   /* The reading size; the user sets it. Chrome is sized from the steps under it. */
   --fs: 15px;
-  --t-m: 13.5px;
-  --t-s: 12.5px;
+  --t-m: 13px;
+  --t-s: 12px;
   --r-xs: 4px;
   --r-sm: 6px;
   --r: 8px;
@@ -19,7 +19,7 @@
   --r-xl: 12px;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --chat-w: 740px;
-  --side-w: 268px;
+  --side-w: 264px;
   --bar-h: 46px;
   /* Room the window buttons take over the bar at the right edge. */
   --win-w: 138px;

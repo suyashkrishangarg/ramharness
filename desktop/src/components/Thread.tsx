@@ -213,7 +213,9 @@ function Steps({ work, root, live, busy }: { work: Work[]; root: string; live: b
     const d = t.change && t.status === 'done' ? diffStats(t.change) : { add: 0, del: 0 };
     return { add: n.add + d.add, del: n.del + d.del };
   }, { add: 0, del: 0 });
-  const rows = open === null && live && mode === 'summary' ? work.slice(-LIVE_ROWS) : work;
+  // A blink of thought between two steps says nothing; the setting that shows everything keeps it.
+  const worth = mode === 'details' ? work : work.filter((w) => w.kind === 'tool' || w.streaming || !w.endedAt || !w.startedAt || w.endedAt - w.startedAt > 3000);
+  const rows = open === null && live && mode === 'summary' ? worth.slice(-LIVE_ROWS) : worth;
   return (
     <div className="steps">
       <button className={`steps-head ${isOpen ? 'open' : ''}`} onClick={() => setOpen(!isOpen)} aria-expanded={isOpen}>

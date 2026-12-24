@@ -114,7 +114,7 @@ export function Scheduled() {
         </div>
         <p className="lead">Work the agent starts on its own, each time in a new chat. Tasks run while ramharness is open; one you missed runs when you open it again.</p>
         {editing && <Editor key={editing.id} start={editing} onDone={() => setEditing(null)} />}
-        <div className="card">
+        {s.schedules.length > 0 && <div className="card">
           {s.schedules.filter((t) => t.id !== editing?.id).map((t) => {
             const last = t.runs[0];
             return (
@@ -142,12 +142,14 @@ export function Scheduled() {
               </div>
             );
           })}
-        </div>
+        </div>}
         {!editing && !s.schedules.length && (
-          <div className="starters">
+          <div className="ideas">
             {IDEAS.map((idea) => (
               <button key={idea.name} onClick={() => setEditing(blank(idea))}>
-                <Icon.Plus size={16} /> <span>{idea.name}, {describe({ ...blank(), ...idea }).replace(/^(Every|Weekdays)/, (w) => w.toLowerCase())}</span>
+                <b>{idea.name}</b>
+                <span>{idea.prompt}</span>
+                <span className="when"><Icon.Clock size={14} /> {describe({ ...blank(), ...idea })}</span>
               </button>
             ))}
           </div>

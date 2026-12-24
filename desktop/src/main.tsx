@@ -1,9 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { Quick } from './components/Quick';
-import '@fontsource/space-grotesk/400.css';
-import '@fontsource/space-grotesk/500.css';
-import '@fontsource/space-grotesk/600.css';
+import '@fontsource-variable/inter/wght.css';
 import '@fontsource/pixelify-sans/600.css';
 import './styles/tokens.css';
 import './styles/base.css';

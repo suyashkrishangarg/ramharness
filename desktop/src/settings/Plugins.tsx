@@ -313,6 +313,7 @@ export function Plugins() {
             <div className="offers">
               {shown.map((offer) => (
                 <button key={offer.name} className="offer" title={offer.description} onClick={() => void inside(offer)}>
+                  <span className="tile" aria-hidden="true">{offer.name[0]?.toUpperCase()}</span>
                   <span className="main"><b>{offer.name}</b><span className="d">{offer.description}</span></span>
                   {offer.installed ? <Icon.Check size={16} className="tick" aria-label="Added" /> : <Icon.Plus size={16} />}
                 </button>

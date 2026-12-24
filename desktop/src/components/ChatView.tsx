@@ -15,14 +15,14 @@ import * as Icon from './icons';
 
 const STARTERS = [
   { icon: Icon.Book, label: 'Explain this project', prompt: 'Give me a tour of this project: what it does, how it is laid out, and where the main entry points are.' },
-  { icon: Icon.Tasks, label: 'Run the tests and fix what fails', prompt: 'Run the test suite, find what fails, and fix it. Tell me what you changed.' },
-  { icon: Icon.Eye, label: 'Review my uncommitted changes', prompt: '/review' },
+  { icon: Icon.Tasks, label: 'Fix failing tests', prompt: 'Run the test suite, find what fails, and fix it. Tell me what you changed.' },
+  { icon: Icon.Eye, label: 'Review my changes', prompt: '/review' },
 ];
 /** For a chat without a folder. */
 const LOOSE_STARTERS = [
-  { icon: Icon.Window, label: 'Make a small page or tool', prompt: 'Make a small web page I can keep: ' },
+  { icon: Icon.Window, label: 'Make a page or tool', prompt: 'Make a small web page I can keep: ' },
   { icon: Icon.Flow, label: 'Draw a diagram', prompt: 'Draw a diagram of ' },
-  { icon: Icon.File, label: 'Write or edit a document', prompt: 'Help me write ' },
+  { icon: Icon.File, label: 'Write a document', prompt: 'Help me write ' },
 ];
 
 function greeting(): string {
@@ -56,7 +56,7 @@ function ChatBar({ chat }: { chat: Chat }) {
           )}
         </>
       ) : (
-        <span className="crumb">{chat.temporary ? 'Temporary chat' : 'New chat'}</span>
+        <span className="crumb">{chat.temporary ? 'Temporary chat' : ''}</span>
       )}
       {id && title && chat.temporary && <span className="tag" title="It is deleted when you open another chat">Temporary</span>}
       <span className="spacer" data-tauri-drag-region />
@@ -163,24 +163,24 @@ export function ChatView() {
       {empty ? (
         <div className="hero">
           <div className="hero-inner">
-            <Scene />
             <h1>{chat.temporary ? 'Just for now' : greeting()}</h1>
             {chat.temporary && <p className="lead">This chat stays out of the list and is deleted when you open another one. Files it changes stay changed.</p>}
             {cards}
             <Composer chat={chat} hero focusKey={focusKey} />
             {!chat.model && !s.defaultRoute ? <Setup /> : <div className="starters">
               {last && (
-                <button onClick={() => void s.openSession(last.session_id)}>
-                  <Icon.Clock size={16} /> <span>Pick up “{s.titleFor(last.session_id)}”</span>
+                <button className="last" title="Go back to your last chat" onClick={() => void s.openSession(last.session_id)}>
+                  <Icon.Clock size={15} /> <span>Back to “{s.titleFor(last.session_id)}”</span>
                 </button>
               )}
-              {(project ? STARTERS : LOOSE_STARTERS).map((st) => (
+              {(project ? STARTERS : LOOSE_STARTERS).slice(0, last ? 2 : 3).map((st) => (
                 <button key={st.label} onClick={() => fill(st.prompt)}>
-                  <st.icon size={16} /> <span>{st.label}</span>
+                  <st.icon size={15} /> <span>{st.label}</span>
                 </button>
               ))}
             </div>}
           </div>
+          <Scene />
         </div>
       ) : (
         <>

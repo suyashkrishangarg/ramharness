@@ -23,6 +23,13 @@ We put ramharness next to OpenCode, Claude Code and Codex, gave all four the sam
 - **Reports and letters stay with their sources.** The agent is told to check each claim against them, and to add no fact or promise of its own.
 - **Word files can be changed like any other file.** The agent edits the text it read, in one step, and fonts, tables and headers stay as they were.
 
+**A new look for the desktop app**
+
+- One clear typeface, and page titles you can read at a glance.
+- **Everything about a message is in its box:** the folder, what the agent may do, and the model.
+- The new chat page is a message box over a landscape that ends in a sunset at night.
+- Lists of steps no longer show every blink of thought, the plugin list is easier to scan, and scheduled tasks start from cards.
+
 **New things it can do**
 
 - **Answer a command that asks something.** It can type into a command that is running.

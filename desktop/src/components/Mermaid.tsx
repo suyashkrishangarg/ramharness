@@ -15,7 +15,7 @@ async function draw(code: string, dark: boolean): Promise<string> {
     startOnLoad: false,
     securityLevel: 'strict',
     theme: 'base',
-    fontFamily: "'Space Grotesk', sans-serif",
+    fontFamily: "'Inter Variable', sans-serif",
     flowchart: { htmlLabels: false, curve: 'linear' },
     themeVariables: {
       darkMode: dark,

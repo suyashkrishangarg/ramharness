@@ -2,19 +2,20 @@
 
 .composer-wrap { width: min(var(--chat-w), 100%); margin: 0 auto; }
 .composer { position: relative; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--r-xl); box-shadow: var(--shadow); cursor: text; transition: border-color 0.12s; }
-.composer:focus-within { border-color: var(--faint); }
+.composer:focus-within { border-color: color-mix(in srgb, var(--muted) 55%, transparent); }
 .composer.drag { border: 1px dashed var(--accent-text); background: var(--accent-soft); }
-.composer textarea { display: block; width: 100%; resize: none; border: 0; outline: none; background: transparent; padding: 13px 16px 2px; max-height: 300px; line-height: 1.55; user-select: text; }
-.composer-bar { display: flex; align-items: center; padding: 4px 8px 8px; }
+.composer textarea { display: block; width: 100%; resize: none; border: 0; outline: none; background: transparent; padding: 15px 18px 4px; max-height: 300px; line-height: 1.55; user-select: text; }
+.composer-bar { display: flex; align-items: center; gap: 2px; padding: 6px 10px 10px; min-width: 0; }
+.composer-bar > * { min-width: 0; }
+.composer-bar .icon-btn, .composer-bar .send { flex: none; }
+.composer-bar .send { margin-left: 6px; }
 .composer-bar .icon-btn { width: 32px; height: 32px; }
 .send { width: 32px; height: 32px; border-radius: var(--r); display: grid; place-items: center; background: var(--accent); color: var(--on-accent); transition: background 0.12s; }
 .send:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 90%, var(--ink)); }
 .send:disabled { background: var(--sunk); color: var(--faint); }
 .send.stop, .send.stop:hover { background: var(--press); color: var(--text); }
 
-.under { display: flex; align-items: center; gap: 2px; padding: 5px 6px 0; min-height: 35px; }
-.under > * { min-width: 0; }
-.chip-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; max-width: 280px; padding: 0 8px; border-radius: var(--r-sm); font-size: 13px; color: var(--muted); transition: background 0.12s, color 0.12s; }
+.chip-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; max-width: 240px; padding: 0 9px; border-radius: var(--r-sm); font-size: var(--t-m); color: var(--muted); transition: background 0.12s, color 0.12s; }
 .chip-btn > svg { flex: none; }
 .chip-btn span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .chip-btn:hover, .chip-btn.open, .chip-btn[aria-expanded='true'] { background: var(--hover); color: var(--text); }

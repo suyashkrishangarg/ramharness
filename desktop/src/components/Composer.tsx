@@ -513,7 +513,25 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
         <div className="composer-bar">
           <input ref={fileInput} type="file" multiple hidden onChange={(e) => { void addFiles(e.target.files).then(() => { if (fileInput.current) fileInput.current.value = ''; }); }} />
           <Menu title="Add files, folders and more" side={hero ? 'down' : 'up'} width={250} items={addEntries}><Icon.Plus size={18} /></Menu>
+          {hero && (
+            <Menu className="chip-btn" title="The folder to work in" width={320} search={store.projects.length > 6 ? 'Find a folder' : undefined} items={() => projectEntries(chat)}>
+              <Icon.Folder size={15} />
+              <span>{project?.name ?? 'No folder'}{chat.worktree && ', new worktree'}</span>
+              <Icon.ChevronDown size={13} />
+            </Menu>
+          )}
+          <Menu className={`chip-btn ${chat.plan ? 'on' : ''}`} title="What the agent may do" side={hero ? 'down' : 'up'} width={370} items={() => modeEntries(chat)} open={menu === 'mode'} onOpen={(open) => setMenu(open ? 'mode' : null)}>
+            <ModeIcon size={15} />
+            <span>{chat.plan ? 'Plan first' : mode.label}</span>
+            <Icon.ChevronDown size={13} />
+          </Menu>
           <span className="grow" />
+          <ContextRing chat={chat} max={store.contextWindow(route)} />
+          <ModelPicker className="chip-btn" chat={chat} current={route} side={hero ? 'down' : 'up'} align="end" onPick={(r) => void store.setModel(chat, r)} open={menu === 'model'} onOpen={(open) => setMenu(open ? 'model' : null)}>
+            <span className="name">{modelName(route)}</span>
+            {effort && <span className="tuned">{effort}</span>}
+            <Icon.ChevronDown size={13} />
+          </ModelPicker>
           {WINDOWS && (
             <button
               className="icon-btn"
@@ -532,27 +550,6 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
             <button className="send" title={chat.busy ? 'Send now: it reads this at its next step' : 'Send'} disabled={!canSend} onClick={() => void submit()}><Icon.ArrowUp size={17} /></button>
           )}
         </div>
-      </div>
-      <div className="under">
-        {hero && (
-          <Menu className="chip-btn" title="The folder to work in" width={320} search={store.projects.length > 6 ? 'Find a folder' : undefined} items={() => projectEntries(chat)}>
-            <Icon.Folder size={15} />
-            <span>{project?.name ?? 'No folder'}{chat.worktree && ', new worktree'}</span>
-            <Icon.ChevronDown size={13} />
-          </Menu>
-        )}
-        <Menu className={`chip-btn ${chat.plan ? 'on' : ''}`} title="What the agent may do" side={hero ? 'down' : 'up'} width={370} items={() => modeEntries(chat)} open={menu === 'mode'} onOpen={(open) => setMenu(open ? 'mode' : null)}>
-          <ModeIcon size={15} />
-          <span>{chat.plan ? 'Plan first' : mode.label}</span>
-          <Icon.ChevronDown size={13} />
-        </Menu>
-        <span className="grow" />
-        <ContextRing chat={chat} max={store.contextWindow(route)} />
-        <ModelPicker className="chip-btn" chat={chat} current={route} side={hero ? 'down' : 'up'} align="end" onPick={(r) => void store.setModel(chat, r)} open={menu === 'model'} onOpen={(open) => setMenu(open ? 'model' : null)}>
-          <span className="name">{modelName(route)}</span>
-          {effort && <span className="tuned">{effort}</span>}
-          <Icon.ChevronDown size={13} />
-        </ModelPicker>
       </div>
     </div>
   );
