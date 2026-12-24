@@ -54,6 +54,8 @@ pub struct Skill {
     pub source: &'static str,
     /// Only a person may start it (`disable-model-invocation`).
     pub user_only: bool,
+    /// It runs in a subagent (`context: fork`), of this type if one is named.
+    pub fork: Option<Option<String>>,
 }
 
 /// A skill's `` !`command` `` lines, run when the skill is loaded.
@@ -208,11 +210,7 @@ impl Skills {
         let args = args.trim();
         let text = instructions(skill);
         let shell = crate::commands::shell_commands(&text);
-        let mut prompt = format!("Follow this skill.\n\n{}", text.replace(ARGUMENTS, args));
-        if !args.is_empty() && !text.contains(ARGUMENTS) {
-            prompt.push_str("\n\nWhat the user asked for: ");
-            prompt.push_str(args);
-        }
+        let prompt = format!("Follow this skill.\n\n{}", filled(&text, args));
         Some(crate::commands::Expansion {
             name: name.to_string(),
             args: args.to_string(),
@@ -221,6 +219,26 @@ impl Skills {
             shell,
             from_workspace: skill.source == "workspace",
         })
+    }
+
+    /// The arguments of the `task` call that a `skill` call for a forked
+    /// skill stands for; `None` for any other call.
+    pub fn forked(&self, arguments: &serde_json::Value) -> Option<serde_json::Value> {
+        let text = |key: &str| arguments.get(key).and_then(serde_json::Value::as_str);
+        if text("file").is_some() {
+            return None;
+        }
+        let name = text("name")?;
+        let skill = (self.skills.iter()).find(|skill| skill.name == name && !skill.user_only)?;
+        let agent = skill.fork.as_ref()?;
+        let mut task = json!({
+            "description": skill.name,
+            "prompt": filled(&instructions(skill), text("args").unwrap_or_default().trim()),
+        });
+        if let Some(agent) = agent {
+            task["subagent_type"] = json!(agent);
+        }
+        Some(task)
     }
 
     /// Answers a `skill` call: the skill's instructions, or one bundled file.
@@ -250,7 +268,10 @@ impl Skills {
             );
         }
         match file {
-            None => instructions(skill),
+            None => {
+                let args = arguments.get("args").and_then(serde_json::Value::as_str);
+                filled(&instructions(skill), args.unwrap_or_default().trim())
+            }
             Some(file) => bundled_file(skill, file),
         }
     }
@@ -377,7 +398,8 @@ pub fn skill_schema() -> ToolSchema {
             "type": "object",
             "properties": {
                 "name": {"type": "string", "description": "The skill's name, as listed."},
-                "file": {"type": "string", "description": "Optional file inside the skill folder."}
+                "file": {"type": "string", "description": "Optional file inside the skill folder."},
+                "args": {"type": "string", "description": "What the skill is asked to do, if its text does not say it all."}
             },
             "required": ["name"],
             "additionalProperties": false
@@ -438,6 +460,8 @@ fn load(dir: &Path) -> Option<Skill> {
         dir: dir.to_path_buf(),
         vars: Vec::new(),
         source: "builtin",
+        fork: (field(front, "context").as_deref() == Some("fork"))
+            .then(|| field(front, "agent").filter(|agent| !agent.is_empty())),
         user_only: field(front, "disable-model-invocation").is_some_and(|value| {
             matches!(
                 value.to_ascii_lowercase().as_str(),
@@ -513,6 +537,17 @@ fn one_line(text: &str, limit: usize) -> String {
     } else {
         text
     }
+}
+
+/// The instructions with what was asked in place of `$ARGUMENTS`, or after
+/// them.
+fn filled(text: &str, args: &str) -> String {
+    let mut filled = text.replace(ARGUMENTS, args);
+    if !args.is_empty() && !text.contains(ARGUMENTS) {
+        filled.push_str("\n\nWhat the user asked for: ");
+        filled.push_str(args);
+    }
+    filled
 }
 
 fn instructions(skill: &Skill) -> String {
@@ -715,6 +750,39 @@ mod tests {
         assert!(typed.prompt.contains("Release v2 now."), "{}", typed.prompt);
         assert_eq!(typed.shell, vec!["git status"]);
         assert!(typed.from_workspace);
+    }
+
+    #[test]
+    fn a_forked_skill_becomes_a_subagent_task_with_its_arguments() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        for (name, front, body) in [
+            (
+                "look",
+                "context: fork\nagent: explore",
+                "Look into $ARGUMENTS.",
+            ),
+            ("plain", "license: MIT", "Count the words."),
+        ] {
+            let text = format!("---\ndescription: d\n{front}\n---\n{body}");
+            write_skill(workspace.path(), ".ramharness/skills", name, &text);
+        }
+        let skills = Skills::discover(workspace.path(), None);
+        let task = skills
+            .forked(&json!({"name": "look", "args": "the parser"}))
+            .expect("a task");
+        assert_eq!(task["subagent_type"], "explore");
+        let prompt = task["prompt"].as_str().expect("prompt");
+        assert!(prompt.contains("Look into the parser."), "{prompt}");
+        assert_eq!(skills.forked(&json!({"name": "plain"})), None);
+        assert_eq!(
+            skills.forked(&json!({"name": "look", "file": "a.md"})),
+            None
+        );
+        let loaded = skills.answer(&json!({"name": "plain", "args": "of a.txt"}));
+        assert!(
+            loaded.ends_with("What the user asked for: of a.txt"),
+            "{loaded}"
+        );
     }
 
     #[test]

@@ -15,6 +15,7 @@ use std::time::Duration;
 use std::time::Instant;
 
 use ram_core::ToolStatus;
+use ram_sandbox::CancelToken;
 use serde_json::Value;
 use serde_json::json;
 use tokio::sync::Notify;
@@ -44,6 +45,14 @@ struct Watch {
 }
 pub const JOB_OUTPUT_TOOL: &str = "job_output";
 pub const JOB_STOP_TOOL: &str = "job_stop";
+pub const JOB_INPUT_TOOL: &str = "job_input";
+/// The argument that starts a command in the background with its input open.
+pub const INTERACTIVE_ARG: &str = "interactive";
+
+/// How long to wait for what an interactive command prints.
+const ANSWER_WAIT: Duration = Duration::from_secs(5);
+/// An answer is over when nothing more came for this long.
+const ANSWER_QUIET: Duration = Duration::from_millis(400);
 
 /// The longest `job_output` waits in one call.
 pub const MAX_WAIT: Duration = Duration::from_secs(600);
@@ -70,6 +79,8 @@ struct Job {
     peek: Option<Box<dyn Fn() -> Option<String> + Send>>,
     /// Set for a monitored job: its new lines go to the model.
     watch: Option<Watch>,
+    /// Set for an interactive job: its input and its output so far.
+    input: Option<CancelToken>,
 }
 
 #[derive(Default)]
@@ -148,6 +159,7 @@ impl Jobs {
                 stop: Some(Box::new(stop)),
                 peek,
                 watch: None,
+                input: None,
             });
             id
         };
@@ -181,6 +193,84 @@ impl Jobs {
                 offset: 0,
                 partial: String::new(),
             });
+        }
+    }
+
+    /// Lets [`Self::input`] write to job `id` through `token`.
+    pub fn open_input(&self, id: &str, token: CancelToken) {
+        if let Some(job) = self.lock().jobs.iter_mut().find(|job| job.id == id) {
+            job.input = Some(token);
+        }
+    }
+
+    /// The shell tool a job runs in, for the policy: what is typed into a
+    /// shell can do what a command can.
+    pub fn tool(&self, id: &str) -> Option<String> {
+        let inner = self.lock();
+        let job = inner.jobs.iter().find(|job| job.id == id)?;
+        Some(job.tool.clone())
+    }
+
+    /// Answers `job_input`: writes to a running interactive job and returns
+    /// what it printed since.
+    pub async fn input(&self, id: &str, text: &str, close: bool) -> Result<String, String> {
+        let token = {
+            let inner = self.lock();
+            let Some(job) = inner.jobs.iter().find(|job| job.id == id) else {
+                return Err(unknown(id));
+            };
+            if job.state != State::Running {
+                return Err(format!(
+                    "{id} already ended: {}. Read it with job_output.",
+                    state_word(&job.state)
+                ));
+            }
+            job.input.clone().ok_or_else(|| {
+                format!(
+                    "{id} takes no input.\nRemedy: stop it and start the command again with `{INTERACTIVE_ARG}` set to true."
+                )
+            })?
+        };
+        let before = token.tapped_since(0).map_or(0, |(_, total, _)| total);
+        let bytes = text.as_bytes().to_vec();
+        let writer = token.clone();
+        // A command that does not read can block the write.
+        let written = tokio::task::spawn_blocking(move || writer.write_input(&bytes, close));
+        match tokio::time::timeout(ANSWER_WAIT, written).await {
+            Ok(Ok(Ok(()))) => {}
+            Ok(Ok(Err(error))) => return Err(format!("could not write to {id}: {error}.")),
+            Ok(Err(_)) => return Err(format!("could not write to {id}.")),
+            Err(_) => return Err(format!("{id} does not read its input now.")),
+        }
+        Ok(format!("Sent. {}", self.printed(id, &token, before).await))
+    }
+
+    /// Waits a moment for what job `id` prints after its first `before`
+    /// bytes, until it is quiet again.
+    pub async fn printed(&self, id: &str, token: &CancelToken, before: u64) -> String {
+        let runs = || self.running().iter().any(|job| job == id);
+        let started = Instant::now();
+        let mut seen = before;
+        let mut last = Instant::now();
+        while started.elapsed() < ANSWER_WAIT && runs() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let total = (token.tapped_since(before)).map_or(before, |(_, total, _)| total);
+            if total != seen {
+                seen = total;
+                last = Instant::now();
+            }
+            if seen > before && last.elapsed() >= ANSWER_QUIET {
+                break;
+            }
+        }
+        let new = (token.tapped_since(before)).map_or(String::new(), |(new, _, _)| new);
+        let state = match runs() {
+            true => "is running",
+            false => "ended; read its result with job_output",
+        };
+        match new.trim().is_empty() {
+            true => format!("{id} {state} and has printed nothing."),
+            false => format!("{id} {state}. It printed:\n{}", last_lines(&new, 200)),
         }
     }
 
@@ -331,6 +421,13 @@ impl Jobs {
         format!("{id} stopped.")
     }
 
+    /// Stops every running job.
+    pub fn stop_all(&self) {
+        for id in self.running() {
+            self.stop(&id);
+        }
+    }
+
     fn list(&self) -> String {
         let inner = self.lock();
         if inner.jobs.is_empty() {
@@ -449,6 +546,13 @@ pub fn with_monitor(mut schema: ToolSchema) -> ToolSchema {
                 "description": "Run the command in the background and stream it to you: each new line it prints reaches you before your next step, so you need not poll job_output. Use it to watch a log, a build, a test run or a server."
             }),
         );
+        properties.insert(
+            INTERACTIVE_ARG.to_string(),
+            json!({
+                "type": "boolean",
+                "description": "Run the command in the background with its input open, and answer its questions with job_input. Otherwise a command reads an empty input."
+            }),
+        );
     }
     schema
 }
@@ -461,9 +565,9 @@ pub fn offers_background(schema: &ToolSchema) -> bool {
         .is_some()
 }
 
-/// Whether `name` is `job_output` or `job_stop`.
+/// Whether `name` is one of the tools for jobs.
 pub fn is_job_tool(name: &str) -> bool {
-    name == JOB_OUTPUT_TOOL || name == JOB_STOP_TOOL
+    [JOB_OUTPUT_TOOL, JOB_STOP_TOOL, JOB_INPUT_TOOL].contains(&name)
 }
 
 pub fn job_tools() -> Vec<ToolSchema> {
@@ -488,6 +592,21 @@ pub fn job_tools() -> Vec<ToolSchema> {
                 "type": "object",
                 "properties": {"id": {"type": "string", "description": "The job id."}},
                 "required": ["id"],
+                "additionalProperties": false
+            }),
+        },
+        ToolSchema {
+            name: JOB_INPUT_TOOL.to_string(),
+            description: "Type into a background command started with interactive, and get what it prints in answer."
+                .to_string(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "The job id."},
+                    "text": {"type": "string", "description": "What to type; Enter is added."},
+                    "close": {"type": "boolean", "description": "End the input after the text."}
+                },
+                "required": ["id", "text"],
                 "additionalProperties": false
             }),
         },

@@ -1025,7 +1025,11 @@ impl ToolDispatcher {
         request: &ShellRequest,
         cancel: Option<&CancelToken>,
     ) -> Result<(String, bool, Option<ToolMetadata>, Option<ToolFailure>), ToolFailure> {
-        let outcome = match self.execute_via_stdin(request, cancel)? {
+        let open = cancel.filter(|token| token.wants_input());
+        let outcome = match match open {
+            Some(token) => self.execute_with_input(request, token)?,
+            None => self.execute_via_stdin(request, cancel)?,
+        } {
             Some(outcome) => outcome,
             None => {
                 let spec = request
@@ -1080,6 +1084,27 @@ impl ToolDispatcher {
                 program,
             );
         }
+    }
+
+    /// Runs a command whose input stays open, so that it can be answered
+    /// while it runs. `None` when the backend cannot.
+    fn execute_with_input(
+        &self,
+        request: &ShellRequest,
+        token: &CancelToken,
+    ) -> Result<Option<CommandOutcome>, ToolFailure> {
+        let spec = request
+            .shell
+            .command(&request.script, &request.cwd, request.timeout)?;
+        let Some(started) = self.backend.prestart(&spec, &self.policy) else {
+            token.open_input(None);
+            return Ok(None);
+        };
+        let mut process = started.map_err(backend_failure)?;
+        token.open_input(process.take_input());
+        let outcome = process.wait(request.timeout, token);
+        token.open_input(None);
+        outcome.map(Some).map_err(backend_failure)
     }
 
     /// Runs a shell that reads its script from stdin (see [`crate::standby`]).

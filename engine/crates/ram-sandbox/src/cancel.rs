@@ -21,6 +21,26 @@ pub const TAP_BYTES: usize = 16 * 1024;
 pub struct CancelToken {
     cancelled: Arc<AtomicBool>,
     tap: Option<Arc<Mutex<Tap>>>,
+    input: Option<Arc<Mutex<Input>>>,
+}
+
+/// The standard input of a command that can be written to while it runs.
+#[derive(Default)]
+enum Input {
+    #[default]
+    NotStarted,
+    Open(Box<dyn std::io::Write + Send>),
+    Closed,
+}
+
+impl std::fmt::Debug for Input {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::NotStarted => "NotStarted",
+            Self::Open(_) => "Open",
+            Self::Closed => "Closed",
+        })
+    }
 }
 
 /// A tap's kept bytes, and how many it was ever given.
@@ -40,7 +60,53 @@ impl CancelToken {
         Self {
             cancelled: Arc::default(),
             tap: Some(Arc::default()),
+            input: None,
         }
+    }
+
+    /// Asks for the command's input to stay open for [`Self::write_input`].
+    pub fn with_input(mut self) -> Self {
+        self.input = Some(Arc::default());
+        self
+    }
+
+    /// Whether the command's input should stay open.
+    pub fn wants_input(&self) -> bool {
+        self.input.is_some()
+    }
+
+    /// Hands over the started command's input; `None` when it has none.
+    pub fn open_input(&self, writer: Option<Box<dyn std::io::Write + Send>>) {
+        if let Some(input) = &self.input {
+            *lock(input) = writer.map_or(Input::Closed, Input::Open);
+        }
+    }
+
+    /// Writes to the command's input, and closes it when `close` is set.
+    /// Blocks while the command does not read, and for a few seconds while it
+    /// starts.
+    pub fn write_input(&self, bytes: &[u8], close: bool) -> std::io::Result<()> {
+        let Some(input) = &self.input else {
+            return Err(std::io::Error::other("its input was not kept open"));
+        };
+        for _ in 0..80 {
+            if !matches!(*lock(input), Input::NotStarted) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let mut input = lock(input);
+        let Input::Open(writer) = &mut *input else {
+            return Err(std::io::Error::other(match &*input {
+                Input::NotStarted => "it has not started yet",
+                _ => "its input is closed",
+            }));
+        };
+        let written = writer.write_all(bytes).and_then(|()| writer.flush());
+        if close || written.is_err() {
+            *input = Input::Closed;
+        }
+        written
     }
 
     /// Whether this token carries an output tap.
@@ -104,6 +170,12 @@ impl CancelToken {
     }
 }
 
+fn lock(input: &Mutex<Input>) -> std::sync::MutexGuard<'_, Input> {
+    input
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Reads a stream to its end; with a tap, each chunk is also copied there as
 /// it arrives, so a background job's output can be read while it runs.
 pub(crate) fn read_to_end(
@@ -142,6 +214,25 @@ mod tests {
         assert!(clone.is_cancelled());
         token.cancel();
         assert!(clone.is_cancelled());
+    }
+
+    #[test]
+    fn input_goes_to_the_command_until_it_is_closed() {
+        assert!(CancelToken::new().write_input(b"x", false).is_err());
+        let token = CancelToken::with_output_tap().with_input();
+        let (reader, writer) = std::io::pipe().expect("pipe");
+        let command = token.clone();
+        let started = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            command.open_input(Some(Box::new(writer)));
+        });
+        token
+            .write_input(b"one\n", false)
+            .expect("waits for the start");
+        token.write_input(b"two\n", true).expect("open");
+        started.join().expect("started");
+        assert_eq!(std::io::read_to_string(reader).expect("read"), "one\ntwo\n");
+        assert!(token.write_input(b"three", false).is_err());
     }
 
     #[test]

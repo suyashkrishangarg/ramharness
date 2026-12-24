@@ -36,22 +36,6 @@ impl ToolClass {
             Self::Browser => "browser",
         }
     }
-
-    pub fn is_read_only(self) -> bool {
-        matches!(self, Self::ReadOnly)
-    }
-
-    pub fn is_write(self) -> bool {
-        matches!(self, Self::Write | Self::Forge)
-    }
-
-    pub fn is_exec(self) -> bool {
-        matches!(self, Self::Exec | Self::Hook)
-    }
-
-    pub fn is_extension(self) -> bool {
-        matches!(self, Self::Mcp | Self::Plugin | Self::Browser)
-    }
 }
 
 /// One tool's public definition.

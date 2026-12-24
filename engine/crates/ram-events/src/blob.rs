@@ -122,14 +122,6 @@ impl BlobStore {
             Ok(false)
         }
     }
-
-    /// Deletes the entire blob store directory.
-    pub fn purge(&self) -> Result<(), EventLogError> {
-        if self.root.exists() {
-            std::fs::remove_dir_all(&self.root)?;
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]

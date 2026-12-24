@@ -244,8 +244,8 @@ undone. Install the `.vsix` from the release with
 |---|---|
 | `read`, `write`, `edit`, `apply_patch` | Read files, write new ones, edit with exact-match replacement, apply multi-file patches transactionally. `write` refuses to overwrite a file the agent has not read (ADR 0033) |
 | `glob`, `grep`, `list_dir` | Find files and text |
-| `bash`, `pwsh` | Run commands in the sandbox. Options: `run_in_background`, `monitor` |
-| `job_output`, `job_stop` | Read and stop background commands |
+| `bash`, `pwsh` | Run commands in the sandbox. Options: `run_in_background`, `monitor`, `interactive` |
+| `job_output`, `job_stop`, `job_input` | Read, stop and type into background commands |
 | `notebook_edit` | Edit Jupyter notebook cells (ADR 0035) |
 | `todo_write` | Keep a visible task list |
 | `task`, `send_message` | Start a subagent, or continue a finished one (ADR 0020) |
@@ -537,6 +537,8 @@ Fields we do not read yet are listed in [claude-code-study.md](claude-code-study
 
 - **Background commands.** `bash` and `pwsh` with `run_in_background: true` return at once.
   `job_output` reads the output, and `job_stop` stops the command (ADR 0022).
+  With `interactive: true` the command's input stays open and `job_input` types into it, for a program that asks
+  questions. What is typed is checked like a command (ADR 0069).
 - **Commands that take too long** are not stopped. After `timeout_ms` (two minutes by default) a command
   goes on in the background, for ten minutes at most, and the agent works on or waits for it.
 - **Live output.** With `monitor: true`, the command's new output lines reach the agent before

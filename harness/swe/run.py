@@ -3,7 +3,7 @@ by the project's own tests.
 
     python run.py prepare --cache DIR --repos sympy django --sample 30
     python run.py run     --cache DIR --exe ramharness=ramharness.exe --out results
-    python run.py report  results/ramharness results/opencode results/claude
+    python run.py report  results/ramharness results/opencode results/claude results/codex
 
 `prepare` picks the tasks (a seeded sample, chosen before any harness runs) and keeps those whose
 tests fail before the reference fix and pass after it on this computer. See README.md.
@@ -35,7 +35,7 @@ REPOS = {
     "django": {"repo": "django/django", "needs": ["asgiref", "pytz", "sqlparse", "tzdata"]},
 }
 PYTHON = "3.9"
-HARNESSES = ["ramharness", "opencode", "claude"]
+HARNESSES = ["ramharness", "opencode", "claude", "codex"]
 SEED = 20261222
 AGENT_TIMEOUT = 1800
 TEST_TIMEOUT = 900
@@ -267,14 +267,14 @@ def npm_exe(name: str, *inside: str) -> str:
     return str(exe) if Path(found).suffix.lower() in (".cmd", ".bat", "") and exe.exists() else found
 
 
-ADD_ONS = (".trail", ".ramharness", ".opencode", ".claude")
+ADD_ONS = (".trail", ".ramharness", ".opencode", ".claude", ".codex")
 
 
 def bare(home: Path, workspace: Path, env: dict) -> None:
     """Each harness runs as it ships. Whatever this computer's user added to one of them (skills,
     plugins, hooks, memory, settings) stays out, or the numbers would be about the add-on."""
     for name in list(env):
-        if name.startswith(("RAMHARNESS_", "OPENCODE", "CLAUDE")):
+        if name.startswith(("RAMHARNESS_", "OPENCODE", "CLAUDE", "CODEX", "OPENAI")):
             del env[name]
     if any(home.iterdir()):
         raise RuntimeError(f"{home} is not empty")
@@ -315,6 +315,18 @@ def command_for(args, harness: str, workspace: Path, url: str, prompt: str, env:
         )
         exe = named or npm_exe("opencode", "@opencode", "cli", "bin", "opencode.exe")
         return [exe, "run", "--standalone", "--format", "json", "--model", f"bench/{args.model}", prompt]
+    if harness == "codex":
+        env.update(CODEX_HOME=str(home / ".codex"), BENCH_KEY="bench")
+        (home / ".codex").mkdir()
+        exe = named or npm_exe("codex", "@openai", "codex", "bin", "codex.exe")
+        # Its Windows sandbox needs an administrator to set it up, so it runs without, as Claude Code does.
+        settings = {
+            "model_provider": "bench", "model_context_window": args.context, "web_search": "disabled",
+            "model_providers.bench": {"name": "bench", "base_url": f"{url}/v1", "env_key": "BENCH_KEY", "wire_api": "responses"},
+            "analytics.enabled": False, "check_for_update_on_startup": False,
+        }
+        return [exe, "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "--model", args.model,
+                *[part for name, value in settings.items() for part in ("-c", f"{name}={toml(value)}")], "--", prompt]
     for name in list(env):
         if name.startswith(("ANTHROPIC_", "CLAUDE")):
             del env[name]
@@ -326,6 +338,12 @@ def command_for(args, harness: str, workspace: Path, url: str, prompt: str, env:
     exe = named or npm_exe("claude", "@anthropic-ai", "claude-code", "bin", "claude.exe")
     return [exe, "-p", "--dangerously-skip-permissions", "--output-format", "stream-json", "--verbose",
             "--model", args.model, "--disallowedTools", "WebFetch,WebSearch", "--", prompt]
+
+
+def toml(value) -> str:
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{name} = {toml(inner)}" for name, inner in value.items()) + "}"
+    return json.dumps(value)
 
 
 def stop_tree(process: subprocess.Popen) -> None:

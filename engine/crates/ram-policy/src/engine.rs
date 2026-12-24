@@ -366,16 +366,6 @@ impl PolicyDecision {
         }
     }
 
-    pub fn with_token(mut self, token: CapabilityToken) -> Self {
-        self.token = Some(token);
-        self
-    }
-
-    pub fn with_suggestion(mut self, suggestion: Option<Rule>) -> Self {
-        self.suggestion = suggestion;
-        self
-    }
-
     pub fn is_allowed(&self) -> bool {
         self.decision == Decision::Allow
     }

@@ -494,16 +494,6 @@ struct EmbeddingItem {
     embedding: Vec<f32>,
 }
 
-/// Builds the local provider.
-pub fn local_provider() -> HashEmbedding {
-    HashEmbedding::new()
-}
-
-/// Builds the NIM provider from the environment.
-pub fn nim_provider_from_env() -> Result<NimEmbedding, RagError> {
-    NimEmbedding::from_env()
-}
-
 #[cfg(test)]
 mod tests {
     use pretty_assertions::assert_eq;

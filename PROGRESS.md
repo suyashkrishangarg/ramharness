@@ -2811,3 +2811,7 @@ At every checkpoint:
   later turns (ADR 0068). DeepSeek refuses a conversation without it, so every second message failed there.
   A skill keeps up to 1,024 characters of description while the list has room, and one without any is listed by its
   first words.
+- Also for the next release: the agent can type into a running command (`interactive`, `job_input`, ADR 0069), asked about
+  like any command. `ramharness exec` ends at once when a background command is still running; it could wait ten minutes.
+  A skill with `context: fork` runs as a subagent's task, and the model can pass a skill arguments. Twenty public
+  functions nobody called are gone. The benchmark can run Codex, and no longer drops Claude Code's thinking.

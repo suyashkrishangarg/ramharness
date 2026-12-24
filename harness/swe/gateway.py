@@ -2,7 +2,8 @@
 settings and one token count.
 
 `http://127.0.0.1:PORT/<run>/v1/...` takes the OpenAI Chat Completions format (ramharness,
-OpenCode) and the Anthropic Messages format (Claude Code). For each call it
+OpenCode), the Anthropic Messages format (Claude Code) and the OpenAI Responses format (Codex).
+The model's thinking goes to each harness and comes back as each harness sends it. For each call it
 
 - replaces the model and the sampling settings with the benchmark's own, whatever was asked;
 - queues the calls of all harnesses together, a few at a time, and tries again on a rate limit or
@@ -79,6 +80,9 @@ def to_chat(body: dict) -> dict:
             out = {"role": "assistant", "content": text_of(blocks) or None}
             if calls:
                 out["tool_calls"] = calls
+            thought = "\n".join(b["thinking"] for b in blocks if b["type"] == "thinking")
+            if thought:
+                out["reasoning_content"] = thought
             messages.append(out)
             continue
         # A tool's answer comes before anything else the user message says.
@@ -127,7 +131,7 @@ class ToAnthropic:
     def __init__(self, model: str):
         self.model = model
         self.index = -1
-        self.open: object = None  # "text", or the index of a tool call
+        self.open: object = None  # "thinking", "text", or the index of a tool call
         self.stop = "end_turn"
         self.usage: dict = {}
 
@@ -138,6 +142,8 @@ class ToAnthropic:
             "usage": {"input_tokens": 0, "output_tokens": 0}}}
 
     def _close(self):
+        if self.open == "thinking":
+            yield "content_block_delta", {"index": self.index, "delta": {"type": "signature_delta", "signature": "bench"}}
         if self.open is not None:
             yield "content_block_stop", {"index": self.index}
             self.open = None
@@ -153,6 +159,12 @@ class ToAnthropic:
             self.usage = chunk["usage"]
         for choice in chunk.get("choices") or []:
             delta = choice.get("delta") or {}
+            thought = delta.get("reasoning_content") or delta.get("reasoning")
+            if thought:
+                if self.open != "thinking":
+                    yield from self._begin("thinking", {"type": "thinking", "thinking": "", "signature": ""})
+                yield "content_block_delta", {"index": self.index, "delta": {
+                    "type": "thinking_delta", "thinking": thought}}
             if delta.get("content"):
                 if self.open != "text":
                     yield from self._begin("text", {"type": "text", "text": ""})
@@ -195,6 +207,133 @@ def to_message(answer: dict, model: str) -> dict:
     }
 
 
+# ---- OpenAI Responses -> Chat Completions --------------------------------------
+
+def said_in(content) -> str:
+    if isinstance(content, str):
+        return content
+    return "\n".join(p.get("text", "") for p in content or [] if "text" in p)
+
+
+def flat_tools(tools: list[dict]):
+    """(name for the model, name and namespace for the client, tool) of each tool that runs at the client."""
+    for tool in tools or []:
+        if tool.get("type") == "namespace":
+            for name, own, inner in flat_tools(tool.get("tools")):
+                yield f"{tool['name']}__{name}", (own[0], tool["name"]), inner
+        elif tool.get("type") in ("function", "custom"):
+            yield tool["name"], (tool["name"], None), tool
+
+
+def responses_to_chat(body: dict) -> dict:
+    messages = [{"role": "system", "content": body["instructions"]}] if body.get("instructions") else []
+
+    def assistant() -> dict:
+        """The assistant message under way: thinking, words and calls of one answer go together."""
+        if not messages or messages[-1]["role"] != "assistant":
+            messages.append({"role": "assistant", "content": None})
+        return messages[-1]
+
+    given = body.get("input") or []
+    for item in [{"type": "message", "role": "user", "content": given}] if isinstance(given, str) else given:
+        kind = item.get("type", "message")
+        if kind == "message" and item["role"] == "assistant":
+            answer = assistant()
+            answer["content"] = "\n".join(filter(None, (answer["content"], said_in(item["content"]))))
+        elif kind == "message":
+            parts = item["content"] if isinstance(item["content"], list) else []
+            pictures = [{"type": "image_url", "image_url": {"url": p["image_url"]}} for p in parts if p.get("type") == "input_image"]
+            text = said_in(item["content"])
+            messages.append({"role": "user" if item["role"] == "user" else "system",
+                             "content": [{"type": "text", "text": text}, *pictures] if pictures else text})
+        elif kind == "reasoning":
+            # A new answer starts with its thinking.
+            messages.append({"role": "assistant", "content": None, "reasoning_content": item.get("encrypted_content") or ""})
+        elif kind in ("function_call", "custom_tool_call"):
+            space = item.get("namespace")
+            arguments = item["arguments"] if kind == "function_call" else json.dumps({"input": item["input"]})
+            assistant().setdefault("tool_calls", []).append({"id": item["call_id"], "type": "function", "function": {
+                "name": f"{space}__{item['name']}" if space else item["name"], "arguments": arguments}})
+        elif kind in ("function_call_output", "custom_tool_call_output"):
+            messages.append({"role": "tool", "tool_call_id": item["call_id"], "content": said_in(item["output"])})
+    chat = {"messages": messages, "stream": bool(body.get("stream"))}
+    tools = [
+        {"type": "function", "function": {
+            "name": name, "description": tool.get("description", ""),
+            "parameters": tool.get("parameters") or {
+                "type": "object", "properties": {"input": {"type": "string"}}, "required": ["input"]}}}
+        for name, _, tool in flat_tools(body.get("tools"))
+    ]
+    if tools:
+        chat["tools"] = tools
+    return chat
+
+
+class ToResponses:
+    """Turns a Chat Completions stream into the events of a Responses stream."""
+
+    def __init__(self, body: dict):
+        self.names = {name: (*own, tool["type"]) for name, own, tool in flat_tools(body.get("tools"))}
+        self.id, self.thought, self.text, self.calls, self.usage = f"resp_{uuid.uuid4().hex}", "", "", {}, {}
+        self.message = f"msg_{uuid.uuid4().hex}"
+        self.length = False
+
+    def start(self):
+        yield "response.created", {"response": {"id": self.id, "status": "in_progress", "output": []}}
+
+    def feed(self, chunk: dict):
+        self.usage = chunk.get("usage") or self.usage
+        for choice in chunk.get("choices") or []:
+            delta = choice.get("delta") or {}
+            self.thought += delta.get("reasoning_content") or delta.get("reasoning") or ""
+            if delta.get("content"):
+                if not self.text:
+                    yield "response.output_item.added", {"output_index": 0, "item": {
+                        "type": "message", "id": self.message, "role": "assistant", "content": []}}
+                self.text += delta["content"]
+                yield "response.output_text.delta", {
+                    "item_id": self.message, "output_index": 0, "content_index": 0, "delta": delta["content"]}
+            for call in delta.get("tool_calls") or []:
+                kept = self.calls.setdefault(call.get("index", 0), {"id": "", "name": "", "arguments": ""})
+                kept["id"] = kept["id"] or call.get("id") or ""
+                fn = call.get("function") or {}
+                kept["name"] += fn.get("name") or ""
+                kept["arguments"] += fn.get("arguments") or ""
+            self.length |= choice.get("finish_reason") == "length"
+
+    def end(self):
+        items = []
+        if self.thought:
+            items.append({"type": "reasoning", "id": f"rs_{uuid.uuid4().hex}", "summary": [], "encrypted_content": self.thought})
+        if self.text:
+            items.append({"type": "message", "id": self.message, "role": "assistant", "status": "completed",
+                          "content": [{"type": "output_text", "text": self.text, "annotations": []}]})
+        for call in self.calls.values():
+            name, space, kind = self.names.get(call["name"], (call["name"], None, "function"))
+            item = {"id": f"fc_{uuid.uuid4().hex}", "call_id": call["id"] or f"call_{uuid.uuid4().hex}", "name": name, "status": "completed"}
+            if space:
+                item["namespace"] = space
+            if kind == "custom":
+                try:
+                    given = json.loads(call["arguments"])["input"]
+                except (ValueError, KeyError, TypeError):
+                    given = call["arguments"]
+                items.append({"type": "custom_tool_call", "input": given, **item})
+            else:
+                items.append({"type": "function_call", "arguments": call["arguments"] or "{}", **item})
+        for index, item in enumerate(items):
+            yield "response.output_item.done", {"output_index": index, "item": item}
+        usage = self.usage
+        done = {"id": self.id, "status": "incomplete" if self.length else "completed", "output": items, "usage": {
+            "input_tokens": usage.get("prompt_tokens") or 0, "output_tokens": usage.get("completion_tokens") or 0,
+            "total_tokens": usage.get("total_tokens") or 0,
+            "input_tokens_details": {"cached_tokens": (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0},
+            "output_tokens_details": {"reasoning_tokens": 0}}}
+        if self.length:
+            done["incomplete_details"] = {"reason": "max_output_tokens"}
+        yield "response.incomplete" if self.length else "response.completed", {"response": done}
+
+
 # ---- the server --------------------------------------------------------------
 
 class Gateway:
@@ -225,6 +364,8 @@ class Gateway:
                     self.answer(200, {"input_tokens": len(json.dumps(body)) // 4})
                 elif path.endswith("/messages"):
                     gateway.messages(self, run, body)
+                elif path.endswith("/responses"):
+                    gateway.responses(self, run, body)
                 elif path.endswith("/chat/completions"):
                     gateway.chat(self, run, body)
                 else:
@@ -436,6 +577,26 @@ class Gateway:
             for chunk in self.chunks(run, response):
                 send(b"data: " + json.dumps(chunk).encode() + b"\n\n")
             send(b"data: [DONE]\n\n")
+
+    def responses(self, handler, run: str, body: dict) -> None:
+        response = self.begin(handler, run, responses_to_chat({**body, "stream": True}))
+        out = self.sender(handler)
+
+        def send(events):
+            for kind, value in events:
+                out(f"event: {kind}\ndata: {json.dumps({'type': kind, **value})}\n\n".encode())
+
+        if isinstance(response, tuple):
+            detail = response[1].get("error") or {}
+            message = detail.get("message") if isinstance(detail, dict) else str(detail)
+            return send([("response.failed", {"response": {"id": "", "status": "failed", "error": {
+                "code": "invalid_prompt", "message": message or "no answer"}}})])
+        with self.reading(run, response):
+            turn = ToResponses(body)
+            send(turn.start())
+            for chunk in self.chunks(run, response):
+                send(turn.feed(chunk))
+            send(turn.end())
 
     def messages(self, handler, run: str, body: dict) -> None:
         response = self.begin(handler, run, to_chat(body))

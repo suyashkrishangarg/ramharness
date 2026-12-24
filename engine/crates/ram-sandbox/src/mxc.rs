@@ -789,6 +789,10 @@ impl Prestarted for MxcPrestarted {
         // Dropping `stdin` closes it: the process reads to its end.
     }
 
+    fn take_input(&mut self) -> Option<Box<dyn Write + Send>> {
+        self.stdin.take()
+    }
+
     fn wait(
         self: Box<Self>,
         timeout: Duration,

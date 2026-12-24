@@ -67,6 +67,10 @@ pub trait Prestarted: Send {
     /// received no complete input, so a caller can safely start another.
     fn send(&mut self, input: &[u8]) -> std::io::Result<()>;
 
+    /// Takes stdin, to be written to while the process runs. Use this or
+    /// [`Self::send`], not both.
+    fn take_input(&mut self) -> Option<Box<dyn std::io::Write + Send>>;
+
     /// Waits for exit like [`SandboxBackend::execute_cancellable`]. `timeout`
     /// counts from this call, not from the start; the reported duration too.
     fn wait(

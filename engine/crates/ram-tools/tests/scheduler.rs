@@ -230,21 +230,16 @@ fn results_return_in_call_order_when_later_calls_finish_first() {
         assert_eq!(result.call_id, format!("call-{index}"));
     }
     let events = recorder.events();
-    let first_end = events
-        .iter()
-        .position(|event| event.starts_with("end:"))
-        .expect("an end event");
-    let last_end = events
-        .iter()
-        .rposition(|event| event.starts_with("end:"))
-        .expect("an end event");
-    assert_eq!(
-        events[first_end], "end:call-7",
-        "the latest call should finish first: {events:?}"
-    );
-    assert_eq!(
-        events[last_end], "end:call-0",
-        "the earliest call should finish last: {events:?}"
+    // Which of two neighbours ends first is up to a busy computer.
+    let end = |event: &str| {
+        events
+            .iter()
+            .position(|seen| seen == event)
+            .expect("an end event")
+    };
+    assert!(
+        end("end:call-7") < end("end:call-0"),
+        "the latest call should finish before the earliest: {events:?}"
     );
 }
 

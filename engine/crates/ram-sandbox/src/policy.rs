@@ -176,12 +176,6 @@ impl SandboxPolicy {
         self
     }
 
-    /// Runs the child attached to a pseudo-terminal instead of pipes.
-    pub fn with_pty(mut self, pty: bool) -> Self {
-        self.pty = pty;
-        self
-    }
-
     /// The only root a caller should treat as "the workspace".
     pub fn primary_writable_root(&self) -> Option<&Path> {
         self.writable_roots.first().map(PathBuf::as_path)

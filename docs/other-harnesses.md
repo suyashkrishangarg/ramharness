@@ -34,12 +34,12 @@ our own code and words, and test each one before it stays.
 | OpenCode shows the closest lines when an edit does not match | Yes | |
 | Not seen in the parts we read: a syntax check after an edit | Only with a language server | Also without one (after v0.4.15, ADR 0067) |
 | OpenCode sends earlier thinking back | Within a turn, since v0.4.11 | In later turns too (after v0.4.15, ADR 0068). DeepSeek refused a second message without it |
-| OpenCode starts a tool while the reply is still coming in | After the whole reply | Open. Saves time only when a reply has several calls |
+| OpenCode starts a tool while the reply is still coming in | After the whole reply | No: it helps only a reply with several calls, and the ones that can start early take milliseconds |
 | OpenCode writes the summary ahead, in the background | The turn waits | No: it saves one short wait in a long chat, and is paid for in vain when the chat ends first |
-| Codex can type into a running command | No | Open: a program that asks a question must be started again |
+| Codex can type into a running command | No | `interactive` and `job_input` (after v0.4.15, ADR 0069) |
 | Codex takes a snapshot of the user's shell set-up once | To check | Open |
 | Codex learns from old chats in the background | The agent writes notes itself | Later: costs tokens nobody asked for |
-| OpenCode and Codex let a model write a small program that calls tools | No | Later |
+| OpenCode and Codex let a model write a small program that calls tools | No | Open. On by default in OpenCode 2.6, for MCP tools and web requests; our shell does the rest |
 | Extra prompts for GPT, Claude, Kimi and others | None, by choice: one general prompt | No |
 | Keep a cache warm between messages, or warm it up at the start | No | Later: costs requests |
 | Nothing found against a model that repeats itself | Notes, then a stop | We are ahead |
@@ -98,8 +98,7 @@ These are observations in our own words. Its prompts are Anthropic's text, so we
 
 ## Open, most promising first
 
-1. Type into a running command.
-2. Start tools while the reply is still coming in.
+1. A program that calls MCP tools, offered only when there are any.
 
 Checked: in our requests what never changes stands first. The date, the folder's contents and the notes come last in the
 instructions and are read once per session.

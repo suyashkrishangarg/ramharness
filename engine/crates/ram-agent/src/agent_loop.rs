@@ -779,11 +779,6 @@ impl AgentLoop {
         self
     }
 
-    pub fn with_schedule(mut self, schedule: ScheduleOptions) -> Self {
-        self.schedule = schedule;
-        self
-    }
-
     /// The context window to work within: the profile's, or less when the
     /// model said it takes less.
     fn window(&self) -> u64 {
@@ -1644,6 +1639,7 @@ impl AgentLoop {
             let mut internal: Vec<Option<String>> = Vec::with_capacity(reply.tool_calls.len());
             // Pictures `view_image` shows after this step's results.
             let mut images: Vec<(String, String)> = Vec::new();
+            let mut calls = reply.tool_calls.clone();
             // A call that moves the session runs alone in its step.
             let mover = reply.tool_calls.iter().position(|call| {
                 self.external
@@ -1718,6 +1714,17 @@ impl AgentLoop {
                 if call.name == crate::skills::SKILL_TOOL && self.profile.allows(&call.name) {
                     let arguments =
                         serde_json::from_str::<Value>(&call.arguments).unwrap_or(Value::Null);
+                    // A forked skill is a subagent's task. One with shell
+                    // lines is loaded here, where they can run.
+                    if let Some(task) = self.profile.skills.forked(&arguments)
+                        && self.has_external(SUBAGENT_TOOL)
+                        && self.profile.skills.shell(&arguments).is_none()
+                    {
+                        calls[index].name = SUBAGENT_TOOL.to_string();
+                        calls[index].arguments = task.to_string();
+                        internal.push(None);
+                        continue;
+                    }
                     if let (Some(monitors), Some(name)) = (
                         &self.monitors,
                         arguments.get("name").and_then(Value::as_str),
@@ -1817,7 +1824,7 @@ impl AgentLoop {
             }
             let (results, shown) = self
                 .run_tools(
-                    &reply.tool_calls,
+                    &calls,
                     &internal,
                     meter.as_deref(),
                     &mut guards,
@@ -2481,6 +2488,60 @@ impl AgentLoop {
         Ok(true)
     }
 
+    /// Whether a tool from outside the dispatcher is offered under `name`.
+    fn has_external(&self, name: &str) -> bool {
+        self.profile.offers(name) && self.external.iter().any(|external| external.handles(name))
+    }
+
+    /// Runs a `job_input` call. What is typed may be a command, so it goes
+    /// through the policy as one.
+    async fn type_into_job(
+        &self,
+        call: &ModelToolCall,
+        arguments: &Value,
+        preset: Option<HookPermission>,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<(ToolStatus, String), CoreError> {
+        let text = |key: &str| arguments.get(key).and_then(Value::as_str);
+        let (Some(id), Some(typed)) = (text("id"), text("text")) else {
+            let error = "invalid_arguments: `id` and `text` are required.";
+            return Ok((ToolStatus::Failed, error.to_string()));
+        };
+        if let Some(tool) = self.jobs.tool(id) {
+            let command = match typed.trim() {
+                "" => "(Enter)",
+                typed => typed,
+            };
+            let as_command = serde_json::json!({ "command": command });
+            let plan = ToolCall::new(call.id.clone(), tool, as_command.clone());
+            let plan = match self.dispatcher.prepare(&plan) {
+                Ok(plan) => plan,
+                Err(failure) => return Ok((ToolStatus::Failed, failure.render())),
+            };
+            if self.profile.plan_mode && !only_reads(&plan) {
+                return Ok((ToolStatus::Denied, PLAN_MODE_DENIAL.to_string()));
+            }
+            let request = PolicyRequest::from_plan(&plan, as_command);
+            // Input is typed as the model wrote it: a hook may refuse it, not
+            // change it.
+            if let Some(denial) = self
+                .check_policy(call, request, preset, &mut None, events, cancel)
+                .await?
+            {
+                return Ok((ToolStatus::Denied, denial));
+            }
+        }
+        self.log_start(call, arguments.clone(), events, cancel)
+            .await?;
+        let close = arguments.get("close").and_then(Value::as_bool) == Some(true);
+        let answer = self.jobs.input(id, &format!("{typed}\n"), close).await;
+        Ok(match answer {
+            Ok(text) => (ToolStatus::Completed, text),
+            Err(text) => (ToolStatus::Failed, text),
+        })
+    }
+
     /// Prepares every call, records the runnable ones durably, runs them with
     /// the conflict-aware scheduler and returns `(call_id, model text)` in
     /// call order.
@@ -2567,7 +2628,8 @@ impl AgentLoop {
             };
             // `monitor` runs in the background and streams its lines.
             let monitor = flag(crate::jobs::MONITOR_ARG);
-            let background = flag(crate::jobs::BACKGROUND_ARG) || monitor;
+            let interactive = flag(crate::jobs::INTERACTIVE_ARG);
+            let background = flag(crate::jobs::BACKGROUND_ARG) || monitor || interactive;
             if background
                 && arguments.get("timeout_ms").is_none()
                 && self.profile.tools.iter().any(|tool| {
@@ -2649,6 +2711,13 @@ impl AgentLoop {
                     continue;
                 }
                 external_calls.push((index, source, call.name.clone(), arguments));
+                continue;
+            }
+            if call.name == crate::jobs::JOB_INPUT_TOOL && self.profile.allows(&call.name) {
+                let answer = self
+                    .type_into_job(call, &arguments, preset, events, cancel)
+                    .await?;
+                outputs[index] = Some(answer);
                 continue;
             }
             if !self.profile.allows(&call.name) {
@@ -2741,7 +2810,11 @@ impl AgentLoop {
                         let options = self.schedule;
                         // The tap lets job_output show a streaming backend's
                         // output before the command ends.
-                        let token = CancelToken::with_output_tap();
+                        let mut token = CancelToken::with_output_tap();
+                        if interactive {
+                            token = token.with_input();
+                        }
+                        let input = token.clone();
                         let stop = token.clone();
                         let tap = token.clone();
                         let stream = token.clone();
@@ -2771,6 +2844,13 @@ impl AgentLoop {
                                 .watch(&id, Box::new(move |since| stream.tapped_since(since)));
                             started
                                 .push_str(" Monitoring: its new lines reach you before each step.");
+                        }
+                        if interactive {
+                            self.jobs.open_input(&id, input.clone());
+                            started = format!(
+                                "Started with its input open; answer it with job_input. {}",
+                                self.jobs.printed(&id, &input, 0).await
+                            );
                         }
                         outputs[index] = Some((ToolStatus::Completed, started));
                         continue;
@@ -3182,6 +3262,8 @@ impl TurnProvider for AgentLoop {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
         let reason = reason.to_string();
         Box::pin(async move {
+            // The session's thread waits for its commands: end them first.
+            self.jobs.stop_all();
             // Only a session that ran: a hook should not see a session that
             // never started.
             if !self
@@ -3497,6 +3579,9 @@ fn job_summary(arguments: &Value) -> String {
         .unwrap_or_default()
         .to_string()
 }
+
+/// The tool that hands work to a subagent (`ram_server::subagent`).
+const SUBAGENT_TOOL: &str = "task";
 
 fn job_started(id: &str) -> String {
     format!(

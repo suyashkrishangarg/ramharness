@@ -8,7 +8,7 @@ The project's own tests, which the agent never sees, decide.
 python run.py prepare --cache D:\swe --sample 30
 $env:NVIDIA_API_KEY = "..."
 python run.py run --cache D:\swe --exe ramharness=..\..\engine\target\release\ramharness.exe --out results
-python run.py report results/ramharness results/opencode results/claude
+python run.py report results/ramharness results/opencode results/claude results/codex
 ```
 
 It needs Python 3.12, `uv`, `git`, and the harnesses to compare on `PATH`. A run that was stopped
@@ -26,7 +26,10 @@ python run.py run --cache D:\swe --tasks heldout.json --out final
 ## What keeps it fair
 
 - **One model, one set of settings.** Every harness talks to `gateway.py` on this computer. It
-  replaces the model and the sampling settings of every call with the benchmark's own.
+  replaces the model and the sampling settings of every call with the benchmark's own. It speaks the format
+  each one ships with (Chat Completions, Anthropic Messages, OpenAI Responses), and gives the model's thinking
+  back to each harness and takes it back in later calls. Until 24 December 2026 it dropped Claude Code's
+  thinking, so older comparisons with Claude Code were unfair to it.
 - **One count.** Tokens are the provider's own usage numbers, added up by the gateway for every call
   the harness makes, side calls such as titles included.
 - **One queue.** All agents share one key. The gateway lets a few calls out at a time and tries again
@@ -41,8 +44,8 @@ python run.py run --cache D:\swe --tasks heldout.json --out final
 - **No add-ons.** Every run starts with an empty home folder and a clean environment: no skills (the
   bundled trail skill included), plugins, hooks, memory or settings of this computer's user, for any
   harness. The runner stops when it finds some.
-- **Each harness as it ships.** ramharness keeps its sandbox on. The other two run without one, with
-  every tool allowed.
+- **Each harness as it ships.** ramharness keeps its sandbox on. The others run without one, with
+  every tool allowed. Codex offers no `apply_patch` tool to a model it does not know, and edits with the shell.
 
 ## What the harness itself costs
 

@@ -90,15 +90,6 @@ impl BroadcastHub {
             list.retain(|(id, tx)| send(id, tx));
         }
     }
-
-    /// Returns the number of clients currently attached to `session_id`.
-    pub fn attached_count(&self, session_id: &str) -> usize {
-        let map = self
-            .clients
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        map.get(session_id).map_or(0, std::vec::Vec::len)
-    }
 }
 
 #[cfg(test)]

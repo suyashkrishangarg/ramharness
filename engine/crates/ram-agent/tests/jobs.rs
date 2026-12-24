@@ -359,3 +359,62 @@ async fn a_command_past_its_time_goes_on_in_the_background() {
     assert!(read.contains("completed after"), "{read}");
     assert!(read.contains("finished-88"), "{read}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_ends_without_waiting_for_its_background_commands() {
+    let (tool, command) = slow(60_000, "late");
+    let start = json!({"command": command, "run_in_background": true}).to_string();
+    let started = std::time::Instant::now();
+    turn(vec![
+        tools(vec![call("a", tool, &start)]),
+        text_reply("It runs."),
+        text_reply("It still runs."),
+    ])
+    .await;
+    assert!(started.elapsed().as_secs() < 40, "{:?}", started.elapsed());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_that_asks_is_answered_while_it_runs() {
+    let (tool, _) = slow(0, "");
+    let command = match tool {
+        "pwsh" => {
+            "Write-Output 'Name?'; $n = [Console]::In.ReadLine(); Write-Output \"Hello $n\"; $n = [Console]::In.ReadLine(); Write-Output \"Bye $n\""
+        }
+        _ => "echo 'Name?'; read n; echo \"Hello $n\"; read n; echo \"Bye $n\"",
+    };
+    let start = json!({"command": command, "interactive": true}).to_string();
+    let (requests, _) = turn(vec![
+        tools(vec![call("a", tool, &start)]),
+        tools(vec![call(
+            "b",
+            "job_input",
+            &json!({"id": "job-1", "text": "Mira"}).to_string(),
+        )]),
+        tools(vec![call(
+            "c",
+            "job_input",
+            &json!({"id": "job-1", "text": "Noor", "close": true}).to_string(),
+        )]),
+        tools(vec![call(
+            "d",
+            "job_output",
+            &json!({"id": "job-1", "wait_secs": 20}).to_string(),
+        )]),
+        tools(vec![call(
+            "e",
+            "job_input",
+            &json!({"id": "job-1", "text": "more"}).to_string(),
+        )]),
+        text_reply("done"),
+    ])
+    .await;
+    let results: Vec<String> = requests[1..].iter().map(last_tool_result).collect();
+    // On a busy computer the shell may still be starting when the job is
+    // reported, and the question comes with the first answer.
+    let asked = |result: &String| result.contains("Name?");
+    assert!(asked(&results[0]) != asked(&results[1]), "{results:#?}");
+    assert!(results[1].contains("Hello Mira"), "{results:#?}");
+    assert!(results[3].contains("Bye Noor"), "{results:#?}");
+    assert!(results[4].contains("already ended"), "{results:#?}");
+}

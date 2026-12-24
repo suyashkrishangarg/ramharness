@@ -116,4 +116,5 @@ The first three change what a user can rely on, so they come before new features
 ## Order of work
 
 1. ~~Gap 8, with a measurement.~~ Done after v0.4.15.
-2. Later: `context: fork` for skills, `paths`, "always load", roots.
+2. `context: fork`, `agent` and arguments for skills: done after v0.4.15.
+3. Later: `allowed-tools` for skills (it would skip questions, so the owner decides), `paths`, "always load", roots.

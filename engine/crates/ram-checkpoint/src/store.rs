@@ -147,10 +147,6 @@ impl RewindPlan {
         self
     }
 
-    pub fn is_acknowledged(&self) -> bool {
-        self.acknowledged
-    }
-
     pub fn requires_acknowledgement(&self) -> bool {
         !self.acknowledged && !self.warnings.is_empty()
     }

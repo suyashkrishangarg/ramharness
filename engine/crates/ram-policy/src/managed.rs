@@ -394,11 +394,6 @@ impl VerifiedManagedPolicy {
             "rule_count": self.payload.rules.len(),
         })
     }
-
-    /// Wraps this policy's metadata in a canonical `policy.loaded` event envelope.
-    pub fn to_event_envelope(&self, seq: u64) -> EventEnvelope {
-        EventEnvelope::new(seq, kinds::POLICY_LOADED, self.to_event_payload())
-    }
 }
 
 /// Extracts the most recent active managed `policy_hash` from a replayed event log.

@@ -156,11 +156,6 @@ impl SessionConfig {
         self
     }
 
-    pub fn with_budgets(mut self, budgets: Budget) -> Self {
-        self.budgets = budgets;
-        self
-    }
-
     pub fn with_turn_ids(mut self, turn_ids: Arc<dyn TurnIdSource>) -> Self {
         self.turn_ids = turn_ids;
         self
@@ -347,26 +342,6 @@ impl SessionHandle {
             })
             .await
             .map_err(|_| CoreError::SessionClosed(self.session_id.clone()))?;
-        reply_rx.await.map_err(|_| CoreError::ActorStopped)?
-    }
-
-    /// Submits without waiting for queue space; [`CoreError::QueueFull`] means
-    /// the bounded command queue is saturated.
-    pub async fn try_submit(&self, prompt: impl Into<String>) -> Result<String, CoreError> {
-        let (reply, reply_rx) = oneshot::channel();
-        self.sender()?
-            .try_send(SessionCmd::Prompt {
-                prompt: prompt.into(),
-                typed: None,
-                images: Vec::new(),
-                reply,
-            })
-            .map_err(|err| match err {
-                mpsc::error::TrySendError::Full(_) => CoreError::QueueFull,
-                mpsc::error::TrySendError::Closed(_) => {
-                    CoreError::SessionClosed(self.session_id.clone())
-                }
-            })?;
         reply_rx.await.map_err(|_| CoreError::ActorStopped)?
     }
 
@@ -720,6 +695,8 @@ fn run_actor_thread(
         }
     });
     index.shutdown();
+    // Something a provider left running must not keep the session open.
+    runtime.shutdown_timeout(std::time::Duration::from_secs(5));
 }
 
 async fn run_event_loop(

@@ -181,11 +181,6 @@ impl OpenAiChatClient {
         self
     }
 
-    pub fn with_body_field(mut self, key: impl Into<String>, value: Value) -> Self {
-        self.extra.insert(key.into(), value);
-        self
-    }
-
     fn endpoint(&self) -> String {
         let path = match self.plan {
             Some(_) => "responses",

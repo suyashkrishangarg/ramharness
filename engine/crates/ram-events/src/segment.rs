@@ -425,10 +425,6 @@ impl SessionLog {
         self.event_count.checked_sub(1)
     }
 
-    pub fn blob_store(&self) -> &BlobStore {
-        &self.blobs
-    }
-
     /// Appends one event to the buffer. Not durable until [`Self::sync`].
     pub fn append(
         &mut self,

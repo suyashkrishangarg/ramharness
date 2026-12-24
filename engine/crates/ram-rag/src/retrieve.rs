@@ -71,13 +71,6 @@ impl Default for SearchOptions {
 }
 
 impl SearchOptions {
-    pub fn with_limit(limit: usize) -> Self {
-        Self {
-            limit,
-            ..Self::default()
-        }
-    }
-
     fn normalized(&self) -> Self {
         Self {
             limit: self.limit.clamp(1, MAX_LIMIT),

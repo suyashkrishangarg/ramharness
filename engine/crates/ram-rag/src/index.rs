@@ -27,7 +27,6 @@ use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
 use rusqlite::Connection;
-use rusqlite::OptionalExtension;
 use rusqlite::params;
 use serde::Serialize;
 
@@ -456,17 +455,6 @@ impl Index {
             source_bytes: source_bytes as u64,
             database_bytes,
         })
-    }
-
-    /// The indexed file record, used by tests and diagnostics.
-    pub fn file_hash(&self, path: &str) -> Result<Option<String>, RagError> {
-        let hash = self
-            .connection
-            .query_row("select hash from files where path = ?1", [path], |row| {
-                row.get(0)
-            })
-            .optional()?;
-        Ok(hash)
     }
 }
 

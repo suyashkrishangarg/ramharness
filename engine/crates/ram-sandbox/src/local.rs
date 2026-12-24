@@ -214,6 +214,12 @@ impl Prestarted for LocalPrestarted {
         stdin.flush()
     }
 
+    fn take_input(&mut self) -> Option<Box<dyn Write + Send>> {
+        self.stdin
+            .take()
+            .map(|stdin| Box::new(stdin) as Box<dyn Write + Send>)
+    }
+
     fn wait(
         mut self: Box<Self>,
         timeout: Duration,
