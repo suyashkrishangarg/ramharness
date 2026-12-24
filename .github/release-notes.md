@@ -1,4 +1,10 @@
-## What's new in v0.4.13
+## What's new in v0.4.14
+
+- **More places to search.** Web search still needs no key. You can now add TinyFish, Jina, Tavily or Firecrawl for when the free ones fail, each with a free allowance: Settings, Providers, Web search, or `ramharness keys add tinyfish`. `RAMHARNESS_SEARCH` sets your own order.
+- **Pages that need JavaScript can be read.** When a page arrives almost empty, it is opened with Jina Reader, without a key. Only the page's address goes to Jina, and never a private one. `RAMHARNESS_READER=off` turns it off.
+- **Search keys stay out of the agent's commands,** as the keys of your models already did.
+
+## From v0.4.13, earlier the same day
 
 - **Web search works again.** DuckDuckGo had begun to ask for a captcha after a few searches. Searches now go to Exa's public search for agents first, with DuckDuckGo behind it. You still need no key. Your search words go to Exa; nothing else does.
 - **PDFs on the web can be read**, such as court orders, circulars and papers, and Word, Excel and PowerPoint files too.

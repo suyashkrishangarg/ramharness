@@ -512,7 +512,7 @@ pub fn homebrew_git_config(bin: &Path) -> Option<PathBuf> {
 /// Puts `dirs` first on the sandbox's PATH and exposes them read-only: a
 /// plugin's `bin/` folder, for example.
 /// The environment of the person who runs ramharness, for commands outside
-/// the sandbox. The keys of model providers stay out: the desktop app hands
+/// the sandbox. The keys of model and search services stay out: the desktop app hands
 /// them to the engine from the credential store, and a command that prints
 /// its environment would put them in the conversation.
 pub fn host_environment() -> std::collections::BTreeMap<String, String> {
@@ -531,6 +531,12 @@ fn is_provider_key(name: &str) -> bool {
             | "OPENAI_API_KEY"
             | "OPENROUTER_API_KEY"
             | "GEMINI_API_KEY"
+            | "EXA_API_KEY"
+            | "TINYFISH_API_KEY"
+            | "JINA_API_KEY"
+            | "TAVILY_API_KEY"
+            | "FIRECRAWL_API_KEY"
+            | "BRAVE_SEARCH_API_KEY"
     ) || name.starts_with("RAMHARNESS_") && name.ends_with("_API_KEY")
 }
 

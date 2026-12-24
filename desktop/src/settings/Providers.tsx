@@ -10,12 +10,20 @@ import * as Icon from '../components/icons';
 import { ChatGpt } from './ChatGpt';
 import { Page, Section, failure } from './parts';
 
-export interface BuiltIn { name: string; provider: string; url?: string; base?: string }
+export interface BuiltIn { name: string; provider: string; url?: string; base?: string; what?: string }
 export const KEYS: BuiltIn[] = [
   { name: 'NVIDIA_API_KEY', provider: 'NVIDIA', url: 'https://build.nvidia.com', base: 'RAMHARNESS_NIM_BASE_URL' },
   { name: 'GEMINI_API_KEY', provider: 'Google Gemini', url: 'https://aistudio.google.com/apikey', base: 'RAMHARNESS_GEMINI_BASE_URL' },
   { name: 'OPENAI_API_KEY', provider: 'OpenAI', url: 'https://platform.openai.com/api-keys', base: 'RAMHARNESS_OPENAI_BASE_URL' },
   { name: 'OPENROUTER_API_KEY', provider: 'OpenRouter', url: 'https://openrouter.ai/keys', base: 'RAMHARNESS_OPENROUTER_BASE_URL' },
+];
+/** Services `web_search` asks when the ones without a key find nothing (`web_search::KEYED`). */
+const SEARCH: BuiltIn[] = [
+  { name: 'TINYFISH_API_KEY', provider: 'TinyFish', url: 'https://agent.tinyfish.ai', what: 'A number of free searches each day.' },
+  { name: 'JINA_API_KEY', provider: 'Jina', url: 'https://jina.ai/api-key', what: 'Also raises the limit for pages that need JavaScript.' },
+  { name: 'TAVILY_API_KEY', provider: 'Tavily', url: 'https://app.tavily.com', what: 'A number of free searches each month.' },
+  { name: 'EXA_API_KEY', provider: 'Exa', url: 'https://dashboard.exa.ai/api-keys', what: 'Asked first. A key raises its limit.' },
+  { name: 'FIRECRAWL_API_KEY', provider: 'Firecrawl', url: 'https://www.firecrawl.dev/app/api-keys', what: 'Asked last. A key raises its limit.' },
 ];
 /** The single "compatible" server of versions before 0.4, shown where it is in use. */
 const OLD: BuiltIn = { name: 'RAMHARNESS_COMPATIBLE_API_KEY', provider: 'Compatible server', base: 'RAMHARNESS_COMPATIBLE_BASE_URL' };
@@ -90,7 +98,7 @@ function KeyRow({ k, stored, inEnv, onChange }: { k: BuiltIn; stored: boolean; i
   return (
     <Row
       title={<span>{k.provider} {stored ? <span className="tag ok">Saved</span> : inEnv ? <span className="tag">From environment</span> : null}</span>}
-      desc={k.url ? <a href="#" onClick={(e) => { e.preventDefault(); void openUrl(k.url!); }}>Get a key</a> : <code>{k.name}</code>}
+      desc={<>{k.what} {k.url ? <a href="#" onClick={(e) => { e.preventDefault(); void openUrl(k.url!); }}>Get a key</a> : <code>{k.name}</code>}</>}
     >
       <Keys name={k.name} provider={k.provider} onChange={onChange} />
     </Row>
@@ -160,7 +168,7 @@ export function Providers() {
   const servers = s.catalog.filter((p) => p.title);
   const load = useCallback(() => {
     void native.secretStatus().then(setStored);
-    void native.envPresent([...KEYS, OLD].map((k) => k.name)).then(setEnv);
+    void native.envPresent([...KEYS, OLD, ...SEARCH].map((k) => k.name)).then(setEnv);
   }, []);
   useEffect(load, [load, s.catalogAt]);
   useEffect(() => void s.loadCatalog(60_000), []);
@@ -194,6 +202,9 @@ export function Providers() {
       </Section>
       <Section title="Built in" lead="With more than one key for a provider, the next one takes over when a key reaches its limit. raminfer and Ollama need no key.">
         {builtIn.map((k) => <KeyRow key={k.name} k={k} stored={!!stored[k.name]} inEnv={!!env[k.name]} onChange={load} />)}
+      </Section>
+      <Section title="Web search" lead="Works without a key, through Exa and then DuckDuckGo. The services you add here are asked when those fail or find nothing.">
+        {SEARCH.map((k) => <KeyRow key={k.name} k={k} stored={!!stored[k.name]} inEnv={!!env[k.name]} onChange={load} />)}
       </Section>
       <button className="btn sm ghost" onClick={() => setAdvanced(!advanced)}>
         <Icon.ChevronDown size={13} style={{ transform: advanced ? 'none' : 'rotate(-90deg)' }} /> Other addresses for the built-in ones

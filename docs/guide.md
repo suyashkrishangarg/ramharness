@@ -514,8 +514,10 @@ Fields we do not read yet are listed in [claude-code-study.md](claude-code-study
   (`--vision` forces it on). In `chat`, paste an image with Alt+V, and `session/prompt` accepts
   images (ADR 0028).
 - **The web.** `web_fetch` reads a page as clean text, in parts for long pages. `web_search`
-  searches without a key (Exa, then DuckDuckGo), or uses Brave with `BRAVE_SEARCH_API_KEY` or your own
-  SearXNG with `RAMHARNESS_SEARXNG_URL`. Both need `--allow-network`.
+  searches without a key (Exa, then DuckDuckGo). A key for TinyFish, Jina, Tavily or Firecrawl adds
+  a service to ask when those fail: `ramharness keys add tinyfish`. You can also use only Brave, only
+  your own SearXNG, or an order of your own ([cli.md](cli.md)). Pages that need JavaScript are read
+  with Jina Reader. Both tools need `--allow-network`.
 - **A browser.** The Playwright connector gives clicking, typing and screenshots in a new,
   empty browser.
 - **The desktop.** `--computer-use` gives vision models the `computer` tool: screenshots, clicks,

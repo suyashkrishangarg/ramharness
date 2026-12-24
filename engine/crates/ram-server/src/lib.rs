@@ -27,6 +27,7 @@ pub mod error;
 pub mod hub;
 pub mod params;
 pub mod provider;
+pub mod reader;
 pub mod registry;
 pub mod rewind;
 pub mod routing_config;

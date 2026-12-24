@@ -1226,6 +1226,14 @@ fn a_saved_key_is_listed_by_its_end_and_removed() {
     assert_eq!(saved(), json!(["bbbb"]));
     keys(&["remove", "gemini"], "");
     assert_eq!(saved(), json!([]));
+
+    // Search services are listed apart from the models' providers.
+    keys(&["add", "tinyfish"], "made-up-key-cccc\n");
+    let list: Value = serde_json::from_str(&keys(&["--json"], "")).expect("json");
+    let search = list["search"].as_array().expect("a list");
+    let tinyfish = search.iter().find(|key| key["provider"] == "tinyfish");
+    assert_eq!(tinyfish.expect("listed")["saved"], json!(["cccc"]));
+    keys(&["remove", "tinyfish"], "");
 }
 
 /// Someone new gets told to choose a model, not an echo of their words.

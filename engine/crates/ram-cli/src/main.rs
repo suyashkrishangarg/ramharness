@@ -280,7 +280,8 @@ enum KeyAction {
     /// the shell's history. A second one takes over when the first is at its
     /// limit.
     Add {
-        /// The provider, such as nvidia, gemini, openai or openrouter.
+        /// The provider, such as nvidia, gemini, openai or openrouter, or a
+        /// search service, such as tinyfish, jina or tavily.
         provider: String,
     },
     /// Forget the saved keys of a provider.
@@ -2076,16 +2077,20 @@ fn known_as(name: &str, variable: &str) -> String {
 
 /// The provider people mean by `text`, and the variable of its key.
 fn key_of(text: &str) -> anyhow::Result<(&'static str, &'static str)> {
+    use ram_server::web_search::KEYED;
     let all = ram_server::provider::with_keys();
     let said = text.to_ascii_lowercase();
     all.iter()
         .find(|(name, variable)| *name == said || known_as(name, variable) == said)
+        .or_else(|| KEYED.iter().find(|(name, _)| *name == said))
         .copied()
         .ok_or_else(|| {
             let names: Vec<String> = all.iter().map(|(name, key)| known_as(name, key)).collect();
+            let search: Vec<&str> = KEYED.iter().map(|(name, _)| *name).collect();
             anyhow::anyhow!(
-                "no provider {text:?} takes a key; there are {}",
-                names.join(", ")
+                "no provider {text:?} takes a key; there are {}, and for web search {}",
+                names.join(", "),
+                search.join(", ")
             )
         })
 }
@@ -2131,11 +2136,14 @@ fn ask_key(provider: &str) -> anyhow::Result<String> {
 
 fn keys(action: Option<KeyAction>, json: bool) -> anyhow::Result<()> {
     use ram_server::provider::keys;
+    use ram_server::web_search::KEYED;
     match action {
         Some(KeyAction::Add { provider }) => {
             let (name, variable) = key_of(&provider)?;
             let count = keys::add(variable, &ask_key(&provider)?).map_err(anyhow::Error::msg)?;
+            let searches = KEYED.iter().any(|(service, _)| *service == name);
             match count {
+                1 if searches => println!("saved. Web search can use {name} now"),
                 1 => println!("saved. `ramharness models {name}` lists its models"),
                 _ => println!("saved; {provider} has {count} keys now"),
             }
@@ -2152,29 +2160,36 @@ fn keys(action: Option<KeyAction>, json: bool) -> anyhow::Result<()> {
             }
         }
         None => {
-            let mut list = Vec::new();
-            for (name, variable) in ram_server::provider::with_keys() {
-                let saved = keys::saved(variable).unwrap_or_default();
-                let environment = keys::in_environment(variable);
-                if json {
-                    list.push(json!({
-                        "provider": name,
-                        "variable": variable,
-                        "saved": saved,
-                        "environment": environment,
-                    }));
-                    continue;
-                }
-                let ends: Vec<String> = saved.iter().map(|end| format!("…{end}")).collect();
-                let state = match (environment, ends.is_empty()) {
-                    (true, _) => format!("from {variable}"),
-                    (false, true) => "none".to_string(),
-                    (false, false) => format!("saved: {}", ends.join(", ")),
-                };
-                println!("{:<12} {state}", known_as(name, variable));
+            let show = |of: &[(&str, &str)]| -> Vec<Value> {
+                of.iter()
+                    .map(|(name, variable)| {
+                        let saved = keys::saved(variable).unwrap_or_default();
+                        let environment = keys::in_environment(variable);
+                        let ends: Vec<String> = saved.iter().map(|end| format!("…{end}")).collect();
+                        let state = match (environment, ends.is_empty()) {
+                            (true, _) => format!("from {variable}"),
+                            (false, true) => "none".to_string(),
+                            (false, false) => format!("saved: {}", ends.join(", ")),
+                        };
+                        if !json {
+                            println!("{:<12} {state}", known_as(name, variable));
+                        }
+                        json!({
+                            "provider": name,
+                            "variable": variable,
+                            "saved": saved,
+                            "environment": environment,
+                        })
+                    })
+                    .collect()
+            };
+            let list = show(&ram_server::provider::with_keys());
+            if !json {
+                println!("\nFor web search, which also works without a key:");
             }
+            let search = show(&KEYED);
             if json {
-                println!("{}", json!({ "keys": list }));
+                println!("{}", json!({ "keys": list, "search": search }));
             }
         }
     }

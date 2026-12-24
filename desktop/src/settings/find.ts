@@ -19,7 +19,7 @@ export const INDEX: { page: SettingsPage; where: string; file: string; titles: s
     page: 'models', where: 'Models', file: 'Models',
     titles: ['Model for new chats|default effort temperature thinking top p seed', 'Backup model|fallback rate limit second', 'Agent profile|tools minimal', 'Context window|tokens compact', 'Output style|reply tone', 'Your models|starred favorite'],
   },
-  { page: 'keys', where: 'Providers', file: 'Providers', titles: ['Your own|custom provider server address', 'Built in|api key openai nvidia gemini openrouter ollama'] },
+  { page: 'keys', where: 'Providers', file: 'Providers', titles: ['Your own|custom provider server address', 'Built in|api key openai nvidia gemini openrouter ollama', 'Web search|api key tinyfish jina tavily exa firecrawl internet'] },
   { page: 'keys', where: 'Providers', file: 'ChatGpt', titles: ['Your ChatGPT plan|sign in account subscription openai'] },
   {
     page: 'permissions', where: 'Permissions', file: 'Permissions',

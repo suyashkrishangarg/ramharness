@@ -2796,3 +2796,8 @@ At every checkpoint:
   DuckDuckGo second, which had refused 12 of 14 searches; `web_fetch` reads PDF and office files; ChatGPT plan requests
   carry a `session-id` header, since only 5 of 33 calls had found their cached start (gain not measured yet); the
   Preview/Code switch no longer wraps.
+- v0.4.14, at the owner's request: more search services behind the free ones (TinyFish, Jina, Tavily with a key,
+  Firecrawl with or without), their keys in the same store (`ramharness keys`, Settings, Providers), and Jina Reader for
+  pages that need JavaScript (ADR 0026). Only Exa, DuckDuckGo and Jina Reader were tried against the real services; the
+  keyed ones against stand-ins built from their documentation. Firecrawl without a key refused this network as a VPN.
+  Search keys are now kept out of the environment of shell commands, like the models' keys.

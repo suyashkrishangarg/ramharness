@@ -13,7 +13,8 @@
 //! body is read up to [`MAX_BODY_BYTES`]; HTML is turned into plain text
 //! (scripts, styles and markup dropped, block elements on their own lines,
 //! links kept as `text (url)`); a PDF, Word, Excel or PowerPoint file is read
-//! with the reader `read` uses. The text is marked as untrusted page content
+//! with the reader `read` uses. A page that stays almost empty until its
+//! scripts run is read with a browser ([`crate::reader`]). The text is marked as untrusted page content
 //! so the model treats instructions in it as data.
 
 use std::time::Duration;
@@ -25,6 +26,8 @@ use ram_agent::model::ToolSchema;
 use ram_tools::ToolClass;
 use serde_json::Value;
 use serde_json::json;
+
+use crate::reader;
 
 pub const WEB_FETCH_TOOL: &str = "web_fetch";
 
@@ -129,6 +132,8 @@ struct Page {
     title: Option<String>,
     text: String,
     truncated_body: bool,
+    /// How the text was read, when that matters.
+    note: Option<&'static str>,
 }
 
 async fn fetch(client: &reqwest::Client, url: &str) -> Result<Page, String> {
@@ -164,6 +169,7 @@ async fn fetch(client: &reqwest::Client, url: &str) -> Result<Page, String> {
         if !status.is_success() {
             return Err(format!("http_error: {current} answered {status}."));
         }
+        let reached = response.remote_addr();
         let content_type = response
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
@@ -206,12 +212,14 @@ async fn fetch(client: &reqwest::Client, url: &str) -> Result<Page, String> {
                 title: None,
                 text,
                 truncated_body,
+                note: None,
             });
         }
         let raw = String::from_utf8_lossy(&body);
         let html = content_type.contains("html") || looks_like_html(&raw);
-        let title = html.then(|| page_title(&raw)).flatten();
-        let text = if html {
+        let mut title = html.then(|| page_title(&raw)).flatten();
+        let mut note = None;
+        let mut text = if html {
             html_to_text(&raw)
         } else if content_type.is_empty()
             || content_type.starts_with("text/")
@@ -219,18 +227,33 @@ async fn fetch(client: &reqwest::Client, url: &str) -> Result<Page, String> {
             || content_type.contains("xml")
             || content_type.contains("javascript")
         {
-            raw.into_owned()
+            raw.to_string()
         } else {
             return Err(format!(
                 "unsupported: {current} is {content_type}, which web_fetch cannot read. It reads web pages, text, PDF, Word, Excel and PowerPoint."
             ));
         };
+        if html && reader::is_unfinished(&raw, &text) {
+            let read = match reader::may_be_shared(&current, reached) {
+                true => reader::read(client, &current).await,
+                false => None,
+            };
+            match read {
+                Some(read) if read.text.len() > text.len() => {
+                    note = Some("Read with Jina Reader, as the page needs JavaScript.");
+                    title = read.title.or(title);
+                    text = read.text;
+                }
+                _ => note = Some("This page needs JavaScript; some of its text may be missing."),
+            }
+        }
         return Ok(Page {
             url: current.to_string(),
             content_type,
             title,
             text,
             truncated_body,
+            note,
         });
     }
     Err(format!(
@@ -306,7 +329,7 @@ fn render(page: &Page, offset: usize, max_chars: usize) -> String {
         .map(|title| format!("Title: {title}\n"))
         .unwrap_or_default();
     let mut out = format!(
-        "URL: {}\nContent-Type: {}\nCharacters {}-{} of {}{}\n\n<page-content untrusted=\"true\">\n{title}{}\n</page-content>",
+        "URL: {}\nContent-Type: {}\nCharacters {}-{} of {}{}{}\n\n<page-content untrusted=\"true\">\n{title}{}\n</page-content>",
         page.url,
         if page.content_type.is_empty() {
             "unknown"
@@ -321,6 +344,9 @@ fn render(page: &Page, offset: usize, max_chars: usize) -> String {
         } else {
             ""
         },
+        page.note
+            .map(|note| format!("\n{note}"))
+            .unwrap_or_default(),
         part.trim()
     );
     if end < total {
@@ -668,6 +694,7 @@ mod tests {
             title: None,
             text: "a".repeat(2500),
             truncated_body: false,
+            note: None,
         };
         let first = render(&page, 0, 1000);
         assert!(first.contains("Characters 0-1000 of 2500"), "{first}");

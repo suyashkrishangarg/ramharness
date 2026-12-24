@@ -86,6 +86,12 @@ on in the same sessions as `web_fetch` and follows the same rules: class `browse
   *Changed 24 December 2026:* DuckDuckGo refused 12 of 14 searches in one evening's
   chats with a captcha. Exa's public MCP endpoint (made for agents, no key) is now
   asked first and DuckDuckGo second. The search words go to Exa, nothing else does.
+  *Changed again the same day,* at the owner's request: services with a key (TinyFish,
+  Jina, Tavily) and Firecrawl come after the two free ones. Two empty answers end the
+  search, since the others may count each one. Whoever chose Brave or SearXNG still has
+  their words sent only there, and `RAMHARNESS_SEARCH` sets any other order. What a
+  service writes in an error is not shown to the model: Firecrawl's asks agents to
+  sign up.
 - **Domain filters** are applied to the results (subdomains match); one allowed
   domain is also sent as `site:` so the backend fills the page with it.
 - **Deferred.** Claude Code defers `WebSearch`; so does ramharness (ADR 0030).
@@ -98,3 +104,20 @@ on in the same sessions as `web_fetch` and follows the same rules: class `browse
   decoding cut a 12-byte window inside a multi-byte character (`’` on
   doc.rust-lang.org). The window now ends on a character boundary; a regression
   test covers it, and the page reads correctly.
+
+## Addendum: pages that need JavaScript (2026-12-24)
+
+`web_fetch` got almost no text from pages that build themselves in the browser. Such a page
+(HTML with a script and under 400 characters of text) is now read with Jina Reader, which
+opens it in a browser and needs no key (`ram-server::reader`).
+
+- **What leaves the computer:** the page's address. Not sent: an address that is not https, has
+  no public host name, was answered by a private, loopback or link-local machine, carries a
+  password, or has a word such as `token`, `key=` or `sig` in its query or fragment. A secret in
+  the path cannot be told apart from any other path. `RAMHARNESS_READER=off` turns it off.
+- **Not a way past a refusal.** A 401, 403 or 429 stays an error, and an answer that is only a
+  captcha is dropped. Tools that get round bot checks, such as cloudscraper, were considered and
+  left out: they work against what a site has decided, and break whenever the check changes.
+- **The permission** is the one for the page: the person allowed it to be read.
+- **Tests:** the address rule, the unfinished-page rule, a captcha answer, and an ignored live
+  test on a page that is empty without its script.

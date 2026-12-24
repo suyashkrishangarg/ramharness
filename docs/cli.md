@@ -487,14 +487,33 @@ class `browser`, so `read-only` and `workspace-write` ask before each fetch, and
 `danger-full-access` or an allow rule lets it through. Without either flag the
 tool answers `network_off`. See ADR 0026.
 
+A page that stays almost empty until its JavaScript runs is read with Jina Reader (`r.jina.ai`),
+which opens it in a browser. The page's address goes to Jina, nothing else does, and the result says
+so. An address on this computer or a private network is never sent, nor one with a password or a
+token in it. It works without a key, 20 pages a minute; `JINA_API_KEY` allows more. Pages that refuse
+the request (401, 403, 429) stay errors. `RAMHARNESS_READER=off` turns it off.
+
 Web search: the same sessions get `web_search` (Claude Code's `WebSearch`). It takes a
 `query`, `max_results` (default 8, at most 20) and optional `allowed_domains` /
 `blocked_domains` (a domain also matches its subdomains). Results are a numbered list of
 title, URL and snippet inside `<search-results untrusted="true">`; the model reads a page
-with `web_fetch`. No key is needed: the words go to Exa's public search for
-agents, and to DuckDuckGo when that fails or finds nothing. `EXA_API_KEY` raises Exa's limits. Set
-`BRAVE_SEARCH_API_KEY` for the Brave Search API, or `RAMHARNESS_SEARXNG_URL` for your own
-SearXNG instance (JSON format on). Like `web_fetch` it is class `browser` and deferred
+with `web_fetch`. No key is needed. The search words go to these, one after another, until one
+finds something:
+
+| Service | Key | |
+|---|---|---|
+| Exa | not needed; `EXA_API_KEY` raises its limit | its public search for agents |
+| DuckDuckGo | none | its results page, which asks for a captcha after a few searches |
+| TinyFish | `TINYFISH_API_KEY` | only with a key |
+| Jina | `JINA_API_KEY` | only with a key |
+| Tavily | `TAVILY_API_KEY` | only with a key |
+| Firecrawl | not needed; `FIRECRAWL_API_KEY` raises its limit | refuses some networks without a key |
+
+Save a key with `ramharness keys add tinyfish`, or in the app under Settings, Providers. A service
+that failed is asked last for ten minutes, and after two that found nothing no other is asked.
+`RAMHARNESS_SEARCH` names the services to use, in order, such as `jina,exa`; then no other gets
+your words. Without it, a `BRAVE_SEARCH_API_KEY` makes Brave Search the only one, and so does a
+`RAMHARNESS_SEARXNG_URL` for your own SearXNG instance (JSON format on). Like `web_fetch` it is class `browser` and deferred
 behind `tool_search` (ADR 0030). See the ADR 0026 addendum.
 
 File mentions: `@path` in a prompt (at its start or after a space; `@"a b.md"` for spaces)

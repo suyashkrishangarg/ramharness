@@ -42,6 +42,12 @@ const SECRET_NAMES: &[&str] = &[
     "OPENROUTER_API_KEY",
     "NVIDIA_API_KEY",
     "RAMHARNESS_COMPATIBLE_API_KEY",
+    // For web search (engine/crates/ram-server/src/web_search.rs).
+    "TINYFISH_API_KEY",
+    "JINA_API_KEY",
+    "TAVILY_API_KEY",
+    "EXA_API_KEY",
+    "FIRECRAWL_API_KEY",
 ];
 const KEYRING_SERVICE: &str = "ramharness";
 
