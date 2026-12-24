@@ -201,7 +201,6 @@ export function ArtifactPanel({ chat }: { chat: Chat }) {
             </button>
           </span>
         )}
-        <span style={{ flex: 1 }} />
         {!a.open && (
           <div className="seg small" role="tablist">
             <button role="tab" aria-selected={tab === 'preview'} className={tab === 'preview' ? 'on' : ''} onClick={() => setTab('preview')}>Preview</button>

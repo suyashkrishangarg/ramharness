@@ -1,10 +1,13 @@
 //! `web_search`: find pages on the web (Claude Code's WebSearch).
 //!
-//! The search runs through one of three backends:
+//! Where a search goes:
 //!
 //! - `BRAVE_SEARCH_API_KEY` set: the Brave Search API;
 //! - `RAMHARNESS_SEARXNG_URL` set: a SearXNG instance's JSON API;
-//! - otherwise DuckDuckGo's HTML results page, which needs no key.
+//! - otherwise Exa's public search for agents, which needs no key
+//!   (`EXA_API_KEY` raises its limits), and when that fails or finds nothing,
+//!   DuckDuckGo's HTML results page. DuckDuckGo alone was not enough: after a
+//!   few searches it asks for a captcha.
 //!
 //! The tool follows `web_fetch`'s rules (ADR 0026): it is policy class
 //! `Browser`, and without a permission mode it runs only when the session was
@@ -30,7 +33,10 @@ pub const WEB_SEARCH_TOOL: &str = "web_search";
 const DEFAULT_RESULTS: usize = 8;
 const MAX_RESULTS: usize = 20;
 const TIMEOUT: Duration = Duration::from_secs(20);
+/// The most of one result's text shown; the page has the rest.
+const SNIPPET_CHARS: usize = 600;
 const DUCKDUCKGO_URL: &str = "https://html.duckduckgo.com/html/";
+const EXA_URL: &str = "https://mcp.exa.ai/mcp";
 const BRAVE_URL: &str = "https://api.search.brave.com/res/v1/web/search";
 
 /// Where a search goes.
@@ -39,12 +45,13 @@ pub enum Backend {
     DuckDuckGo { url: String },
     Brave { url: String, key: String },
     Searxng { url: String },
+    Exa { url: String, key: Option<String> },
 }
 
 impl Backend {
-    /// Brave when its key is set, else SearXNG when its URL is set, else
-    /// DuckDuckGo.
-    pub fn from_env() -> Self {
+    /// Brave when its key is set, else SearXNG when its URL is set, else Exa
+    /// and then DuckDuckGo. The next one is asked when one fails.
+    pub fn from_env() -> Vec<Self> {
         let var = |name: &str| {
             std::env::var(name)
                 .ok()
@@ -52,19 +59,25 @@ impl Backend {
                 .filter(|value| !value.is_empty())
         };
         if let Some(key) = var("BRAVE_SEARCH_API_KEY") {
-            return Self::Brave {
+            return vec![Self::Brave {
                 url: BRAVE_URL.to_string(),
                 key,
-            };
+            }];
         }
         if let Some(url) = var("RAMHARNESS_SEARXNG_URL") {
-            return Self::Searxng {
+            return vec![Self::Searxng {
                 url: format!("{}/search", url.trim_end_matches('/')),
-            };
+            }];
         }
-        Self::DuckDuckGo {
-            url: DUCKDUCKGO_URL.to_string(),
-        }
+        vec![
+            Self::Exa {
+                url: EXA_URL.to_string(),
+                key: var("EXA_API_KEY"),
+            },
+            Self::DuckDuckGo {
+                url: DUCKDUCKGO_URL.to_string(),
+            },
+        ]
     }
 
     fn name(&self) -> &'static str {
@@ -72,6 +85,7 @@ impl Backend {
             Self::DuckDuckGo { .. } => "DuckDuckGo",
             Self::Brave { .. } => "Brave Search",
             Self::Searxng { .. } => "SearXNG",
+            Self::Exa { .. } => "Exa",
         }
     }
 }
@@ -87,16 +101,16 @@ pub struct Hit {
 /// The `web_search` tool of one session.
 pub struct WebSearch {
     open: bool,
-    backend: Backend,
+    backends: Vec<Backend>,
     client: reqwest::Client,
 }
 
 impl WebSearch {
     pub fn new(open: bool) -> Self {
-        Self::with_backend(open, Backend::from_env())
+        Self::with_backends(open, Backend::from_env())
     }
 
-    pub fn with_backend(open: bool, backend: Backend) -> Self {
+    pub fn with_backends(open: bool, backends: Vec<Backend>) -> Self {
         let client = reqwest::Client::builder()
             .timeout(TIMEOUT)
             .user_agent(concat!("ramharness/", env!("CARGO_PKG_VERSION")))
@@ -104,7 +118,7 @@ impl WebSearch {
             .unwrap_or_default();
         Self {
             open,
-            backend,
+            backends,
             client,
         }
     }
@@ -145,12 +159,12 @@ impl ExternalTools for WebSearch {
     }
 
     fn timeout(&self, _name: &str) -> Duration {
-        TIMEOUT + Duration::from_secs(5)
+        TIMEOUT * self.backends.len().max(1) as u32 + Duration::from_secs(5)
     }
 
     fn call(&self, _name: &str, arguments: Value) -> ExternalCallFuture {
         let open = self.open;
-        let backend = self.backend.clone();
+        let backends = self.backends.clone();
         let client = self.client.clone();
         Box::pin(async move {
             if !open {
@@ -191,13 +205,25 @@ impl ExternalTools for WebSearch {
                 [only] => format!("{query} site:{only}"),
                 _ => query.to_string(),
             };
-            let hits = search(&client, &backend, &search_text).await?;
-            let hits: Vec<Hit> = hits
-                .into_iter()
-                .filter(|hit| permitted(&hit.url, &allowed, &blocked))
-                .take(limit)
-                .collect();
-            Ok(render(query, backend.name(), &hits))
+            let mut nothing = None;
+            let mut failures = Vec::new();
+            for backend in &backends {
+                match search(&client, backend, &search_text).await {
+                    Ok(found) => {
+                        let hits: Vec<Hit> = found
+                            .into_iter()
+                            .filter(|hit| permitted(&hit.url, &allowed, &blocked))
+                            .take(limit)
+                            .collect();
+                        if !hits.is_empty() {
+                            return Ok(render(query, backend.name(), &hits));
+                        }
+                        nothing = Some(render(query, backend.name(), &hits));
+                    }
+                    Err(reason) => failures.push(reason),
+                }
+            }
+            nothing.ok_or_else(|| failures.join("\n"))
         })
     }
 }
@@ -228,6 +254,32 @@ async fn search(
                 return Err(blocked_remedy("DuckDuckGo asked for a captcha"));
             }
             Ok(hits)
+        }
+        Backend::Exa { url, key } => {
+            let mut builder = client.post(url);
+            if let Some(key) = key {
+                builder = builder.header("x-api-key", key);
+            }
+            let response = builder
+                .header("Accept", "application/json, text/event-stream")
+                .json(&json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "web_search_exa",
+                        "arguments": {"query": query, "objective": query, "numResults": MAX_RESULTS}
+                    }
+                }))
+                .send()
+                .await
+                .map_err(failed)?;
+            let status = response.status();
+            if !status.is_success() {
+                return Err(format!("search_failed: Exa answered HTTP {status}."));
+            }
+            let body = (response.text().await).map_err(failed)?;
+            parse_exa(&body)
         }
         Backend::Brave { url, key } => {
             let response = client
@@ -279,8 +331,59 @@ async fn search(
 fn blocked_remedy(reason: &str) -> String {
     format!(
         "search_failed: {reason}.\nRemedy: try again later, or tell the user that setting \
-        BRAVE_SEARCH_API_KEY (free tier) or RAMHARNESS_SEARXNG_URL gives a steadier search."
+        EXA_API_KEY, BRAVE_SEARCH_API_KEY or RAMHARNESS_SEARXNG_URL gives a steadier search."
     )
+}
+
+/// Reads Exa's answer: one JSON-RPC message, plain or as a server-sent event,
+/// whose text lists the results between `---` lines.
+fn parse_exa(body: &str) -> Result<Vec<Hit>, String> {
+    let answer = body
+        .lines()
+        .map(|line| line.strip_prefix("data:").unwrap_or(line).trim())
+        .filter(|line| line.starts_with('{'))
+        .find_map(|line| serde_json::from_str::<Value>(line).ok())
+        .ok_or("search_failed: Exa's answer could not be read.")?;
+    let text = answer
+        .pointer("/result/content/0/text")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if answer.get("error").is_some() || answer.pointer("/result/isError") == Some(&json!(true)) {
+        let said = answer.pointer("/error/message").and_then(Value::as_str);
+        let said: String = clean(said.unwrap_or(text)).chars().take(200).collect();
+        return Err(format!("search_failed: Exa: {said}"));
+    }
+    Ok(text.split("\n---\n").filter_map(exa_hit).collect())
+}
+
+fn exa_hit(block: &str) -> Option<Hit> {
+    let line = |name: &str| {
+        block
+            .lines()
+            .find_map(|line| line.strip_prefix(name))
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && *value != "N/A")
+    };
+    let url = line("URL:")?.to_string();
+    let title = line("Title:").unwrap_or(&url).to_string();
+    let text = ["\nHighlights:", "\nText:"]
+        .iter()
+        .find_map(|mark| block.split_once(mark))
+        .map(|(_, text)| text.split_whitespace().collect::<Vec<_>>().join(" "))
+        .unwrap_or_default();
+    let mut snippet = match line("Published:").and_then(|date| date.get(..10)) {
+        Some(date) => format!("{date}. "),
+        None => String::new(),
+    };
+    snippet.extend(text.chars().take(SNIPPET_CHARS));
+    if text.chars().count() > SNIPPET_CHARS {
+        snippet.push_str("...");
+    }
+    Some(Hit {
+        title,
+        url,
+        snippet: snippet.trim().to_string(),
+    })
 }
 
 fn hits_from_json(list: Option<&Value>, title: &str, url: &str, snippet: &str) -> Vec<Hit> {
@@ -451,6 +554,47 @@ mod tests {
         assert!(permitted("https://example.com/", &[], &blocked));
     }
 
+    /// Asks the real services: `cargo test -p ram-server live_ -- --ignored`.
+    #[tokio::test]
+    #[ignore = "uses the internet"]
+    async fn live_search_without_a_key() {
+        let text = WebSearch::with_backends(true, Backend::from_env())
+            .call(
+                WEB_SEARCH_TOOL,
+                json!({"query": "latest stable Rust release notes"}),
+            )
+            .await
+            .expect("searched");
+        assert!(text.contains("(Exa)") && text.contains("rust"), "{text}");
+    }
+
+    #[test]
+    fn exa_results_are_read_from_an_event_and_kept_short() {
+        let long = "word ".repeat(400);
+        let text = format!(
+            "Title: One\nURL: https://a.dev/x\nPublished: 2026-12-17T02:08:59.000Z\nAuthor: B\nHighlights:\n# One\n\nFirst.\n\n---\n\nTitle: N/A\nURL: https://b.dev/\nPublished: N/A\nText: {long}"
+        );
+        let message = json!({"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": text}]}});
+        let hits = parse_exa(&format!("event: message\ndata: {message}\n\n")).expect("read");
+        assert_eq!(
+            hits[0],
+            Hit {
+                title: "One".to_string(),
+                url: "https://a.dev/x".to_string(),
+                snippet: "2026-12-17. # One First.".to_string()
+            }
+        );
+        assert_eq!(hits[1].title, "https://b.dev/");
+        assert!(hits[1].snippet.chars().count() <= SNIPPET_CHARS + 3);
+
+        let refused = json!({"error": {"code": -32000, "message": "rate limit"}}).to_string();
+        assert_eq!(
+            parse_exa(&refused),
+            Err("search_failed: Exa: rate limit".to_string())
+        );
+        assert!(parse_exa("<html>").is_err());
+    }
+
     #[test]
     fn json_backends_are_read() {
         let body = json!({"web": {"results": [{"title": "T <b>x</b>", "url": "https://a.dev/", "description": "D"}]}});
@@ -467,11 +611,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_closed_session_refuses_without_searching() {
-        let tool = WebSearch::with_backend(
+        let tool = WebSearch::with_backends(
             false,
-            Backend::DuckDuckGo {
+            vec![Backend::DuckDuckGo {
                 url: "http://127.0.0.1:9/".to_string(),
-            },
+            }],
         );
         let error = tool
             .call(WEB_SEARCH_TOOL, json!({"query": "x"}))
@@ -500,11 +644,18 @@ mod tests {
             );
             socket.write_all(response.as_bytes()).await.expect("write");
         });
-        let tool = WebSearch::with_backend(
+        // Nothing listens on port 9: the first one fails and the next is asked.
+        let tool = WebSearch::with_backends(
             true,
-            Backend::DuckDuckGo {
-                url: format!("http://127.0.0.1:{port}/html/"),
-            },
+            vec![
+                Backend::Exa {
+                    url: "http://127.0.0.1:9/mcp".to_string(),
+                    key: None,
+                },
+                Backend::DuckDuckGo {
+                    url: format!("http://127.0.0.1:{port}/html/"),
+                },
+            ],
         );
         let text = tool
             .call(

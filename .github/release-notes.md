@@ -1,11 +1,18 @@
-## What's new in v0.4.12
+## What's new in v0.4.13
+
+- **Web search works again.** DuckDuckGo had begun to ask for a captcha after a few searches. Searches now go to Exa's public search for agents first, with DuckDuckGo behind it. You still need no key. Your search words go to Exa; nothing else does.
+- **PDFs on the web can be read**, such as court orders, circulars and papers, and Word, Excel and PowerPoint files too.
+- **ChatGPT plans:** the requests of a chat now say which chat they belong to, so ChatGPT can reuse what it has already read. This should make long chats faster and use less of your plan.
+- The Preview and Code switch in the artifacts panel stays in one row beside a long title.
+
+## From v0.4.12
 
 - **Skills that are yours to start stay yours.** A skill with `disable-model-invocation: true` is now hidden from the model, which can no longer load it. You start it by typing `/name`.
 - **Typing `/skill words` works better.** Your words go into the skill's text where it says `$ARGUMENTS`, or after it, and the agent starts one step sooner.
 - **An agent file's `disallowedTools` count.** Those tools are taken away from that agent. Before, the line was ignored.
 - A skill without a `name` uses its folder's name instead of being skipped.
 
-## From v0.4.11, earlier the same day
+## From v0.4.11
 
 - **The agent remembers what it thought.** During a task a model now gets its own thinking back between steps, so it does not have to work the same thing out again. Another model never gets it, and it is dropped once the task is done.
 - **A finished agent stops.** A model that had finished could keep checking its own work until its steps ran out. It is now told that it may answer.

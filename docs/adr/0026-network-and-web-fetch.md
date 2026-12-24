@@ -83,6 +83,9 @@ on in the same sessions as `web_fetch` and follows the same rules: class `browse
   redirect is decoded to the real URL; ads are skipped). `BRAVE_SEARCH_API_KEY`
   selects the Brave Search API; `RAMHARNESS_SEARXNG_URL` a SearXNG instance. A
   captcha or HTTP error answers `search_failed` and names those two options.
+  *Changed 24 December 2026:* DuckDuckGo refused 12 of 14 searches in one evening's
+  chats with a captcha. Exa's public MCP endpoint (made for agents, no key) is now
+  asked first and DuckDuckGo second. The search words go to Exa, nothing else does.
 - **Domain filters** are applied to the results (subdomains match); one allowed
   domain is also sent as `site:` so the backend fills the page with it.
 - **Deferred.** Claude Code defers `WebSearch`; so does ramharness (ADR 0030).

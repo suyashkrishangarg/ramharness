@@ -163,9 +163,10 @@
 .artifact-card .d { font-weight: 400; }
 .artifact-card .go { font-size: var(--t-s); color: var(--muted); }
 .artifact { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.artifact-bar { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 10px 8px 14px; border-bottom: 1px solid var(--line); min-width: 0; }
-.artifact-title { font-size: var(--t-m); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 40px; }
-.artifact-pick { width: auto; min-width: 90px; max-width: 220px; padding: 3px 28px 3px 9px; font-size: 13px; text-overflow: ellipsis; }
+.artifact-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 10px 8px 14px; border-bottom: 1px solid var(--line); min-width: 0; }
+.artifact-bar .seg { flex: none; flex-wrap: nowrap; }
+.artifact-title { font-size: var(--t-m); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 56px; min-width: 0; }
+.artifact-pick { flex: 1 1 56px; width: auto; min-width: 0; padding: 3px 28px 3px 9px; font-size: 13px; text-overflow: ellipsis; }
 .versions { display: inline-flex; align-items: center; font-size: 12px; color: var(--muted); white-space: nowrap; flex: none; }
 .artifact-body { flex: 1; min-height: 0; overflow: auto; user-select: text; }
 .artifact-frame { width: 100%; height: 100%; border: 0; display: block; background: #fff; }

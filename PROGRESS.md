@@ -2792,3 +2792,7 @@ At every checkpoint:
   refused if it asks; a person starts it with `/name words`. A typed skill's text goes straight into the prompt with its
   arguments, one model call fewer. An agent's `disallowedTools` are taken away or denied. Found by comparing with Claude
   Code (`docs/claude-code-study.md`). Released in v0.4.12.
+- v0.4.13, from the owner's own chats on GST cases (24 December): `web_search` asks Exa's keyless endpoint first and
+  DuckDuckGo second, which had refused 12 of 14 searches; `web_fetch` reads PDF and office files; ChatGPT plan requests
+  carry a `session-id` header, since only 5 of 33 calls had found their cached start (gain not measured yet); the
+  Preview/Code switch no longer wraps.

@@ -47,6 +47,8 @@ struct World {
     revoked: Vec<String>,
     /// Bodies sent to `/v1/responses`, with their token.
     asked: Vec<(String, Value)>,
+    /// Their `session-id` headers.
+    sessions: Vec<String>,
     /// Forms sent to the token address.
     forms: Vec<HashMap<String, String>>,
     /// Sign-in addresses the browser was sent to.
@@ -106,7 +108,13 @@ fn stand_in() -> (String, Shared) {
                 .find(|header| header.field.equiv("Authorization"))
                 .map(|header| header.value.as_str().replace("Bearer ", ""))
                 .unwrap_or_default();
+            let session = request
+                .headers()
+                .iter()
+                .find(|header| header.field.equiv("session-id"))
+                .map(|header| header.value.to_string());
             let mut world = shared.lock().expect("world");
+            world.sessions.extend(session);
             let (code, text) = answer(&address, &mut world, request.url(), &body, bearer);
             let _ = request.respond(tiny_http::Response::from_string(text).with_status_code(code));
         }
@@ -465,6 +473,15 @@ async fn a_session_works_on_the_plan() {
     .await
     .expect("prompt");
     assert_eq!(turn["status"], "failed", "{turn}");
+    {
+        // Every request of the chat names the same conversation.
+        let world = world.lock().expect("world");
+        assert_eq!(world.sessions.len(), world.asked.len());
+        for ((_, body), session) in world.asked.iter().zip(&world.sessions) {
+            assert_eq!(body["prompt_cache_key"], json!(session));
+            assert_eq!(session, &world.sessions[0]);
+        }
+    }
     assert!(
         turn.to_string()
             .contains("https://chatgpt.com/settings/usage"),

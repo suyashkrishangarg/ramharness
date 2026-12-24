@@ -586,6 +586,11 @@ impl OpenAiChatClient {
         if let Some(key) = bearer {
             builder = builder.bearer_auth(key);
         }
+        // A ChatGPT plan's requests find the server that has read the start
+        // of the conversation by this header, not by the body's key.
+        if let Some(key) = body.get("prompt_cache_key").and_then(Value::as_str) {
+            builder = builder.header("session-id", key);
+        }
         tokio::select! {
             _ = cancel.cancelled() => return Err(Attempt::Fatal(CoreError::Cancelled)),
             response = tokio::time::timeout(self.patience.start, builder.send()) => match response {
