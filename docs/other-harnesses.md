@@ -29,10 +29,12 @@ our own code and words, and test each one before it stays.
 | OpenCode repairs a call: `"20"` is 20, a list sent as text, other names | Refused | Repaired when there is one reading of it, before it is logged (v0.4.15) |
 | OpenCode reads a subfolder's `AGENTS.md` with its first file | Only the project's own | Yes (v0.4.15) |
 | Both show MCP pictures and instructions, and follow tool changes | No | Yes (v0.4.15) |
+| OpenCode and Codex reconnect to an MCP server | Its tools were lost for the rest of the chat | Started again by the next call; a server that keeps stopping gets longer pauses (v0.4.15) |
+| Claude Code's search lists files first, lines when asked | Lines only | `files_only` (v0.4.15) |
 | OpenCode shows the closest lines when an edit does not match | Yes | |
 | OpenCode sends earlier thinking back | Within a turn, since v0.4.11 | |
 | OpenCode starts a tool while the reply is still coming in | After the whole reply | Open. Saves time only when a reply has several calls |
-| OpenCode writes the summary ahead, in the background | The turn waits | Open |
+| OpenCode writes the summary ahead, in the background | The turn waits | No: it saves one short wait in a long chat, and is paid for in vain when the chat ends first |
 | Codex can type into a running command | No | Open: a program that asks a question must be started again |
 | Codex takes a snapshot of the user's shell set-up once | To check | Open |
 | Codex learns from old chats in the background | The agent writes notes itself | Later: costs tokens nobody asked for |
@@ -96,8 +98,6 @@ These are observations in our own words. Its prompts are Anthropic's text, so we
 ## Open, most promising first
 
 1. Keep thinking across turns for providers that read it.
-2. Write the summary of a long chat ahead of time.
-3. Type into a running command.
-4. Start tools while the reply is still coming in.
-5. File names first in `grep`, lines when asked.
-6. Check that nothing that changes stands before what does not in our requests.
+2. Type into a running command.
+3. Start tools while the reply is still coming in.
+4. Check that nothing that changes stands before what does not in our requests.

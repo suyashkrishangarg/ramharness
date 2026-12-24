@@ -35,6 +35,7 @@ pub struct GrepArgs {
     pub case_sensitive: Option<bool>,
     #[serde(default)]
     pub fixed_strings: Option<bool>,
+    pub files_only: Option<bool>,
     #[serde(default)]
     pub max_matches: Option<usize>,
 }

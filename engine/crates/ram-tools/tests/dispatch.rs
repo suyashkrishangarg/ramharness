@@ -509,7 +509,8 @@ fn a_long_output_is_kept_whole_for_the_file_tools() {
         tempfile::tempdir().expect("other"),
     );
     let workspace = tempfile::tempdir().expect("workspace");
-    let tools = dispatcher(&workspace).with_kept_outputs(&root);
+    let tools = dispatcher(&workspace)
+        .with_kept_outputs(ram_tools::kept::KeptOutputs::new(&root, workspace.path()));
     let (shell, command) = if cfg!(windows) {
         ("pwsh", "1..4000 | ForEach-Object { \"line number $_\" }")
     } else {
@@ -547,6 +548,7 @@ fn a_long_output_is_kept_whole_for_the_file_tools() {
     // Reading is all, and only the workspace's own.
     let write = run(&tools, "write", json!({ "path": path, "content": "x" }));
     assert!(!write.ok);
-    let other = dispatcher(&elsewhere).with_kept_outputs(&root);
+    let other = dispatcher(&elsewhere)
+        .with_kept_outputs(ram_tools::kept::KeptOutputs::new(&root, elsewhere.path()));
     assert!(!run(&other, "read", json!({ "path": path })).ok);
 }

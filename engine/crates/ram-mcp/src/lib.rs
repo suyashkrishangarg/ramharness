@@ -40,6 +40,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
+use std::time::Instant;
 
 use ram_agent::external::Answer;
 use ram_agent::external::ExternalAnswerFuture;
@@ -377,8 +378,44 @@ impl Tools {
     }
 }
 
+type Service = Arc<RunningService<RoleClient, Client>>;
+
+/// The first pause before a server that keeps stopping is started again; it
+/// doubles each time.
+const RESTART_PAUSE: Duration = Duration::from_secs(5);
+
+fn stopped(service: &Service) -> bool {
+    service.is_closed() || service.is_transport_closed()
+}
+
+/// One server's connection, replaced when the server had stopped.
+struct Slot {
+    service: std::sync::RwLock<Service>,
+    config: ServerConfig,
+    /// Restarts since the last call that worked, and when the last one was.
+    restarts: std::sync::Mutex<(u32, Option<Instant>)>,
+    /// One restart at a time.
+    turn: tokio::sync::Semaphore,
+}
+
+impl Slot {
+    fn service(&self) -> Service {
+        self.service
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn restarts(&self) -> std::sync::MutexGuard<'_, (u32, Option<Instant>)> {
+        self.restarts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 struct Connected {
-    servers: Vec<RunningService<RoleClient, Client>>,
+    servers: Vec<Slot>,
+    workspace: PathBuf,
     /// The servers' names, by index.
     names: Vec<String>,
     tools: std::sync::RwLock<Tools>,
@@ -539,6 +576,7 @@ async fn connect(configs: &[ServerConfig], workspace: &Path, elicitor: &Elicitor
     started.sort_by_key(|(index, _, _)| *index);
     let mut connected = Connected {
         servers: Vec::new(),
+        workspace: workspace.to_path_buf(),
         names: Vec::new(),
         tools: std::sync::RwLock::default(),
         resource_tools: Vec::new(),
@@ -587,7 +625,12 @@ async fn connect(configs: &[ServerConfig], workspace: &Path, elicitor: &Elicitor
                 }
             }
         }
-        connected.servers.push(service);
+        connected.servers.push(Slot {
+            service: std::sync::RwLock::new(Arc::new(service)),
+            config: configs[index].clone(),
+            restarts: std::sync::Mutex::default(),
+            turn: tokio::sync::Semaphore::new(1),
+        });
     }
     if !connected.resource_servers.is_empty() {
         connected.resource_tools = resource_schemas(&connected.resource_servers).to_vec();
@@ -683,7 +726,8 @@ fn render_prompt(result: &Value) -> String {
 impl Connected {
     /// The tools on offer, listed again for servers that said theirs changed.
     async fn schemas(&self) -> Vec<ToolSchema> {
-        for (at, (name, service)) in self.names.iter().zip(&self.servers).enumerate() {
+        for (at, (name, slot)) in self.names.iter().zip(&self.servers).enumerate() {
+            let service = slot.service();
             if !service.service().changed.swap(false, Ordering::SeqCst) {
                 continue;
             }
@@ -713,8 +757,8 @@ impl Connected {
     /// What the servers say about themselves and how to use their tools.
     fn guidance(&self) -> Option<String> {
         let mut text = String::new();
-        for (name, service) in self.names.iter().zip(&self.servers) {
-            let info = service.peer_info();
+        for (name, slot) in self.names.iter().zip(&self.servers) {
+            let info = slot.service().peer_info();
             let Some(said) = info.as_ref().and_then(|info| info.instructions.as_deref()) else {
                 continue;
             };
@@ -741,7 +785,7 @@ impl Connected {
         };
         let params = rmcp::model::GetPromptRequestParams::new(prompt.clone())
             .with_arguments(prompt_arguments(names, arguments));
-        let result = self.servers[*server]
+        let result = (self.running(*server).await?)
             .get_prompt(params)
             .await
             .map_err(|err| format!("mcp_error: {err}"))?;
@@ -750,11 +794,60 @@ impl Connected {
         ))
     }
 
-    fn resource_server(&self, name: &str) -> Result<&RunningService<RoleClient, Client>, String> {
+    /// Server `at`, started again when it has stopped. One that keeps
+    /// stopping is left alone for longer each time.
+    async fn running(&self, at: usize) -> Result<Service, String> {
+        let slot = &self.servers[at];
+        let name = &self.names[at];
+        let service = slot.service();
+        if !stopped(&service) {
+            return Ok(service);
+        }
+        // One restart for calls that find it stopped at the same time.
+        let _turn = slot.turn.acquire().await;
+        let service = slot.service();
+        if !stopped(&service) {
+            return Ok(service);
+        }
+        let (count, last) = *slot.restarts();
+        let pause = match count {
+            0 => Duration::ZERO,
+            n => RESTART_PAUSE * 2_u32.pow(n.min(6) - 1),
+        };
+        if let Some(left) = last.and_then(|last| pause.checked_sub(last.elapsed())) {
+            return Err(format!(
+                "unavailable: MCP server {name} stopped {count} time(s) in a row. It can be started again in {} s.",
+                left.as_secs() + 1
+            ));
+        }
+        *slot.restarts() = (count + 1, Some(Instant::now()));
+        let client = service.service().clone();
+        let started = start(&slot.config, &self.workspace, client);
+        let (service, tools) = match tokio::time::timeout(START_TIMEOUT, started).await {
+            Ok(started) => started,
+            Err(_) => Err(format!("not within {} s", START_TIMEOUT.as_secs())),
+        }
+        .map_err(|err| {
+            format!("unavailable: MCP server {name} stopped and did not start again: {err}")
+        })?;
+        ram_events::notice!("MCP server {name} had stopped and was started again");
+        let service = Arc::new(service);
+        *slot
+            .service
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = service.clone();
+        self.tools
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set(name, at, tools);
+        Ok(service)
+    }
+
+    fn resource_server(&self, name: &str) -> Result<usize, String> {
         self.resource_servers
             .iter()
             .find(|(server, _)| server == name)
-            .map(|(_, index)| &self.servers[*index])
+            .map(|(_, index)| *index)
             .ok_or_else(|| {
                 format!(
                     "unknown_server: {name:?} offers no resources; servers with resources: {}.",
@@ -777,7 +870,14 @@ impl Connected {
                 continue;
             }
             out.push_str(&format!("{name}:\n"));
-            match self.servers[*index].list_all_resources().await {
+            let service = match self.running(*index).await {
+                Ok(service) => service,
+                Err(err) => {
+                    out.push_str(&format!("  {err}\n"));
+                    continue;
+                }
+            };
+            match service.list_all_resources().await {
                 Ok(resources) if resources.is_empty() => out.push_str("  (no resources)\n"),
                 Ok(resources) => {
                     for resource in resources.iter().take(200) {
@@ -807,7 +907,7 @@ impl Connected {
     }
 
     async fn read_resource(&self, server: &str, uri: &str) -> Result<String, String> {
-        let service = self.resource_server(server)?;
+        let service = self.running(self.resource_server(server)?).await?;
         let result = service
             .read_resource(rmcp::model::ReadResourceRequestParams::new(uri))
             .await
@@ -1098,9 +1198,19 @@ impl ExternalTools for McpHub {
                 _ => return Err("invalid_arguments: pass a JSON object.".to_string()),
             };
             let params = CallToolRequestParams::new(tool).with_arguments(arguments);
-            match connected.servers[server].call_tool(params).await {
+            let service = connected.running(server).await?;
+            let result = service.call_tool(params).await;
+            if result.is_ok() {
+                *connected.servers[server].restarts() = Default::default();
+            }
+            match result {
                 Ok(result) if result.is_error == Some(true) => Err(render(&result).text),
                 Ok(result) => Ok(render(&result)),
+                // Not sent again by itself: it may have done its work.
+                Err(rmcp::ServiceError::TransportClosed) => Err(
+                    "mcp_error: the server stopped during this call, so whether the call took effect is unknown.\nRemedy: check before you repeat it; the next call starts the server again."
+                        .to_string(),
+                ),
                 Err(err) => Err(format!("mcp_error: {err}")),
             }
         })

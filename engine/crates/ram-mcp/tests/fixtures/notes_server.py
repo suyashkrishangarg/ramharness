@@ -36,7 +36,7 @@ PIXEL = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhg
          "awAAAABJRU5ErkJggg==")
 if MORE:
     TOOLS += [{"name": name, "description": "", "inputSchema": {"type": "object", "properties": {}}}
-              for name in ("picture", "grow")]
+              for name in ("picture", "grow", "stop")]
 
 
 def reply(message_id, result):
@@ -99,6 +99,8 @@ while True:
         elif name == "picture" and MORE:
             reply(message_id, {"content": [{"type": "text", "text": "one pixel"},
                                            {"type": "image", "mimeType": "image/png", "data": PIXEL}]})
+        elif name == "stop" and MORE:
+            sys.exit(1)
         elif name == "grow" and MORE:
             TOOLS.append({"name": "grown", "inputSchema": {"type": "object", "properties": {}}})
             sys.stdout.write(json.dumps({"jsonrpc": "2.0",

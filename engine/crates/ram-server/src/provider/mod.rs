@@ -569,15 +569,16 @@ impl ProviderSpec {
             agent = agent.with_external_tools(Arc::new(hub));
         }
         if kind == ProfileKind::Standard {
-            // Network follows the session's switch, or the policy decides
-            // each call when a permission mode is set. With neither, every
-            // web call would fail, so the tools are not offered: a 35B model
-            // spent a whole turn on fetches that could not work (2026-12-22).
-            if options.allow_network || options.permission_mode.is_some() {
-                agent = agent.with_external_tools(Arc::new(crate::web::WebFetch::new(true)));
-                agent =
-                    agent.with_external_tools(Arc::new(crate::web_search::WebSearch::new(true)));
-            }
+            // Searching, and reading what a search found, is always possible
+            // and never asked about (ADR 0066). Any other page follows the
+            // session's switch, or the policy decides when a mode is set.
+            let found = crate::web::FoundPages::default();
+            let open = options.allow_network || options.permission_mode.is_some();
+            let fetch = crate::web::WebFetch::new(open).with_found(found.clone());
+            let search = crate::web_search::WebSearch::new().with_found(found);
+            agent = agent
+                .with_external_tools(Arc::new(fetch))
+                .with_external_tools(Arc::new(search));
             if let Some(memory) = memory {
                 agent = agent.with_external_tools(Arc::new(memory));
             }
@@ -1156,6 +1157,17 @@ pub fn agent_dispatcher(
             policy = policy.with_readonly_root(root);
         }
     }
+    // Long outputs are kept beside the sessions. Commands may read those of
+    // their own workspace, never write them.
+    let kept = user_home().map(|home| {
+        let root = home.join(".ramharness").join("outputs");
+        ram_tools::kept::KeptOutputs::new(&root, workspace)
+    });
+    if let Some(folder) = kept.as_ref().and_then(|kept| kept.folder())
+        && !policy.readonly_roots.iter().any(|root| root == folder)
+    {
+        policy = policy.with_readonly_root(folder);
+    }
     let mxc = MxcBackend::new();
     let backend: Arc<dyn SandboxBackend> = if mxc.available() {
         Arc::new(mxc)
@@ -1171,8 +1183,8 @@ pub fn agent_dispatcher(
     };
     let dispatcher =
         ToolDispatcher::new(workspace, policy, backend).map_err(|failure| failure.render())?;
-    let dispatcher = match user_home() {
-        Some(home) => dispatcher.with_kept_outputs(&home.join(".ramharness").join("outputs")),
+    let dispatcher = match kept {
+        Some(kept) => dispatcher.with_kept_outputs(kept),
         None => dispatcher,
     };
     Ok((dispatcher, shells))

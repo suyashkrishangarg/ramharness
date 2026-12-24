@@ -406,7 +406,7 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
     { label: 'Commands and skills', icon: Icon.Slash, kbd: '/', run: () => insert('/') },
     'line',
     { label: 'Research a topic', icon: Icon.Search, run: () => { if (!s.allowNetwork) store.update({ allowNetwork: true }); setText((t) => `/research ${t}`); ta.current?.focus(); } },
-    { label: 'Web access', icon: Icon.Globe, on: s.allowNetwork, run: () => store.update({ allowNetwork: !s.allowNetwork }) },
+    { label: 'Internet for commands', icon: Icon.Globe, on: s.allowNetwork, run: () => store.update({ allowNetwork: !s.allowNetwork }) },
     {
       label: 'More',
       icon: Icon.Dots,

@@ -2,9 +2,9 @@
 //!
 //! A command that printed too much used to be run again with a filter, which
 //! for a test suite means minutes. The model reads the part it needs from the
-//! file instead, with `read` or `grep`. Each workspace has its own folder, so
-//! a session reads no other project's outputs; the sandbox gives commands no
-//! access to it.
+//! file instead, with `read`, `grep` or a command. Each workspace has its own
+//! folder, so a session reads no other project's outputs; sandboxed commands
+//! may read it and not write it.
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -36,6 +36,12 @@ impl KeptOutputs {
             dir: crate::path::canonicalize_best_effort(&dir),
             next: AtomicU32::new(0),
         }
+    }
+
+    /// The folder, made if it is not there; `None` when it cannot be made.
+    pub fn folder(&self) -> Option<&Path> {
+        std::fs::create_dir_all(&self.dir).ok()?;
+        Some(&self.dir)
     }
 
     /// Whether `path` is one of the kept outputs. One with `..` in it never

@@ -251,7 +251,7 @@ undone. Install the `.vsix` from the release with
 | `task`, `send_message` | Start a subagent, or continue a finished one (ADR 0020) |
 | `skill` | Load a skill's instructions |
 | `ask_user` | Ask you a question with options (ADR 0034) |
-| `web_fetch`, `web_search` | Read a page, search the web (needs `--allow-network`) |
+| `web_fetch`, `web_search` | Read a page, search the web (§5, The network) |
 | `view_image` | Look at an image file (vision models) |
 | `computer` | Screenshots, mouse and keyboard (`--computer-use`) |
 | `lsp` | Go to definition, references, hover, symbols, diagnostics |
@@ -338,8 +338,10 @@ in this folder applies.
 
 ### The network
 
-The network is off by default. `--allow-network` lets sandboxed commands use it and turns on
-`web_fetch` and `web_search`. Fetched pages and search results are wrapped as untrusted content,
+The agent may always search the web, and open the pages a search found, without asking. Any other page
+is asked about, and commands have no network, unless you pass `--allow-network`. To be asked about
+searches too, or to stop them, add `"ask": ["WebSearch"]` or `"deny": ["WebSearch"]` to your
+permissions (ADR 0066). Fetched pages and search results are wrapped as untrusted content,
 so the model treats them as data, not instructions (ADR 0026).
 
 ### Workspace trust
@@ -521,7 +523,7 @@ Fields we do not read yet are listed in [claude-code-study.md](claude-code-study
   searches without a key (Exa, then DuckDuckGo). A key for TinyFish, Jina, Tavily or Firecrawl adds
   a service to ask when those fail: `ramharness keys add tinyfish`. You can also use only Brave, only
   your own SearXNG, or an order of your own ([cli.md](cli.md)). Pages that need JavaScript are read
-  with Jina Reader. Both tools need `--allow-network`.
+  with Jina Reader. When they may run: §5, The network.
 - **A browser.** The Playwright connector gives clicking, typing and screenshots in a new,
   empty browser.
 - **The desktop.** `--computer-use` gives vision models the `computer` tool: screenshots, clicks,

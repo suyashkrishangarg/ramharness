@@ -234,12 +234,12 @@ async fn a_running_command_shows_its_output_so_far() {
     let (shell, command) = if profile.allows("pwsh") {
         (
             "pwsh",
-            "Write-Output early-line-77; Start-Sleep -Seconds 20; Write-Output late".to_string(),
+            "Write-Output early-line-77; Start-Sleep -Seconds 60; Write-Output late".to_string(),
         )
     } else {
         (
             "bash",
-            "echo early-line-77; sleep 20; echo late".to_string(),
+            "echo early-line-77; sleep 60; echo late".to_string(),
         )
     };
     let start = json!({"command": command, "run_in_background": true}).to_string();
@@ -248,7 +248,7 @@ async fn a_running_command_shows_its_output_so_far() {
         tools(vec![call(
             "o1",
             "job_output",
-            r#"{"id":"job-1","wait_secs":4}"#,
+            r#"{"id":"job-1","wait_secs":10}"#,
         )]),
         tools(vec![call("s1", "job_stop", r#"{"id":"job-1"}"#)]),
         text_reply("stopped"),
@@ -269,24 +269,30 @@ async fn a_monitored_command_streams_its_lines_before_each_step() {
         std::path::Path::new("."),
         &ShellInventory::discover(),
     );
-    let (shell, command, pause) = if profile.allows("pwsh") {
+    // The last line waits for a file, not for the clock: a second shell may
+    // take seconds to start on a busy machine.
+    let (shell, command, pause, go) = if profile.allows("pwsh") {
         (
             "pwsh",
-            "Write-Output early-line; Start-Sleep -Milliseconds 3000; Write-Output late-line",
+            "Write-Output early-line; foreach ($i in 1..300) { if (Test-Path go.txt) { break }; Start-Sleep -Milliseconds 100 }; Write-Output late-line",
             "Start-Sleep -Milliseconds 1500",
+            "Set-Content go.txt go",
         )
     } else {
         (
             "bash",
-            "echo early-line; sleep 3; echo late-line",
+            "echo early-line; for i in $(seq 300); do [ -f go.txt ] && break; sleep 0.1; done; echo late-line",
             "sleep 1.5",
+            "echo go > go.txt",
         )
     };
     let start = json!({"command": command, "monitor": true}).to_string();
     let wait = json!({"command": pause}).to_string();
+    let go = json!({"command": go}).to_string();
     let (requests, message) = turn(vec![
         tools(vec![call("m1", shell, &start)]),
         tools(vec![call("w1", shell, &wait)]),
+        tools(vec![call("g1", shell, &go)]),
         tools(vec![call(
             "o1",
             "job_output",
@@ -318,12 +324,12 @@ async fn a_monitored_command_streams_its_lines_before_each_step() {
     };
     let started = last_tool_result(&requests[1]);
     assert!(started.contains("Monitoring"), "{started}");
-    // After the 1.5 s step the first line has arrived, the second not yet.
+    // The first line has arrived while the command still waits.
     let early = notes(&requests[2]);
     assert!(early.contains("early-line"), "{early:?}");
     assert!(!early.contains("late-line"), "{early:?}");
     // The rest comes once, after the job ends.
-    let late = notes(&requests[3]);
+    let late = notes(&requests[4]);
     assert_eq!(late.matches("early-line").count(), 1, "{late}");
     assert!(late.contains("late-line"), "{late}");
 }

@@ -60,7 +60,7 @@ the session.
 | `--workspace <DIR>` | workspace recorded in diagnostics; defaults to the current directory |
 | `--variant <FILE>` | harness variant to apply (ADR 0024; see `exec` below) |
 | `--plan` | plan mode: read, then reply with a plan; nothing is changed (ADR 0029) |
-| `--allow-network` | let shell commands use the network and turn on `web_fetch` and `web_search` (ADR 0026) |
+| `--allow-network` | let shell commands use the network and `web_fetch` open any page (ADR 0026). Searching, and pages a search found, need no switch (ADR 0066) |
 | `--computer-use` | offer the `computer` tool to a model that sees images: screenshots, mouse and keyboard on this desktop, outside the sandbox. On a Mac, allow ramharness (or your terminal) under Screen Recording and Accessibility in System Settings. Linux needs an X11 session, not Wayland. Each call goes through the permission policy (ADR 0048) |
 | `--plugin-dir DIR` | load the Claude Code plugin in DIR for this run (any command; repeatable; ADR 0032) |
 | `--vision` | offer `view_image` to any model (ADR 0028) |
@@ -478,9 +478,10 @@ validates one against this host's standard profile (unknown tool names are
 refused) and prints it normalized. The Harness Lab's `evolve` command writes and
 scores variants.
 
-Network (`run`, `exec`, `serve`): sessions start with the network off.
+Network (`run`, `exec`, `serve`): commands start with the network off. `web_search` always works, and
+`web_fetch` opens the pages a search found; neither is asked about (ADR 0066).
 `--allow-network` lets shell commands reach the network (the sandbox's network
-mode becomes `allow`) and turns on the `web_fetch` tool. `web_fetch` reads one
+mode becomes `allow`) and `web_fetch` open any page. `web_fetch` reads one
 https page (or http on localhost) and returns it as text: scripts and styles are
 dropped, headings, lists, links and tables are kept, and long pages come in
 parts (`offset`, `max_chars`, default 20 000 characters). Redirects are followed

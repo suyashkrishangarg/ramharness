@@ -20,7 +20,7 @@ It is written in Rust and runs on Windows, Linux and macOS.
   - a cheap model for summaries;
   - a tuned prompt and tool set for each model.
 - **Safe by default.** Unless you choose full access, an OS sandbox for every command on Windows 11 (MXC), Linux (bubblewrap)
-  and macOS (Seatbelt); Windows 10 has none yet. The network is off until you allow it. Permission modes and Claude Code's rule
+  and macOS (Seatbelt); Windows 10 has none yet. Commands have no network until you allow it; searching the web needs no approval. Permission modes and Claude Code's rule
   syntax.
 - **Nothing is lost.** A durable, replayable event log. Crash recovery never re-runs a tool.
   Checkpoints and rewind.

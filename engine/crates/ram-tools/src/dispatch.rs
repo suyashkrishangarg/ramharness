@@ -338,10 +338,9 @@ impl ToolDispatcher {
         Ok(self)
     }
 
-    /// Keeps outputs too long to show under `root`, for the file tools to
-    /// read. Without this they are only cut.
-    pub fn with_kept_outputs(mut self, root: &Path) -> Self {
-        let kept = crate::kept::KeptOutputs::new(root, self.workspace.root());
+    /// Keeps outputs too long to show in `kept`, whose folder the policy may
+    /// let commands read. Without this they are only cut.
+    pub fn with_kept_outputs(mut self, kept: crate::kept::KeptOutputs) -> Self {
         self.kept = Some(Arc::new(kept));
         self
     }
@@ -452,7 +451,7 @@ impl ToolDispatcher {
     fn prepare_grep(&self, call: &ToolCall) -> Result<ToolPlan, ToolFailure> {
         let args: GrepArgs = parse_args(
             call,
-            "pattern, path, include, case_sensitive, fixed_strings, max_matches",
+            "pattern, path, include, case_sensitive, fixed_strings, files_only, max_matches",
         )?;
         if args.pattern.is_empty() {
             return Err(ToolFailure::invalid(
@@ -482,6 +481,7 @@ impl ToolDispatcher {
                 include: args.include,
                 case_sensitive: args.case_sensitive.unwrap_or(true),
                 fixed_strings: args.fixed_strings.unwrap_or(false),
+                files_only: args.files_only.unwrap_or(false),
                 max_matches,
                 protected: self.protected.clone(),
             }),

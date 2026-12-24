@@ -13,11 +13,18 @@ We read how OpenCode, Codex and Claude Code work and closed the gaps we found.
 
 - **Long outputs are kept whole** in a file on your computer for seven days. The agent sees the start and the end, and searches the file for the rest instead of running the command again.
 - **Better summaries of long chats.** When the provider still has the chat in its cache, the summary is written from all of it, and it says which background commands are running.
+- Searches in a large project can list just the files that match, with a count for each, which costs far fewer tokens.
 - An `AGENTS.md` or `CLAUDE.md` in a subfolder is read when the agent first opens a file there.
+
+**Fewer questions**
+
+- **The agent searches the web without asking,** in every mode, and opens the pages its search found. Any other page is still asked about, and commands have no internet until you allow it. To be asked about searches again, add `"ask": ["WebSearch"]` to your permissions.
+- Commands can read, not change, the long outputs kept for their own project.
 
 **MCP servers**
 
 - Pictures they return are shown to models that take images, their own instructions reach the model, and tools they add or remove appear at your next message.
+- **A server that stops is started again** at its next call, and you no longer lose its tools for the rest of the chat. One that keeps stopping is left alone for longer each time.
 - A call may take ten minutes, or what you set as `"timeout"` (in milliseconds) for that server.
 
 ## From v0.4.14, earlier the same day

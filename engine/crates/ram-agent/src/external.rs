@@ -63,6 +63,12 @@ pub trait ExternalTools: Send + Sync {
         Some(ToolClass::Mcp)
     }
 
+    /// Whether nobody needs to be asked about this call: it changes nothing
+    /// and reads only what is public. Rules and a managed policy still count.
+    fn is_free(&self, _name: &str, _arguments: &Value) -> bool {
+        false
+    }
+
     /// How long one call may run.
     fn timeout(&self, _name: &str) -> Duration {
         Duration::from_secs(120)

@@ -33,6 +33,7 @@ use serde_json::Value;
 use serde_json::json;
 
 use crate::provider::keys;
+use crate::web::FoundPages;
 use crate::web::html_to_text;
 
 pub const WEB_SEARCH_TOOL: &str = "web_search";
@@ -212,36 +213,47 @@ pub struct Hit {
     pub snippet: String,
 }
 
+impl Default for WebSearch {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// The `web_search` tool of one session.
 pub struct WebSearch {
-    open: bool,
     /// `None`: looked up at each search, so a key saved meanwhile counts.
     backends: Option<Vec<Backend>>,
     client: reqwest::Client,
     /// Those that failed, and until when they are asked last.
     resting: Arc<Mutex<Vec<(Backend, Instant)>>>,
+    /// The pages it found, which `web_fetch` then opens without asking.
+    found: FoundPages,
 }
 
 impl WebSearch {
-    pub fn new(open: bool) -> Self {
+    pub fn new() -> Self {
         let client = reqwest::Client::builder()
             .timeout(TIMEOUT)
             .user_agent(concat!("ramharness/", env!("CARGO_PKG_VERSION")))
             .build()
             .unwrap_or_default();
         Self {
-            open,
             backends: None,
             client,
             resting: Arc::default(),
+            found: FoundPages::default(),
         }
     }
 
-    pub fn with_backends(open: bool, backends: Vec<Backend>) -> Self {
-        Self {
-            backends: Some(backends),
-            ..Self::new(open)
-        }
+    pub fn with_backends(mut self, backends: Vec<Backend>) -> Self {
+        self.backends = Some(backends);
+        self
+    }
+
+    /// Tells `web_fetch` which pages the searches found.
+    pub fn with_found(mut self, found: FoundPages) -> Self {
+        self.found = found;
+        self
     }
 }
 
@@ -279,24 +291,21 @@ impl ExternalTools for WebSearch {
         Some(ToolClass::Browser)
     }
 
+    /// A search changes nothing and shows what anyone can find.
+    fn is_free(&self, _name: &str, _arguments: &Value) -> bool {
+        true
+    }
+
     fn timeout(&self, _name: &str) -> Duration {
         TOTAL_TIMEOUT + TIMEOUT + Duration::from_secs(5)
     }
 
     fn call(&self, _name: &str, arguments: Value) -> ExternalCallFuture {
-        let open = self.open;
         let backends = self.backends.clone();
+        let pages = self.found.clone();
         let client = self.client.clone();
         let resting = self.resting.clone();
         Box::pin(async move {
-            if !open {
-                return Err(
-                    "network_off: this session has no network access, so web_search \
-                    cannot run.\nRemedy: tell the user; they can start the session with \
-                    --allow-network, or with a --permission-mode whose policy approves web_search."
-                        .to_string(),
-                );
-            }
             let query = arguments
                 .get("query")
                 .and_then(Value::as_str)
@@ -361,6 +370,7 @@ impl ExternalTools for WebSearch {
                             .take(limit)
                             .collect();
                         if !hits.is_empty() {
+                            pages.add(hits.iter().map(|hit| hit.url.as_str()));
                             return Ok(render(query, backend.service.name(), &hits));
                         }
                         empty.push(backend.service.name());
@@ -794,7 +804,8 @@ mod tests {
                 url,
                 key: Some("made-up".to_string()),
             };
-            let text = WebSearch::with_backends(true, vec![backend])
+            let text = WebSearch::new()
+                .with_backends(vec![backend])
                 .call(WEB_SEARCH_TOOL, json!({"query": "tide tables"}))
                 .await
                 .expect("searched");
@@ -810,10 +821,10 @@ mod tests {
         let found = json!({"results": [{"title": "T", "url": "https://a.dev/"}]}).to_string();
         let (first, mut asked) = serve(vec![(429, "sign up at x".to_string())]).await;
         let (second, _keep) = serve(vec![(200, found.clone()), (200, found)]).await;
-        let tool = WebSearch::with_backends(
-            true,
-            vec![at(Service::Firecrawl, &first), at(Service::Tavily, &second)],
-        );
+        let tool = WebSearch::new().with_backends(vec![
+            at(Service::Firecrawl, &first),
+            at(Service::Tavily, &second),
+        ]);
         for _ in 0..2 {
             let text = tool
                 .call(WEB_SEARCH_TOOL, json!({"query": "x"}))
@@ -828,7 +839,8 @@ mod tests {
     #[tokio::test]
     async fn a_failure_names_the_services_but_not_their_words() {
         let (url, _keep) = serve(vec![(429, "sign up at x".to_string())]).await;
-        let error = WebSearch::with_backends(true, vec![at(Service::Firecrawl, &url)])
+        let error = WebSearch::new()
+            .with_backends(vec![at(Service::Firecrawl, &url)])
             .call(WEB_SEARCH_TOOL, json!({"query": "x"}))
             .await
             .expect_err("failed");
@@ -866,7 +878,8 @@ mod tests {
     #[tokio::test]
     #[ignore = "uses the internet"]
     async fn live_search_without_a_key() {
-        let text = WebSearch::with_backends(true, Backend::from_settings(|_| None))
+        let text = WebSearch::new()
+            .with_backends(Backend::from_settings(|_| None))
             .call(
                 WEB_SEARCH_TOOL,
                 json!({"query": "latest stable Rust release notes"}),
@@ -918,14 +931,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_closed_session_refuses_without_searching() {
-        let tool =
-            WebSearch::with_backends(false, vec![at(Service::DuckDuckGo, "http://127.0.0.1:9/")]);
-        let error = tool
-            .call(WEB_SEARCH_TOOL, json!({"query": "x"}))
-            .await
-            .expect_err("refused");
-        assert!(error.starts_with("network_off"), "{error}");
+    async fn a_page_it_found_may_be_read_and_no_other() {
+        let hits = json!({"results": [
+            {"title": "A", "url": "https://a.dev/guide#top"},
+            {"title": "Router", "url": "https://192.168.1.1/admin"},
+            {"title": "Mine", "url": "http://localhost:8080/"},
+        ]});
+        let (url, _keep) = serve(vec![(200, hits.to_string())]).await;
+        let found = crate::web::FoundPages::default();
+        let search = WebSearch::new()
+            .with_backends(vec![at(Service::Tavily, &url)])
+            .with_found(found.clone());
+        let fetch = crate::web::WebFetch::new(true).with_found(found);
+        let free = |url: &str| fetch.is_free("web_fetch", &json!({ "url": url }));
+        assert!(!free("https://a.dev/guide"));
+        let query = json!({"query": "x"});
+        assert!(search.is_free(WEB_SEARCH_TOOL, &query));
+        search.call(WEB_SEARCH_TOOL, query).await.expect("searched");
+        assert!(free("https://a.dev/guide"));
+        for other in [
+            "https://a.dev/guide?with=words",
+            "https://a.dev/",
+            "https://192.168.1.1/admin",
+            "http://localhost:8080/",
+        ] {
+            assert!(!free(other), "{other}");
+        }
     }
 
     #[tokio::test]
@@ -949,16 +980,13 @@ mod tests {
             socket.write_all(response.as_bytes()).await.expect("write");
         });
         // Nothing listens on port 9: the first one fails and the next is asked.
-        let tool = WebSearch::with_backends(
-            true,
-            vec![
-                at(Service::Exa, "http://127.0.0.1:9/mcp"),
-                at(
-                    Service::DuckDuckGo,
-                    &format!("http://127.0.0.1:{port}/html/"),
-                ),
-            ],
-        );
+        let tool = WebSearch::new().with_backends(vec![
+            at(Service::Exa, "http://127.0.0.1:9/mcp"),
+            at(
+                Service::DuckDuckGo,
+                &format!("http://127.0.0.1:{port}/html/"),
+            ),
+        ]);
         let text = tool
             .call(
                 WEB_SEARCH_TOOL,

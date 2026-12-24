@@ -20,13 +20,15 @@ call with a number sent as text, a command past its time limit, and an output to
 - **A shell command past `timeout_ms` becomes a background job**, for ten minutes at most. This holds for a command that is
   alone in its step; beside others it is stopped as before.
 - **A long output is kept whole** in `~/.ramharness/outputs/<project>/` for seven days, up to 2 MB. The model sees start and
-  end, 20,000 bytes instead of 30,000. Only `read` and `grep` reach the folder, only that of the same project; sandboxed
-  commands do not.
+  end, 20,000 bytes instead of 30,000. Only the folder of the same project can be reached, and only for reading (commands: ADR 0066).
 - **The summary is asked for in the conversation itself** when the last call found at least half its input in the cache.
   Else the separate, shortened request stays, because without a cache it is the cheaper one.
 - **An `AGENTS.md` or `CLAUDE.md` in a subfolder** is added as a note when the first file there is read, once per chat.
 - **MCP:** pictures are shown, a server's instructions go into the prompt (2,000 characters), changed tool lists are read
-  again at the next turn, and a call may take ten minutes or the server's `timeout`.
+  again at the next turn, and a call may take ten minutes or the server's `timeout`. A server that stopped is started
+  again by the next call to it. The call that was lost is not repeated, since it may have done its work. A server that
+  stops again before a call works is left alone for 5 seconds, then 10, up to about three minutes.
+- **`grep` takes `files_only`:** the paths that match and how many lines in each.
 
 ## Consequences
 

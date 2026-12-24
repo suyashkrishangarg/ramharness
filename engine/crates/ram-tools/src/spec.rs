@@ -139,6 +139,7 @@ pub fn catalog() -> Vec<ToolSpec> {
                     "include": { "type": "string", "description": "Only search files matching this glob, such as `*.rs`." },
                     "case_sensitive": { "type": "boolean", "description": "Default true." },
                     "fixed_strings": { "type": "boolean", "description": "Treat the pattern as a literal string." },
+                    "files_only": { "type": "boolean", "description": "Return only the paths of matching files, each with its number of matching lines." },
                     "max_matches": { "type": "integer", "minimum": 1, "maximum": 2000, "description": "Default 200." }
                 },
                 "required": ["pattern"],

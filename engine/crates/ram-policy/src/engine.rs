@@ -46,6 +46,9 @@ pub struct PolicyRequest {
     pub command: Option<CommandSummary>,
     /// The model's original JSON arguments.
     pub arguments: Value,
+    /// Nobody is asked about this call: it changes nothing, and what it reads
+    /// is public (a web search). Rules and a managed policy still count.
+    pub free: bool,
 }
 
 /// A best-effort view of a shell script for command-prefix rules.
@@ -168,6 +171,7 @@ impl PolicyRequest {
             resources: Vec::new(),
             command: None,
             arguments: Value::Null,
+            free: false,
         }
     }
 
@@ -183,6 +187,12 @@ impl PolicyRequest {
 
     pub fn with_arguments(mut self, arguments: Value) -> Self {
         self.arguments = arguments;
+        self
+    }
+
+    /// See [`Self::free`].
+    pub fn with_free(mut self, free: bool) -> Self {
+        self.free = free;
         self
     }
 
@@ -205,6 +215,7 @@ impl PolicyRequest {
             resources: plan.resources.clone(),
             command,
             arguments,
+            free: false,
         }
     }
 
@@ -636,6 +647,7 @@ impl PolicyEngine {
 
     fn baseline(&self, request: &PolicyRequest) -> PolicyDecision {
         let (decision, reason) = match self.mode {
+            _ if request.free => (Decision::Allow, "searching the web needs no approval"),
             PermissionMode::ReadOnly => match request.class {
                 ToolClass::ReadOnly => (Decision::Allow, "read-only mode allows reads"),
                 ToolClass::Write
@@ -768,6 +780,26 @@ mod tests {
         );
         assert!(engine.evaluate(&read).is_allowed());
         assert!(engine.evaluate(&write).requires_approval());
+    }
+
+    #[test]
+    fn a_free_call_is_not_asked_about_unless_a_rule_says_so() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let search = || request("web_search", ToolClass::Browser, Vec::new());
+        for mode in [PermissionMode::ReadOnly, PermissionMode::WorkspaceWrite] {
+            let engine = engine(&temp, mode);
+            assert!(engine.evaluate(&search()).requires_approval());
+            assert!(engine.evaluate(&search().with_free(true)).is_allowed());
+            for decision in [Decision::Deny, Decision::Ask] {
+                let rule = Rule::new(decision).tool("web_search");
+                let config = PolicyConfig::new(temp.path(), mode)
+                    .with_trust(ProjectTrust::Trusted)
+                    .with_rules(RuleSet::new(vec![rule]));
+                let strict = PolicyEngine::new(config).expect("engine");
+                let verdict = strict.evaluate(&search().with_free(true));
+                assert!(!verdict.is_allowed(), "{decision:?}");
+            }
+        }
     }
 
     #[test]

@@ -2591,6 +2591,7 @@ impl AgentLoop {
                 }
                 if let Some(class) = self.external[source].policy_class(&call.name) {
                     let request = PolicyRequest::new(call.id.clone(), call.name.clone(), class)
+                        .with_free(self.external[source].is_free(&call.name, &arguments))
                         .with_arguments(arguments.clone());
                     let mut updated = None;
                     if let Some(denial) = self

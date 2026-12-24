@@ -102,7 +102,7 @@ has most of what these need; the app does not show it yet.
 | Preview pane for a local server | Done |
 | A chat in its own worktree | Done |
 | Open the folder or a file in an editor | Done |
-| Web access and the reply style from the + menu, with a link to the connectors | Done |
+| Internet for commands and the reply style from the + menu, with a link to the connectors | Done |
 | Instructions for a project, edited in the app | Done |
 | Tray icon, and a quick question from anywhere with a shortcut | Done |
 | Find in the chat, and search what was said in every chat | Done |

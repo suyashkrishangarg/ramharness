@@ -71,7 +71,7 @@ export function Permissions() {
         <Row title="Plan first" desc="New chats start in plan mode: read, then propose.">
           <Switch on={v.planByDefault} onChange={(x) => s.update({ planByDefault: x })} />
         </Row>
-        <Row title="Network" desc="Let commands, web fetch and web search use the internet. Full access always has it.">
+        <Row title="Network" desc="Let commands use the internet and open any page without asking. Searching the web, and reading what a search found, always works.">
           <Switch on={v.allowNetwork} onChange={(x) => s.update({ allowNetwork: x })} />
         </Row>
         <Row title="Computer use" desc="Offer a tool that takes screenshots and uses the mouse and keyboard on this desktop, outside the sandbox. A Mac asks you to allow it; Linux needs an X11 session.">

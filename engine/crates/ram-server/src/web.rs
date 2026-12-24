@@ -17,6 +17,10 @@
 //! scripts run is read with a browser ([`crate::reader`]). The text is marked as untrusted page content
 //! so the model treats instructions in it as data.
 
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::PoisonError;
 use std::time::Duration;
 
 use ram_agent::external::ExternalCallFuture;
@@ -41,11 +45,44 @@ const MAX_CHARS: usize = 100_000;
 const MAX_REDIRECTS: usize = 5;
 const TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The pages this session's searches found. Reading one of them is part of
+/// the search: its address came from the service, not from the model, so it
+/// can carry nothing out.
+#[derive(Clone, Default)]
+pub struct FoundPages(Arc<Mutex<HashSet<String>>>);
+
+impl FoundPages {
+    pub fn add<'a>(&self, urls: impl Iterator<Item = &'a str>) {
+        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        known.extend(urls.filter_map(Self::public));
+    }
+
+    pub fn holds(&self, url: &str) -> bool {
+        let known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        Self::public(url).is_some_and(|url| known.contains(&url))
+    }
+
+    /// The address in one spelling; `None` for one that is not a named site
+    /// on the internet, whatever a search result says.
+    fn public(url: &str) -> Option<String> {
+        let mut url = reqwest::Url::parse(url).ok()?;
+        url.set_fragment(None);
+        let host = url.domain()?.trim_end_matches('.');
+        let local = !host.contains('.')
+            || [".local", ".internal", ".localhost", ".lan", ".home.arpa"]
+                .iter()
+                .any(|end| host.ends_with(end));
+        (url.scheme() == "https" && url.port().is_none() && !local).then(|| url.to_string())
+    }
+}
+
 /// The `web_fetch` tool of one session.
 pub struct WebFetch {
     /// Whether this session may reach the network: `--allow-network`, or a
-    /// permission mode whose policy decides each call.
+    /// permission mode whose policy decides each call. Without it only pages
+    /// a search found are read.
     open: bool,
+    found: FoundPages,
     client: reqwest::Client,
 }
 
@@ -57,7 +94,17 @@ impl WebFetch {
             .user_agent(concat!("ramharness/", env!("CARGO_PKG_VERSION")))
             .build()
             .unwrap_or_default();
-        Self { open, client }
+        Self {
+            open,
+            found: FoundPages::default(),
+            client,
+        }
+    }
+
+    /// Lets it read what the session's searches found without asking.
+    pub fn with_found(mut self, found: FoundPages) -> Self {
+        self.found = found;
+        self
     }
 }
 
@@ -95,19 +142,26 @@ impl ExternalTools for WebFetch {
         Some(ToolClass::Browser)
     }
 
+    fn is_free(&self, _name: &str, arguments: &Value) -> bool {
+        arguments["url"]
+            .as_str()
+            .is_some_and(|url| self.found.holds(url))
+    }
+
     fn timeout(&self, _name: &str) -> Duration {
         TIMEOUT * (MAX_REDIRECTS as u32 + 1)
     }
 
-    fn call(&self, _name: &str, arguments: Value) -> ExternalCallFuture {
-        let open = self.open;
+    fn call(&self, name: &str, arguments: Value) -> ExternalCallFuture {
+        let open = self.open || self.is_free(name, &arguments);
         let client = self.client.clone();
         Box::pin(async move {
             if !open {
                 return Err(
-                    "network_off: this session has no network access, so web_fetch \
-                    cannot run.\nRemedy: tell the user; they can start the session with \
-                    --allow-network, or with a --permission-mode whose policy approves web_fetch."
+                    "network_off: without network access web_fetch reads only pages that \
+                    web_search found in this session.\nRemedy: search for the page, or tell the \
+                    user; they can start the session with --allow-network, or with a \
+                    --permission-mode whose policy approves web_fetch."
                         .to_string(),
                 );
             }

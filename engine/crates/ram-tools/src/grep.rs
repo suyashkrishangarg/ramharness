@@ -27,6 +27,9 @@ pub struct GrepRequest {
     pub include: Option<String>,
     pub case_sensitive: bool,
     pub fixed_strings: bool,
+    /// Only the files' paths and how many lines match in each.
+    pub files_only: bool,
+    /// The most lines shown, or files with `files_only`.
     pub max_matches: usize,
     pub protected: ProtectedPaths,
 }
@@ -99,7 +102,12 @@ pub fn grep(
 
     // In batches, so that a search that is full early does not read it all.
     for batch in files.chunks(BATCH) {
-        if matches >= request.max_matches {
+        let shown = if request.files_only {
+            files_with_matches
+        } else {
+            matches
+        };
+        if shown >= request.max_matches {
             truncated = true;
             break;
         }
@@ -107,6 +115,18 @@ pub fn grep(
         for (file, found) in batch.iter().zip(found) {
             let lines = match found {
                 Found::Lines(lines) => lines,
+                Found::Count(0) => continue,
+                Found::Count(count) => {
+                    if files_with_matches == request.max_matches {
+                        truncated = true;
+                        break;
+                    }
+                    let relative = relative_path(file, workspace.root());
+                    output.push_str(&format!("{relative}: {count}\n"));
+                    matches += count;
+                    files_with_matches += 1;
+                    continue;
+                }
                 Found::Large => {
                     skipped_large += 1;
                     continue;
@@ -146,10 +166,17 @@ pub fn grep(
     let mut header = format!("{matches} match(es) in {files_with_matches} file(s)\n");
     header.push_str(&output);
     if truncated {
-        header.push_str(&format!(
-            "... [stopped at {} matches; narrow the search]",
-            request.max_matches
-        ));
+        header.push_str(&if request.files_only {
+            format!(
+                "... [stopped at {} files; narrow the search]",
+                request.max_matches
+            )
+        } else {
+            format!(
+                "... [stopped at {} matches; narrow the search, or see which files match with files_only]",
+                request.max_matches
+            )
+        });
     }
     Ok((header, truncated))
 }
@@ -161,6 +188,8 @@ const BATCH: usize = 256;
 enum Found {
     /// Line numbers and lines, at most one more than the search may show.
     Lines(Vec<(usize, String)>),
+    /// How many lines match, for `files_only`.
+    Count(usize),
     Large,
     Binary,
     Unreadable,
@@ -181,7 +210,11 @@ fn search(file: &Path, regex: &Regex, request: &GrepRequest, limits: &Limits) ->
     if looks_binary(&bytes) {
         return Found::Binary;
     }
-    let lines = String::from_utf8_lossy(&bytes)
+    let text = String::from_utf8_lossy(&bytes);
+    if request.files_only {
+        return Found::Count(text.lines().filter(|line| regex.is_match(line)).count());
+    }
+    let lines = text
         .lines()
         .enumerate()
         .filter(|(_, line)| regex.is_match(line))
@@ -251,6 +284,25 @@ mod tests {
         (temp, workspace)
     }
 
+    #[test]
+    fn files_only_names_the_files_and_counts_their_lines() {
+        let (temp, workspace) = workspace();
+        for (name, text) in [("a.txt", "x\nx\ny\n"), ("b.txt", "y\n"), ("c.txt", "x\n")] {
+            std::fs::write(temp.path().join(name), text).expect("file");
+        }
+        let mut request = GrepRequest {
+            files_only: true,
+            ..request(&workspace, "x")
+        };
+        let run = |request: &GrepRequest| grep(request, &workspace, &Limits::default());
+        let (output, truncated) = run(&request).expect("grep");
+        assert_eq!(output, "3 match(es) in 2 file(s)\na.txt: 2\nc.txt: 1\n");
+        assert!(!truncated);
+        request.max_matches = 1;
+        let (output, truncated) = run(&request).expect("grep");
+        assert!(truncated && output.contains("a.txt: 2") && !output.contains("c.txt"));
+    }
+
     fn request(workspace: &Workspace, pattern: &str) -> GrepRequest {
         GrepRequest {
             pattern: pattern.to_string(),
@@ -258,6 +310,7 @@ mod tests {
             include: None,
             case_sensitive: true,
             fixed_strings: false,
+            files_only: false,
             max_matches: 200,
             protected: ProtectedPaths::with_home(workspace.root(), None),
         }

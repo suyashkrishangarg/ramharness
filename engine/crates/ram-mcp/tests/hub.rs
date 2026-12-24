@@ -404,3 +404,28 @@ async fn a_server_shows_pictures_explains_itself_and_changes_its_tools() {
     assert_eq!(names.len(), before + 1);
     assert!(names.contains(&"mcp__notes__grown".to_string()));
 }
+
+#[tokio::test]
+async fn a_server_that_stopped_is_started_again_but_not_over_and_over() {
+    let Some(python) = python() else {
+        eprintln!("skipped: no python on PATH");
+        return;
+    };
+    let workspace = tempfile::tempdir().expect("workspace");
+    let mut server = notes_server(python);
+    server.env.insert("NOTES_MORE".to_string(), "1".to_string());
+    let hub = McpHub::new(vec![server], workspace.path());
+    hub.schemas().await;
+    let look = || hub.call("mcp__notes__lookup_code", json!({"project": "beta"}));
+    let stop = || hub.call("mcp__notes__stop", json!({}));
+
+    let lost = stop().await.expect_err("stopped");
+    assert!(lost.contains("effect is unknown"), "{lost}");
+    assert_eq!(look().await, Ok("BETA-0042".to_string()));
+
+    // Stopping again at once, without a call that worked in between.
+    stop().await.expect_err("stopped");
+    stop().await.expect_err("stopped");
+    let waits = look().await.expect_err("left alone for a while");
+    assert!(waits.contains("can be started again in"), "{waits}");
+}

@@ -45,7 +45,7 @@
   prompt and tool set (a variant).
 - **Safety by default.** Shell commands run in an OS sandbox, on Windows as well, unless you
   choose full access. The
-  network is off until you allow it. Pages and search results are marked untrusted, so the model
+  commands have no network until you allow it. Pages and search results are marked untrusted, so the model
   treats them as data.
 - **Nothing is lost.** Every model call and tool result is written to a durable log before
   anything runs. After a crash, the session resumes without re-running a turn or a tool.
