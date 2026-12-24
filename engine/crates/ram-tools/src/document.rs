@@ -48,6 +48,12 @@ pub fn text_of(path: &Path, bytes: &[u8]) -> Option<Result<String, ToolFailure>>
     })
 }
 
+/// Whether `edit` can change `path` as a Word document.
+pub fn is_word(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ending| ending.eq_ignore_ascii_case("docx"))
+}
+
 /// What to do instead of editing `path` as text. Models edit a document they
 /// have just read as text; "use `xxd`" sent them off to unpack it by hand.
 pub fn binary_remedy(path: &Path) -> &'static str {
@@ -89,7 +95,7 @@ fn office(
     read(&mut archive)
 }
 
-fn part(archive: &mut Archive<'_>, name: &str) -> Result<String, String> {
+pub(crate) fn part(archive: &mut Archive<'_>, name: &str) -> Result<String, String> {
     if archive.index_for_name(name).is_none()
         && archive.index_for_name(&name.replace('/', "\\")).is_some()
     {

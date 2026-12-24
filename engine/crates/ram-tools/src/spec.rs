@@ -146,7 +146,7 @@ pub fn catalog() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "edit",
-            description: "Replace text in one file. Tries exact, trailing-whitespace, indentation and fuzzy matching; refuses to guess when a match is ambiguous. To create a new file, pass an empty old_string and the whole content as new_string.",
+            description: "Replace text in one file, also in a Word document (.docx). Tries exact, trailing-whitespace, indentation and fuzzy matching; refuses to guess when a match is ambiguous. To create a new file, pass an empty old_string and the whole content as new_string.",
             class: ToolClass::Write,
             parameters: json!({
                 "type": "object",

@@ -18,13 +18,22 @@ of it back; Z.ai says the same and that it raises cache hits. OpenCode has had t
 - A provider that says the thinking is missing is asked again with an empty field on every reply that has none. From then on
   it always gets the field. One that refuses the field is asked without it, as before.
 
+- **Old, long thoughts go back as their conclusion** (25 December 2026). The three newest replies keep all of their thinking.
+  In an older one, thinking over 4,800 bytes goes back as its last 1,600 or so, cut at a line. The log keeps all of it. A
+  provider that said it must have its thinking back gets it whole, and so does the ChatGPT plan, whose thinking is sealed.
+
 ## Cost
 
 A provider that reads earlier thinking also bills it. In return the start of the request stays the same, so a cache keeps
 the whole conversation; before, it was lost from the first thought on. The chat templates of the Nemotron models drop
 earlier thinking themselves.
 
+A thought that is shortened changes the request from that place on, once, so a cache has to read the rest again that time.
+
 ## Evidence
+
+In 38 coding runs on Nemotron 3.5 Super, thinking sent again was 6.8 of 28.8 million input tokens. Counted on those logs,
+sending the old long thoughts as their conclusion saves 2 to 3 million of them.
 
 Three messages in one chat, each a new process, against the strict stand-in: v0.4.15 failed at the second, now all three pass.
 Not tried against DeepSeek itself.

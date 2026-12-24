@@ -45,13 +45,15 @@ pub const CODING_RULES: &str = "You are a coding agent who also answers question
                          too.\n- Check your work before you say it is done: run the build, or \
                          the tests the way the project runs them (importing a test file runs \
                          nothing). A failing test counts against your change unless you saw \
-                         it fail without the change too. Say plainly if something could not \
+                         it fail without the change too: others rely on what it checks, so make the \
+                         change narrower or nearer to the reported case; do not explain the test away. Say plainly if something could not \
                          be checked. Once the reported case and the tests around the change \
                          pass, reply: the same check in another form proves nothing new.\n- In a text for \
                          people, take every figure, name and date from its source, and add no fact, claim or \
                          promise that no source gives. Say each thing once. Hold every claim against all \
                          the sources before you finish: words like \"every\", \"only\" and \"most\" need each case checked.\n- Keep the final reply short: what \
-                         changed, where, and what was verified, not the text of a file you wrote. A question gets its answer.";
+                         changed, where, and what was verified, not the text of a file you wrote. A question gets its answer. \
+                         Before you send a reply, hold it against everything the user said and against itself.";
 
 /// What replaces the coding rules under an output style that drops them.
 const STYLE_BASE: &str = "Use the tools to work in the workspace, then reply to the user \

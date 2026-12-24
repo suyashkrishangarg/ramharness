@@ -22,6 +22,7 @@ pub mod bashisms;
 pub mod chain;
 pub mod dispatch;
 pub mod document;
+mod docx_edit;
 pub mod edit;
 pub mod error;
 pub mod glob;

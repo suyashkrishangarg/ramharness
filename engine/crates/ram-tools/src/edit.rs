@@ -117,6 +117,9 @@ pub fn edit(request: &EditRequest, max_bytes: usize) -> Result<EditOutcome, Tool
     if request.old_string == request.new_string {
         return Err(same_text());
     }
+    if crate::document::is_word(&request.path) {
+        return edit_word(request);
+    }
     let decoded = read_text(&request.path, max_bytes)?;
     let old = crate::text::normalize_newlines(&request.old_string);
     let new = crate::text::normalize_newlines(&request.new_string);
@@ -138,6 +141,34 @@ pub fn edit(request: &EditRequest, max_bytes: usize) -> Result<EditOutcome, Tool
         created: false,
         now: if replacements == 1 {
             place(&updated, first_line, new.lines().count(), strategy)
+        } else {
+            String::new()
+        },
+    })
+}
+
+/// The same on a Word document, by the text `read` shows of it.
+fn edit_word(request: &EditRequest) -> Result<EditOutcome, ToolFailure> {
+    let old = crate::text::normalize_newlines(&request.old_string);
+    let new = crate::text::normalize_newlines(&request.new_string);
+    let bytes =
+        std::fs::read(&request.path).map_err(|error| ToolFailure::io(&request.path, &error))?;
+    let done = crate::docx_edit::edit(&bytes, &old, &new, request.replace_all)?;
+    write_atomic(&request.path, &done.bytes)?;
+    Ok(EditOutcome {
+        replacements: done.replacements,
+        strategy: done.strategy,
+        first_line: done.first_line,
+        bytes_written: done.bytes.len(),
+        created: false,
+        now: if done.replacements == 1 {
+            // Not "exactly as sent": empty lines are left out, for one.
+            place(
+                &done.text,
+                done.first_line,
+                new.lines().count(),
+                MatchKind::Fuzzy,
+            )
         } else {
             String::new()
         },

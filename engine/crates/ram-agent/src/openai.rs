@@ -206,9 +206,17 @@ impl OpenAiChatClient {
         }
         let mut messages: Vec<Value> = request.messages.iter().map(message_json).collect();
         let wanted = self.lock_refused().contains(THOUGHTS_WANTED);
-        for (wire, thought) in messages.iter_mut().zip(self.own_thoughts(request)) {
+        let recent = recent_replies(request);
+        let thoughts = self.own_thoughts(request).enumerate();
+        for (wire, (index, thought)) in messages.iter_mut().zip(thoughts) {
             if let Some(thought) = thought {
-                wire[thought.field] = json!(thought.text);
+                // A model that wants its thinking back may check it.
+                let whole = wanted || index >= recent;
+                wire[thought.field] = json!(if whole {
+                    &thought.text
+                } else {
+                    conclusion(&thought.text)
+                });
             } else if wanted && wire["role"] == "assistant" {
                 wire["reasoning_content"] = json!("");
             }
@@ -1250,6 +1258,37 @@ fn truncate(body: &str) -> String {
     }
 }
 
+/// Replies whose thinking goes back whole.
+const WHOLE_THOUGHTS: usize = 3;
+
+/// Where the newest [`WHOLE_THOUGHTS`] replies start in the request.
+fn recent_replies(request: &ModelRequest) -> usize {
+    let replies = request.messages.iter().enumerate().rev();
+    replies
+        .filter(|(_, message)| message.role == ChatRole::Assistant)
+        .nth(WHOLE_THOUGHTS - 1)
+        .map_or(0, |(index, _)| index)
+}
+
+/// The end of a long thought, where it says what it came to. Old thoughts
+/// were a quarter of all input in 38 coding tasks (2026-12-25). Short ones
+/// stay whole: each change makes the provider's cache read on from there.
+fn conclusion(thought: &str) -> &str {
+    const LONG: usize = 4800;
+    const KEPT: usize = 1600;
+    if thought.len() <= LONG {
+        return thought;
+    }
+    let end = &thought[thought.ceil_char_boundary(thought.len() - KEPT)..];
+    // From the start of a line or a sentence, when one is near.
+    let near = &end[..end.floor_char_boundary(KEPT / 2)];
+    let start = near
+        .find('\n')
+        .or_else(|| near.find(". "))
+        .map_or(0, |at| at + 1);
+    end[start..].trim_start()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1447,6 +1486,41 @@ mod tests {
         };
         assert!(sent("gemini"));
         assert!(!sent("nim"));
+    }
+
+    #[test]
+    fn an_old_long_thought_goes_back_as_its_conclusion() {
+        let client = OpenAiChatClient::new("nim", "http://x", "m", None);
+        let model = crate::route::label(&client);
+        let long = format!(
+            "{}\nSo the fault is in b.py. I change that.",
+            "Let me see é. ".repeat(600)
+        );
+        let reply = |text: &str| ChatMessage {
+            thought: Some(ram_core::Thought {
+                text: text.to_string(),
+                field: "reasoning_content",
+                model: model.clone(),
+            }),
+            ..ChatMessage::assistant("done", Vec::new())
+        };
+        let mut messages = vec![ChatMessage::user("go"), reply(&long), reply("short")];
+        messages.extend([reply(&long), reply(&long), reply(&long)]);
+        let request = ModelRequest {
+            messages,
+            tools: Vec::new(),
+            sampling: Default::default(),
+        };
+        let body = client.body(&request);
+        let sent = |index: usize| {
+            body["messages"][index]["reasoning_content"]
+                .as_str()
+                .expect("thought")
+        };
+        assert!(sent(1).len() <= 1600);
+        assert!(sent(1).starts_with("Let me see") && long.ends_with(sent(1)));
+        assert_eq!(sent(2), "short");
+        assert_eq!([sent(3), sent(4), sent(5)], [&long, &long, &long]);
     }
 
     #[test]

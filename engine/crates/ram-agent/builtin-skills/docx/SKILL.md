@@ -12,6 +12,9 @@ Keep the spec and the output in the workspace. Do not copy the script.
 
 ## Changing a document
 
+For new wording, a new paragraph or one less, use the `edit` tool on the .docx with the text `read`
+shows. For many changes at once, or to say which style a new paragraph takes, use the script:
+
 `python "<Folder>/edit_docx.py" in.docx edits.json out.docx` keeps the look of everything it does not
 change. `out.docx` may be the same file. The edits are done in order:
 

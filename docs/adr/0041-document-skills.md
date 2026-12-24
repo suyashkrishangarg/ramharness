@@ -84,3 +84,11 @@ with their formulas, slides with their notes, and pages with their numbers. It w
 starts no Python and costs one call. `read_docx.py`, `read_xlsx.py`, `read_pptx.py` and the `text`
 command of `pdf_tool.py` were removed; the skills now cover making and changing files. A scanned
 PDF has no text to return, and the tool says so.
+
+## Addendum: `edit` works on Word files (25 December 2026)
+
+`read` shows the text of a `.docx`, so models tried `edit` on it, were refused, and then unpacked the file and changed its XML by
+hand in 10 to 15 steps. `edit` now takes a `.docx` too. It matches on the text `read` showed. A change inside a paragraph keeps the
+look of the words it starts in; a new line becomes a paragraph that looks like its nearest neighbour of the same kind (heading, list
+item or plain text). What cannot be placed safely, such as a new table or a paragraph that holds a picture, is refused and nothing
+is written. The `docx` skill and `edit_docx.py` stay for that.

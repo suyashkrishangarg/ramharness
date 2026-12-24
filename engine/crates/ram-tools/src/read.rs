@@ -80,6 +80,9 @@ pub fn read(request: &ReadRequest, limits: &Limits) -> Result<(String, bool), To
         start + 1,
     );
     let truncated = end < total || start > 0;
+    if crate::document::is_word(&request.path) {
+        output.push_str("[`edit` changes this text in the document and keeps its look.]\n");
+    }
     if end < total {
         output.push_str(&format!(
             "... [{} more lines; call read again with offset={}]",

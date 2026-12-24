@@ -6,10 +6,12 @@ We put ramharness next to OpenCode, Claude Code and Codex, gave all four the sam
 
 - **It knows how your project runs its tests.** When the project's own files say so (`tox.ini`, `package.json`, a Makefile, `bin/test`), the agent is told at the start instead of guessing.
 - **It stops when it is done.** After eight steps without an edit it is reminded that it may answer, and a check that already passed is not repeated in other words.
+- **It does not explain a failing test away.** One that passed before its change counts against the change.
 - **An edit that breaks a file says so at once,** also without a language server.
 - **A wrong folder is an error with the nearest right one,** not "nothing found".
 - **Your environment reaches its commands.** Variables such as `PYTHONPATH`, `VIRTUAL_ENV` and `JAVA_HOME` do, keys never do. Name others in `RAMHARNESS_SANDBOX_ENV`.
 - **Rarely used tools load only when needed.** Every request is about 930 tokens smaller.
+- **Old thinking is kept short.** Long thoughts from earlier steps go back to the model as their conclusion, not in full.
 - **It knows which programs you have,** so it does not ask first.
 - **PowerShell tables are no longer lost** when the last command of a script fails.
 - Everyday Unix commands work in PowerShell: `ls -la`, `mkdir -p a b`, `rm -rf a b`, `a || b`, `grep -A 3`.
@@ -19,7 +21,7 @@ We put ramharness next to OpenCode, Claude Code and Codex, gave all four the sam
 - **Long web pages can be searched.** The agent looks for a phrase and gets the passages that hold it, instead of reading the page part by part.
 - **Excel files read right.** Every row shows its cell name, so formulas point at the right rows, and dates show as dates.
 - **Reports and letters stay with their sources.** The agent is told to check each claim against them, and to add no fact or promise of its own.
-- **Word files can be changed, not only made.** Placeholders, new clauses and deletions keep the look of everything else.
+- **Word files can be changed like any other file.** The agent edits the text it read, in one step, and fonts, tables and headers stay as they were.
 
 **New things it can do**
 
