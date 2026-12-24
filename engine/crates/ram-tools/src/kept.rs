@@ -83,6 +83,8 @@ fn folder_of(workspace: &Path) -> String {
     format!("{hash:016x}")
 }
 
+/// Files only: another session's sandbox may hold a folder that is empty yet,
+/// and none of its commands would start without it.
 fn delete_old(root: &Path) {
     let entries = |dir: &Path| std::fs::read_dir(dir).into_iter().flatten().flatten();
     for folder in entries(root) {
@@ -98,8 +100,6 @@ fn delete_old(root: &Path) {
                 let _ = std::fs::remove_file(path);
             }
         }
-        // Only an empty folder goes.
-        let _ = std::fs::remove_dir(folder.path());
     }
 }
 
@@ -118,6 +118,11 @@ mod tests {
         assert!(one.holds(&path));
         assert!(!two.holds(&path));
         assert!(!one.holds(&path.join("../../../elsewhere.txt")));
+        // A session that starts later leaves the folders of others alone.
+        let waiting = KeptOutputs::new(root.path(), Path::new("/three"));
+        let folder = waiting.folder().expect("folder").to_path_buf();
+        KeptOutputs::new(root.path(), Path::new("/four"));
+        assert!(folder.is_dir());
         assert!(!one.holds(&path.with_file_name("missing/../../elsewhere.txt")));
     }
 
