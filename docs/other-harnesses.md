@@ -97,7 +97,9 @@ These are observations in our own words. Its prompts are Anthropic's text, so we
 
 ## Open, most promising first
 
-1. Keep thinking across turns for providers that read it.
-2. Type into a running command.
-3. Start tools while the reply is still coming in.
-4. Check that nothing that changes stands before what does not in our requests.
+1. Say at once when an edit leaves a file that no longer parses, without a language server. In a benchmark run a 30B model
+   broke a file and found out about 20 steps later (10 million tokens in all).
+2. Keep thinking across turns for providers that read it.
+3. Type into a running command.
+4. Start tools while the reply is still coming in.
+5. Check that nothing that changes stands before what does not in our requests.

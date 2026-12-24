@@ -153,6 +153,9 @@ impl HttpServer {
             loop {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
+                        // Windows hands on the listener's mode. Closing with the
+                        // request unread would abort the connection.
+                        let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                         let mut request = [0u8; 1024];
                         let _ = stream.read(&mut request);
