@@ -21,7 +21,8 @@ Five reports each, same model and task, read against the data by hand: false sen
 a matter of wording). In 3 of the 5 the model had again written a false "leads every product line", recalculated it because of
 the note, and corrected it. Tokens over three writing tasks, 15 runs each: 1.00 times what they were (95% range 0.74 to 1.48).
 
-The two that were left were about an extreme, so those were added afterwards.
+The two that were left were about an extreme, so those were added afterwards. Five more reports then had two false sentences, both a
+comparison in passing ("despite fewer units sold than lamps"), so "despite" and "lower ... than" were added too.
 
 ## Cost
 

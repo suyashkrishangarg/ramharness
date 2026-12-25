@@ -1,6 +1,6 @@
 # ADR 0076: A question gets a whole answer
 
-Status: Accepted, 25 December 2026. The measurement is still to come.
+Status: Accepted, 25 December 2026. No gain in points shown yet.
 
 ## Context
 
@@ -26,3 +26,11 @@ Two causes were ours:
 ## Cost
 
 Some 25 tokens of system prompt. Longer answers to questions with many parts, which is the point.
+
+## Result
+
+Six questions, one run each before and after: 58 of 80 points before, 56 after. One question went from 5 of 10 to 8 of 10, two lost one
+and four points, three stayed the same. Tokens went from 3.58 M to 4.74 M, most of it one question that needs a server this computer lacks;
+without that one, 2.99 M to 2.60 M. So the rule does not lift the score as far as this shows. It stays because a question that asks to
+see something should be shown it. The questions want programs that a computer without containers may not have (Redis, Go), so they
+measure only in part.

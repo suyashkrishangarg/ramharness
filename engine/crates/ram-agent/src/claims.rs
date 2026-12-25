@@ -17,7 +17,7 @@ const LONGEST: usize = 200;
 #[allow(clippy::expect_used)] // a fixed pattern that the tests use
 static ABSOLUTE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\b(?:every|everywhere|always|never|nobody|no one|none|only|alone|combined|steadily|consistently|continuously|throughout|without exception|each (?:month|year|week|day|quarter|region|time|one)|all (?:months|years|regions|quarters|three|four|five|six))\b",
+        r"(?i)\b(?:every|everywhere|always|never|nobody|no one|none|only|alone|combined|steadily|consistently|continuously|throughout|without exception|each (?:month|year|week|day|quarter|region|time|one)|all (?:months|years|regions|quarters|three|four|five|six)|despite|(?:fewer|less|lower|higher|larger|smaller)\b[^.;]{0,80}\bthan)\b",
     )
     .expect("pattern")
 });
@@ -63,7 +63,7 @@ pub fn note(text: &str) -> Option<String> {
         return None;
     }
     Some(format!(
-        "[ramharness] These sentences are true only if every single case fits:\n- {}\nHold each against its source now; where it is about figures, calculate it. Correct what does not hold.",
+        "[ramharness] These sentences are true only if every case or comparison in them fits:\n- {}\nHold each against its source now; where it is about figures, calculate it. Correct what does not hold.",
         found.join("\n- ")
     ))
 }
@@ -104,6 +104,16 @@ mod tests {
         let (every, extreme) = (note.find("every product"), note.find("lowest-volume"));
         assert!(every.is_some() && every < extreme, "{note}");
         assert!(!note.contains("Lamps"), "{note}");
+    }
+
+    #[test]
+    fn a_comparison_made_in_passing_is_named() {
+        let text = "North 44,845, South 36,840, East 34,405.\n- Desks made 79,380 despite fewer units sold than lamps.\n- Lamps sold a lower number of units than chairs.\n";
+        let note = note(text).expect("note");
+        assert!(
+            note.contains("despite fewer") && note.contains("than chairs"),
+            "{note}"
+        );
     }
 
     #[test]
