@@ -26,6 +26,7 @@ pub mod computer;
 pub mod deferred;
 pub mod elicit;
 pub mod external;
+mod figures;
 pub mod guard;
 pub mod hooks;
 pub mod image;

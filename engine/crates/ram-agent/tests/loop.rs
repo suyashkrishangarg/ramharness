@@ -1926,3 +1926,29 @@ async fn a_command_says_what_file_it_made() {
         result.content
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn figures_nobody_calculated_are_asked_about_twice_at_most() {
+    let write = |id: &str, total: &str| {
+        let content = format!("Total: {total}. North 46,595, South 1,200.\n");
+        let arguments = serde_json::json!({ "path": "report.md", "content": content });
+        tools_reply(vec![call(id, "write", &arguments.to_string())])
+    };
+    let replies = vec![
+        write("w1", "109,595"),
+        write("w2", "109,595"),
+        write("w3", "109,595"),
+        text_reply("Done."),
+    ];
+    let prompt = "report on the 1,200 of the South";
+    let (requests, _, _sessions) = run_and_replay("figures", prompt, replies, |_| {}).await;
+    let last = &requests.last().expect("request").messages;
+    let asked = |id: &str| {
+        last.iter()
+            .find(|m| m.tool_call_id.as_deref() == Some(id))
+            .expect("result")
+            .content
+            .contains("read or run: 109,595; 46,595. Sums")
+    };
+    assert!(asked("w1") && asked("w2") && !asked("w3"));
+}

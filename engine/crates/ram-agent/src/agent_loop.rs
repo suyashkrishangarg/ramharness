@@ -1961,6 +1961,17 @@ impl AgentLoop {
                 guards.warmed = true;
                 self.warm_checkpoint();
             }
+            // Only a text for people is held against what was seen.
+            if calls.iter().any(|call| call.name == "write") {
+                let shown = |message: &&ChatMessage| {
+                    matches!(message.role, ChatRole::User | ChatRole::Tool)
+                };
+                for message in messages.iter().filter(shown) {
+                    // What the harness said about a text quotes that text.
+                    let shown = message.content.split("\n\n[ramharness] ").next();
+                    crate::figures::see(&mut guards.seen, shown.unwrap_or_default());
+                }
+            }
             let (results, shown) = self
                 .run_tools(
                     &calls,
@@ -3368,12 +3379,24 @@ impl AgentLoop {
                 if call.name == "write"
                     && let Some(file) = files.first()
                     && prose(file)
-                    && guards.claims.insert(file.clone())
-                    && let Some(note) = arguments["content"].as_str().and_then(crate::claims::note)
+                    && let Some(content) = arguments["content"].as_str()
                 {
-                    text.truncate(text.trim_end().len());
-                    text.push_str("\n\n");
-                    text.push_str(&note);
+                    // Again after a second try that is no better.
+                    let asked = guards.figures.entry(file.clone()).or_default();
+                    let figures = (*asked < 2)
+                        .then(|| crate::figures::note(content, &guards.seen))
+                        .flatten();
+                    *asked += u8::from(figures.is_some());
+                    let claims = guards
+                        .claims
+                        .insert(file.clone())
+                        .then(|| crate::claims::note(content))
+                        .flatten();
+                    for note in [figures, claims].into_iter().flatten() {
+                        text.truncate(text.trim_end().len());
+                        text.push_str("\n\n");
+                        text.push_str(&note);
+                    }
                 }
                 if !files.is_empty()
                     && let Some(feedback) = &self.edit_feedback
@@ -3687,6 +3710,10 @@ struct TurnGuards {
     created: BTreeSet<String>,
     /// Texts whose claims were pointed out ([`crate::claims`]), once each.
     claims: BTreeSet<String>,
+    /// Every whole number the model was shown, for [`crate::figures`].
+    seen: HashSet<i64>,
+    /// How often a text was asked about its figures.
+    figures: HashMap<String, u8>,
     /// Tool calls in the turn that did not complete (escalation signal).
     failures: u32,
     /// Tools that take `run_in_background`.
