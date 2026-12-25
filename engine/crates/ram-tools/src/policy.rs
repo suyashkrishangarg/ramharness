@@ -246,6 +246,61 @@ pub fn with_profile(mut policy: SandboxPolicy, profile: &Path) -> std::io::Resul
     Ok(policy)
 }
 
+/// The person's Git settings a commit needs, which `~/.gitconfig` holds and the sandbox does not
+/// see: without them the agent signed commits with a name it made up. Never credentials, address
+/// rewrites or anything that starts a program.
+const GIT_SETTINGS: &str = r"^(user\.(name|email)|init\.defaultbranch|core\.(autocrlf|eol|longpaths)|push\.default|pull\.(rebase|ff))$";
+
+/// Writes them where the sandboxed Git reads them before its own `~/.gitconfig`, so that what the
+/// agent or the project sets still wins. Best effort: without Git there is nothing to do.
+pub fn with_git_settings(policy: SandboxPolicy, workspace: &Path) -> SandboxPolicy {
+    let Some(home) = policy.environment.get("HOME") else {
+        return policy;
+    };
+    let mut git = std::process::Command::new("git");
+    git.args([
+        "config",
+        "--global",
+        "--includes",
+        "-z",
+        "--get-regexp",
+        GIT_SETTINGS,
+    ])
+    .current_dir(workspace)
+    .stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        // CREATE_NO_WINDOW
+        git.creation_flags(0x0800_0000);
+    }
+    let folder = Path::new(home).join(".config").join("git");
+    if let Ok(found) = git.output()
+        && std::fs::create_dir_all(&folder).is_ok()
+    {
+        let _ = std::fs::write(folder.join("config"), git_config_of(&found.stdout));
+    }
+    policy
+}
+
+/// `git config -z --get-regexp` output (`section.name`, a newline, the value, a zero byte) as a
+/// config file.
+fn git_config_of(found: &[u8]) -> String {
+    let mut file = String::new();
+    for entry in String::from_utf8_lossy(found).split('\0') {
+        if let Some((key, value)) = entry.split_once('\n')
+            && let Some((section, name)) = key.split_once('.')
+        {
+            let value = value
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\n', "\\n");
+            file.push_str(&format!("[{section}]\n\t{name} = \"{value}\"\n"));
+        }
+    }
+    file
+}
+
 /// Removes the entries of `dir` whose name `matches` and that were last
 /// changed more than `age` before `now`. Best effort: an entry still in use
 /// stays.
@@ -1080,6 +1135,28 @@ mod tests {
         )
         .expect("cfg");
         assert_eq!(python_venv_dirs(&workspace, &far), vec![windows, far]);
+    }
+
+    #[test]
+    fn a_commit_carries_the_persons_own_name() {
+        let found =
+            b"user.name\nAsha \"A\" Rao\0user.email\nasha@example.org\0core.autocrlf\ntrue\0";
+        let temp = tempfile::tempdir().expect("tempdir");
+        let config = temp.path().join("config");
+        std::fs::write(&config, git_config_of(found)).expect("write");
+        let read = |key: &str| {
+            let done = std::process::Command::new("git")
+                .args(["config", "--file"])
+                .arg(&config)
+                .args(["--get", key])
+                .output()
+                .expect("git");
+            String::from_utf8_lossy(&done.stdout).trim().to_string()
+        };
+        assert_eq!(read("user.name"), "Asha \"A\" Rao");
+        assert_eq!(read("user.email"), "asha@example.org");
+        assert_eq!(read("core.autocrlf"), "true");
+        assert_eq!(git_config_of(b""), "");
     }
 
     #[test]

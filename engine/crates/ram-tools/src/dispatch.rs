@@ -277,6 +277,11 @@ impl ToolDispatcher {
         })
     }
 
+    /// Whether these are the tools of full access ([`Self::unconfined`]).
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
     /// The same tools without limits, for full access: commands run as the
     /// user on the real computer, with their own environment and the
     /// network, and the file tools take any path. Files already read count
@@ -728,14 +733,14 @@ impl ToolDispatcher {
         })?;
         let timeout_ms = args
             .timeout_ms
-            .unwrap_or(self.limits.default_shell_timeout_ms);
-        if timeout_ms == 0 || timeout_ms > self.limits.max_shell_timeout_ms {
+            .unwrap_or(self.limits.default_shell_timeout_ms)
+            // More than the most is no mistake worth a step: a command that needs longer goes on
+            // in the background.
+            .min(self.limits.max_shell_timeout_ms);
+        if timeout_ms == 0 {
             return Err(ToolFailure::invalid(
-                format!(
-                    "timeout_ms must be between 1 and {}, got {timeout_ms}",
-                    self.limits.max_shell_timeout_ms
-                ),
-                "Use a timeout between 1 and 600000 milliseconds.",
+                "timeout_ms must be at least 1, got 0",
+                "Leave it out for two minutes, or give milliseconds.",
             ));
         }
         let cwd = match &args.cwd {
@@ -1071,10 +1076,9 @@ impl ToolDispatcher {
         };
         let mut outcome = outcome;
         let mut stopped = request.shell.kind == crate::shell::ShellKind::PowerShell
-            && starts_a_process(&request.script);
-        if request.shell.kind == crate::shell::ShellKind::Bash
-            && let Some((output, _)) = crate::shell::left_running(&outcome.stdout_lossy())
-        {
+            && crate::shell::starts_a_process(&request.script)
+            && !request.stay;
+        if let Some((output, _)) = crate::shell::left_running(&outcome.stdout_lossy()) {
             outcome.stdout = output.into_bytes();
             stopped = !request.stay;
         }
@@ -1168,12 +1172,6 @@ impl ToolDispatcher {
 const STOPPED_WITH_IT: &str = "\n[ramharness] Programs this command left running were stopped when it ended. \
      To keep one, such as a server, start it in a call of its own with run_in_background: true.\n";
 
-/// Whether a PowerShell script starts a program without waiting for it.
-fn starts_a_process(script: &str) -> bool {
-    let script = script.to_ascii_lowercase();
-    script.contains("start-job") || (script.contains("start-process") && !script.contains("-wait"))
-}
-
 /// Extra time a shell started for one call may live past the call's own
 /// timeout, which counts from the send: the sandbox's backstop.
 const START_MARGIN: Duration = Duration::from_secs(30);
@@ -1250,7 +1248,8 @@ impl ToolDispatcher {
             })?;
             Ok::<_, ToolFailure>(self.backend.prestart(&spec, &self.policy))
         };
-        let warm = if request.cwd == root && self.standby.enabled() {
+        // A ready shell is stopped after the longest time a call may take.
+        let warm = if request.cwd == root && self.standby.enabled() && !request.stay {
             self.standby.take(&request.shell.program)
         } else {
             None
@@ -1263,7 +1262,12 @@ impl ToolDispatcher {
                 None => return Ok(None),
             },
         };
-        if let Err(error) = process.send(request.script.as_bytes()) {
+        let script = if request.stay {
+            format!("{}{}", crate::shell::POWERSHELL_STAYS, request.script)
+        } else {
+            request.script.clone()
+        };
+        if let Err(error) = process.send(script.as_bytes()) {
             // A ready shell can die while it waits (its sandbox timeout, a
             // killed process). It received no complete script, so start a
             // fresh one; a fresh one failing is a real error.
@@ -1275,7 +1279,7 @@ impl ToolDispatcher {
                 None => return Ok(None),
             };
             process
-                .send(request.script.as_bytes())
+                .send(script.as_bytes())
                 .map_err(|error| backend_failure(SandboxError::Io(error)))?;
         }
         let token = cancel.cloned().unwrap_or_default();

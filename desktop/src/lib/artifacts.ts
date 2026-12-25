@@ -36,7 +36,7 @@ The app shows some output in a panel beside the chat. For a page, small app, SVG
 \`\`\`\`artifact id="short-name" title="Plain title" type="html"
 ...the whole thing...
 \`\`\`\`
-type is html (one self-contained file: inline CSS and JS, no network), svg, mermaid or markdown. Use four backticks. To change one, write it again with the same id. When it belongs in the project, write it as a file instead; the panel shows that too. Do not repeat its contents in your text.`;
+type is html (one self-contained file: inline CSS and JS, no network), svg, mermaid or markdown. Use four backticks. To change one, write it again with the same id. Make each thing once: a file you write (.html, .svg, .md) shows in the panel by itself, so it needs no block. Prefer the block; write a file when the user asks for one or it belongs in their project. Do not repeat its contents in your text.`;
 
 export const KIND_NAMES: Record<ArtifactKind, string> = { html: 'Page', svg: 'Drawing', mermaid: 'Diagram', markdown: 'Document' };
 export const EXTENSIONS: Record<ArtifactKind, string> = { html: 'html', svg: 'svg', mermaid: 'mmd', markdown: 'md' };

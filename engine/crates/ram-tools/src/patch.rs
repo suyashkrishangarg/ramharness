@@ -486,7 +486,7 @@ fn stage_changes(
                 )
             })?;
             ensure_parent(parent, created_dirs)?;
-            let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|error| {
+            let mut temp = crate::text::temp_beside(&change.path, parent).map_err(|error| {
                 ToolFailure::new(
                     ToolErrorCode::PatchFailed,
                     format!(

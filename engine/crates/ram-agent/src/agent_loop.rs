@@ -1247,6 +1247,17 @@ impl AgentLoop {
                 usage: total,
             });
         }
+        // `/goal TASK` goes on until the task is really done.
+        let mut pursuit = match crate::goal::Goal::parse(&request.prompt) {
+            None => None,
+            Some(Ok(goal)) => Some(crate::goal::Pursuit::new(goal)),
+            Some(Err(message)) => {
+                return Ok(TurnOutcome {
+                    message,
+                    usage: total,
+                });
+            }
+        };
         // A mode change since the last turn: the model reads it before the
         // prompt's attachments, and a replay reads the same note.
         if let Some((mode, text)) = self.mode_note.clone() {
@@ -1393,10 +1404,28 @@ impl AgentLoop {
             }
         }
         let mut stop_continues: u32 = 0;
+        if let Some(pursuit) = &pursuit {
+            let opening = pursuit.goal.opening();
+            note("goal", opening, &mut messages, &events, &cancel).await?;
+        }
 
         let mut client = self.client.clone();
         let mut escalated = false;
-        for step in 1..=self.profile.max_steps {
+        // Under a goal its time is the limit, not the number of steps.
+        let mut last_step = match &pursuit {
+            Some(_) => u32::MAX,
+            None => self.profile.max_steps,
+        };
+        let mut step = 0;
+        while step < last_step {
+            step += 1;
+            if let Some(pursuit) = &mut pursuit
+                && pursuit.time_ran_out()
+            {
+                last_step = step.saturating_add(crate::goal::STEPS_AFTER_TIME);
+                let over = pursuit.out_of_time();
+                note("goal", over, &mut messages, &events, &cancel).await?;
+            }
             if !escalated
                 && let Some(escalation) = &self.escalation
                 && let Some(reason) = escalation.reason(guards.failures, step)
@@ -1413,7 +1442,7 @@ impl AgentLoop {
                 let estimate = estimate_tokens(bytes, last_input, bytes_at_call);
                 let grown = compacted_at_bytes.is_none_or(|at| bytes > at + at / 4);
                 if grown
-                    && compactions < self.profile.max_compactions_per_turn
+                    && (pursuit.is_some() || compactions < self.profile.max_compactions_per_turn)
                     && estimate > (self.window() as f64 * share) as u64
                 {
                     let last = LastCall {
@@ -1560,9 +1589,36 @@ impl AgentLoop {
                         }
                         compacted_at_bytes = Some(message_bytes(&messages));
                     }
+                    // A job of many hours outlives a provider that is away.
+                    Err(CoreError::Provider(error)) => {
+                        let Some(wait) = pursuit.as_mut().and_then(|goal| goal.wait_out(&error))
+                        else {
+                            return Err(CoreError::Provider(error));
+                        };
+                        ram_events::notice!(
+                            "no answer from the model ({error}); asking again in {} min",
+                            wait.as_secs().div_ceil(60)
+                        );
+                        let attempt = pursuit.as_ref().map_or(1, |goal| goal.outages()) + 1;
+                        let retry = TurnEvent::ModelRetry {
+                            limited: false,
+                            wait_secs: wait.as_secs(),
+                            attempt,
+                            attempts: attempt,
+                            reason: error,
+                        };
+                        emit(&events, &cancel, retry).await?;
+                        tokio::select! {
+                            _ = cancel.cancelled() => return Err(CoreError::Cancelled),
+                            _ = tokio::time::sleep(wait) => {}
+                        }
+                    }
                     other => break other?,
                 }
             };
+            if let Some(pursuit) = &mut pursuit {
+                pursuit.answered();
+            }
             crate::written::take_calls(&mut reply, &tools, step);
             crate::written::take_ending(&mut reply, &tools, &last_text);
             crate::repair::calls(&mut reply, &tools);
@@ -1626,6 +1682,9 @@ impl AgentLoop {
                 guards.empty_nudges = 0;
                 guards.cut_replies = 0;
                 guards.said.clear();
+                if let Some(pursuit) = &mut pursuit {
+                    pursuit.worked = true;
+                }
             }
             if reply.tool_calls.is_empty() {
                 // Text that stops in the middle is not the end of the task.
@@ -1709,8 +1768,17 @@ impl AgentLoop {
                 let running = self.jobs.running();
                 if !running.is_empty() && !guards.jobs_reminded {
                     guards.jobs_reminded = true;
+                    let end = match (self.profile.one_turn, self.dispatcher.is_open()) {
+                        (false, _) => "",
+                        (true, true) => {
+                            " They go on after this session, which ends with your reply."
+                        }
+                        (true, false) => {
+                            " This session ends with your reply, and they are stopped with it: never say that one still runs or can be opened, but give the command that starts it."
+                        }
+                    };
                     let message = format!(
-                        "[jobs] Still running: {}. The user has your reply above. If it needs their result, wait with job_output (wait_secs); stop what is of no more use with job_stop. Then write only what to add to the reply, such as what still runs, and do not repeat it.",
+                        "[jobs] Still running: {}.{end} The user has your reply above. If it needs their result, wait with job_output (wait_secs); stop what is of no more use with job_stop. Then write only what to add to the reply, such as what still runs, and do not repeat it.",
                         running.join(", ")
                     );
                     guards.answered = Some(whole);
@@ -1770,6 +1838,28 @@ impl AgentLoop {
                         continue;
                     }
                 }
+                if let Some(goal) = &mut pursuit {
+                    let missing = self
+                        .missing(goal, &whole, &mut total, &mut guards, &events, &cancel)
+                        .await?;
+                    match missing {
+                        Ok(ending) => {
+                            return self
+                                .goal_ended(whole, &ending, total, &events, &cancel)
+                                .await;
+                        }
+                        Err(missing) => {
+                            // A new round: its reply stands on its own.
+                            guards.jobs_reminded = false;
+                            stop_continues = 0;
+                            let text = format!(
+                                "[goal] Not done yet. {missing}\n\nGo on until it is: put the work right, not the check. If a point is wrong or cannot be done, say why in your reply."
+                            );
+                            note("goal", text, &mut messages, &events, &cancel).await?;
+                            continue;
+                        }
+                    }
+                }
                 return Ok(TurnOutcome {
                     message: whole,
                     usage: total,
@@ -1789,7 +1879,7 @@ impl AgentLoop {
                 )
             });
             if self.profile.meter && !numbers {
-                meter = pace(step, self.profile.max_steps, &guards.changed);
+                meter = pace(step, last_step, &guards.changed);
             }
             // `forget` is answered by the loop itself: it clears older outputs
             // through the same logged change as automatic clearing.
@@ -2061,6 +2151,12 @@ impl AgentLoop {
                 note("harness", message, &mut messages, &events, &cancel).await?;
             }
             if let Some(message) = guards.repeats.stopped() {
+                if pursuit.is_some() {
+                    let ending = format!("{} the work went in circles.", crate::goal::NOT_DONE);
+                    return self
+                        .goal_ended(message, &ending, total, &events, &cancel)
+                        .await;
+                }
                 return Ok(TurnOutcome {
                     message,
                     usage: total,
@@ -2074,7 +2170,7 @@ impl AgentLoop {
             }
             // Without this a turn of 200 steps ended with "let me upload it
             // again" as its answer, and all it had found was lost.
-            if step > 1 && step + 1 == self.profile.max_steps {
+            if step > 1 && step + 1 == last_step {
                 note(
                     "harness",
                     LAST_STEP.to_string(),
@@ -2095,15 +2191,183 @@ impl AgentLoop {
 
         let message = if last_text.is_empty() {
             format!(
-                "Stopped after {} model calls without a final answer (profile step budget).",
-                self.profile.max_steps
+                "Stopped after {step} model calls without a final answer (profile step budget)."
             )
         } else {
             last_text
         };
+        if let Some(pursuit) = &pursuit {
+            let ending = format!(
+                "{} the {} were over.",
+                crate::goal::NOT_DONE,
+                pursuit.goal.time()
+            );
+            return self
+                .goal_ended(message, &ending, total, &events, &cancel)
+                .await;
+        }
         Ok(TurnOutcome {
             message,
             usage: total,
+        })
+    }
+
+    /// What a goal still misses after `reply`, as the next note says it; or,
+    /// with nothing missing or no use in going on, the line that ends it.
+    async fn missing(
+        &self,
+        pursuit: &mut crate::goal::Pursuit,
+        reply: &str,
+        total: &mut TokenUsage,
+        guards: &mut TurnGuards,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<Result<String, String>, CoreError> {
+        use crate::goal;
+        let checks = pursuit.goal.checks.clone();
+        let mut failed = Vec::new();
+        for command in &checks {
+            let output = self.goal_check(command, guards, events, cancel).await?;
+            if !goal::passed(&output) {
+                failed.push(goal::failure(command, &output));
+            }
+        }
+        let over = pursuit.over;
+        let missing = if !failed.is_empty() {
+            failed.join("\n\n")
+        } else if over && !checks.is_empty() {
+            return Ok(Ok(format!(
+                "{} the {} were over. {} passed; the rest was not looked at again.",
+                goal::NOT_DONE,
+                pursuit.goal.time(),
+                goal::listed(&checks)
+            )));
+        } else if over {
+            String::new()
+        } else {
+            let passed = match checks.is_empty() {
+                true => String::new(),
+                false => format!("{} passed, and ", goal::listed(&checks)),
+            };
+            let look = pursuit.goal.look(
+                &self.client,
+                &self.dispatcher,
+                &self.profile.tools,
+                reply,
+                total,
+            );
+            let verdict = tokio::select! {
+                _ = cancel.cancelled() => return Err(CoreError::Cancelled),
+                verdict = look => verdict,
+            };
+            match verdict {
+                Ok(goal::Verdict::Done) => {
+                    return Ok(Ok(format!(
+                        "{} {passed}a second look at the files found nothing missing.",
+                        goal::DONE
+                    )));
+                }
+                Ok(goal::Verdict::Question) => {
+                    return Ok(Ok(format!(
+                        "{} it needs your answer. Send /goal with it to go on.",
+                        goal::NOT_DONE
+                    )));
+                }
+                Ok(goal::Verdict::Missing(points)) if !points.is_empty() => {
+                    format!("Still missing:\n- {}", points.join("\n- "))
+                }
+                Ok(goal::Verdict::Missing(_)) => {
+                    "A second look found it unfinished. Compare it with the request point by point."
+                        .to_string()
+                }
+                Err(why) if !checks.is_empty() => {
+                    return Ok(Ok(format!(
+                        "{} {passed}but a second look at the files did not work: {why}.",
+                        goal::DONE
+                    )));
+                }
+                Err(why) => {
+                    return Ok(Ok(format!(
+                        "{} nobody could look at it a second time: {why}.",
+                        goal::NOT_DONE
+                    )));
+                }
+            }
+        };
+        let end = if over {
+            Some(format!("the {} were over", pursuit.goal.time()))
+        } else {
+            pursuit.missed(&missing).map(str::to_string)
+        };
+        Ok(match end {
+            Some(why) => Ok(format!("{} {why}. {missing}", goal::NOT_DONE)
+                .trim_end()
+                .to_string()),
+            None => Err(missing),
+        })
+    }
+
+    /// Runs one of a goal's checks as the session's own shell call: hooks,
+    /// policy, approvals and sandbox apply.
+    async fn goal_check(
+        &self,
+        command: &str,
+        guards: &mut TurnGuards,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<String, CoreError> {
+        let shell = ["bash", "pwsh", "cmd"].into_iter().find(|name| {
+            self.profile.offers(name) && self.profile.tools.iter().any(|tool| tool.name == *name)
+        });
+        let Some(shell) = shell else {
+            return Ok("this profile has no shell tool".to_string());
+        };
+        guards.goal_checks += 1;
+        let call = ModelToolCall {
+            id: format!("goal-check-{}", guards.goal_checks),
+            name: shell.to_string(),
+            arguments: serde_json::json!({
+                "command": command,
+                "timeout_ms": crate::goal::CHECK_TIME_MS,
+            })
+            .to_string(),
+            extra: None,
+        };
+        let (outputs, _) = self
+            .run_tools(
+                std::slice::from_ref(&call),
+                &[None],
+                None,
+                guards,
+                events,
+                cancel,
+            )
+            .await?;
+        let output = outputs.into_iter().next().map(|(_, output)| output);
+        Ok(output.unwrap_or_default().replace("\r\n", "\n"))
+    }
+
+    /// Ends a goal's turn: `ending` says how it stands, to people and, on the
+    /// reply's last line, to whoever reads the result.
+    async fn goal_ended(
+        &self,
+        reply: String,
+        ending: &str,
+        usage: TokenUsage,
+        events: &TurnEventSender,
+        cancel: &CancellationToken,
+    ) -> Result<TurnOutcome, CoreError> {
+        let item_id = "goal".to_string();
+        let delta = TurnEvent::ItemDelta {
+            item_id: item_id.clone(),
+            delta: ending.to_string(),
+        };
+        emit(events, cancel, delta).await?;
+        let text = ending.to_string();
+        emit(events, cancel, TurnEvent::ItemCompleted { item_id, text }).await?;
+        Ok(TurnOutcome {
+            message: format!("{}\n\n{ending}", reply.trim_end()),
+            usage,
         })
     }
 
@@ -3151,7 +3415,13 @@ impl AgentLoop {
                     if background {
                         let mut plan = plan;
                         if let ToolAction::Shell(request) = &mut plan.action {
-                            stays(request);
+                            // The longest timeout a call may ask for is not the end of a job:
+                            // it cut installs, builds and trainings off in the middle.
+                            if !stays(request)
+                                && request.timeout.as_millis() >= u128::from(BACKGROUND_TIMEOUT_MS)
+                            {
+                                request.timeout = JOB_LIMIT;
+                            }
                         }
                         let summary = job_summary(&arguments);
                         self.log_start(call, arguments, events, cancel).await?;
@@ -3165,6 +3435,7 @@ impl AgentLoop {
                         }
                         let input = token.clone();
                         let stop = token.clone();
+                        let left = token.clone();
                         let tap = token.clone();
                         let stream = token.clone();
                         let work = async move {
@@ -3187,6 +3458,9 @@ impl AgentLoop {
                             move || stop.cancel(),
                             Some(Box::new(move || printed_so_far(&tap))),
                         );
+                        if self.dispatcher.is_open() {
+                            self.jobs.may_stay(&id, left);
+                        }
                         let mut started = job_started(&id);
                         if monitor {
                             self.jobs
@@ -3227,17 +3501,15 @@ impl AgentLoop {
             // Set when the script sends something to the background: once the
             // script is done, the call is, and what it started goes on.
             let mut leaves = None;
-            let mut longest = std::time::Duration::from_millis(BACKGROUND_TIMEOUT_MS);
             if let [plan] = plans.as_mut_slice()
                 && guards.background.contains(&plan.tool)
                 && let ToolAction::Shell(request) = &mut plan.action
             {
                 allowed = Some(request.timeout);
-                request.timeout = request.timeout.max(longest);
+                request.timeout = JOB_LIMIT;
                 if stays(request) {
                     leaves = Some(request.clone());
                 }
-                longest = request.timeout;
             }
             let sandbox_cancel = match allowed {
                 Some(_) => CancelToken::with_output_tap(),
@@ -3294,7 +3566,7 @@ impl AgentLoop {
                             None => (ToolStatus::Failed, "the job did not run.".to_string()),
                         }
                     };
-                    let (stop, tap) = (token.clone(), token);
+                    let (stop, left, tap) = (token.clone(), token.clone(), token);
                     let id = self.jobs.start_with_peek(
                         &call.name,
                         &job_summary(&arguments),
@@ -3302,6 +3574,9 @@ impl AgentLoop {
                         move || stop.cancel(),
                         Some(Box::new(move || printed_so_far(&tap))),
                     );
+                    if self.dispatcher.is_open() {
+                        self.jobs.may_stay(&id, left);
+                    }
                     if let Some((mut text, succeeded)) = early {
                         text.push_str(&format!(
                             " It is {id}: read it with job_output, stop it with job_stop."
@@ -3314,9 +3589,8 @@ impl AgentLoop {
                     } else {
                         let so_far = self.jobs.output(Some(&id), std::time::Duration::ZERO).await;
                         let text = format!(
-                            "Not finished after {} s, so it goes on in the background as {id}, for {} s at most. Do not start it again.\n{so_far}",
+                            "Not finished after {} s, so it goes on in the background as {id} until it ends or you stop it. Do not start it again.\n{so_far}",
                             allowed.unwrap_or_default().as_secs(),
-                            longest.as_secs(),
                         );
                         outputs[slot] = Some((ToolStatus::Completed, text));
                     }
@@ -3700,6 +3974,11 @@ impl TurnProvider for AgentLoop {
         let reason = reason.to_string();
         Box::pin(async move {
             // The session's thread waits for its commands: end them first.
+            if self.profile.one_turn {
+                for left in self.jobs.leave() {
+                    ram_events::notice!("still running: {left}");
+                }
+            }
             self.jobs.stop_all();
             // Only a session that ran: a hook should not see a session that
             // never started.
@@ -3802,6 +4081,8 @@ struct TurnGuards {
     background: Vec<String>,
     /// Whether `run_program` is offered.
     programs: bool,
+    /// How often a goal's checks ran.
+    goal_checks: u32,
     /// Whether the model was reminded of running jobs before finishing.
     jobs_reminded: bool,
     /// The reply that was finished when that reminder came.
@@ -4079,17 +4360,24 @@ fn printed_so_far(tap: &CancelToken) -> Option<String> {
     })
 }
 
-/// How long what a command left running may go on: as good as the session.
-const LEFT_RUNNING_FOR: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+/// How long a job may go on: as good as the session, which stops its jobs when it ends. The user
+/// sees what runs and can stop it.
+const JOB_LIMIT: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
 
-/// Lets a bash script keep what it sends to the background, and says whether
-/// it sends anything there.
+/// Lets a script keep what it sends to the background, and says whether it
+/// sends anything there.
 fn stays(request: &mut ram_tools::dispatch::ShellRequest) -> bool {
-    let stays = request.shell.kind == ram_tools::shell::ShellKind::Bash
-        && ram_tools::shell::sends_to_background(&request.script);
+    use ram_tools::shell::ShellKind;
+    let stays = match request.shell.kind {
+        ShellKind::Bash => ram_tools::shell::sends_to_background(&request.script),
+        ShellKind::PowerShell => {
+            cfg!(windows) && ram_tools::shell::starts_a_process(&request.script)
+        }
+        ShellKind::Cmd => false,
+    };
     if stays {
         request.stay = true;
-        request.timeout = LEFT_RUNNING_FOR;
+        request.timeout = JOB_LIMIT;
     }
     stays
 }
@@ -4115,7 +4403,8 @@ async fn script_end(
     }
 }
 
-/// The timeout a background shell job gets when the model sets none.
+/// The longest timeout a shell call may ask for. A job that asks for it, or for none, may go on for
+/// [`JOB_LIMIT`].
 pub const BACKGROUND_TIMEOUT_MS: u64 = 600_000;
 
 fn job_summary(arguments: &Value) -> String {

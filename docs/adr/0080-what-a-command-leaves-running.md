@@ -34,7 +34,7 @@ the long ones ours took far more steps, and three faults of ours explain much of
 ## Limits
 
 - `(server &)` in brackets, a program that detaches itself twice, and a script with an EXIT trap of its own are not noticed, and are treated as before.
-- PowerShell still needs `run_in_background` for a server.
+- A server that PowerShell starts with `Start-Process` or `&` stays too since [ADR 0085](0085-found-by-using-it.md).
 
 ## Evidence
 

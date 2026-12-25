@@ -80,7 +80,11 @@ fn is_picture(name: &str) -> bool {
 }
 
 fn known(name: &str) -> bool {
-    is_picture(name) || matches!(ending(name).as_str(), "stl" | "mp4" | "m4v" | "mov")
+    is_picture(name)
+        || matches!(
+            ending(name).as_str(),
+            "stl" | "mp4" | "m4v" | "mov" | "xlsx"
+        )
 }
 
 /// The facts about one file; `None` when there is nothing to say.
@@ -90,6 +94,7 @@ pub fn facts(path: &Path) -> Option<String> {
         return Some("empty file".to_string());
     }
     match ending(&path.to_string_lossy()).as_str() {
+        "xlsx" => ram_tools::document::workbook_trouble(&bytes),
         "stl" => Some(solid(&bytes).unwrap_or_else(|| "not a readable STL file".to_string())),
         "mp4" | "m4v" | "mov" => {
             Some(film(&bytes).unwrap_or_else(|| "not a playable video".to_string()))

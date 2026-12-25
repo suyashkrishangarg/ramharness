@@ -218,10 +218,37 @@ function PickBar() {
   );
 }
 
+const DOWNLOAD = 'https://ramyaai.tech/download';
+
 function UpdateNote() {
   const s = useStore();
-  if (s.updater.state.phase !== 'ready') return null;
+  const state = s.updater.state;
+  if (state.phase === 'installing') {
+    return (
+      <div className="update-note" role="status">
+        <span>
+          <b>Installing the update…</b>
+          <span className="d">The app restarts by itself</span>
+        </span>
+      </div>
+    );
+  }
+  if (state.phase !== 'ready') return null;
   const busy = s.anyBusy();
+  if (state.failed) {
+    return (
+      <div className="update-note" title={state.failed}>
+        <span>
+          <b>The update was not installed</b>
+          <span className="d">
+            <button className="link" disabled={busy} onClick={() => void s.restartToUpdate()}>Try again</button>
+            {' or '}
+            <button className="link" onClick={() => void openUrl(DOWNLOAD)}>download version {state.version}</button>
+          </span>
+        </span>
+      </div>
+    );
+  }
   return (
     <button
       className="update-note"
@@ -231,7 +258,7 @@ function UpdateNote() {
     >
       <span>
         <b>{busy ? 'Update after this turn' : 'Restart to update'}</b>
-        <span className="d">Version {s.updater.state.version} is ready</span>
+        <span className="d">Version {state.version} is ready</span>
       </span>
       <Icon.Chevron size={15} />
     </button>

@@ -192,6 +192,7 @@ An interactive session with streaming replies, a status line and Claude Code's k
 - `/model provider:model`, `/mode`, `/plan`;
 - `/cost`, `/context`, `/status`;
 - `/export [file]`, `/add-dir <path>`, `/clear`, `/compact [focus]`;
+- `/goal <task>`: work until it is really done (§15);
 - `/init`, `/review`, `/help`, `/exit`;
 - your own commands (§11).
 
@@ -200,6 +201,9 @@ A scheduled prompt (§15) that fires while `chat` is open is shown as its own tu
 
 A `statusLine` command in settings replaces the status line. On exit, `chat` prints the command
 that resumes the session.
+
+The word `chat` can be left out: `ramharness "fix the tests"` starts with that message, and `ramharness -c` goes on with the last
+chat in this folder. In a script or a pipe the same lines do the task and end, like `run`.
 
 ### One prompt: `ramharness run`
 
@@ -538,12 +542,22 @@ Fields we do not read yet are listed in [claude-code-study.md](claude-code-study
 
 ## 15. Background work and schedules
 
+- **Work until it is done.** `/goal TASK` goes on after the first "done": a second look compares the files with what you asked,
+  and what is missing goes back to the agent. Add a test that has to pass and a time limit (24 hours unless you say otherwise):
+
+  ```powershell
+  ramharness run "port the parser to Rust" --check "cargo test" --for 8h
+  ramharness run "write the manual" --until "every command has an example that was run"
+  ```
+
+  In `chat` and in the app, type `/goal --check "cargo test" --for 8h port the parser to Rust`. A provider that is away is waited for, Esc
+  stops the work, and a message you send meanwhile steers it. The last line says `[goal] Done:` or `[goal] Not finished:` and why (ADR 0086).
 - **Background commands.** `bash` and `pwsh` with `run_in_background: true` return at once.
   `job_output` reads the output, and `job_stop` stops the command (ADR 0022).
   With `interactive: true` the command's input stays open and `job_input` types into it, for a program that asks
   questions. What is typed is checked like a command (ADR 0069).
 - **Commands that take too long** are not stopped. After `timeout_ms` (two minutes by default) a command
-  goes on in the background, for ten minutes at most, and the agent works on or waits for it.
+  goes on in the background until it ends or is stopped, and the agent works on or waits for it.
 - **Live output.** With `monitor: true`, the command's new output lines reach the agent before
   each step, so it can react to a dev server or a test watcher as it runs.
 - **Plugin monitors.** Plugins can stream such output as well (ADR 0039).

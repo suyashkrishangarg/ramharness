@@ -52,6 +52,17 @@ describe('desktop updates', () => {
     expect(deps.relaunch).toHaveBeenCalledOnce();
   });
 
+  it('says so when it could not be installed, and can be tried again', async () => {
+    const update = fakeUpdate();
+    const { u, deps } = updater(update);
+    await u.check(false);
+    update.install.mockRejectedValueOnce(new Error('a password is required'));
+    expect(await u.restart(false)).toBe(false);
+    expect(u.state).toEqual({ phase: 'ready', version: '0.3.3', notes: 'Notes', failed: 'a password is required' });
+    expect(deps.relaunch).not.toHaveBeenCalled();
+    expect(await u.restart(false)).toBe(true);
+  });
+
   it('says it is up to date when there is nothing newer', async () => {
     const { u } = updater(null);
     await u.check(true);

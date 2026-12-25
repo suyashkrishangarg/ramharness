@@ -17,7 +17,8 @@ call with a number sent as text, a command past its time limit, and an output to
   models set, the first model gets 3, since the next one is waiting.
 - **Arguments are repaired against the tool's schema** when there is one way to read them, before they are logged, checked
   or run. Permissions therefore see what will run.
-- **A shell command past `timeout_ms` becomes a background job**, for ten minutes at most. This holds for a command that is
+- **A shell command past `timeout_ms` becomes a background job**, for ten minutes at most (seven days since
+  [ADR 0085](0085-found-by-using-it.md)). This holds for a command that is
   alone in its step; beside others it is stopped as before.
 - **A long output is kept whole** in `~/.ramharness/outputs/<project>/` for seven days, up to 2 MB. The model sees start and
   end, 20,000 bytes instead of 30,000. Only the folder of the same project can be reached, and only for reading (commands: ADR 0066).

@@ -21,6 +21,7 @@ use ram_server::ServerConfig;
 use ram_server::ServerError;
 use serde_json::Value;
 use serde_json::json;
+use std::ffi::OsString;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
@@ -41,7 +42,7 @@ mod usage;
     name = "ramharness",
     bin_name = "ramharness",
     version,
-    about = "An AI agent that works on your files. Without a command, it opens the chat.",
+    about = "An AI agent that works on your files. `ramharness` opens the chat, `ramharness \"fix the tests\"` starts with a task, and `ramharness -c` goes on with the last one.",
     arg_required_else_help = true
 )]
 struct TopCli {
@@ -282,8 +283,10 @@ enum KeyAction {
     Add {
         /// The provider, such as nvidia, gemini, openai or openrouter, or a
         /// search service, such as tinyfish, jina or tavily.
-        provider: String,
+        provider: Option<String>,
     },
+    /// List them, as without an action.
+    List,
     /// Forget the saved keys of a provider.
     Remove {
         provider: String,
@@ -447,9 +450,13 @@ struct ListArgs {
 
 #[derive(Debug, clap::Args)]
 struct RunArgs {
-    /// Prompt to run (`chat`: an optional first prompt).
+    /// What to do, in quotes. Text piped in is added to it. (`chat`: an
+    /// optional first message.)
     #[arg(required = true)]
     prompt: Option<String>,
+
+    #[command(flatten)]
+    goal: GoalArgs,
 
     /// Emit one JSON object per line (NDJSON) instead of text.
     #[arg(long)]
@@ -464,7 +471,7 @@ struct RunArgs {
     resume: bool,
 
     /// Continue the last session `run` used in this workspace.
-    #[arg(long = "continue", conflicts_with_all = ["session_id", "resume", "worktree"])]
+    #[arg(short = 'c', long = "continue", conflicts_with_all = ["session_id", "resume", "worktree"])]
     continue_last: bool,
 
     /// Provider: echo, raminfer, nim, openai, chatgpt, openrouter, gemini, ollama,
@@ -513,7 +520,7 @@ struct RunArgs {
     plan: bool,
 
     /// Model id override for the provider.
-    #[arg(long)]
+    #[arg(short = 'm', long)]
     model: Option<String>,
 
     #[command(flatten)]
@@ -570,6 +577,43 @@ struct RunArgs {
     default_provider: Option<&'static str>,
 }
 
+/// Flags that turn the prompt into a goal: work goes on until it is done.
+#[derive(Debug, Clone, Default, clap::Args)]
+struct GoalArgs {
+    /// Keep working until this command exits 0 (repeatable) and a second look
+    /// at the files finds nothing missing. Runs in the sandbox after each
+    /// reply. Exit code 1 when the work could not be finished.
+    #[arg(long = "check", value_name = "COMMAND")]
+    checks: Vec<String>,
+
+    /// Keep working until this is true, in your own words.
+    #[arg(long, value_name = "TEXT")]
+    until: Option<String>,
+
+    /// The longest time to work on it, such as 30m, 8h or 2d (default 24h).
+    #[arg(long = "for", value_name = "TIME")]
+    time: Option<String>,
+}
+
+impl GoalArgs {
+    /// `prompt` as a `/goal`, when one of the flags is given.
+    fn apply(&self, prompt: String) -> anyhow::Result<String> {
+        if self.checks.is_empty() && self.until.is_none() && self.time.is_none() {
+            return Ok(prompt);
+        }
+        let mut goal = match ram_agent::goal::Goal::parse(&prompt) {
+            Some(typed) => typed.map_err(anyhow::Error::msg)?,
+            None => ram_agent::goal::Goal::new(prompt),
+        };
+        goal.checks.extend(self.checks.iter().cloned());
+        goal.until = self.until.clone().or(goal.until);
+        if let Some(time) = &self.time {
+            goal.limit = ram_agent::goal::duration(time).map_err(anyhow::Error::msg)?;
+        }
+        Ok(goal.prompt())
+    }
+}
+
 /// Tool, prompt and step flags shared by `run` and `serve`, in Claude
 /// Code's spelling of tool entries (`Bash(git log:*)`, `Read`, `web_fetch`).
 #[derive(Debug, Clone, Default, clap::Args)]
@@ -617,6 +661,10 @@ pub(crate) struct ToolArgs {
     /// repeatable. `ramharness models --json` lists them per provider.
     #[arg(long = "set", value_name = "NAME=VALUE")]
     settings: Vec<String>,
+
+    /// `run`: the session ends with this turn's reply.
+    #[arg(skip)]
+    one_turn: bool,
 }
 
 impl ToolArgs {
@@ -669,6 +717,7 @@ impl ToolArgs {
         )
         .map(|overrides| ram_server::provider::SessionOverrides {
             output_style: self.output_style.clone(),
+            one_turn: self.one_turn,
             ..overrides
         })
         .map_err(anyhow::Error::msg)
@@ -1027,18 +1076,44 @@ enum ExitCode {
     ProviderUnavailable = 6,
 }
 
+/// Adds the command a person leaves out: `ramharness` alone, `ramharness "fix the tests"`,
+/// `ramharness -c` and `ramharness --model X "hello"` open the chat, or do the task when this is
+/// not a terminal; `-p` always does the task and ends. One plain word stays a command, so that a
+/// mistyped one is still named. A script that types nothing gets the help.
+fn with_a_command(mut typed: Vec<OsString>, at_a_terminal: bool) -> Vec<OsString> {
+    let mut at = 1;
+    let text = |at: usize, typed: &[OsString]| {
+        typed
+            .get(at)
+            .map(|word| word.to_string_lossy().into_owned())
+    };
+    while let Some(word) = text(at, &typed) {
+        match word.as_str() {
+            "--plugin-dir" => at += 2,
+            word if word.starts_with("--plugin-dir=") => at += 1,
+            _ => break,
+        }
+    }
+    let command = if at_a_terminal { "chat" } else { "run" };
+    match text(at, &typed).as_deref() {
+        None if at_a_terminal => typed.push("chat".into()),
+        None | Some("-h" | "--help" | "-V" | "--version" | "--") => {}
+        Some("-p" | "--print") => typed[at] = "run".into(),
+        Some(word) if word.starts_with('-') || word.trim().contains(char::is_whitespace) => {
+            typed.insert(at, command.into());
+        }
+        Some(_) => {}
+    }
+    typed
+}
+
 fn main() -> std::process::ExitCode {
     // clap owns usage errors: help and version print to stdout and exit 0,
     // a malformed command line prints to stderr and exits 2. Both match the
     // documented codes, so parsing happens before the engine starts.
-    let mut typed: Vec<_> = std::env::args_os().collect();
-    // Typed alone it opens the chat; a script gets the help instead.
-    if typed.len() == 1
-        && std::io::IsTerminal::is_terminal(&std::io::stdin())
-        && std::io::IsTerminal::is_terminal(&std::io::stdout())
-    {
-        typed.push("chat".into());
-    }
+    let at_a_terminal = std::io::IsTerminal::is_terminal(&std::io::stdin())
+        && std::io::IsTerminal::is_terminal(&std::io::stdout());
+    let typed = with_a_command(std::env::args_os().collect(), at_a_terminal);
     let top_cli = match parse_cli(typed) {
         Ok(cli) => cli,
         Err(err) => return clap_exit(&err),
@@ -1139,7 +1214,8 @@ where
         })
         .mut_subcommand("run", |run| {
             run.mut_arg("prompt", |prompt| {
-                prompt.required(false).required_unless_present("init_only")
+                // Without one, it comes through a pipe or `run` says so.
+                prompt.required(false)
             })
         });
     let matches = command.try_get_matches_from(args)?;
@@ -1206,7 +1282,7 @@ fn session_root(override_root: Option<PathBuf>) -> anyhow::Result<PathBuf> {
     }
 }
 
-async fn run(args: RunArgs) -> anyhow::Result<()> {
+async fn run(mut args: RunArgs) -> anyhow::Result<()> {
     if args.init_only {
         let workspace = match &args.workspace {
             Some(workspace) => workspace.clone(),
@@ -1215,8 +1291,19 @@ async fn run(args: RunArgs) -> anyhow::Result<()> {
         setup_hooks(&args, &workspace).await;
         return Ok(());
     }
+    let prompt = exec_alias::prompt(args.prompt.as_deref())?;
+    let prompt = std::mem::take(&mut args.goal).apply(prompt)?;
+    let is_goal = ram_agent::goal::Goal::parse(&prompt).is_some_and(|goal| goal.is_ok());
+    args.prompt = Some(prompt);
     let result = run_turn(args).await?;
-    turn_outcome(&result)
+    turn_outcome(&result)?;
+    let reached = result["message"]
+        .as_str()
+        .is_some_and(|message| message.contains(ram_agent::goal::DONE));
+    if is_goal && !reached {
+        anyhow::bail!("the work was not finished; its reply says why");
+    }
+    Ok(())
 }
 
 /// Runs the Setup hooks that `--init`, `--init-only` or `--maintenance`
@@ -1261,6 +1348,7 @@ async fn setup_hooks(args: &RunArgs, workspace: &std::path::Path) {
 /// Runs one turn through the session actor, prints it and returns the turn's
 /// result object. `run` and the `exec` alias share it.
 async fn run_turn(mut args: RunArgs) -> anyhow::Result<Value> {
+    args.tools.one_turn = true;
     let root = session_root(args.root.take())?;
     let workspace = match args.workspace.take() {
         Some(workspace) => workspace,
@@ -1943,7 +2031,11 @@ async fn list_models(provider: Option<&str>, json: bool) -> anyhow::Result<()> {
             );
         }
         if entry["configured"] == false {
-            println!("{name}: no API key set");
+            match entry["name"].as_str() {
+                Some("chatgpt") => println!("{name}: not signed in (`ramharness chatgpt login`)"),
+                Some("nim") => println!("{name}: no key (`ramharness keys add nvidia`)"),
+                _ => println!("{name}: no key (`ramharness keys add {name}`)"),
+            }
         } else if let Some(error) = entry["error"].as_str() {
             println!("{name}: {error}");
         } else {
@@ -2145,6 +2237,11 @@ async fn keys(action: Option<KeyAction>, json: bool) -> anyhow::Result<()> {
     use ram_server::web_search::KEYED;
     match action {
         Some(KeyAction::Add { provider }) => {
+            let provider = provider.ok_or_else(|| {
+                anyhow::anyhow!(
+                    "whose key? For example:\n  ramharness keys add nvidia       from build.nvidia.com\n  ramharness keys add gemini       from aistudio.google.com\n  ramharness keys add openai       from platform.openai.com\n  ramharness keys add openrouter   from openrouter.ai\n`ramharness keys` lists them all"
+                )
+            })?;
             let (name, variable) = key_of(&provider)?;
             let given = ask_key(&provider)?;
             let searches = KEYED.iter().any(|(service, _)| *service == name);
@@ -2174,7 +2271,7 @@ async fn keys(action: Option<KeyAction>, json: bool) -> anyhow::Result<()> {
                 count => println!("removed {count} keys of {provider}"),
             }
         }
-        None => {
+        None | Some(KeyAction::List) => {
             let show = |of: &[(&str, &str)]| -> Vec<Value> {
                 of.iter()
                     .map(|(name, variable)| {
@@ -2820,6 +2917,10 @@ fn doctor(args: DoctorArgs) -> anyhow::Result<()> {
     }
     if let Some(shells) = report["shells"].as_array() {
         for shell in shells {
+            // Elsewhere nobody misses the shells of Windows.
+            if shell["program"].is_null() && !cfg!(windows) && shell["tool"] != "bash" {
+                continue;
+            }
             println!(
                 "shell {} {}",
                 shell["tool"].as_str().unwrap_or("-"),
@@ -3045,6 +3146,8 @@ struct Printer {
     json: bool,
     out: Mutex<Box<dyn Write + Send>>,
     streamed: AtomicBool,
+    /// The last thing printed was a piece of the answer.
+    in_text: AtomicBool,
     /// Calls and tokens per `provider:model`, from the `model.call` events.
     models: Mutex<std::collections::BTreeMap<String, (u64, u64)>>,
     /// MessageDisplay hooks for text output (each message once, whole).
@@ -3057,6 +3160,7 @@ impl Printer {
             json,
             out: Mutex::new(Box::new(std::io::stdout())),
             streamed: AtomicBool::new(false),
+            in_text: AtomicBool::new(false),
             models: Mutex::default(),
             display: None,
         }
@@ -3201,6 +3305,7 @@ impl Printer {
             let _ = out.write_all(delta.as_bytes());
             let _ = out.flush();
             self.streamed.store(true, Ordering::Relaxed);
+            self.in_text.store(true, Ordering::Relaxed);
         } else if let Some(kind) = event["kind"].as_str()
             && kind.starts_with("tool.")
             && kind != ram_events::kinds::TOOL_INPUT
@@ -3208,29 +3313,38 @@ impl Printer {
             // Tool activity goes to stderr so stdout stays the answer.
             let payload = &event["payload"];
             let tool = payload["tool"].as_str().unwrap_or("tool");
+            let color = std::io::IsTerminal::is_terminal(&std::io::stderr())
+                && std::env::var_os("NO_COLOR").is_none();
+            let cols = crossterm::terminal::size().map_or(100, |(cols, _)| usize::from(cols));
             let line = match kind {
                 ram_events::kinds::TOOL_STARTED => {
-                    let mut args = payload["arguments"].to_string();
-                    if args.chars().count() > 160 {
-                        args = args.chars().take(160).collect::<String>() + "...";
-                    }
-                    format!("\n[{tool}] {args}")
+                    let here = std::env::current_dir().unwrap_or_default();
+                    let here = here.to_string_lossy();
+                    // Text of the answer may stand on the line before.
+                    let gap = if self.in_text.swap(false, Ordering::Relaxed) {
+                        "\n"
+                    } else {
+                        ""
+                    };
+                    let args = &payload["arguments"];
+                    let line = chat::ui::tool_line(color, "●", tool, args, &here, cols.max(60));
+                    format!("{gap}{line}")
                 }
-                ram_events::kinds::TOOL_COMPLETED => format!("[{tool}] done"),
+                // That it worked goes without saying.
+                ram_events::kinds::TOOL_COMPLETED => return,
                 other => {
-                    let first = payload["output"]
-                        .as_str()
-                        .unwrap_or("")
-                        .lines()
-                        .next()
-                        .unwrap_or("");
+                    let output = payload["output"].as_str().unwrap_or("");
                     let status = other.trim_start_matches("tool.");
-                    // Outputs often start with their status ("denied: ...").
-                    let first = first
-                        .strip_prefix(status)
-                        .and_then(|rest| rest.strip_prefix(':'))
-                        .map_or(first, str::trim_start);
-                    format!("[{tool}] {status}: {first}")
+                    let why = chat::ui::tool_summary(tool, output, false).unwrap_or_else(|| {
+                        let first = output.lines().next().unwrap_or("");
+                        // Outputs often start with their status ("denied: ...").
+                        first
+                            .strip_prefix(status)
+                            .and_then(|rest| rest.strip_prefix(':'))
+                            .map_or(first, str::trim_start)
+                            .to_string()
+                    });
+                    format!("  └  {} {status}: {why}", chat::ui::tool_label(tool))
                 }
             };
             eprintln!("{line}");
@@ -3447,6 +3561,7 @@ mod tests {
             json: true,
             out: std::sync::Mutex::new(Box::new(captured.clone())),
             streamed: AtomicBool::new(false),
+            in_text: AtomicBool::new(false),
             models: std::sync::Mutex::default(),
             display: None,
         };
@@ -3475,6 +3590,40 @@ mod tests {
         let cli = TopCli::try_parse_from(["ramharness", "exec", "--skip-git-repo-check", "hello"])
             .expect("ramharness exec must parse");
         assert!(matches!(cli.command, Command::Exec(_)));
+    }
+
+    #[test]
+    fn a_command_left_out_is_added() {
+        let typed = |words: &[&str], at_a_terminal| -> String {
+            let all = std::iter::once(&"ramharness").chain(words);
+            let all = with_a_command(all.map(OsString::from).collect(), at_a_terminal);
+            let all: Vec<_> = all[1..].iter().map(|w| w.to_string_lossy()).collect();
+            all.join("|")
+        };
+        for (words, terminal, script) in [
+            (&[][..], "chat", ""),
+            (
+                &["fix the tests"],
+                "chat|fix the tests",
+                "run|fix the tests",
+            ),
+            (&["-c", "go on"], "chat|-c|go on", "run|-c|go on"),
+            (&["-p", "hello"], "run|hello", "run|hello"),
+            (&["-m", "x", "hi"], "chat|-m|x|hi", "run|-m|x|hi"),
+            (
+                &["--plugin-dir", "a b", "do it"],
+                "--plugin-dir|a b|chat|do it",
+                "--plugin-dir|a b|run|do it",
+            ),
+            (&["sesions"], "sesions", "sesions"),
+            (&["keys", "add"], "keys|add", "keys|add"),
+            (&["--version"], "--version", "--version"),
+        ] {
+            assert_eq!(typed(words, true), terminal);
+            assert_eq!(typed(words, false), script);
+        }
+        let cli = TopCli::try_parse_from(["ramharness", "run", "-c", "-m", "x", "go on"]);
+        assert!(matches!(cli.expect("parses").command, Command::Run(args) if args.continue_last));
     }
 
     #[test]

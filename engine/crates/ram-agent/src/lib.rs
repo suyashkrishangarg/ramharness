@@ -27,6 +27,7 @@ pub mod deferred;
 pub mod elicit;
 pub mod external;
 mod figures;
+pub mod goal;
 pub mod guard;
 pub mod hooks;
 pub mod image;

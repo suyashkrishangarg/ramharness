@@ -192,6 +192,9 @@ impl SessionIndex {
 
         let pool = SqlitePoolOptions::new()
             .max_connections(4)
+            // A new database waits for the disk several times. While something else kept the disk
+            // busy that took longer than the default of 30 seconds, and the session did not start.
+            .acquire_timeout(Duration::from_secs(180))
             .connect_with(options)
             .await?;
 
@@ -208,6 +211,9 @@ impl SessionIndex {
             return Err(EventLogError::Io(std::io::Error::other(format!(
                 "session index schema {existing} is newer than supported {INDEX_SCHEMA_VERSION}"
             ))));
+        }
+        if existing == INDEX_SCHEMA_VERSION {
+            return Ok(());
         }
         sqlx::query(
             "\

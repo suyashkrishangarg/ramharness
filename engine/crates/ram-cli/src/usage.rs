@@ -137,6 +137,10 @@ pub fn usage(root: &Path, days: u32, offset_minutes: i64, json: bool) -> anyhow:
         sum.1 += row["input_tokens"].as_u64().unwrap_or(0);
         sum.2 += row["output_tokens"].as_u64().unwrap_or(0);
     }
+    if models.is_empty() {
+        println!("nothing used in the last {days} days");
+        return Ok(());
+    }
     println!("Last {days} days");
     for (model, (calls, input, output)) in models {
         println!("{model:<48} {calls:>6} calls {input:>12} in {output:>10} out");

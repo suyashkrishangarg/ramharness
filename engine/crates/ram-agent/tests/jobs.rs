@@ -83,16 +83,25 @@ fn tools(calls: Vec<ModelToolCall>) -> ModelReply {
 
 /// Runs one turn with `replies`; returns the requests the model got.
 async fn turn(replies: Vec<ModelReply>) -> (Vec<ModelRequest>, String) {
+    turn_as(replies, false).await
+}
+
+/// `one_off`: as `ramharness run` does it, with full access.
+async fn turn_as(replies: Vec<ModelReply>, one_off: bool) -> (Vec<ModelRequest>, String) {
     let workspace = tempfile::tempdir().unwrap_or_else(|err| panic!("workspace: {err}"));
     let sessions = tempfile::tempdir().unwrap_or_else(|err| panic!("sessions: {err}"));
     let shells = ShellInventory::discover();
     let mut policy = workspace_policy(workspace.path(), &shells);
     policy.allow_unconfined = true;
-    let dispatcher = Arc::new(
+    let mut dispatcher =
         ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
-            .unwrap_or_else(|err| panic!("dispatcher: {}", err.render())),
-    );
-    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+            .unwrap_or_else(|err| panic!("dispatcher: {}", err.render()));
+    if one_off {
+        dispatcher = dispatcher.unconfined(&[]);
+    }
+    let dispatcher = Arc::new(dispatcher);
+    let mut profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    profile.one_turn = one_off;
     let requests = Arc::new(Mutex::new(Vec::new()));
     let model = ScriptedModel {
         replies: Mutex::new(VecDeque::from(replies)),
@@ -466,6 +475,47 @@ async fn a_server_started_with_an_ampersand_stays_until_it_is_stopped() {
     assert!(last.contains("gone"), "{last}");
 }
 
+/// `ramharness run` ends with the reply. A server the person asked for goes on after it, but only
+/// outside the sandbox, whose network nobody else can reach anyway.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_outlives_a_one_off_run_with_full_access() {
+    let folder = tempfile::tempdir().unwrap_or_else(|err| panic!("folder: {err}"));
+    let beat = folder.path().join("beat");
+    let command = format!(
+        "(while true; do date | tee -a '{}'; sleep 0.1; done) & echo $! > '{}'",
+        beat.display(),
+        folder.path().join("pid").display()
+    );
+    let (requests, _) = turn_as(
+        vec![
+            tools(vec![call(
+                "a",
+                "bash",
+                &json!({ "command": command }).to_string(),
+            )]),
+            text_reply("it runs"),
+            text_reply("on"),
+        ],
+        true,
+    )
+    .await;
+    let note = format!("{:?}", requests[2].messages.last());
+    assert!(note.contains("go on after this session"), "{note}");
+    let beats = || std::fs::read_to_string(&beat).map_or(0, |text| text.lines().count());
+    let before = beats();
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    let after = beats();
+    let _ = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!(
+            "kill $(cat '{}')",
+            folder.path().join("pid").display()
+        ))
+        .status();
+    assert!(after > before, "{before} {after}");
+}
+
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_kill_by_name_does_not_hit_the_shell_that_runs_it() {
@@ -499,4 +549,38 @@ async fn what_a_command_beside_others_leaves_is_stopped_and_that_is_said() {
     assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
     let result = last_tool_result(&requests[1]);
     assert!(result.contains("were stopped when it ended"), "{result}");
+}
+
+/// The same with PowerShell, which has no `&`: `Start-Process` and `Start-Job`.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_started_from_powershell_stays_until_it_is_stopped() {
+    let shells = ram_tools::shell::ShellInventory::discover();
+    let Some(shell) = shells.shell_for("pwsh") else {
+        return;
+    };
+    assert_eq!(shell.kind, ram_tools::shell::ShellKind::PowerShell);
+    let run = |id: &str, command: &str| call(id, "pwsh", &json!({"command": command}).to_string());
+    let started = std::time::Instant::now();
+    let (requests, _) = turn(vec![
+        tools(vec![run(
+            "a",
+            "$p = Start-Process ping.exe -ArgumentList '-n 60 127.0.0.1' -WindowStyle Hidden -PassThru; Set-Content pid $p.Id; 'up'",
+        )]),
+        tools(vec![run(
+            "b",
+            "if (Get-Process -Id (Get-Content pid) -ErrorAction SilentlyContinue) { 'alive' }",
+        )]),
+        tools(vec![call("c", "job_stop", r#"{"id":"job-1"}"#)]),
+        text_reply("done"),
+    ])
+    .await;
+    assert!(started.elapsed().as_secs() < 50, "{:?}", started.elapsed());
+    let first = last_tool_result(&requests[1]);
+    assert!(first.starts_with("exit=0"), "{first}");
+    assert!(first.contains("up"), "{first}");
+    assert!(first.contains("goes on (PID "), "{first}");
+    assert!(first.contains("It is job-1"), "{first}");
+    let second = last_tool_result(&requests[2]);
+    assert!(second.contains("alive"), "{second}");
 }

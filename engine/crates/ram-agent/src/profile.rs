@@ -128,6 +128,8 @@ pub struct Profile {
     /// Plan mode: no edit tools, only read-only commands, and the reply is
     /// a plan (see [`Profile::with_plan_mode`]).
     pub plan_mode: bool,
+    /// The session ends with this turn's reply, as in `ramharness run`.
+    pub one_turn: bool,
     /// When set, the only tools offered, external ones included (a custom
     /// subagent's `tools` list; see [`Profile::with_only_tools`]).
     pub only_tools: Option<Vec<String>>,
@@ -273,6 +275,7 @@ impl Profile {
             max_compactions_per_turn: 4,
             skills: crate::skills::Skills::default(),
             plan_mode: false,
+            one_turn: false,
             only_tools: None,
             sees_images: false,
             image_tool_barred: false,

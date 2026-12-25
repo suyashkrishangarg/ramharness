@@ -20,6 +20,7 @@ pub const TAP_BYTES: usize = 16 * 1024;
 #[derive(Debug, Clone, Default)]
 pub struct CancelToken {
     cancelled: Arc<AtomicBool>,
+    left: Arc<AtomicBool>,
     tap: Option<Arc<Mutex<Tap>>>,
     input: Option<Arc<Mutex<Input>>>,
 }
@@ -59,6 +60,7 @@ impl CancelToken {
     pub fn with_output_tap() -> Self {
         Self {
             cancelled: Arc::default(),
+            left: Arc::default(),
             tap: Some(Arc::default()),
             input: None,
         }
@@ -162,6 +164,18 @@ impl CancelToken {
     /// Requests cancellation. Idempotent and safe from any thread.
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
+    }
+
+    /// Stops watching the command and lets it run on, for a server that is to outlive us. Only the
+    /// backend without a sandbox can; for the others it is a [`Self::cancel`].
+    pub fn leave(&self) {
+        self.left.store(true, Ordering::SeqCst);
+        self.cancel();
+    }
+
+    /// Whether the command is to run on after the cancellation.
+    pub fn is_left(&self) -> bool {
+        self.left.load(Ordering::SeqCst)
     }
 
     /// Whether cancellation has been requested.

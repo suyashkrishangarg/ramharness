@@ -89,7 +89,10 @@ function updateText(state: UpdateState): string {
       const part = state.total ? ` (${Math.round((state.got / state.total) * 100)}%)` : '';
       return `Downloading version ${state.version}${part}…`;
     }
-    case 'ready': return `Version ${state.version} is downloaded. Restart to install it.`;
+    case 'ready':
+      return state.failed
+        ? `Version ${state.version} could not be installed: ${state.failed}`
+        : `Version ${state.version} is downloaded. Restart to install it.`;
     case 'installing': return `Installing version ${state.version}…`;
     case 'error': return `Could not check for updates: ${state.message}`;
   }
@@ -118,7 +121,7 @@ export function About() {
         <Row title="Updates" desc={updateText(u)}>
           {u.phase === 'ready' ? (
             <button className="btn sm primary" disabled={s.anyBusy()} title={s.anyBusy() ? 'Waits until the running turn finishes' : undefined} onClick={() => void s.restartToUpdate()}>
-              {s.anyBusy() ? 'After this turn' : 'Restart to update'}
+              {s.anyBusy() ? 'After this turn' : u.failed ? 'Try again' : 'Restart to update'}
             </button>
           ) : (
             <button className="btn sm" disabled={busyCheck} onClick={() => void s.updater.check(true)}>Check for updates</button>

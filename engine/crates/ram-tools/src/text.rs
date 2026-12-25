@@ -219,6 +219,32 @@ pub fn dominant_eol(text: &str) -> Eol {
     }
 }
 
+/// The temporary file that will become `path`. It is not left as private as temporary files are by
+/// default: a file being replaced keeps its permissions, and a new one gets what any program's new
+/// file gets (0666 less the umask), so that a web server can read a page and a teammate a file.
+pub(crate) fn temp_beside(path: &Path, parent: &Path) -> std::io::Result<tempfile::NamedTempFile> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let existing = std::fs::metadata(path).ok().map(|data| data.permissions());
+        let asked = existing
+            .as_ref()
+            .map_or(0o666, |mode| mode.mode() & 0o777 | 0o600);
+        let temp = tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(asked))
+            .tempfile_in(parent)?;
+        if let Some(mode) = existing {
+            let _ = temp.as_file().set_permissions(mode);
+        }
+        Ok(temp)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        tempfile::NamedTempFile::new_in(parent)
+    }
+}
+
 /// Replaces a file atomically with a temporary file and rename.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ToolFailure> {
     let parent = path.parent().ok_or_else(|| {
@@ -229,7 +255,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ToolFailure> {
         )
     })?;
     std::fs::create_dir_all(parent).map_err(|error| ToolFailure::io(parent, &error))?;
-    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|error| {
+    let mut temp = temp_beside(path, parent).map_err(|error| {
         ToolFailure::new(
             ToolErrorCode::Io,
             format!(
@@ -244,10 +270,6 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ToolFailure> {
     temp.as_file()
         .sync_all()
         .map_err(|error| ToolFailure::io(temp.path(), &error))?;
-    #[cfg(unix)]
-    if let Ok(metadata) = std::fs::metadata(path) {
-        let _ = temp.as_file().set_permissions(metadata.permissions());
-    }
     temp.persist(path).map_err(|error| {
         ToolFailure::new(
             ToolErrorCode::Io,
@@ -262,6 +284,24 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ToolFailure> {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_file_can_be_read_by_others_and_an_old_one_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let plain = dir.path().join("plain");
+        std::fs::write(&plain, "x").unwrap();
+        let page = dir.path().join("index.html");
+        write_atomic(&page, b"hello").unwrap();
+        assert_eq!(mode(&page), mode(&plain));
+        for kept in [0o600, 0o755] {
+            std::fs::set_permissions(&page, std::fs::Permissions::from_mode(kept)).unwrap();
+            write_atomic(&page, b"again").unwrap();
+            assert_eq!(mode(&page), kept);
+        }
+    }
 
     #[test]
     fn crlf_round_trips() {

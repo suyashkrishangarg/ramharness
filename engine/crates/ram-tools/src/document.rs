@@ -381,6 +381,10 @@ fn excel(archive: &mut Archive<'_>) -> Result<String, String> {
         let mut number = 0usize;
         let mut dated = false;
         text.push_str(&format!("== Sheet: {name} ==\n"));
+        let mut rows = String::new();
+        let mut widest = 0usize;
+        let mut filled = std::collections::HashSet::new();
+        let mut formulas: Vec<(usize, usize, String)> = Vec::new();
         let mut row: Vec<String> = Vec::new();
         let mut kind = String::new();
         let mut value = String::new();
@@ -431,12 +435,19 @@ fn excel(archive: &mut Archive<'_>) -> Result<String, String> {
                     (true, false) => format!("={formula}"),
                     (false, false) => format!("{shown} (={formula})"),
                 };
+                if !shown.is_empty() {
+                    filled.insert((row.len(), number));
+                }
+                if !formula.is_empty() {
+                    formulas.push((row.len(), number, formula.clone()));
+                }
                 row.push(shown.replace(['\n', '\t'], " "));
             }
             Node::Close(b"row") => {
                 let cells = row.join("\t");
                 if !cells.trim_end().is_empty() {
-                    text.push_str(&format!("A{number}\t{}\n", cells.trim_end()));
+                    widest = widest.max(cells.trim_end().split('\t').count());
+                    rows.push_str(&format!("row {number}\t{}\n", cells.trim_end()));
                 }
                 row.clear();
             }
@@ -444,9 +455,82 @@ fn excel(archive: &mut Archive<'_>) -> Result<String, String> {
             Node::Text(piece) if in_formula => formula.push_str(piece),
             _ => {}
         })?;
+        // The letters stand above the cells, as in a spreadsheet: with the name
+        // of the first cell before each row, a model took every column for the
+        // next one and wrote formulas that added nothing (2026-12-25).
+        if widest > 0 {
+            let letters: Vec<String> = (0..widest).map(letters_of).collect();
+            text.push_str(&format!("\t{}\n{rows}", letters.join("\t")));
+        }
+        let empty: Vec<String> = formulas
+            .iter()
+            .filter_map(|(column, row, formula)| {
+                let used = cells_in(formula)
+                    .into_iter()
+                    .find(|cell| !filled.contains(cell))?;
+                let name = |column: usize, row: usize| format!("{}{row}", letters_of(column));
+                Some(format!(
+                    "{} uses {}",
+                    name(*column, *row),
+                    name(used.0, used.1)
+                ))
+            })
+            .collect();
+        if !empty.is_empty() {
+            let more = match empty.len() {
+                0..=3 => String::new(),
+                all => format!(" and {} more", all - 3),
+            };
+            text.push_str(&format!(
+                "{EMPTY_INPUT}{}{more}]\n",
+                empty[..empty.len().min(3)].join(", ")
+            ));
+        }
         text.push('\n');
     }
     Ok(text)
+}
+
+/// Starts the line that names formulas whose cell has nothing in it.
+const EMPTY_INPUT: &str = "[formulas that use an empty cell: ";
+
+/// What is wrong in a workbook that was just made, if anything: formulas that
+/// use an empty cell. They count it as 0, and nobody is told.
+pub fn workbook_trouble(bytes: &[u8]) -> Option<String> {
+    let text = office(bytes, excel).ok()?;
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| line.starts_with(EMPTY_INPUT))
+        .collect();
+    (!lines.is_empty()).then(|| lines.join(" ").replace(['[', ']'], ""))
+}
+
+/// The single cells of the same sheet that a formula reckons with, as column
+/// (from 0) and row. Ranges may well have gaps, and one that asks whether a
+/// cell is empty knows that it can be: both give none.
+fn cells_in(formula: &str) -> Vec<(usize, usize)> {
+    let upper = formula.to_ascii_uppercase();
+    if ["IF", "BLANK", "COUNT", "\"", "'", "["]
+        .iter()
+        .any(|word| upper.contains(word))
+    {
+        return Vec::new();
+    }
+    let word =
+        |c: char| c.is_ascii_alphanumeric() || matches!(c, '$' | '_' | '.' | '!' | ':' | '(');
+    let mut cells = Vec::new();
+    for piece in upper.split(|c: char| !word(c)) {
+        // `SUM(A1` is a function and its first cell.
+        let piece = piece.rsplit('(').next().unwrap_or(piece).replace('$', "");
+        let letters = piece.bytes().take_while(u8::is_ascii_uppercase).count();
+        if (1..=3).contains(&letters)
+            && let Ok(row) = piece[letters..].parse::<usize>()
+            && row > 0
+        {
+            cells.push((column_of(&piece), row));
+        }
+    }
+    cells
 }
 
 /// For each cell style, whether it shows its number as a date or a time.
@@ -523,6 +607,18 @@ fn date_of(value: &str) -> Option<String> {
         0 => date,
         _ => format!("{date} {:02}:{:02}", minutes / 60, minutes % 60),
     })
+}
+
+/// The letters of a column, from 0: 2 is `C`, 26 is `AA`.
+fn letters_of(mut column: usize) -> String {
+    let mut letters = String::new();
+    loop {
+        letters.insert(0, char::from(b'A' + (column % 26) as u8));
+        match (column / 26).checked_sub(1) {
+            Some(rest) => column = rest,
+            None => return letters,
+        }
+    }
 }
 
 /// The column of a cell name, from 0: `C7` is 2.
@@ -604,8 +700,35 @@ mod tests {
         );
         assert_eq!(
             text,
-            "== Sheet: Costs ==\nA1\tItem\t\tPrice\nA2\tTea\t\t2 (=1+1)\n\n== Sheet: Sums ==\nA1\t=SUM(Costs!C2)\n\n"
+            "== Sheet: Costs ==\n\tA\tB\tC\nrow 1\tItem\t\tPrice\nrow 2\tTea\t\t2 (=1+1)\n\n== Sheet: Sums ==\n\tA\nrow 1\t=SUM(Costs!C2)\n\n"
         );
+    }
+
+    #[test]
+    fn a_formula_that_uses_an_empty_cell_is_named() {
+        let sheet = r#"<worksheet><sheetData>
+            <row r="1"><c r="A1"><v>2</v></c><c r="B1"><v>3</v></c></row>
+            <row r="2"><c r="A2"><f>A1*B1</f></c><c r="B2"><f>SUM(C1:C9)</f></c><c r="C2"><f>$A$1*C1/100</f></c>
+            <c r="D2"><f>IF(C1=0,1,C1)</f></c><c r="E2"><f>ROUND(D1,2)+LOG10(A1)</f></c></row>
+            </sheetData></worksheet>"#;
+        let bytes = archive(&[
+            (
+                "xl/workbook.xml",
+                r#"<workbook><sheets><sheet name="S" r:id="a"/></sheets></workbook>"#,
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                r#"<Relationships><Relationship Id="a" Target="worksheets/sheet1.xml"/></Relationships>"#,
+            ),
+            ("xl/worksheets/sheet1.xml", sheet),
+        ]);
+        assert_eq!(
+            workbook_trouble(&bytes).as_deref(),
+            Some("formulas that use an empty cell: C2 uses C1, E2 uses D1")
+        );
+        assert_eq!(cells_in("Costs!C2+B2:B9+TAX_2"), vec![]);
+        assert_eq!(letters_of(27), "AB");
+        assert_eq!(column_of("AB7"), 27);
     }
 
     #[test]
@@ -637,7 +760,7 @@ mod tests {
         );
         assert_eq!(
             text,
-            "== Sheet: R&D ==\nA4\t2026-02-28\t2024-02-29 18:00\t46081\t46081\n\n"
+            "== Sheet: R&D ==\n\tA\tB\tC\tD\nrow 4\t2026-02-28\t2024-02-29 18:00\t46081\t46081\n\n"
         );
     }
 

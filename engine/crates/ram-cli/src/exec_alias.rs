@@ -181,6 +181,7 @@ pub(crate) async fn run(cli: ExecCli) -> anyhow::Result<()> {
     let ephemeral = cli.ephemeral.then(ephemeral_root).transpose()?;
     let args = RunArgs {
         prompt: Some(prompt),
+        goal: super::GoalArgs::default(),
         json: cli.json,
         session_id: None,
         resume: false,
@@ -258,30 +259,65 @@ fn permission_mode(cli: &ExecCli) -> Option<&'static str> {
 
 /// Same contract as the fork: no prompt or `-` reads stdin; a prompt plus
 /// piped stdin appends it as a `<stdin>` block.
-fn prompt(argument: Option<&str>) -> anyhow::Result<String> {
+pub(crate) fn prompt(argument: Option<&str>) -> anyhow::Result<String> {
     let stdin = std::io::stdin();
     let piped = !stdin.is_terminal();
     match argument {
         None | Some("-") => {
             if !piped {
-                anyhow::bail!("no prompt: pass one as an argument or pipe it on stdin");
+                anyhow::bail!(
+                    "say what to do, in quotes: ramharness run \"what is in this folder?\". To talk with it, use `ramharness chat`"
+                );
             }
             let mut text = String::new();
             stdin.lock().read_to_string(&mut text)?;
             let text = text.trim().to_string();
             if text.is_empty() {
-                anyhow::bail!("no prompt: stdin was empty");
+                anyhow::bail!("there is nothing to do: what was piped in is empty");
             }
             Ok(text)
         }
         Some(prompt) if piped => {
-            let mut text = String::new();
-            // A closed or unreadable stdin just means there is nothing to add.
-            let _ = stdin.lock().read_to_string(&mut text);
+            let Some(text) = piped_in(std::io::stdin(), PATIENCE) else {
+                eprintln!(
+                    "ramharness: nothing came through the pipe in {} seconds, so it goes on without",
+                    PATIENCE.as_secs()
+                );
+                return Ok(prompt.to_string());
+            };
             Ok(with_stdin(prompt, &text))
         }
         Some(prompt) => Ok(prompt.to_string()),
     }
+}
+
+/// How long to wait for the first byte of a pipe. A script may start us with
+/// a pipe that nobody writes to or closes.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// All that comes through `input`; `None` when nothing came, not even its
+/// end, within `patience`.
+fn piped_in(
+    mut input: impl Read + Send + 'static,
+    patience: std::time::Duration,
+) -> Option<String> {
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut part = vec![0; 64 * 1024];
+        // One that cannot be read has nothing to add.
+        while let Ok(size @ 1..) = input.read(&mut part) {
+            if send.send(part[..size].to_vec()).is_err() {
+                return;
+            }
+        }
+    });
+    let mut all = match receive.recv_timeout(patience) {
+        Ok(first) => first,
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Some(String::new()),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return None,
+    };
+    all.extend(receive.into_iter().flatten());
+    Some(String::from_utf8_lossy(&all).into_owned())
 }
 
 fn with_stdin(prompt: &str, stdin: &str) -> String {
@@ -387,6 +423,23 @@ mod tests {
             provider(&parse(&["--local-provider", "ollama", "x"])).as_deref(),
             Some("ollama")
         );
+    }
+
+    #[test]
+    fn a_pipe_is_read_to_its_end_and_a_silent_one_is_left() {
+        struct Silent;
+        impl Read for Silent {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                Ok(0)
+            }
+        }
+        let short = std::time::Duration::from_millis(50);
+        let long = "line\n".repeat(40_000);
+        let read = piped_in(std::io::Cursor::new(long.clone()), PATIENCE);
+        assert_eq!(read, Some(long));
+        assert_eq!(piped_in(std::io::empty(), PATIENCE), Some(String::new()));
+        assert_eq!(piped_in(Silent, short), None);
     }
 
     #[test]

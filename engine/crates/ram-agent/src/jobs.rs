@@ -77,6 +77,8 @@ struct Job {
     /// Whether the user stopped it and the model has not heard of that.
     by_user: bool,
     stop: Option<Box<dyn FnOnce() + Send>>,
+    /// Set for a program that can run on after the session ([`Jobs::leave`]).
+    leave: Option<CancelToken>,
     /// The output so far, for a job whose backend streams it.
     peek: Option<Box<dyn Fn() -> Option<String> + Send>>,
     /// Set for a monitored job: its new lines go to the model.
@@ -160,6 +162,7 @@ impl Jobs {
                 reported: false,
                 by_user: false,
                 stop: Some(Box::new(stop)),
+                leave: None,
                 peek,
                 watch: None,
                 input: None,
@@ -472,6 +475,31 @@ impl Jobs {
             })
             .collect();
         (!lines.is_empty()).then(|| lines.join("\n"))
+    }
+
+    /// Lets job `id`, a command outside the sandbox, run on when the session ends.
+    pub fn may_stay(&self, id: &str, token: CancelToken) {
+        if let Some(job) = self.lock().jobs.iter_mut().find(|job| job.id == id) {
+            job.leave = Some(token);
+        }
+    }
+
+    /// Stops watching the jobs that may stay, and says what they are. They run on.
+    pub fn leave(&self) -> Vec<String> {
+        let mut inner = self.lock();
+        inner
+            .jobs
+            .iter_mut()
+            .filter(|job| job.state == State::Running)
+            .filter_map(|job| {
+                job.leave.take()?.leave();
+                job.stop = None;
+                job.state = State::Stopped;
+                job.ended = Some(Instant::now());
+                job.reported = true;
+                Some(job.summary.clone())
+            })
+            .collect()
     }
 
     /// Stops every running job.

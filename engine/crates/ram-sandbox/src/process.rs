@@ -265,6 +265,26 @@ impl ProcessGuard {
     }
 }
 
+impl ProcessGuard {
+    /// Lets the tree live on, also after this program ends.
+    pub fn leave(self) {
+        #[cfg(windows)]
+        unsafe {
+            let free = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            let size = u32::try_from(std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
+                .unwrap_or(u32::MAX);
+            SetInformationJobObject(
+                self.job,
+                JobObjectExtendedLimitInformation,
+                std::ptr::from_ref(&free).cast(),
+                size,
+            );
+            CloseHandle(self.job);
+        }
+        std::mem::forget(self);
+    }
+}
+
 impl Drop for ProcessGuard {
     fn drop(&mut self) {
         self.kill();

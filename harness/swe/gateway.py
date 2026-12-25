@@ -351,6 +351,8 @@ class Pace:
     def run(self, *statements: str, **values) -> float | None:
         base = sqlite3.connect(self.file, timeout=60, isolation_level=None)
         try:
+            # Only the pace of the next minute: nothing worth a write to the disk.
+            base.execute("PRAGMA synchronous = OFF")
             base.execute("BEGIN IMMEDIATE")
             rows = [base.execute(statement, {"name": self.name, **values}).fetchone() for statement in statements]
             base.execute("COMMIT")

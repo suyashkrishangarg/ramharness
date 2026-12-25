@@ -192,6 +192,10 @@ const COMMANDS: &[(&str, &str)] = &[
         "go on with an earlier session: /resume lists them",
     ),
     (
+        "/goal",
+        "work until it is really done: /goal [--check \"npm test\"] [--until \"...\"] [--for 8h] <task>",
+    ),
+    (
         "/btw",
         "ask on the side, even during a turn; the session never sees it: /btw <question>",
     ),
@@ -2060,6 +2064,14 @@ pub fn summarize(arguments: &Value) -> String {
         "name",
     ] {
         if let Some(text) = arguments[key].as_str() {
+            // A script says little in its first line; its description does.
+            if key == "command"
+                && text.lines().count() > 1
+                && let Some(said) = arguments["description"].as_str()
+                && !said.is_empty()
+            {
+                return said.to_string();
+            }
             let one_line = text.lines().next().unwrap_or("");
             return if text.lines().count() > 1 {
                 format!("{one_line} …")

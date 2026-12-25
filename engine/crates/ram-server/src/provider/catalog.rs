@@ -320,9 +320,11 @@ pub async fn refused_keys(provider: &str, keys: &str) -> Vec<String> {
 /// The one named also has its keys tried: `refused` has the ends of those
 /// that it does not accept.
 pub async fn catalog(only: Option<&str>) -> Result<Value, super::ProviderError> {
-    if let Some(name) = only {
-        ProviderSpec::parse(name, None)?;
-    }
+    // `nvidia` is `nim`: the list knows it by its own name.
+    let known = only
+        .map(|name| ProviderSpec::parse(name, None))
+        .transpose()?;
+    let only = known.as_ref().map(ProviderSpec::name);
     let added = super::user_home()
         .and_then(|home| custom::load(&home).ok())
         .unwrap_or_default();

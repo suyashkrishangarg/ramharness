@@ -664,6 +664,8 @@ export class Store {
       return;
     }
     await this.updater.restart(false);
+    const state = this.updater.state;
+    if (state.phase === 'ready' && state.failed) this.toast('The update was not installed. Try again, or download it.', 'error');
   }
 
   /** Engines started before something they must know changed. */

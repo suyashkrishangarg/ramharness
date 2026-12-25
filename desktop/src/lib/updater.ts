@@ -15,7 +15,8 @@ export type UpdateState =
   | { phase: 'checking' }
   | { phase: 'current' }
   | { phase: 'downloading'; version: string; got: number; total: number | null }
-  | { phase: 'ready'; version: string; notes: string }
+  /** `failed`: it was tried and could not be installed, for example because nobody gave the password. */
+  | { phase: 'ready'; version: string; notes: string; failed?: string }
   | { phase: 'installing'; version: string }
   | { phase: 'error'; message: string; manual: boolean };
 
@@ -83,7 +84,7 @@ export class Updater {
    */
   async restart(busy: boolean): Promise<boolean> {
     if (busy || this.state.phase !== 'ready' || !this.found) return false;
-    const version = this.state.version;
+    const { version, notes } = this.state;
     this.set({ phase: 'installing', version });
     try {
       // On Windows the installer closes the app itself; relaunch covers the rest.
@@ -91,7 +92,7 @@ export class Updater {
       await this.deps.relaunch();
       return true;
     } catch (error) {
-      this.set({ phase: 'error', message: error instanceof Error ? error.message : String(error), manual: true });
+      this.set({ phase: 'ready', version, notes, failed: error instanceof Error ? error.message : String(error) });
       return false;
     }
   }

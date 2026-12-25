@@ -1044,6 +1044,9 @@ pub(crate) async fn chat(mut args: crate::RunArgs) -> anyhow::Result<()> {
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         anyhow::bail!("chat needs a terminal; in scripts use `ramharness run`");
     }
+    if let Some(prompt) = args.prompt.take() {
+        args.prompt = Some(std::mem::take(&mut args.goal).apply(prompt)?);
+    }
     if args.worktree.is_some() {
         anyhow::bail!("chat does not take --worktree yet; use `ramharness run --worktree`");
     }

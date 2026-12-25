@@ -149,8 +149,8 @@
 .schedule { display: flex; align-items: center; gap: 8px; padding: 13px 0; border-bottom: 1px solid var(--line); }
 .schedule .lbl { flex: 1; min-width: 0; display: grid; justify-items: start; gap: 1px; }
 .schedule .lbl b { font-weight: 500; }
-.schedule .link { font-size: var(--t-s); color: var(--sea-text); }
-.schedule .link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.schedule .link, .update-note .link { font-size: var(--t-s); color: var(--sea-text); }
+.schedule .link:hover, .update-note .link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 .ideas-title { margin: 8px 0 12px; font-size: 14px; font-weight: 600; }
 .ideas { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }

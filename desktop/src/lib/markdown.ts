@@ -9,10 +9,10 @@ function escape(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+/** Code in no named language stays plain: a guess took Python and tables for SCSS. */
 export function highlight(code: string, lang?: string): string {
   try {
     if (lang && hljs.getLanguage(lang)) return hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
-    if (guess && code.length < 20000) return hljs.highlightAuto(code).value;
   } catch {
     /* plain */
   }
@@ -57,9 +57,6 @@ marked.use(mathExtension);
 const rendered = new Map<string, string>();
 const RENDERED_MAX = 4000;
 
-/** The guess at an unnamed language reads the code dozens of times: not while it still grows. */
-let guess = true;
-
 function draw(tokens: Token[]): string {
   const html = new marked.Parser(marked.defaults).parse(tokens);
   return DOMPurify.sanitize(html, { ADD_ATTR: ['data-copy', 'data-external'] });
@@ -73,14 +70,7 @@ export function renderBlocks(text: string, growing = false): string[] {
   const links = Object.keys(tokens.links).length ? JSON.stringify(tokens.links) : '';
   const blocks = whole ? [tokens as Token[]] : tokens.filter((t) => t.type !== 'space').map((t) => [t]);
   return blocks.map((block, i) => {
-    if (growing && i === blocks.length - 1) {
-      guess = false;
-      try {
-        return draw(block);
-      } finally {
-        guess = true;
-      }
-    }
+    if (growing && i === blocks.length - 1) return draw(block);
     const key = `${mathVersion()}\n${links}\n${block.map((t) => t.raw).join('')}`;
     let html = rendered.get(key);
     if (html === undefined) {

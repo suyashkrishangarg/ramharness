@@ -39,6 +39,8 @@ It is written in Rust and runs on Windows, Linux and macOS.
   - document skills for Word, Excel, PowerPoint and PDF.
 - **Context that lasts.** A cache-stable prompt, plus four ways to free context: the agent
   clears outputs itself (keeping notes), automatic clearing, output caps, and compaction.
+- **Works until it is done.** `/goal`, or `run --check "npm test" --for 8h`, goes on after the first "done": your test has to pass and a
+  second look at the files has to find nothing missing.
 - **Steer while it works.** Type during a turn and the agent reads it at its next step.
 - **Built to be measured.** The same tasks, on the same model, go through ramharness, OpenCode and Claude Code ([results](docs/benchmarks.md)).
   `evolve` tunes the harness for each model and keeps only changes that score better.
@@ -118,8 +120,8 @@ Then run `ramharness doctor` to check the sandbox, shells and keys.
 
 | Command | What it does |
 |---|---|
-| `ramharness` or `ramharness chat` | Interactive terminal UI; or the [VS Code extension](ide/vscode/README.md) |
-| `ramharness run "PROMPT"` | One turn; `--continue` or `--resume` to go on with a session |
+| `ramharness`, or `ramharness "fix the tests"` | The terminal UI, with a first message if you give one; `-c` goes on with the last chat here; or the [VS Code extension](ide/vscode/README.md) |
+| `ramharness run "PROMPT"` (or `-p`) | One turn, for scripts; `-c` or `--resume` to go on with a session |
 | `ramharness serve` | JSON-RPC server for editors, apps and SDKs |
 | `ramharness rewind` | Restore the workspace to a checkpoint |
 | `ramharness sessions`, `log ID --full` | List sessions; replay exactly what the model saw |

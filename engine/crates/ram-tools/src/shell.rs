@@ -281,7 +281,16 @@ pub const POWERSHELL_FILTERS: &str = include_str!("filters.ps1");
 /// and a top-level `Write-Error` names the script block. Output is UTF-8;
 /// with `-Command` and redirected output, Windows PowerShell 5.1 writes the
 /// OEM code page and any non-ASCII text arrived garbled.
+///
+/// What `Start-Process` and `Start-Job` started is noted, and said at the end
+/// as [`Shell::attended`] does ([`left_running`]). With [`POWERSHELL_STAYS`]
+/// before the script, the shell then lives as long as they do.
 pub const POWERSHELL_STDIN_BOOTSTRAP: &str = concat!(
+    "$global:__ramh_left = @(); $global:__ramh_code = 0; $global:__ramh_stay = $false; ",
+    "function global:Start-Process { $own = @($args) -like '-pas*'; ",
+    "$p = if ($own) { Microsoft.PowerShell.Management\\Start-Process @args } ",
+    "else { Microsoft.PowerShell.Management\\Start-Process @args -PassThru }; ",
+    "$global:__ramh_left += @($p); if ($own) { $p } }; ",
     "$__ramh = & { ",
     "$u = New-Object Text.UTF8Encoding $false; ",
     "try { [Console]::OutputEncoding = $u } catch {}; ",
@@ -297,9 +306,29 @@ pub const POWERSHELL_STDIN_BOOTSTRAP: &str = concat!(
     // are, got an empty failure and did without Python (2026-12-24).
     // Text on stderr that `2>&1` caught counts as a failure in Windows
     // PowerShell, even when the program says it succeeded.
-    "[ScriptBlock]::Create($s + \"`n\" + 'if (-not $? -and -not ($LASTEXITCODE -eq 0 -and $Error[0].FullyQualifiedErrorId -like ''NativeCommandError*'')) { $host.SetShouldExit(1) }') }; ",
-    ". $__ramh"
+    "[ScriptBlock]::Create($s + \"`n\" + 'if (-not $? -and -not ($LASTEXITCODE -eq 0 -and $Error[0].FullyQualifiedErrorId -like ''NativeCommandError*'')) { $global:__ramh_code = 1; $host.SetShouldExit(1) }') }; ",
+    // `finally` runs after `exit`, too.
+    "try { . $__ramh } finally { ",
+    "$j = @(Get-Job -State Running); ",
+    "$l = @($global:__ramh_left | Where-Object { $_ -and -not $_.HasExited }); ",
+    "if ($l -or $j) { $i = @($l | ForEach-Object { $_.Id }); if ($j) { $i += $PID }; ",
+    "[Console]::Out.Write([string][char]30 + 'left:' + $global:__ramh_code + ':' + ($i -join ' ') + [char]30 + \"`n\"); ",
+    "[Console]::Out.Flush(); ",
+    "if ($global:__ramh_stay) { foreach ($x in $l) { $x.WaitForExit() }; if ($j) { $null = $j | Wait-Job } } } }"
 );
+
+/// Put before a script for [`POWERSHELL_STDIN_BOOTSTRAP`] whose programs stay.
+pub const POWERSHELL_STAYS: &str = "$global:__ramh_stay = $true; ";
+
+/// Whether a PowerShell script starts a program without waiting for it. One
+/// that opens with what must come first (`param`, `using`) is left alone.
+pub fn starts_a_process(script: &str) -> bool {
+    let script = script.trim_start().to_ascii_lowercase();
+    !script.starts_with("param")
+        && !script.starts_with("using ")
+        && (script.contains("start-job")
+            || (script.contains("start-process") && !script.contains("-wait")))
+}
 
 /// The shells found on this host.
 #[derive(Debug, Clone, Default)]
@@ -497,6 +526,15 @@ mod tests {
         assert_eq!(run("exit 3").1, Some(3));
         assert_eq!(run("cmd /c exit 4").1, Some(1));
         assert_eq!(run("'fine'").1, Some(0));
+    }
+
+    #[test]
+    fn a_started_program_is_noticed_in_powershell() {
+        assert!(starts_a_process("Start-Process node -ArgumentList app.js"));
+        assert!(starts_a_process("$j = Start-Job { npm start }"));
+        assert!(!starts_a_process("Start-Process setup.exe -Wait"));
+        assert!(!starts_a_process("param($a); Start-Process node"));
+        assert!(!starts_a_process("Get-Process node"));
     }
 
     #[test]

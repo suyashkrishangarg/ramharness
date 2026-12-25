@@ -319,7 +319,12 @@ impl ProviderSpec {
                 let key = key_env.and_then(keys::read);
                 if key.is_none() && *key_required {
                     return Err(ProviderError::MissingKey {
-                        provider: name.to_string(),
+                        // `nvidia` is the word of our other texts.
+                        provider: if *name == NIM_PROVIDER_NAME {
+                            "nvidia".to_string()
+                        } else {
+                            name.to_string()
+                        },
                         variable: key_env.unwrap_or_default().to_string(),
                     });
                 }
@@ -899,6 +904,8 @@ pub struct SessionOverrides {
     pub only_tools: Option<Vec<String>>,
     /// `--output-style`: overrides the `outputStyle` setting (ADR 0037).
     pub output_style: Option<String>,
+    /// The session ends with its first reply ([`Profile::one_turn`]).
+    pub one_turn: bool,
 }
 
 impl SessionOverrides {
@@ -947,11 +954,13 @@ impl SessionOverrides {
             max_steps,
             only_tools: None,
             output_style: None,
+            one_turn: false,
         })
     }
 
     /// Applies the prompt, step and tool changes to a built profile.
     pub fn apply(&self, mut profile: Profile) -> Profile {
+        profile.one_turn = self.one_turn;
         for tool in &self.removed_tools {
             if profile.allows(tool) && profile.tools.len() > 1 {
                 profile = profile.without_tool(tool);
@@ -1144,7 +1153,7 @@ pub fn agent_dispatcher(
     if let Some(base) = sandbox_root {
         let profile = base.join(workspace_key(&crate::rewind::canonical(workspace)));
         policy = match ram_tools::policy::with_profile(policy.clone(), &profile) {
-            Ok(moved) => moved,
+            Ok(moved) => ram_tools::policy::with_git_settings(moved, workspace),
             Err(err) => {
                 ram_events::notice!(
                     "the sandbox keeps its home in the workspace ({}: {err})",

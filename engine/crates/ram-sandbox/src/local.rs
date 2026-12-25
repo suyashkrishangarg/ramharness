@@ -152,10 +152,44 @@ fn supervise(
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let tap = cancel.filter(|token| token.has_tap()).cloned();
+    #[cfg(unix)]
+    let pipes = {
+        use std::os::fd::AsFd as _;
+        [
+            stdout
+                .as_ref()
+                .map(|pipe| pipe.as_fd().try_clone_to_owned()),
+            stderr
+                .as_ref()
+                .map(|pipe| pipe.as_fd().try_clone_to_owned()),
+        ]
+    };
     let stdout_reader = stdout.map(|stream| spawn_reader(stream, tap.clone()));
     let stderr_reader = stderr.map(|stream| spawn_reader(stream, tap.clone()));
 
     let status = loop {
+        if cancel.is_some_and(CancelToken::is_left) {
+            // A server that prints would end at its next line once nobody reads it.
+            #[cfg(unix)]
+            for pipe in pipes.into_iter().flatten().flatten() {
+                let _ = std::os::unix::process::CommandExt::process_group(
+                    Command::new("cat").stdin(pipe).stdout(Stdio::null()),
+                    0,
+                )
+                .stderr(Stdio::null())
+                .spawn();
+            }
+            guard.leave();
+            return Ok(CommandOutcome {
+                outcome: ExitOutcome::Killed,
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+                duration: started.elapsed(),
+                denials: Vec::new(),
+                warnings: Vec::new(),
+                backend: "local".to_string(),
+            });
+        }
         if cancel.is_some_and(CancelToken::is_cancelled) {
             guard.kill();
             let _ = child.wait();

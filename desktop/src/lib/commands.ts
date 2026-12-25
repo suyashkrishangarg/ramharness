@@ -26,7 +26,11 @@ const OWN: Command[] = ([
   { name: 'settings', desc: 'Open settings' },
   { name: 'help', desc: 'Keyboard shortcuts and help' },
 ] as const).map((c) => ({ ...c, local: true, group: 'This chat' }));
-export const BUILT_IN: Command[] = [...OWN, { name: 'compact', desc: 'Summarize the conversation to free context', group: 'This chat' }];
+export const BUILT_IN: Command[] = [
+  ...OWN,
+  { name: 'goal', desc: 'Keep working until this is really done. Add --check "npm test" for a test that has to pass, --for 8h for a time limit', group: 'This chat' },
+  { name: 'compact', desc: 'Summarize the conversation to free context', group: 'This chat' },
+];
 
 export const isLocal = (name: string) => OWN.some((c) => c.name === name);
 
