@@ -273,8 +273,52 @@ async fn list(spec: &ProviderSpec) -> Result<Vec<ModelInfo>, String> {
     })
 }
 
+/// Whether this answer means that the key is wrong, and not something else
+/// about the request: Gemini says so with a 400, and a 403 can also mean that
+/// a good key may not use one model.
+fn is_refusal(status: u16, body: &str) -> bool {
+    let body = body.to_ascii_lowercase();
+    match status {
+        401 => true,
+        403 => !body.contains("model"),
+        400 => body.contains("api key") || body.contains("api_key"),
+        _ => false,
+    }
+}
+
+/// The ends of those of `keys` that `provider` does not accept; none when it
+/// cannot be asked. Some providers list their models for anyone, so each key
+/// is tried with a chat that has no messages: a good key gets a complaint
+/// about that, and nothing is used up.
+pub async fn refused_keys(provider: &str, keys: &str) -> Vec<String> {
+    let Ok(spec) = ProviderSpec::parse(provider, None) else {
+        return Vec::new();
+    };
+    let (Some(base), Some(model)) = (spec.base_url(), spec.model()) else {
+        return Vec::new();
+    };
+    let Ok(client) = reqwest::Client::builder().timeout(TIMEOUT).build() else {
+        return Vec::new();
+    };
+    let url = format!("{}/chat/completions", base.trim_end_matches('/'));
+    let ask = json!({ "model": model, "messages": [], "max_tokens": 1 });
+    let tried = ram_agent::keys::split(keys).into_iter().map(|key| {
+        let request = client.post(&url).bearer_auth(&key).json(&ask);
+        async move {
+            let response = request.send().await.ok()?;
+            let status = response.status().as_u16();
+            let body = response.text().await.unwrap_or_default();
+            is_refusal(status, &body).then(|| super::keys::end(&key))
+        }
+    });
+    let tried = futures::future::join_all(tried).await;
+    tried.into_iter().flatten().collect()
+}
+
 /// Every provider (or the one named) with its models, all asked at once.
 /// A provider without its key is listed as not configured and not asked.
+/// The one named also has its keys tried: `refused` has the ends of those
+/// that it does not accept.
 pub async fn catalog(only: Option<&str>) -> Result<Value, super::ProviderError> {
     if let Some(name) = only {
         ProviderSpec::parse(name, None)?;
@@ -320,7 +364,16 @@ pub async fn catalog(only: Option<&str>) -> Result<Value, super::ProviderError> 
                 }));
             }
             if configured {
-                match list(&spec).await {
+                let (listed, refused) = futures::join!(list(&spec), async {
+                    match (only, spec.key()) {
+                        (Some(name), Ok(Some(keys))) => refused_keys(name, &keys).await,
+                        _ => Vec::new(),
+                    }
+                });
+                if !refused.is_empty() {
+                    entry["refused"] = json!(refused);
+                }
+                match listed {
                     Ok(models) => {
                         named.retain(|own| models.iter().all(|model| model.id != own.id));
                         named.extend(models);
@@ -347,6 +400,19 @@ pub async fn catalog(only: Option<&str>) -> Result<Value, super::ProviderError> 
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn a_wrong_key_is_told_from_other_complaints() {
+        assert!(is_refusal(401, ""));
+        assert!(is_refusal(403, r#"{"detail":"Authorization failed"}"#));
+        assert!(is_refusal(
+            400,
+            r#"{"message":"Please pass a valid API key"}"#
+        ));
+        assert!(!is_refusal(403, "this project has no access to the model"));
+        assert!(!is_refusal(400, "The 'messages' field cannot be empty"));
+        assert!(!is_refusal(429, "slow down"));
+    }
 
     #[test]
     fn reads_what_a_provider_says_and_drops_models_that_do_not_chat() {

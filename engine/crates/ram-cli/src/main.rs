@@ -1111,7 +1111,7 @@ fn main() -> std::process::ExitCode {
             Command::Models { provider, json } => list_models(provider.as_deref(), json).await?,
             Command::Permissions(args) => list_permissions(&args)?,
             Command::Providers { action, json } => providers(action, json)?,
-            Command::Keys { action, json } => keys(action, json)?,
+            Command::Keys { action, json } => keys(action, json).await?,
             Command::ChatGpt { action, json } => chatgpt(action, json).await?,
         }
         Ok(())
@@ -1936,6 +1936,12 @@ async fn list_models(provider: Option<&str>, json: bool) -> anyhow::Result<()> {
     }
     for entry in catalog["providers"].as_array().into_iter().flatten() {
         let name = entry["name"].as_str().unwrap_or_default();
+        for end in entry["refused"].as_array().into_iter().flatten() {
+            println!(
+                "{name}: does not accept the key ending in {}",
+                end.as_str().unwrap_or_default()
+            );
+        }
         if entry["configured"] == false {
             println!("{name}: no API key set");
         } else if let Some(error) = entry["error"].as_str() {
@@ -2134,14 +2140,23 @@ fn ask_key(provider: &str) -> anyhow::Result<String> {
     typed.map(|()| key)
 }
 
-fn keys(action: Option<KeyAction>, json: bool) -> anyhow::Result<()> {
+async fn keys(action: Option<KeyAction>, json: bool) -> anyhow::Result<()> {
     use ram_server::provider::keys;
     use ram_server::web_search::KEYED;
     match action {
         Some(KeyAction::Add { provider }) => {
             let (name, variable) = key_of(&provider)?;
-            let count = keys::add(variable, &ask_key(&provider)?).map_err(anyhow::Error::msg)?;
+            let given = ask_key(&provider)?;
             let searches = KEYED.iter().any(|(service, _)| *service == name);
+            if !searches {
+                let refused = ram_server::provider::catalog::refused_keys(name, &given).await;
+                if !refused.is_empty() {
+                    anyhow::bail!(
+                        "{provider} does not accept this key, so it was not saved. Check that you copied all of it"
+                    );
+                }
+            }
+            let count = keys::add(variable, &given).map_err(anyhow::Error::msg)?;
             match count {
                 1 if searches => println!("saved. Web search can use {name} now"),
                 1 => println!("saved. `ramharness models {name}` lists its models"),

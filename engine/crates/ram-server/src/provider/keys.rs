@@ -78,7 +78,8 @@ pub fn saved(variable: &str) -> Result<Vec<String>, String> {
     Ok(split(&value).iter().map(|key| end(key)).collect())
 }
 
-fn end(key: &str) -> String {
+/// The last four characters, by which people know a key.
+pub(super) fn end(key: &str) -> String {
     let count = key.chars().count();
     // A short key would be half given away by its end.
     let shown = if count >= 12 { 4 } else { 0 };

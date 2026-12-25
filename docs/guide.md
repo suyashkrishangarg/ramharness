@@ -141,7 +141,8 @@ ramharness chat --provider gemini --model gemini-3.5-flash-lite
 
 A saved key is kept in this computer's credential store, and the terminal, the app and VS Code all
 use it. The variable in the table wins when it is set, for scripts and CI. Keys are never written to
-a session log. With several keys for one provider, the next takes over when one hits its limit or is
+a session log. A key is tried before it is saved, without using up anything; one that the provider
+refuses is not kept. With several keys for one provider, the next takes over when one hits its limit or is
 refused.
 
 **Your ChatGPT plan** (Plus or Pro). Sign in once, and ChatGPT's models use the plan you already pay for:

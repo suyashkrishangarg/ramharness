@@ -9,12 +9,14 @@ agents have the source alone, so these numbers compare the harnesses with each o
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import random
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -69,7 +71,9 @@ def source(row: dict):
 
 
 def judged(prompt: str) -> str:
-    body = {"model": JUDGE, "messages": [{"role": "user", "content": prompt}], "max_tokens": 12000, "temperature": 0.1, "stream": True, "reasoning_effort": "low"}
+    body = {"model": JUDGE, "messages": [{"role": "user", "content": prompt}], "max_tokens": 12000, "temperature": 0.1, "stream": True}
+    if "inkling" in JUDGE:
+        body["reasoning_effort"] = "low"
     key = os.environ.get("ATLAS_KEY_ENV", "NVIDIA_API_KEY")
     request = urllib.request.Request("https://integrate.api.nvidia.com/v1/chat/completions", json.dumps(body).encode(), {
         "Authorization": f"Bearer {os.environ[key]}", "Content-Type": "application/json"})
@@ -126,25 +130,38 @@ def tasks() -> list[dict]:
 
 
 def judge_later(outs: list[Path]) -> None:
-    """Judges what has no verdict yet, from the recordings, and keeps the verdicts in <out>/<harness>/verdicts.json."""
-    from run import reply_in
-
+    """Judges the finished runs that have no verdict yet, from the recordings, and keeps the verdicts in
+    <out>/<harness>/verdicts.json. A run is finished once <out>/run.txt names it."""
+    # Two files here are called run.py; this one is meant, whatever the path says.
+    spec = importlib.util.spec_from_file_location("everyday_run", Path(__file__).with_name("run.py"))
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
     checks = {task["id"]: task["check"] for task in tasks()}
-    for folder in (path for out in outs for path in sorted(out.iterdir()) if path.is_dir()):
+    keeping = threading.Lock()
+
+    def one(log: Path) -> None:
+        folder, name = log.parent, log.name.removesuffix(".1.log")
         kept = folder / "verdicts.json"
-        verdicts = json.loads(kept.read_text(encoding="utf-8")) if kept.exists() else {}
-        for log in sorted(folder.glob("*.1.log")):
-            name = log.name.removesuffix(".1.log")
-            task = name.removeprefix(f"{folder.name}-").rsplit("-", 1)[0]
-            if name in verdicts or task not in checks:
-                continue
-            try:
-                verdicts[name] = checks[task](reply_in(folder.name, log.read_text(encoding="utf-8", errors="replace")), None, now=True)
-            except RuntimeError as err:
-                print(f"ERROR {name}: {err}", flush=True)
-                continue
-            kept.write_text(json.dumps(verdicts, indent=1), encoding="utf-8")
-            print(f"{'FAIL' if verdicts[name] else 'PASS'} {name}: {len(verdicts[name])} not met", flush=True)
+        try:
+            found = checks[name.removeprefix(f"{folder.name}-").rsplit("-", 1)[0]](runner.reply_in(folder.name, log.read_text(encoding="utf-8", errors="replace")), None, now=True)
+        except RuntimeError as err:
+            print(f"ERROR {name}: {err}", flush=True)
+            return
+        with keeping:
+            verdicts = json.loads(kept.read_text(encoding="utf-8")) if kept.exists() else {}
+            kept.write_text(json.dumps(verdicts | {name: found}, indent=1), encoding="utf-8")
+        print(f"{'FAIL' if found else 'PASS'} {name}: {len(found)} not met", flush=True)
+
+    waiting = []
+    for log in (log for out in outs for log in sorted(out.glob("*/*.1.log"))):
+        name, kept = log.name.removesuffix(".1.log"), log.parent / "verdicts.json"
+        task = name.removeprefix(f"{log.parent.name}-").rsplit("-", 1)[0]
+        said = (log.parent.parent / "run.txt").read_text(encoding="utf-8", errors="replace")
+        finished = f" {name} " in said or f"ERROR {log.parent.name} {task}:" in said
+        if finished and task in checks and not (kept.exists() and name in json.loads(kept.read_text(encoding="utf-8"))):
+            waiting.append(log)
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(one, waiting))
 
 
 if __name__ == "__main__":

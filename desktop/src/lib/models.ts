@@ -82,6 +82,8 @@ export interface ProviderInfo {
   configured: boolean;
   default_model?: string;
   error?: string;
+  /** The ends of its keys that it does not accept; only when it was asked by name. */
+  refused?: string[];
   models: ModelInfo[];
   settings?: SettingSpec[];
 }

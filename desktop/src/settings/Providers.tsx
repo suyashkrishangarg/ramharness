@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { native } from '../lib/bridge';
 import { type ProviderInfo, providerOf } from '../lib/models';
-import { store, useStore } from '../lib/store';
+import { PROVIDER_KEYS, store, useStore } from '../lib/store';
 import { Row, confirmAction } from '../components/common';
 import * as Icon from '../components/icons';
 import { ChatGpt } from './ChatGpt';
@@ -52,9 +52,22 @@ export function keyVariable(name: string): string {
 /** What went wrong, to follow "it". */
 const why = (error: string) => (error === 'not running' ? 'is not running' : error);
 
-/** Saves a key and lets the app and the engines know. */
-export async function saveKey(name: string, key: string): Promise<void> {
+/** Saves a key once its provider takes it. A refused one is not kept: some providers list their models
+ * for any key, so it would only show in the first chat. */
+export async function saveKey(name: string, provider: string, key: string): Promise<void> {
+  const before = (await native.secretList(name)).length;
   await native.secretAdd(name, key.trim());
+  const family = Object.keys(PROVIDER_KEYS).find((p) => PROVIDER_KEYS[p] === name);
+  if (family) {
+    // Offline the key is kept: the model list then says what is wrong.
+    const asked = await store.cliJson<{ providers: ProviderInfo[] }>(['models', family], true).catch(() => null);
+    const refused = asked?.providers[0]?.refused ?? [];
+    const kept = await native.secretList(name);
+    if (kept.length > before && refused.includes(kept[kept.length - 1])) {
+      await native.secretDrop(name, kept.length - 1);
+      throw new Error(`${provider} does not accept this key. Check that you copied all of it.`);
+    }
+  }
   await store.refreshKeys();
   void store.renewEngines();
   await store.loadCatalog();
@@ -67,6 +80,7 @@ function Keys({ name, provider, onChange }: { name: string; provider: string; on
   const [val, setVal] = useState('');
   // The box shows once it is asked for: a page of empty boxes reads like a form to fill in.
   const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState(false);
   const load = useCallback(() => void native.secretList(name).then(setSaved, () => setSaved([])), [name]);
   useEffect(load, [load]);
   const after = (said: string) => {
@@ -76,26 +90,36 @@ function Keys({ name, provider, onChange }: { name: string; provider: string; on
     void store.renewEngines();
     store.toast(said, 'ok');
   };
-  const run = (work: Promise<void>, said: string) => work.then(() => after(said), (e) => store.toast(String(e), 'error'));
-  const add = () => {
-    if (!val.trim()) return;
-    void run(native.secretAdd(name, val), saved.length ? `Another ${provider} key added` : `${provider} key saved`);
-    setVal('');
-    setAdding(false);
+  const drop = (at: number) => native.secretDrop(name, at).then(() => after(`${provider} key removed`), (e) => store.toast(String(e), 'error'));
+  const add = async () => {
+    if (!val.trim() || busy) return;
+    setBusy(true);
+    try {
+      await saveKey(name, provider, val);
+      load();
+      onChange();
+      store.toast(saved.length ? `Another ${provider} key added` : `${provider} key saved`, 'ok');
+      setVal('');
+      setAdding(false);
+    } catch (e) {
+      store.toast(String((e as Error).message ?? e), 'error');
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <div className="keys">
       {saved.map((end, i) => (
         <span key={i} className="key-chip">
           <code>••••{end}</code>
-          <button className="icon-btn sm" title={`Remove ${saved.length > 1 ? 'this key' : `the ${provider} key`}`} onClick={() => void run(native.secretDrop(name, i), `${provider} key removed`)}><Icon.X size={12} /></button>
+          <button className="icon-btn sm" title={`Remove ${saved.length > 1 ? 'this key' : `the ${provider} key`}`} onClick={() => void drop(i)}><Icon.X size={12} /></button>
         </span>
       ))}
       {!adding ? (
         <button className="btn sm" aria-label={`Add a key for ${provider}`} onClick={() => setAdding(true)}><Icon.Plus size={13} /> {saved.length ? 'Another key' : 'Add key'}</button>
       ) : <>
-      <input className="input" type="password" autoComplete="off" autoFocus onBlur={() => !val.trim() && setAdding(false)} aria-label={`${provider} key`} placeholder={saved.length ? 'Add another key' : 'Paste key'} value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
-      <button className={`btn sm ${val ? 'primary' : ''}`} disabled={!val.trim()} onClick={add}>{saved.length ? 'Add' : 'Save'}</button>
+      <input className="input" type="password" autoComplete="off" autoFocus onBlur={() => !val.trim() && setAdding(false)} aria-label={`${provider} key`} placeholder={saved.length ? 'Add another key' : 'Paste key'} value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void add()} />
+      <button className={`btn sm ${val ? 'primary' : ''}`} disabled={!val.trim() || busy} onClick={() => void add()}>{busy ? 'Checking…' : saved.length ? 'Add' : 'Save'}</button>
       </>}
     </div>
   );

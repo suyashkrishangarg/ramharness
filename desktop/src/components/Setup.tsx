@@ -19,13 +19,13 @@ export function Setup() {
     setBusy(true);
     setSaid('');
     try {
-      await saveKey(name, key);
+      await saveKey(name, provider, key);
       // With a model to choose, this card is gone by now.
       const answer = s.catalog.find((p) => PROVIDER_KEYS[p.name] === name);
       setSaid(`The key is saved, but ${provider} gave no models${answer?.error ? `: ${answer.error}` : '.'}`);
       setKey('');
     } catch (e) {
-      setSaid(String(e));
+      setSaid(String((e as Error).message ?? e));
     } finally {
       setBusy(false);
     }
