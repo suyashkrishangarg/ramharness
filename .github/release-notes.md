@@ -1,4 +1,37 @@
-## What's new in v0.6.0
+## What's new in v0.6.1
+
+This release is about what gets in the way: programs the sandbox hid, work that ended without an answer, and settings that were hard to find.
+
+**On 20 real bugs nobody had tuned on**, all with Nemotron 3.5 Super VL 120B, three runs each:
+
+| | v0.6.1 | v0.6.0 | v0.5.0 | OpenCode 2.6.7 | Claude Code 2.1.358 |
+|---|---|---|---|---|---|
+| Solved, of 60 | 54 | 55 | 53 | 55 | 54 |
+| Tokens | 23.7 M | 27.6 M | 23.0 M | 39.0 M | 76.2 M |
+
+All five fix about the same number. ramharness needs 39% fewer tokens than OpenCode for it. One run of Claude Code took 28.1 M; its other 59 took 48.1 M. Against our own older versions this is no clear step: the 14% fewer tokens than v0.6.0 may be luck, and v0.5.0 needed about as few. Every harness ran on the same model, so this does not show how Claude Code does with Claude.
+
+**Commands find what you have**
+
+- **Programs from winget work in the sandbox.** An agent on Windows used to say that ffmpeg was missing when you had installed it.
+- **Python environments made by uv work on Linux and macOS.** `.venv/bin/python` ended in "No such file", and the agent went looking for a way around it.
+- **No internet is said plainly.** When the sandbox keeps a command offline, the agent hears so at once, does what works without it, and tells you which setting changes it.
+- **The desktop app asks right there.** When a command needed the internet, a card offers "Allow and continue".
+
+**It knows when to stop**
+
+- **Tests that pass with the change in are named once per edit,** so the agent replies instead of checking the same thing again.
+- **A very long turn ends with an answer.** The last step is kept for a reply that says what was found and what is still open. It used to end in the middle of the work.
+- When a test run could not start, the agent is told how your project runs its tests; and at the first failing test, how to tell an old failure from its own.
+
+**The desktop app is easier to find your way in**
+
+- **Providers** is a short list. The box for a key appears when you press Add key.
+- **Permissions** starts with what the agent may do in new chats; the folders you trust come after it.
+- **An empty library** offers three things to begin with.
+- The button for a temporary chat has its name on it.
+
+## From v0.6.0, the day before
 
 This release is about work you can rely on: more bugs fixed for good, and texts whose figures and claims are checked.
 
@@ -38,99 +71,7 @@ Every harness ran on the same model with the same files and words. This does not
 
 - If it cannot take pictures for a while, the agent is told and goes on without them, instead of failing.
 
-## From v0.5.0, the day before
-
-We put ramharness next to other coding agents, gave all of them the same model and the same work, and fixed whatever cost it a step.
-
-**On 23 real bugs we had not tuned on**, all with Nemotron 3.5 Super VL 120B:
-
-| | ramharness | OpenCode 2.6.7 | Claude Code 2.1.358 |
-|---|---|---|---|
-| Solved | 16 | 15 | 13 |
-| Tokens | 16.0 M | 22.6 M | 29.3 M |
-| Time | 1 h 56 min | 2 h 49 min | 3 h 03 min |
-
-On 14 everyday tasks with four models, it got as many right as OpenCode (47 of 56; Claude Code 42) with 1.6 M tokens against 4.1 M and 6.9 M.
-
-This compares the harnesses on one model. It does not show how Claude Code does with Claude, and one bug more or less is luck. [All numbers, and where we do not lead](https://github.com/suyashkrishangarg/ramharness/blob/main/docs/benchmarks.md).
-
-**Less wasted work**
-
-- **It knows how your project runs its tests.** When the project's own files say so (`tox.ini`, `package.json`, a Makefile, `bin/test`), the agent is told at the start instead of guessing.
-- **It stops when it is done.** After eight steps without an edit it is reminded that it may answer, and a check that already passed is not repeated in other words.
-- **It does not explain a failing test away.** One that passed before its change counts against the change.
-- **An edit that breaks a file says so at once,** also without a language server.
-- **A wrong folder is an error with the nearest right one,** not "nothing found".
-- **Your environment reaches its commands.** Variables such as `PYTHONPATH`, `VIRTUAL_ENV` and `JAVA_HOME` do, keys never do. Name others in `RAMHARNESS_SANDBOX_ENV`.
-- **Rarely used tools load only when needed.** Every request is about 930 tokens smaller.
-- **Old thinking is kept short.** Long thoughts from earlier steps go back to the model as their conclusion, not in full.
-- **It knows which programs you have,** so it does not ask first.
-- **PowerShell tables are no longer lost** when the last command of a script fails.
-- Everyday Unix commands work in PowerShell: `ls -la`, `mkdir -p a b`, `rm -rf a b`, `a || b`, `grep -A 3`.
-
-**Better at everything that is not code**
-
-- **Long web pages can be searched.** The agent looks for a phrase and gets the passages that hold it, instead of reading the page part by part.
-- **Excel files read right.** Every row shows its cell name, so formulas point at the right rows, and dates show as dates.
-- **Reports and letters stay with their sources.** The agent is told to check each claim against them, and to add no fact or promise of its own.
-- **Word files can be changed like any other file.** The agent edits the text it read, in one step, and fonts, tables and headers stay as they were.
-
-**A new look for the desktop app**
-
-- One clear typeface, and page titles you can read at a glance.
-- **Everything about a message is in its box:** the folder, what the agent may do, and the model.
-- The new chat page is a message box over a landscape that ends in a sunset at night.
-- Lists of steps no longer show every blink of thought, the plugin list is easier to scan, and scheduled tasks start from cards.
-
-**New things it can do**
-
-- **Answer a command that asks something.** It can type into a command that is running.
-- **Skills can run on their own.** A skill with `context: fork` works in the background as a subagent and brings back its result.
-- **One small program instead of many calls.** With two or more MCP tools, a model can write a program that calls them and get only the result.
-- Thinking stays with its steps in later messages, which providers such as DeepSeek ask for.
-- `ramharness exec` ends as soon as the answer is there, even when a background command is still running.
-
-## From v0.4.15, the day before
-
-We read how OpenCode, Codex and Claude Code work and closed the gaps we found.
-
-**The agent does not give up**
-
-- **A reply that was cut goes on.** When a model reaches its output limit or the connection breaks in the middle, it is asked for the rest, up to three times in a row, and you get the whole answer. Before, the turn ended with half of it, or failed.
-- **More patience with providers.** One that cannot be reached is tried for about 30 seconds instead of 3.
-- **Small mistakes in tool calls are repaired,** such as a number sent as text, instead of costing another step.
-- **A slow command is not stopped at its time limit.** It goes on in the background, for up to ten minutes, and the agent can wait for it.
-
-**Nothing long is lost**
-
-- **Long outputs are kept whole** in a file on your computer for seven days. The agent sees the start and the end, and searches the file for the rest instead of running the command again.
-- **Better summaries of long chats.** When the provider still has the chat in its cache, the summary is written from all of it, and it says which background commands are running.
-- Searches in a large project can list just the files that match, with a count for each, which costs far fewer tokens.
-- An `AGENTS.md` or `CLAUDE.md` in a subfolder is read when the agent first opens a file there.
-
-**Fewer questions**
-
-- **The agent searches the web without asking,** in every mode, and opens the pages its search found. Any other page is still asked about, and commands have no internet until you allow it. To be asked about searches again, add `"ask": ["WebSearch"]` to your permissions.
-- Commands can read, not change, the long outputs kept for their own project.
-
-**MCP servers**
-
-- Pictures they return are shown to models that take images, their own instructions reach the model, and tools they add or remove appear at your next message.
-- **A server that stops is started again** at its next call, and you no longer lose its tools for the rest of the chat. One that keeps stopping is left alone for longer each time.
-- A call may take ten minutes, or what you set as `"timeout"` (in milliseconds) for that server.
-
-## From v0.4.14, earlier the same day
-
-- **More places to search.** Web search still needs no key. You can now add TinyFish, Jina, Tavily or Firecrawl for when the free ones fail, each with a free allowance: Settings, Providers, Web search, or `ramharness keys add tinyfish`. `RAMHARNESS_SEARCH` sets your own order.
-- **Pages that need JavaScript can be read.** When a page arrives almost empty, it is opened with Jina Reader, without a key. Only the page's address goes to Jina, and never a private one. `RAMHARNESS_READER=off` turns it off.
-- **Search keys stay out of the agent's commands,** as the keys of your models already did.
-
-## From v0.4.13, earlier the same day
-
-- **Web search works again.** DuckDuckGo had begun to ask for a captcha after a few searches. Searches now go to Exa's public search for agents first, with DuckDuckGo behind it. You still need no key. Your search words go to Exa; nothing else does.
-- **PDFs on the web can be read**, such as court orders, circulars and papers, and Word, Excel and PowerPoint files too.
-- **ChatGPT plans:** the requests of a chat now say which chat they belong to, so ChatGPT can reuse what it has already read. This should make long chats faster and use less of your plan.
-- The Preview and Code switch in the artifacts panel stays in one row beside a long title.
+Earlier versions: [all releases](https://github.com/suyashkrishangarg/ramharness/releases).
 
 ## Install (Windows 10/11, x64)
 

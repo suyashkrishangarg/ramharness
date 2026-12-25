@@ -1,13 +1,33 @@
 # ramharness, OpenCode and Claude Code on the same work
 
-**Date:** 25 December 2026. **Versions:** ramharness v0.6.0 and v0.5.0, OpenCode 2.6.7, Claude Code 2.1.358.
+**Date:** 25 December 2026. **Versions:** ramharness v0.6.1, v0.6.0 and v0.5.0, OpenCode 2.6.7, Claude Code 2.1.358.
 
 **What this compares:** the harness, not the model. All three got the same model, the same settings, the same files and the
 same words, each with an empty profile and no add-ons. Claude Code is built for Claude models,
 so this does not say how Claude Code does with Claude.
 
-Everything ran on one Windows 11 computer. How it was kept fair is in [harness/swe](../harness/swe/README.md) and
+Everything ran on one Windows 11 computer; the runs for v0.6.1 in a Linux machine (WSL, Ubuntu 24.04) on it. How it was kept fair is in [harness/swe](../harness/swe/README.md) and
 [harness/everyday](../harness/everyday/README.md); both can be run by anyone with a key.
+
+## v0.6.1: 20 more bugs, three runs each
+
+Tasks of SWE-bench Verified (sympy and django), drawn at random and not looked at. Model: Nemotron 3.5 Super VL 120B.
+
+| | v0.6.1 | v0.6.0 | v0.5.0 | OpenCode | Claude Code |
+|---|---|---|---|---|---|
+| Solved, of 60 | 54 | **55** | 53 | **55** | 54 |
+| Tokens | 23.7 M | 27.6 M | **23.0 M** | 39.0 M | 76.2 M |
+| Typical run (median) | **271 k** | 336 k | 301 k | 481 k | 669 k |
+| Time | **2 h 37 min** | 3 h 15 min | 2 h 41 min | 2 h 56 min | 3 h 45 min |
+
+- **Fixing bugs is level.** 17 of the 20 were solved by all five in every run, so this set is too easy to tell them apart. The other three
+  bugs make up the whole difference.
+- **Fewer tokens than OpenCode and Claude Code is shown:** 0.61 times those of OpenCode (95% range 0.48 to 0.75) and 0.31 times those of
+  Claude Code (0.15 to 0.58). One run of Claude Code took 28.1 M; without it, its 59 other runs took 48.1 M.
+- **Better than our own older versions is not shown.** 0.86 times the tokens of v0.6.0 (0.69 to 1.04), and as many as v0.5.0 (0.86 to 1.20).
+- After the first round of 20 runs each the result was too close, so two more rounds were added for all five. That was decided before they ran,
+  and all three rounds count.
+- v0.6.0 and v0.5.0 ran on a key of their own with fewer runs side by side, so their times compare only roughly with the others.
 
 ## v0.6.0: a fresh set of bugs
 

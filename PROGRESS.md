@@ -2853,3 +2853,6 @@ At every checkpoint:
   clearing old outputs sooner (cheaper to count, dearer to pay for, since it breaks the provider's cache).
 - New benchmarks: `--suite atlas` (questions about codebases), `--suite media` (slides, video, animation, 3D), `--suite fresh` (writing
   nobody tuned on). Media waits for NVIDIA's picture service, down since the night of 25 December.
+- v0.6.1, prepared and not released: uv's Python and winget's programs in the sandbox, no internet said plainly with a button in the app, a reply at the step
+  limit, one note when tests pass (ADR 0078, 0079). On 20 unseen bugs, three runs each: 54 of 60 with 23.7 M tokens; v0.6.0 55 with 27.6 M, v0.5.0 53 with
+  23.0 M, OpenCode 55 with 39.0 M, Claude Code 54 with 76.2 M. Level on fixes, so harder bugs are needed to tell versions apart.
