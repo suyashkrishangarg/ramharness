@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { explainError } from '../lib/errors';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { hasParts, splitParts } from '../lib/genui';
 import { type Item } from '../lib/transcript';
@@ -230,27 +231,9 @@ function Steps({ work, root, live, busy }: { work: Work[]; root: string; live: b
   );
 }
 
-/** A plain-words headline for engine and provider errors; the raw text folds away. */
-export function explainError(text: string): { title: string; fix?: 'keys' | 'models' | 'engine' | 'usage' } {
-  if (/subscription_sharing_usage_limit_exceeded/.test(text)) return { title: 'Usage limit reached. Check your ChatGPT plan, or the limit for this app, in ChatGPT.', fix: 'usage' };
-  if (/continue with chatgpt|subscription_sharing_/i.test(text)) return { title: text.replace(/^provider error:\s*/i, '').split('\n')[0], fix: 'keys' };
-  const start = /^The engine (could not start|stopped)\.?\s+(?:(?:error|ramharness): )?(.+)/.exec(text);
-  if (start) return { title: `The engine ${start[1]}: ${start[2].slice(0, 200)}`, fix: 'engine' };
-  const http = /HTTP (\d{3})/.exec(text)?.[1];
-  if (http === '429' || /quota|rate.?limit/i.test(text)) return { title: 'The model provider is rate-limiting you, or the quota is used up. Try again later or pick another model.', fix: 'models' };
-  if (http === '401' || http === '403' || /api key|unauthori[sz]ed|invalid.*key/i.test(text)) {
-    if (/not set|missing/i.test(text)) return { title: 'This provider needs an API key.', fix: 'keys' };
-    return { title: 'The provider did not accept the API key.', fix: 'keys' };
-  }
-  if (/_API_KEY/.test(text)) return { title: 'This provider needs an API key.', fix: 'keys' };
-  if (http === '404' || /model.*not found|unknown model/i.test(text)) return { title: 'The provider does not know this model name.', fix: 'models' };
-  if (/connect|refused|error sending request|timed? ?out|dns/i.test(text)) return { title: 'Could not reach the model server. Is it running, and is the address right?', fix: 'keys' };
-  if (/not found|engine/i.test(text) && /ramharness/i.test(text)) return { title: 'The engine could not start.', fix: 'engine' };
-  if (/^provider error/i.test(text) || http) return { title: 'The model provider returned an error.', fix: 'models' };
-  return { title: text.split('\n')[0].slice(0, 240) };
-}
-
-function ErrorLine({ text }: { text: string }) {
+/** What went wrong in plain words, what to open to fix it, and a way on: the newest failed turn can go on
+ * from where it stopped, or be sent again if it had not done anything yet. */
+function ErrorLine({ text, again }: { text: string; again?: { label: string; run: () => void } }) {
   const [open, setOpen] = useState(false);
   const { title, fix } = explainError(text);
   const more = title !== text;
@@ -258,6 +241,7 @@ function ErrorLine({ text }: { text: string }) {
     <div className="status-line error">
       <div className="line">
         <span className="grow">{title}</span>
+        {again && <button className="btn sm" onClick={again.run}>{again.label}</button>}
         {fix && (
           <button className="btn sm" onClick={() => (fix === 'usage' ? void openUrl(MANAGE_USAGE) : store.openSettings(fix))}>
             {fix === 'usage' ? 'Manage usage' : fix === 'keys' ? 'Providers' : fix === 'models' ? 'Models' : 'Engine'}
@@ -331,6 +315,15 @@ export function Thread({ chat }: { chat: Chat }) {
   let lastAnswer = '';
   const lastIndex = list.length - 1;
   const made = store.artifacts(chat);
+  const again = (it: Item) => {
+    const at = t.items.indexOf(it);
+    if (chat.busy || chat.from || t.items.slice(at + 1).some((x) => x.kind !== 'turnEnd')) return undefined;
+    const asked = t.items.findLastIndex((x) => x.kind === 'user');
+    if (t.items.slice(asked + 1, at).some((x) => x.kind === 'tool')) return { label: 'Continue', run: () => void store.send(chat, 'Please continue where you stopped.') };
+    const prompts = t.prompts();
+    const last = prompts.length - 1;
+    return prompts[last]?.seq === undefined ? undefined : { label: 'Try again', run: () => void store.resend(chat, last, prompts[last].text) };
+  };
   return (
     <>
       {list.map((b, i) => {
@@ -362,7 +355,7 @@ export function Thread({ chat }: { chat: Chat }) {
               <div key={it.id} className="note"><b>{it.source}</b> {it.text}</div>
             );
           case 'status':
-            return it.tone === 'error' ? <ErrorLine key={it.id} text={it.text} /> : (
+            return it.tone === 'error' ? <ErrorLine key={it.id} text={it.text} again={again(it)} /> : (
               <div key={it.id} className="status-line">
                 {it.text}
               </div>

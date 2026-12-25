@@ -131,7 +131,7 @@
 .note { margin: 10px 0; padding-left: 14px; border-left: 3px solid var(--line-strong); font-size: var(--t-m); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .status-line { margin: 12px 0; padding: 10px 14px; border-radius: var(--r); font-size: var(--t-m); white-space: pre-wrap; background: var(--sunk); color: var(--muted); }
 .status-line.error { background: var(--del-bg); color: var(--del); }
-.status-line .line { display: flex; gap: 10px; align-items: flex-start; }
+.status-line .line { display: flex; gap: 10px; align-items: center; }
 .status-line .btn { background: transparent; border-color: currentColor; color: inherit; }
 .err-detail { margin: 10px 0 0; font: 11.5px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto; user-select: text; }
 
