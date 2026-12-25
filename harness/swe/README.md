@@ -22,6 +22,7 @@ comparison:
 
 ```powershell
 python run.py prepare --cache D:\swe --sample 24 --seed 7 --tasks heldout.json --without D:\swe\tasks.json
+python run.py prepare --cache D:\swe --sample 40 --difficulty "1-4 hours" ">4 hours" --tasks hard.json --without D:\swe\tasks.json   # long ones; run them with --limit 3600
 python run.py run --cache D:\swe --tasks heldout.json --out final
 ```
 

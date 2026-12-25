@@ -318,7 +318,7 @@ def prepare(args) -> None:
         venv(args.cache, name)
     tasks = [t for t in fetch(args.cache) if t["repo"] in {REPOS[n]["repo"] for n in args.repos}]
     seen = {t["instance_id"] for other in args.without for t in json.loads(other.read_text(encoding="utf-8"))}
-    tasks = [t for t in tasks if t["instance_id"] not in seen]
+    tasks = [t for t in tasks if t["instance_id"] not in seen and (not args.difficulty or t["difficulty"] in args.difficulty)]
     picked = []
     each = args.sample // len(args.repos)
     for name in args.repos:
@@ -480,7 +480,7 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
                 process.wait()
                 raise Slept("the computer slept; run the same command again for this one")
             looked = time.time()
-            if time.monotonic() - started - gateway.waited(run_id) > AGENT_TIMEOUT:
+            if time.monotonic() - started - gateway.waited(run_id) > args.limit:
                 timed_out = True
                 stop_tree(process)
                 process.wait()
@@ -612,6 +612,7 @@ def main() -> None:
     p.add_argument("--seed", type=int, default=SEED)
     p.add_argument("--tasks", default="tasks.json", help="the file in --cache to write")
     p.add_argument("--without", nargs="*", type=Path, default=[], help="task files whose tasks are left out, for a set nobody has tuned on")
+    p.add_argument("--difficulty", nargs="*", default=[], help='only these labels of the data, such as "1-4 hours": how long people would need')
     p.add_argument("--jobs", type=int, default=4)
     r = sub.add_parser("run")
     r.add_argument("--cache", type=Path, required=True)
@@ -625,6 +626,7 @@ def main() -> None:
     r.add_argument("--settings", default='{"temperature": 0.6, "top_p": 0.95, "max_tokens": 32000}')
     r.add_argument("--context", type=int, default=128000)
     r.add_argument("--trials", type=int, default=1)
+    r.add_argument("--limit", type=int, default=AGENT_TIMEOUT, help="seconds one run may take, waiting for its turn not counted")
     r.add_argument("--jobs", type=int, default=6, help="agents at once")
     r.add_argument("--parallel", type=int, default=3, help="model calls at once, of all agents together")
     r.add_argument("--per-minute", type=int, default=38, help="model calls a minute, of all agents together")
