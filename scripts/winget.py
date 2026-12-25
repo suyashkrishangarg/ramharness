@@ -13,7 +13,7 @@ from pathlib import Path
 
 REPO = "suyashkrishangarg/ramharness"
 ID = "ramyaai.ramharness"
-SCHEMA = "1.10.0"
+SCHEMA = "1.28.0"
 
 
 def main() -> None:

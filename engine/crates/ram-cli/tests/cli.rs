@@ -1195,8 +1195,11 @@ fn setup_hooks_run_for_init_only_and_maintenance() {
 /// A provider that refuses keys with "wrong" in them and complains about the
 /// missing messages to the others.
 fn provider_that_checks_keys() -> String {
-    let server = tiny_http::Server::http("127.0.0.1:0").expect("bind");
-    let address = server.server_addr().to_ip().expect("an IP listener");
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap_or_else(|err| panic!("bind: {err}"));
+    let address = server
+        .server_addr()
+        .to_ip()
+        .unwrap_or_else(|| panic!("no IP listener"));
     std::thread::spawn(move || {
         for request in server.incoming_requests() {
             let wrong = request.headers().iter().any(|header| {
