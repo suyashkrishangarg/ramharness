@@ -545,12 +545,21 @@ pub struct TestGuard {
     /// Whether any tests ran at all.
     ran: bool,
     asked: bool,
+    /// The project's own way to run its tests was named already.
+    told: bool,
 }
 
 impl TestGuard {
     /// Records one finished shell command, and returns a note for its result
-    /// when it looks like a test run and was none.
-    pub fn observe(&mut self, command: &str, output: &str, failed: bool) -> Option<&'static str> {
+    /// when it looks like a test run and was none. `way` says how the project
+    /// runs its tests, when its files do.
+    pub fn observe(
+        &mut self,
+        command: &str,
+        output: &str,
+        failed: bool,
+        way: impl FnOnce() -> Option<String>,
+    ) -> Option<String> {
         // Whether the command's tests ran without the change.
         let mut without = None;
         for part in parts(command) {
@@ -568,15 +577,34 @@ impl TestGuard {
             }
         }
         let without = without?;
-        // Nothing ran: that says nothing about the change.
-        if runner_missing(output) {
+        // Nothing ran: that says nothing about the change. Models went looking
+        // for a way they had been told at the start (2026-12-25).
+        let missing = runner_missing(output);
+        if (missing || failed && did_not_start(output))
+            && !self.told
+            && let Some(way) = way().filter(|way| !uses(command, way))
+        {
+            self.told = true;
+            return Some(format!(
+                "\n[ramharness] This ran no test. {way} No need to look further."
+            ));
+        }
+        if missing {
             return Some(
-                "\n[ramharness] The program that should run the tests is not here, so no test ran. Trying it again changes nothing. The project may bring its own way to run them: look once for a script, a config or a line in its README. If there is none, call the tests that cover the change from a short script.",
+                "\n[ramharness] The program that should run the tests is not here, so no test ran. Trying it again changes nothing. The project may bring its own way to run them: look once for a script, a config or a line in its README. If there is none, call the tests that cover the change from a short script."
+                    .to_string(),
+            );
+        }
+        if none_matched(output) {
+            return Some(
+                "\n[ramharness] By this output no test ran: nothing matched what you named. Run the whole test file, or name tests the way this runner expects."
+                    .to_string(),
             );
         }
         if !failed && only_loaded(command, output) {
             return Some(
-                "\n[ramharness] This printed nothing: a test file that is only loaded runs none of its tests. Run them the way the project does, and look for the number that passed.",
+                "\n[ramharness] This printed nothing: a test file that is only loaded runs none of its tests. Run them the way the project does, and look for the number that passed."
+                    .to_string(),
             );
         }
         // A script the model wrote stumbled before any test did.
@@ -783,6 +811,80 @@ fn runner_missing(output: &str) -> bool {
         .any(|words| output.contains(words))
 }
 
+/// Whether a test command ended before any test did, for want of a file or a
+/// module: it was started in the wrong place or the wrong way.
+fn did_not_start(output: &str) -> bool {
+    !own_script_broke(output)
+        && !counts_tests(output)
+        && [
+            "No module named ",
+            "can't open file ",
+            "Cannot find module ",
+        ]
+        .iter()
+        .any(|words| output.contains(words))
+}
+
+/// Whether `command` already runs one of the programs `way` names in backticks.
+fn uses(command: &str, way: &str) -> bool {
+    let command = command.replace('\\', "/");
+    way.split('`')
+        .skip(1)
+        .step_by(2)
+        .filter_map(|run| run.split(' ').rfind(|word| !word.starts_with('-')))
+        .any(|program| command.contains(program))
+}
+
+/// Pairs of a number and the word after it, as in "3 passed" and "Ran 3 tests".
+fn counted(output: &str) -> impl Iterator<Item = (u32, String)> {
+    let words: Vec<&str> = output
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let pairs: Vec<(u32, String)> = words
+        .windows(2)
+        .filter_map(|pair| Some((pair[0].parse().ok()?, pair[1].to_ascii_lowercase())))
+        .filter(|(_, word)| COUNTED.contains(&word.as_str()))
+        .collect();
+    pairs.into_iter()
+}
+
+/// What runners count when a test ran.
+const COUNTED: &[&str] = &[
+    "error",
+    "errors",
+    "exceptions",
+    "failed",
+    "failing",
+    "failures",
+    "passed",
+    "passing",
+    "skipped",
+    "test",
+    "tests",
+];
+
+fn counts_tests(output: &str) -> bool {
+    counted(output).any(|(count, _)| count > 0)
+}
+
+/// Whether the runner started and counted none. `0 failed` alone says nothing.
+fn none_matched(output: &str) -> bool {
+    let lower = output.to_ascii_lowercase();
+    let none = counted(output).any(|(count, word)| {
+        count == 0 && ["passed", "passing", "test", "tests"].contains(&word.as_str())
+    });
+    let said = [
+        "no tests ran",
+        "no tests found",
+        "no tests to run",
+        "collected 0 items",
+    ]
+    .iter()
+    .any(|words| lower.contains(words));
+    (none || said) && !counts_tests(output) && !reports_failures(output)
+}
+
 /// Whether a script given on the command line ended in an error of its own.
 fn own_script_broke(output: &str) -> bool {
     ["File \"<string>\"", "File \"<stdin>\"", "[eval]:"]
@@ -861,7 +963,7 @@ mod tests {
         let failing = |steps: &[(&str, &str, bool)]| {
             let mut guard = TestGuard::default();
             for (command, output, failed) in steps {
-                guard.observe(command, output, *failed);
+                guard.observe(command, output, *failed, || None);
             }
             let changed = BTreeSet::from(["a.py".to_string()]);
             let first = guard.unanswered(&changed, &BTreeSet::new(), root.path());
@@ -952,7 +1054,7 @@ mod tests {
         std::fs::write(root.path().join("a.py"), "").expect("file");
         let ask = |output: &str| {
             let mut guard = TestGuard::default();
-            let note = guard.observe("python -m pytest tests", output, true);
+            let note = guard.observe("python -m pytest tests", output, true, || None);
             assert_eq!(note.is_some(), output.starts_with("python.exe"));
             guard
                 .unanswered(
@@ -983,12 +1085,13 @@ mod tests {
         let mut guard = TestGuard::default();
         let script = "python -c \"from tests.a import T\nunittest.main()\"";
         let broke = "exit=1\nTraceback (most recent call last):\n  File \"<string>\", line 1, in <module>\nImportError: no T";
-        guard.observe(script, broke, true);
+        guard.observe(script, broke, true, || None);
         assert!(guard.failing.is_none() && !guard.ran);
         guard.observe(
             script,
             "exit=1\n  File \"<string>\"\nFAILED (failures=1)",
             true,
+            || None,
         );
         assert!(guard.failing.is_some());
     }
@@ -1000,7 +1103,7 @@ mod tests {
         std::fs::write(root.path().join("a.py"), "").expect("file");
         let run = |command: &str, output: &str| {
             let mut guard = TestGuard::default();
-            let note = guard.observe(command, output, false);
+            let note = guard.observe(command, output, false, || None);
             let asked = guard.unanswered(
                 &BTreeSet::from(["a.py".to_string()]),
                 &BTreeSet::new(),
@@ -1078,7 +1181,7 @@ mod tests {
         }
         let ask = |file: &str, command: &str| {
             let mut guard = TestGuard::default();
-            guard.observe(command, "", false);
+            guard.observe(command, "", false, || None);
             guard.unanswered(
                 &BTreeSet::from([file.to_string()]),
                 &BTreeSet::new(),
@@ -1422,5 +1525,51 @@ mod tests {
         assert!(guard.stopped().is_none());
         guard.observe("edit", edit, true);
         assert!(guard.stopped().is_some());
+    }
+
+    #[test]
+    fn a_test_command_that_cannot_start_is_told_the_projects_own() {
+        let way =
+            || Some("How this project runs its tests: `python tests/runtests.py`.".to_string());
+        let mut guard = TestGuard::default();
+        let missing = "exit=1\npython.exe: No module named pytest";
+        let note = guard.observe("python -m pytest tests/a.py", missing, true, way);
+        assert!(note.is_some_and(|note| note.contains("`python tests/runtests.py`")));
+        // Once is enough.
+        let note = guard.observe("python -m pytest tests/a.py", missing, true, way);
+        assert!(note.is_some_and(|note| !note.contains("runtests")));
+
+        let wrong = "exit=1\nTraceback (most recent call last):\nModuleNotFoundError: No module named 'tests'";
+        let note = |command: &str, output: &str| {
+            TestGuard::default()
+                .observe(command, output, true, way)
+                .is_some()
+        };
+        assert!(note("python -m web test --settings=tests.settings", wrong));
+        assert!(!note("python tests\\runtests.py b", wrong));
+        assert!(!note(
+            "python -m pytest tests",
+            &format!("{wrong}\n3 passed, 1 failed")
+        ));
+    }
+
+    #[test]
+    fn a_run_that_matched_no_test_is_no_test_run() {
+        let ran_none = |output: &str| {
+            let mut guard = TestGuard::default();
+            let note = guard.observe("run tests x", output, false, || None);
+            note.is_some() && !guard.ran
+        };
+        assert!(ran_none(
+            "exit=0\n== tests finished: 0 passed, in 0.00 seconds =="
+        ));
+        assert!(ran_none("exit=0\nRan 0 tests in 0.000s\n\nOK"));
+        assert!(ran_none("collected 0 items\n\nno tests ran in 0.01s"));
+        assert!(!ran_none(
+            "test result: ok. 4 passed; 0 failed\n\nrunning 0 tests\n0 passed"
+        ));
+        assert!(!ran_none("Ran 12 tests in 0.4s\n\nOK"));
+        assert!(!ran_none("0 passed, 2 failed"));
+        assert!(!ran_none("exit=0\nall good"));
     }
 }

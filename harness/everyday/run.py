@@ -31,7 +31,6 @@ import fresh  # noqa: E402
 import media  # noqa: E402
 from tasks import TASKS, decoded, words  # noqa: E402
 
-TIMEOUT = 900
 
 
 # ---- one turn of each harness ------------------------------------------------
@@ -118,7 +117,7 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
             process = subprocess.Popen(later(harness, command, prompt) if number else command, cwd=folder, env=env,
                                        stdin=subprocess.DEVNULL, stdout=file, stderr=subprocess.STDOUT)
             while process.poll() is None:
-                if time.monotonic() - started - gateway.waited(run_id) > TIMEOUT:
+                if time.monotonic() - started - gateway.waited(run_id) > args.limit:
                     timed_out = True
                     stop_tree(process)
                     process.wait()
@@ -296,6 +295,7 @@ def main() -> None:
     r.add_argument("--parallel", type=int, default=2, help="model calls at once, of all agents together")
     r.add_argument("--per-minute", type=int, default=24, help="model calls a minute, of all agents together")
     r.add_argument("--suite", choices=["everyday", "fresh", "media", "atlas"], default="everyday", help="fresh: writing nobody tuned on; media: slides, video, animation, 3D; atlas: questions about codebases")
+    r.add_argument("--limit", type=int, default=900, help="seconds one run may take, waiting for its turn not counted")
     r.add_argument("--only", nargs="*", default=[], help="tasks or groups")
     r.add_argument("--out", type=Path, required=True)
     j = sub.add_parser("judge")

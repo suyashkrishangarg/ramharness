@@ -3424,8 +3424,10 @@ impl AgentLoop {
                 } else {
                     None
                 };
-                if let Some(note) = guards.tests.observe(&command, &text, failed) {
-                    text.push_str(note);
+                if let Some(note) = guards.tests.observe(&command, &text, failed, || {
+                    crate::project_tests::line(self.dispatcher.workspace().root())
+                }) {
+                    text.push_str(&note);
                 }
                 if let Some(note) = error {
                     text.push_str(&note);
