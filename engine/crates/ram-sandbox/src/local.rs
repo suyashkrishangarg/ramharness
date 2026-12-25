@@ -178,7 +178,7 @@ fn supervise(
     guard.kill();
 
     let outcome = match status {
-        WaitEnd::Exited(status) => ExitOutcome::Exited(status.code().unwrap_or(-1)),
+        WaitEnd::Exited(status) => ExitOutcome::Exited(exit_code(status)),
         WaitEnd::TimedOut => ExitOutcome::TimedOut,
         WaitEnd::Cancelled => ExitOutcome::Killed,
     };
@@ -194,6 +194,16 @@ fn supervise(
         warnings: Vec::new(),
         backend: "local".to_string(),
     })
+}
+
+/// The exit code; a process ended by a signal gets 128 and its number, as in
+/// a shell.
+fn exit_code(status: std::process::ExitStatus) -> i32 {
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        return 128 + signal;
+    }
+    status.code().unwrap_or(-1)
 }
 
 /// An unconfined process waiting for its input on stdin.

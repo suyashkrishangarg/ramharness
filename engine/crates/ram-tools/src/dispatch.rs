@@ -214,6 +214,9 @@ pub struct ShellRequest {
     pub script: String,
     pub cwd: PathBuf,
     pub timeout: Duration,
+    /// What a bash script leaves running stays, and the call with it: the
+    /// caller watches the output for [`crate::shell::left_running`].
+    pub stay: bool,
 }
 
 /// Owns the workspace, policy, backend and tool semantics.
@@ -781,6 +784,7 @@ impl ToolDispatcher {
                 script,
                 cwd,
                 timeout: Duration::from_millis(timeout_ms),
+                stay: false,
             }),
         })
     }
@@ -1057,25 +1061,117 @@ impl ToolDispatcher {
         } {
             Some(outcome) => outcome,
             None => {
-                let spec = request
-                    .shell
-                    .command(&request.script, &request.cwd, request.timeout)?;
+                let (spec, policy) = self.shell_spec(request)?;
                 match cancel {
-                    Some(token) => self.backend.execute_cancellable(&spec, &self.policy, token),
-                    None => self.backend.execute(&spec, &self.policy),
+                    Some(token) => self.backend.execute_cancellable(&spec, &policy, token),
+                    None => self.backend.execute(&spec, &policy),
                 }
                 .map_err(backend_failure)?
             }
         };
-        Ok(shell_result(
+        let mut outcome = outcome;
+        let mut stopped = request.shell.kind == crate::shell::ShellKind::PowerShell
+            && starts_a_process(&request.script);
+        if request.shell.kind == crate::shell::ShellKind::Bash
+            && let Some((output, _)) = crate::shell::left_running(&outcome.stdout_lossy())
+        {
+            outcome.stdout = output.into_bytes();
+            stopped = !request.stay;
+        }
+        let mut result = self.shell_answer(request, &outcome, cancel);
+        if stopped {
+            result.0.push_str(STOPPED_WITH_IT);
+        }
+        Ok(result)
+    }
+
+    fn shell_answer(
+        &self,
+        request: &ShellRequest,
+        outcome: &CommandOutcome,
+        cancel: Option<&CancelToken>,
+    ) -> (String, bool, Option<ToolMetadata>, Option<ToolFailure>) {
+        shell_result(
             &request.tool,
-            &outcome,
+            outcome,
             &self.limits,
             &self.policy,
             cancel,
             |text| self.keep_output(text),
-        ))
+        )
     }
+
+    /// The answer of a bash call whose script has ended while programs it
+    /// started go on. `None` while `printed` does not say so.
+    pub fn script_ended(
+        &self,
+        request: &ShellRequest,
+        printed: &str,
+        duration: Duration,
+    ) -> Option<(String, bool)> {
+        let (output, left) = crate::shell::left_running(printed)?;
+        let outcome = CommandOutcome {
+            outcome: ExitOutcome::Exited(left.code),
+            stdout: output.into_bytes(),
+            stderr: Vec::new(),
+            duration,
+            denials: Vec::new(),
+            warnings: Vec::new(),
+            backend: self.backend.name().to_string(),
+        };
+        let mut text = self.shell_answer(request, &outcome, None).0;
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&format!(
+            "[ramharness] What this command started goes on (PID {}).",
+            left.pids
+        ));
+        if cfg!(target_os = "linux") && outcome.backend != "local" {
+            text.push_str(
+                " In this sandbox each command has a network of its own, so later commands cannot \
+                 reach its ports: use it in the command that starts it.",
+            );
+        }
+        Some((text, left.code == 0))
+    }
+
+    /// The process of a shell call, and the policy with what it needs.
+    fn shell_spec(
+        &self,
+        request: &ShellRequest,
+    ) -> Result<(CommandSpec, std::borrow::Cow<'_, SandboxPolicy>), ToolFailure> {
+        if request.shell.kind != crate::shell::ShellKind::Bash {
+            let spec = request
+                .shell
+                .command(&request.script, &request.cwd, request.timeout)?;
+            return Ok((spec, std::borrow::Cow::Borrowed(&self.policy)));
+        }
+        let (argv, variables) = request.shell.attended(&request.script, request.stay);
+        let invalid = |error: &dyn std::fmt::Display| {
+            ToolFailure::invalid(
+                format!("could not build a command: {error}"),
+                "Check the command and timeout, then retry.",
+            )
+        };
+        if request.script.contains('\0') {
+            return Err(invalid(&"it contains a NUL byte"));
+        }
+        let spec = CommandSpec::new(argv, &request.cwd, request.timeout)
+            .map_err(|error| invalid(&error))?;
+        let policy = self.policy.clone().with_environment(variables);
+        Ok((spec, std::borrow::Cow::Owned(policy)))
+    }
+}
+
+/// Said when a command left programs running and they could not stay.
+const STOPPED_WITH_IT: &str = "\n[ramharness] Programs this command left running were stopped when it ended. \
+     To keep one, such as a server, start it in a call of its own with run_in_background: true.\n";
+
+/// Whether a PowerShell script starts a program without waiting for it.
+fn starts_a_process(script: &str) -> bool {
+    let script = script.to_ascii_lowercase();
+    script.contains("start-job") || (script.contains("start-process") && !script.contains("-wait"))
 }
 
 /// Extra time a shell started for one call may live past the call's own
@@ -1118,10 +1214,8 @@ impl ToolDispatcher {
         request: &ShellRequest,
         token: &CancelToken,
     ) -> Result<Option<CommandOutcome>, ToolFailure> {
-        let spec = request
-            .shell
-            .command(&request.script, &request.cwd, request.timeout)?;
-        let Some(started) = self.backend.prestart(&spec, &self.policy) else {
+        let (spec, policy) = self.shell_spec(request)?;
+        let Some(started) = self.backend.prestart(&spec, &policy) else {
             token.open_input(None);
             return Ok(None);
         };
@@ -1368,6 +1462,15 @@ fn shell_result(
             ))
         } else if let Some((_, explanation)) = explanations.iter().max_by_key(|(rank, _)| *rank) {
             Some(ToolFailure::denied(explanation.clone()))
+        } else if let Some(signal) = (outcome.outcome.code())
+            .filter(|code| cfg!(unix) && (129..160).contains(code))
+            .map(|code| code - 128)
+        {
+            Some(ToolFailure::new(
+                ToolErrorCode::CommandFailed,
+                format!("`{tool}` or its last program was ended by signal {signal}"),
+                "Look for a kill that matched more than it should, or for memory running out.",
+            ))
         } else {
             Some(ToolFailure::new(
                 ToolErrorCode::CommandFailed,

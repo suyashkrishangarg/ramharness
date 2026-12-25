@@ -96,6 +96,51 @@ These are observations in our own words. Its prompts are Anthropic's text, so we
   nine sections, and quotes the user's messages and safety rules word for word.
 - Notices from background work are marked as not coming from the user.
 
+## Third round, 25 December: what they do on the same long task
+
+The first two rounds compared how the harnesses are built. This one compares what happened: 40 recorded runs of questions about large code
+bases, with the same model, step by step.
+
+| In all runs | ramharness | OpenCode | Claude Code |
+|---|---|---|---|
+| Runs, steps | 14, 1,073 | 14, 812 | 12, 776 |
+| Commands that killed their own shell | 11 | 0 | 0 |
+| Listings with a dead server in them | 10 | 0 | 0 |
+| Same place read again after the context was cleared | 15 of 420 looks | 2 of 305 | 0 of 167 |
+
+- **Servers stay up with the other two.** With us they died with the command. This was the largest single cause of extra steps (ADR 0080).
+- **They set a program up through its own front door.** For a test user both used the program's web API, which refused a wrong format at
+  once. Ours wrote into the database, and looked for the reason of a failed login for about 100 steps. One question, so a hint and no proof.
+- **Ours repeats a round in pieces.** Stop, start, try, wait and read were four calls, ten times over; one command does it.
+- **Clearing old outputs is not what costs us.** Little is read again.
+
+What papers of the last months measured, and what we make of it:
+
+| Finding | Source | For us |
+|---|---|---|
+| With the same model, harnesses differ little in success and much in cost (1.5 times) | HarnessTax, 2612.05657 | Our final check says the same: level on fixes, 39% fewer tokens than OpenCode |
+| Summaries made early cost 1.5 times as much and lower success | HarnessTax | Ours come at 85% of the window; at 60% only old outputs are cleared. The same two marks did best in 2609.20804 |
+| Outputs capped near 2,000 tokens: 14 to 26% cheaper, no loss seen | HarnessTax | In our long questions it would save about 5%: few outputs are longer |
+| Helpers cost 3 to 14 times as much, with no gain seen | HarnessTax | Ours start none unless asked |
+| An edit and its check in one call: 11% fewer tokens | SoL-Pi, 2609.20519 | Tried; our models never used it (ADR 0071) |
+| Long outputs shortened two steps later: 6 to 39% fewer tokens | SoL-Pi | At most 16% for us, and it breaks the provider's cache. To test |
+| Fetching back what was cleared: no gain | 2609.20804 | We do not offer it |
+| A plan tool helps small models and makes large ones cheaper | 2609.20804 | We have one; use on small models to measure |
+| Asking for several approaches: 2 to 7 times the thinking, no gain | 2608.01347 | Our prompt asks for none |
+| Facts about the harness carry over to other models, advice in prose does not | 2604.25850 | Why ADR 0080 changes what happens and not the prompt |
+
+### Seen from the inside
+
+An agent that runs in Claude Code wrote this list from its own long session, in its own words. What it noticed as useful:
+
+| What happens | ramharness |
+|---|---|
+| After a summary it gets the newest messages word for word, the state of Git, the files it had read, and the background work that still runs | Newest steps, the user's messages and running jobs: yes. Git's state and the list of files: only if the summary names them |
+| A refused action comes with the reason and with "take another way if it does something else, but do not get the same thing done by a detour", and to go on with the rest | A reason and a remedy, without the difference between another way and a detour |
+| What the user types during the work arrives with the next result | Yes (ADR 0049) |
+| It hears that a command was slow, and to run independent checks at the same time | No |
+| Reports of helpers are marked as not being the user's words | Notices yes, reports to check |
+
 ## Open
 
 Nothing from this list. What we decided against is marked "No" in the tables.

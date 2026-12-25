@@ -177,7 +177,7 @@ impl RepeatGuard {
             && self.unedited.is_multiple_of(Self::CHECKS))
         .then(|| {
             format!(
-                "\n[meter] {} calls since your last edit. If the reported case and the tests around the change pass, reply now. If not, do only what is still missing.",
+                "\n[meter] {} calls since your last edit. If what was asked is done and checked, reply now. If not, do only what is still missing.",
                 self.unedited
             )
         });

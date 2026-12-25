@@ -77,6 +77,35 @@ impl Shell {
         argv
     }
 
+    /// Like [`Self::argv`] for bash, with an end of its own: when the script
+    /// left programs running, it says so ([`left_running`]) and, with `stay`,
+    /// lives as long as they do. Returns the argv and the variables it needs.
+    ///
+    /// On Unix the script is not in the argv: `pkill -f "app serve"` matched
+    /// the shell that ran it, and the call died without a word.
+    pub fn attended(&self, script: &str, stay: bool) -> (Vec<String>, Vec<(String, String)>) {
+        let wait = if stay { "wait || :; " } else { "" };
+        let end = format!(
+            "__ramh_end() {{ local r=$? j; j=$(jobs -pr); if [ -n \"$j\" ]; then \
+             printf '\\036left:%s:%s\\036\\n' \"$r\" \"${{j//$'\\n'/ }}\"; {wait}fi; exit \"$r\"; }}; \
+             trap __ramh_end EXIT; disown() {{ :; }}; "
+        );
+        let mut argv = self.argv("");
+        argv.pop();
+        if cfg!(unix) {
+            argv.push(format!(
+                "{end}__ramh=${SCRIPT_VARIABLE}; unset {SCRIPT_VARIABLE}; eval \"$__ramh\""
+            ));
+            let variables = vec![(SCRIPT_VARIABLE.to_string(), script.to_string())];
+            (argv, variables)
+        } else {
+            argv.push(format!("{end}__ramh=$1; shift; eval \"$__ramh\""));
+            argv.push("bash".to_string());
+            argv.push(script.to_string());
+            (argv, Vec::new())
+        }
+    }
+
     /// The argv of a shell that reads its script from stdin, so it can be
     /// started before the script is known (ram_sandbox::Prestarted). `None`
     /// for shells that start fast enough not to need it.
@@ -114,6 +143,65 @@ impl Shell {
         }
         dirs
     }
+}
+
+/// Carries the script to a bash that must not show it in its argv.
+const SCRIPT_VARIABLE: &str = "RAMHARNESS_SCRIPT";
+
+/// What a bash started with [`Shell::attended`] left running when its script
+/// ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftRunning {
+    /// The script's exit code.
+    pub code: i32,
+    /// The process ids, separated by spaces.
+    pub pids: String,
+}
+
+/// Finds the note of [`Shell::attended`] in `output`: the output without it,
+/// and what it says.
+pub fn left_running(output: &str) -> Option<(String, LeftRunning)> {
+    const START: &str = "\u{1e}left:";
+    let start = output.find(START)?;
+    let rest = &output[start + START.len()..];
+    let end = rest.find('\u{1e}')?;
+    let (code, pids) = rest[..end].split_once(':')?;
+    let left = LeftRunning {
+        code: code.parse().ok()?,
+        pids: pids.trim().to_string(),
+    };
+    let after = &rest[end + 1..];
+    let after = after.strip_prefix('\n').unwrap_or(after);
+    Some((format!("{}{after}", &output[..start]), left))
+}
+
+/// Whether a bash script sends something to the background with `&`. A wrong
+/// yes only makes the call look for a note that does not come.
+pub fn sends_to_background(script: &str) -> bool {
+    let bytes = script.as_bytes();
+    let mut quote = None;
+    let mut at = 0;
+    while at < bytes.len() {
+        let byte = bytes[at];
+        match (quote, byte) {
+            (Some(b'\''), b'\'') | (Some(b'"'), b'"') => quote = None,
+            (Some(b'\''), _) => {}
+            (_, b'\\') => at += 1,
+            (None, b'\'' | b'"') => quote = Some(byte),
+            (None, b'&') => {
+                let before = at.checked_sub(1).map(|i| bytes[i]);
+                let after = bytes.get(at + 1).copied();
+                if after == Some(b'&') {
+                    at += 1;
+                } else if after != Some(b'>') && !matches!(before, Some(b'>' | b'<' | b'|')) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    false
 }
 
 /// Puts PowerShell in its process's folder when it could not get there itself.
@@ -422,5 +510,35 @@ mod tests {
         if let Some(bash) = &inventory.bash {
             assert!(!is_wsl_stub(&bash.program));
         }
+    }
+
+    #[test]
+    fn a_lone_ampersand_sends_to_the_background() {
+        for script in [
+            "serve & sleep 1",
+            "nohup ./x > log 2>&1 &",
+            "a && b &\necho $!",
+        ] {
+            assert!(sends_to_background(script), "{script}");
+        }
+        for script in [
+            "a && b",
+            "make 2>&1 | tail",
+            "x &> log",
+            "a |& b",
+            "echo 'a & b' \"c & d\"",
+            "curl a?b=1\\&c=2",
+        ] {
+            assert!(!sends_to_background(script), "{script}");
+        }
+    }
+
+    #[test]
+    fn the_note_of_what_was_left_is_taken_out_of_the_output() {
+        let (output, left) = left_running("up\n\u{1e}left:3:41 42\u{1e}\nlater\n").expect("note");
+        assert_eq!(output, "up\nlater\n");
+        assert_eq!((left.code, left.pids.as_str()), (3, "41 42"));
+        assert_eq!(left_running("up\n"), None);
+        assert_eq!(left_running("up\n\u{1e}left:0:41"), None);
     }
 }

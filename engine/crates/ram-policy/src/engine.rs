@@ -1061,6 +1061,7 @@ mod tests {
                 script: "cargo test".to_string(),
                 cwd: PathBuf::from("/work"),
                 timeout: std::time::Duration::from_secs(30),
+                stay: false,
             }),
         };
         let request = PolicyRequest::from_plan(&plan, json!({ "command": "cargo test" }));

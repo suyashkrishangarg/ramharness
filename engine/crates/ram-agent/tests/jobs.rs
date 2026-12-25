@@ -418,3 +418,70 @@ async fn a_command_that_asks_is_answered_while_it_runs() {
     assert!(results[3].contains("Bye Noor"), "{results:#?}");
     assert!(results[4].contains("already ended"), "{results:#?}");
 }
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_started_with_an_ampersand_stays_until_it_is_stopped() {
+    let run = |id: &str, command: &str| call(id, "bash", &json!({"command": command}).to_string());
+    let started = std::time::Instant::now();
+    let (requests, _) = turn(vec![
+        tools(vec![run(
+            "a",
+            "(while true; do date >> beat; sleep 0.1; done) & echo $! > pid; echo up; disown",
+        )]),
+        tools(vec![run(
+            "b",
+            "kill -0 $(cat pid) && a=$(wc -l < beat) && sleep 0.5 && [ $(wc -l < beat) -gt $a ] && echo alive",
+        )]),
+        tools(vec![call("c", "job_stop", r#"{"id":"job-1"}"#)]),
+        tools(vec![run("d", "sleep 0.3; kill -0 $(cat pid) 2>/dev/null || echo gone")]),
+        text_reply("done"),
+    ])
+    .await;
+    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
+    let first = last_tool_result(&requests[1]);
+    assert!(first.starts_with("exit=0"), "{first}");
+    assert!(first.contains("\nup\n"), "{first}");
+    assert!(first.contains("goes on (PID "), "{first}");
+    assert!(first.contains("It is job-1"), "{first}");
+    assert!(!first.contains('\u{1e}'), "{first}");
+    let second = last_tool_result(&requests[2]);
+    assert!(second.contains("alive"), "{second}");
+    let last = last_tool_result(&requests[4]);
+    assert!(last.contains("gone"), "{last}");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kill_by_name_does_not_hit_the_shell_that_runs_it() {
+    let command = json!({"command": "pkill -f 'no-such-app serve'; echo survived"}).to_string();
+    let failed = json!({"command": "sleep 30 & exit 7"}).to_string();
+    let (requests, _) = turn(vec![
+        tools(vec![call("a", "bash", &command)]),
+        tools(vec![call("b", "bash", &failed)]),
+        text_reply("done"),
+        text_reply("done"),
+    ])
+    .await;
+    let first = last_tool_result(&requests[1]);
+    assert!(first.contains("survived"), "{first}");
+    let second = last_tool_result(&requests[2]);
+    assert!(second.starts_with("exit=7"), "{second}");
+    assert!(second.contains("goes on (PID "), "{second}");
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_command_beside_others_leaves_is_stopped_and_that_is_said() {
+    let leaves = json!({"command": "sleep 30 & echo up"}).to_string();
+    let other = json!({"command": "echo two"}).to_string();
+    let started = std::time::Instant::now();
+    let (requests, _) = turn(vec![
+        tools(vec![call("a", "bash", &other), call("b", "bash", &leaves)]),
+        text_reply("done"),
+    ])
+    .await;
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+    let result = last_tool_result(&requests[1]);
+    assert!(result.contains("were stopped when it ended"), "{result}");
+}

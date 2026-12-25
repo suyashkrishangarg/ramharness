@@ -3131,6 +3131,10 @@ impl AgentLoop {
                         self.checkpoint(events, cancel).await?;
                     }
                     if background {
+                        let mut plan = plan;
+                        if let ToolAction::Shell(request) = &mut plan.action {
+                            stays(request);
+                        }
                         let summary = job_summary(&arguments);
                         self.log_start(call, arguments, events, cancel).await?;
                         let dispatcher = self.dispatcher.clone();
@@ -3163,7 +3167,7 @@ impl AgentLoop {
                             &summary,
                             work,
                             move || stop.cancel(),
-                            Some(Box::new(move || tap.tapped())),
+                            Some(Box::new(move || printed_so_far(&tap))),
                         );
                         let mut started = job_started(&id);
                         if monitor {
@@ -3202,13 +3206,20 @@ impl AgentLoop {
             // A command alone in its step that takes longer than it may is
             // not lost: it goes on in the background.
             let mut allowed = None;
+            // Set when the script sends something to the background: once the
+            // script is done, the call is, and what it started goes on.
+            let mut leaves = None;
+            let mut longest = std::time::Duration::from_millis(BACKGROUND_TIMEOUT_MS);
             if let [plan] = plans.as_mut_slice()
                 && guards.background.contains(&plan.tool)
                 && let ToolAction::Shell(request) = &mut plan.action
             {
                 allowed = Some(request.timeout);
-                let longest = std::time::Duration::from_millis(BACKGROUND_TIMEOUT_MS);
                 request.timeout = request.timeout.max(longest);
+                if stays(request) {
+                    leaves = Some(request.clone());
+                }
+                longest = request.timeout;
             }
             let sandbox_cancel = match allowed {
                 Some(_) => CancelToken::with_output_tap(),
@@ -3228,9 +3239,20 @@ impl AgentLoop {
             let mut run = tokio::task::spawn_blocking(move || {
                 scheduler::run(dispatcher.as_ref(), plans, options, &sandbox_cancel)
             });
+            let mut early = None;
             let outcome = match allowed {
                 None => Some((&mut run).await),
-                Some(allowed) => tokio::time::timeout(allowed, &mut run).await.ok(),
+                Some(allowed) => {
+                    let started = std::time::Instant::now();
+                    tokio::select! {
+                        outcome = &mut run => Some(outcome),
+                        () = tokio::time::sleep(allowed) => None,
+                        ended = script_end(&self.dispatcher, leaves.as_ref(), &token, started) => {
+                            early = Some(ended);
+                            None
+                        }
+                    }
+                }
             };
             watcher.abort();
             match outcome {
@@ -3260,15 +3282,26 @@ impl AgentLoop {
                         &job_summary(&arguments),
                         work,
                         move || stop.cancel(),
-                        Some(Box::new(move || tap.tapped())),
+                        Some(Box::new(move || printed_so_far(&tap))),
                     );
-                    let so_far = self.jobs.output(Some(&id), std::time::Duration::ZERO).await;
-                    let text = format!(
-                        "Not finished after {} s, so it goes on in the background as {id}, for {} s at most. Do not start it again.\n{so_far}",
-                        allowed.unwrap_or_default().as_secs(),
-                        BACKGROUND_TIMEOUT_MS / 1000,
-                    );
-                    outputs[slot] = Some((ToolStatus::Completed, text));
+                    if let Some((mut text, succeeded)) = early {
+                        text.push_str(&format!(
+                            " It is {id}: read it with job_output, stop it with job_stop."
+                        ));
+                        let status = match succeeded {
+                            true => ToolStatus::Completed,
+                            false => ToolStatus::Failed,
+                        };
+                        outputs[slot] = Some((status, text));
+                    } else {
+                        let so_far = self.jobs.output(Some(&id), std::time::Duration::ZERO).await;
+                        let text = format!(
+                            "Not finished after {} s, so it goes on in the background as {id}, for {} s at most. Do not start it again.\n{so_far}",
+                            allowed.unwrap_or_default().as_secs(),
+                            longest.as_secs(),
+                        );
+                        outputs[slot] = Some((ToolStatus::Completed, text));
+                    }
                 }
             }
         }
@@ -3701,7 +3734,7 @@ fn pace(step: u32, budget: u32, changed: &BTreeSet<String>) -> Option<String> {
         }
         let files: Vec<&str> = changed.iter().take(12).map(String::as_str).collect();
         format!(
-            "\n[meter] {step} steps so far. Files you edited or created: {}. If these are only test scripts, make the change itself now, in the place you find most likely. If the change is made and checked, delete your scratch files and reply now. If not, do only what is still missing.",
+            "\n[meter] {step} steps so far. Files you edited or created: {}. If the task asks for a change to the project and these are only test scripts, make that change now, in the place you find most likely. If what was asked is done and checked, delete your scratch files and reply now. If not, do only what is still missing.",
             files.join(", ")
         )
     })
@@ -3972,6 +4005,51 @@ async fn finish(
         },
     )
     .await
+}
+
+/// What a job printed, without the note of a script that ended.
+fn printed_so_far(tap: &CancelToken) -> Option<String> {
+    let printed = tap.tapped()?;
+    Some(match ram_tools::shell::left_running(&printed) {
+        Some((output, _)) => output,
+        None => printed,
+    })
+}
+
+/// How long what a command left running may go on: as good as the session.
+const LEFT_RUNNING_FOR: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// Lets a bash script keep what it sends to the background, and says whether
+/// it sends anything there.
+fn stays(request: &mut ram_tools::dispatch::ShellRequest) -> bool {
+    let stays = request.shell.kind == ram_tools::shell::ShellKind::Bash
+        && ram_tools::shell::sends_to_background(&request.script);
+    if stays {
+        request.stay = true;
+        request.timeout = LEFT_RUNNING_FOR;
+    }
+    stays
+}
+
+/// Waits until the script of `request` has ended while programs it started go
+/// on; forever when it leaves none.
+async fn script_end(
+    dispatcher: &ToolDispatcher,
+    request: Option<&ram_tools::dispatch::ShellRequest>,
+    token: &CancelToken,
+    started: std::time::Instant,
+) -> (String, bool) {
+    let Some(request) = request else {
+        return std::future::pending().await;
+    };
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        if let Some(printed) = token.tapped()
+            && let Some(ended) = dispatcher.script_ended(request, &printed, started.elapsed())
+        {
+            return ended;
+        }
+    }
 }
 
 /// The timeout a background shell job gets when the model sets none.

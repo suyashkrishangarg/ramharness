@@ -597,6 +597,7 @@ fn a_killed_shell_with_a_cancelled_token_is_reported_as_cancelled() {
             script: "Start-Sleep -Seconds 20".to_string(),
             cwd: temp.path().to_path_buf(),
             timeout: Duration::from_secs(20),
+            stay: false,
         }),
     };
     let token = CancelToken::new();
