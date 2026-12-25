@@ -1,6 +1,6 @@
 # ramharness, OpenCode and Claude Code on the same work
 
-**Date:** 25 December 2026. **Versions:** ramharness v0.5.0, OpenCode 2.6.7, Claude Code 2.1.358.
+**Date:** 25 December 2026. **Versions:** ramharness v0.6.0 and v0.5.0, OpenCode 2.6.7, Claude Code 2.1.358.
 
 **What this compares:** the harness, not the model. All three got the same model, the same settings, the same files and the
 same words, each with an empty profile and no add-ons. Claude Code is built for Claude models,
@@ -9,7 +9,48 @@ so this does not say how Claude Code does with Claude.
 Everything ran on one Windows 11 computer. How it was kept fair is in [harness/swe](../harness/swe/README.md) and
 [harness/everyday](../harness/everyday/README.md); both can be run by anyone with a key.
 
-## Real bugs in sympy and django
+## v0.6.0: a fresh set of bugs
+
+16 more tasks of SWE-bench Verified (sympy and django), drawn at random, not looked at, and run once. The project's own tests,
+which the agent does not see, decide. Model: Nemotron 3.5 Super VL 120B.
+
+| | ramharness | OpenCode | Claude Code |
+|---|---|---|---|
+| Solved | **15** | 12 | 12 |
+| Tokens | **14.6 M** | 18.6 M | 25.5 M |
+| Time | **2 h 12 min** | 3 h 15 min | 2 h 30 min |
+
+- No bug was solved by one of the others and not by ramharness. Three more or less is a good sign and no proof.
+- For the typical bug ramharness needed 0.76 times the tokens of OpenCode (95% range 0.54 to 1.09) and 0.55 times those of Claude Code
+  (0.40 to 0.79).
+- **Against our own v0.5.0**, on all 16: 15 solved instead of 11, but not with fewer tokens: 14.6 M instead of 11.9 M, or 0.97 M for each solved
+  bug instead of 1.08 M. On 14 bugs we did tune on, two runs each: 22 of 28 instead of 21, with 10.7 M instead of 14.0 M.
+- The build was that of the release without two late changes, which concern written texts and the name of the shell tool.
+
+## v0.6.0: writing
+
+Four tasks written after the work on texts was done, three runs each: a summary of visits, a survey, an incident report and a memo that compares
+quotes. A model from another maker (Inkling 2 Small) scored the texts of each run side by side, without names, three times in changing order.
+
+| | ramharness | OpenCode | Claude Code |
+|---|---|---|---|
+| Score of 10 | **8.4** | 7.0 | 6.6 |
+| Without the runs where someone wrote no file | **8.6** | 7.9 | 7.3 |
+| Passed the check of facts | **12 of 12** | 10 of 12 | 11 of 12 |
+| Tokens | **0.29 M** | 0.48 M | 0.77 M |
+
+On three writing tasks we did tune on, five runs each: 8.5, 7.4 and 7.8. The report among them had been our worst text, at 4.5 in an earlier
+round of three readings.
+
+## v0.6.0: where it does not lead
+
+- **Everyday tasks with a right or wrong answer** have not improved: 46 of 56 over four models, v0.5.0 48 and OpenCode 47. The same model gave
+  14 of 14 on one build and 10 on the next, which was nearly the same, so this set cannot tell them apart.
+- **Questions about large code bases** (six of SWE-Atlas QnA, one run each): v0.6.0 met 56 of 80 points, an earlier build 58. The runs of the others
+  that finished are too few to compare; several hit the time limit of 15 minutes. Some questions need programs this computer does not have.
+- **Slides, video, animation and 3D** are not measured yet: NVIDIA's service for pictures was down.
+
+## v0.5.0: real bugs in sympy and django
 
 23 tasks of SWE-bench Verified that we never tuned on. The project's own tests, which the agent does not see, decide.
 Model: Nemotron 3.5 Super VL 120B, one run per task.
@@ -27,7 +68,7 @@ One task more or less is luck. That ramharness needs fewer tokens and less time 
   faster or slower. On the other 12 all three ran side by side.
 - An earlier build of ramharness had run those first 12 once before. It solved 8 of the 11 that count, this one 7.
 
-## Everyday work
+## v0.5.0: everyday work
 
 14 tasks: chat, research in papers and on a web page, notes, a report, a Word file, a workbook, a PDF, an email and a
 letter. A program checks each result. Four models, one run each.
@@ -45,7 +86,10 @@ letter. A program checks each result. Four models, one run each.
 | **All four** | done right | 47 of 56 | 47 of 56 | 42 of 56 |
 | | tokens | **1.56 M** | 4.07 M | 6.91 M |
 
-## Where ramharness does not lead
+The program that checks the answers did not know a printer's spaces and hyphens. With that put right, and all runs of all three graded
+again, one more answer of ramharness counts (48) and none of the others.
+
+## v0.5.0: where it did not lead
 
 - **Right answers in everyday work** are level with OpenCode, not better. With Inkling, OpenCode got one more.
 - **Coding with a small model.** On four bugs with Nemotron 3.5 Lightning all three solved three. ramharness was the fastest,

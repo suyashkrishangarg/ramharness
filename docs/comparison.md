@@ -51,8 +51,8 @@
   anything runs. After a crash, the session resumes without re-running a turn or a tool.
 - **Built to be measured.** The same tasks, on the same model, go through ramharness, OpenCode and
   Claude Code. `evolve` improves a variant and keeps it only if its score goes up.
-- **Fewer tokens and less time for the same work.** On 23 real bugs with one model for all: 16 solved with 16.0 M tokens,
-  OpenCode 15 with 22.6 M, Claude Code 13 with 29.3 M. The [benchmarks page](benchmarks.md) has every number, and where
+- **More done with fewer tokens.** On 16 real bugs nobody had tuned on, with one model for all: 15 solved with 14.6 M tokens,
+  OpenCode 12 with 18.6 M, Claude Code 12 with 25.5 M. The [benchmarks page](benchmarks.md) has every number, and where
   ramharness does not lead.
 - **An earlier result that went the other way.** On the Aider polyglot Python set (34 exercises, tests hidden, Nemotron 3.5 Super VL 120B), ramharness passed 10 and OpenCode 13 in one run each, within run-to-run noise; ramharness took 77 s per task and OpenCode 215 s. See [harness/polyglot](../harness/polyglot/README.md).
 - **Compatible with Claude Code's ecosystem.** It reads Claude Code's settings, permission rules,

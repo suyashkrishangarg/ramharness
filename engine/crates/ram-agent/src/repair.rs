@@ -12,9 +12,23 @@ use serde_json::Value;
 use crate::model::ModelReply;
 use crate::model::ToolSchema;
 
-/// Puts the arguments of `reply`'s calls into the form their tools take.
+/// The shells a session may offer, and what models call them when they do not
+/// look: 51 calls of `shell` in 836 recorded runs, a step lost with each.
+const SHELLS: &[&str] = &["pwsh", "bash"];
+const SHELL_NAMES: &[&str] = &["shell", "bash", "sh", "pwsh", "powershell", "terminal"];
+
+/// Puts the calls of `reply` into the form their tools take: the name of the
+/// shell, and the arguments.
 pub fn calls(reply: &mut ModelReply, tools: &[ToolSchema]) {
+    let offered = |name: &str| tools.iter().any(|tool| tool.name == name);
+    let shell = SHELLS.iter().find(|shell| offered(shell));
     for call in &mut reply.tool_calls {
+        if let Some(shell) = shell
+            && !offered(&call.name)
+            && SHELL_NAMES.contains(&call.name.to_ascii_lowercase().as_str())
+        {
+            call.name = (*shell).to_string();
+        }
         let Some(tool) = tools.iter().find(|tool| tool.name == call.name) else {
             continue;
         };
@@ -183,6 +197,37 @@ mod tests {
         };
         calls(&mut reply, &[tool]);
         reply.tool_calls.remove(0).arguments
+    }
+
+    #[test]
+    fn a_shell_by_another_name_is_the_shell_there_is() {
+        let named = |name: &str, offered: &[&str]| {
+            let tools: Vec<ToolSchema> = (offered.iter())
+                .map(|name| ToolSchema {
+                    name: (*name).to_string(),
+                    description: String::new(),
+                    parameters: json!({ "type": "object" }),
+                })
+                .collect();
+            let mut reply = ModelReply {
+                tool_calls: vec![ModelToolCall {
+                    id: "c".to_string(),
+                    name: name.to_string(),
+                    arguments: "{}".to_string(),
+                    extra: None,
+                }],
+                ..ModelReply::default()
+            };
+            calls(&mut reply, &tools);
+            reply.tool_calls.remove(0).name
+        };
+        assert_eq!(named("shell", &["read", "pwsh"]), "pwsh");
+        assert_eq!(named("bash", &["pwsh"]), "pwsh");
+        assert_eq!(named("bash", &["pwsh", "bash"]), "bash");
+        // Without a shell on offer there is none to mean, and a tool of that name is itself.
+        assert_eq!(named("shell", &["read"]), "shell");
+        assert_eq!(named("shell", &["shell", "bash"]), "shell");
+        assert_eq!(named("reed", &["pwsh"]), "reed");
     }
 
     #[test]

@@ -2844,7 +2844,7 @@ At every checkpoint:
 ### v0.5.0 and after, 25 December 2026
 
 - v0.5.0 is released, with [benchmarks](docs/benchmarks.md) against OpenCode and Claude Code on the same model.
-- For the next release. Fewer steps: `grep` shows the code of one or two definitions, a long code file comes as its outline, a written
+- v0.6.0. Fewer steps: `grep` shows the code of one or two definitions, a long code file comes as its outline, a written
   text says how many words it has, the snapshot says when pytest is missing (ADR 0074). A command says what picture, video, page or 3D
   file it made (ADR 0073), and a written page is looked at in a browser (ADR 0072).
 - Truer texts: a written text gets its claims about every case, extremes and comparisons named (ADR 0075), and its figures that are in

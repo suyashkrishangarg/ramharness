@@ -30,7 +30,7 @@ users of older versions to download that release by hand once.
 
 ## Each release
 
-1. `python scripts/set-version.py 0.5.0` sets the version of the engine, the app and the VS Code
+1. `python scripts/set-version.py 0.6.0` sets the version of the engine, the app and the VS Code
    extension, with their lock files. `scripts/release-assets.ps1` refuses to run when they differ.
 2. Write the release's section in `.github/release-notes.md`.
 3. Commit, then push a matching tag: `git tag v0.4.1 && git push origin v0.4.1`.

@@ -1,4 +1,44 @@
-## What's new in v0.5.0
+## What's new in v0.6.0
+
+This release is about work you can rely on: more bugs fixed for good, and texts whose figures and claims hold.
+
+**On 16 real bugs nobody had tuned on**, all with Nemotron 3.5 Super VL 120B, one run each:
+
+| | ramharness | OpenCode 2.6.7 | Claude Code 2.1.358 |
+|---|---|---|---|
+| Solved | 15 | 12 | 12 |
+| Tokens | 14.6 M | 18.6 M | 25.5 M |
+| Time | 2 h 12 min | 3 h 15 min | 2 h 30 min |
+
+**On four new writing tasks** (a summary, a survey, an incident report, a memo), three runs each, a model from another maker scored the texts without knowing whose they were: ramharness 8.4 of 10, OpenCode 7.0, Claude Code 6.6.
+
+Every harness ran on the same model with the same files and words. This does not show how Claude Code does with Claude. On everyday tasks with a right or wrong answer ramharness and OpenCode are level. [All numbers, and where we do not lead](https://github.com/suyashkrishangarg/ramharness/blob/main/docs/benchmarks.md).
+
+**Texts that are true**
+
+- **Figures need a source.** When a report holds numbers that are in no file and no output the agent saw, it is told which, and calculates them before you read them. One small model got every total of a sales report wrong in its first draft, ten times out of ten. Asked about it, it corrected the total and each region every time.
+- **Big claims are checked.** "In every month", "the lowest", "despite fewer sales": such sentences are named once, and the agent holds them against the data.
+- **It knows how long its text is,** so "at most 150 words" needs no second try.
+- **A question gets a whole answer:** each thing you asked, with the code, output or line that shows it. Replies about changes stay short.
+
+**Fewer detours in code**
+
+- **A search for a function shows the function.** When there are only one or two definitions, their code comes with the result.
+- **A long file opens as its outline,** and the agent reads the part it needs.
+- It is told when pytest is missing, and does not mistake its own scratch scripts for changes that need tests.
+- `shell` or `bash` is understood as the shell this computer has.
+
+**It sees what it made**
+
+- **Web pages** it writes are opened in your browser out of sight, without internet, and the agent hears about script errors, missing files, empty pages and animations that do not move. `RAMHARNESS_PAGE_CHECK=0` turns this off.
+- **Pictures, videos and 3D models** a command makes are measured: size, length, sound, whether a part is closed.
+- **PowerPoint files can be changed,** not only made: replace text and notes, add, move and remove slides, with the look kept.
+
+**When a provider has a bad day**
+
+- If it cannot take pictures for a while, the agent is told and goes on without them, instead of failing.
+
+## From v0.5.0, the day before
 
 We put ramharness next to other coding agents, gave all of them the same model and the same work, and fixed whatever cost it a step.
 
