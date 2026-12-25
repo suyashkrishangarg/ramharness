@@ -9,6 +9,36 @@ so this does not say how Claude Code does with Claude.
 Everything ran on one Windows 11 computer; the runs for v0.6.1 in a Linux machine (WSL, Ubuntu 24.04) on it. How it was kept fair is in [harness/swe](../harness/swe/README.md) and
 [harness/everyday](../harness/everyday/README.md); both can be run by anyone with a key.
 
+## v0.6.2: 26 harder bugs
+
+Tasks of SWE-bench Verified that take a person an hour or more by its own estimate, drawn at random, not looked at, and run once each. Model:
+Nemotron 3.5 Super VL 120B.
+
+| | ramharness | OpenCode | Claude Code |
+|---|---|---|---|
+| Solved, of 26 | **15** | 12 | 11 |
+| Tokens | **41.6 M** | 78.8 M | 73.0 M |
+| Typical run (median) | **1.46 M** | 2.08 M | 2.43 M |
+| Time | **4 h 16 min** | 4 h 35 min | 5 h 20 min |
+
+- **Fewer tokens is shown:** 0.59 times those of OpenCode for the same bug (95% range 0.48 to 0.73), 0.55 times those of Claude Code (0.42 to 0.69).
+- **More solved is a good sign and no proof.** Against OpenCode five bugs were solved only by ramharness and two only by OpenCode; against
+  Claude Code six and two.
+
+## After v0.6.3: small everyday jobs
+
+Eleven jobs nobody tuned on (a bill to split, contacts to clean up, files to sort, a rota, a budget, two letters and the like), two runs each. The
+build was between v0.6.3 and the next release.
+
+| | ramharness | OpenCode | Claude Code |
+|---|---|---|---|
+| Right, of 22 | 20 | 20 | 20 |
+| Tokens a job | **20.5 k** | 33.3 k | 70.1 k |
+| Time a job | **36 s** | 45 s | 41 s |
+
+- The two misses of each were one check of ours that was unfair (where a file named README belongs). It is mended.
+- LETTERS
+
 ## v0.6.1: 20 more bugs, three runs each
 
 Tasks of SWE-bench Verified (sympy and django), drawn at random and not looked at. Model: Nemotron 3.5 Super VL 120B.

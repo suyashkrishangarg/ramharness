@@ -13,6 +13,7 @@ The model's thinking goes to each harness and comes back as each harness sends i
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import sqlite3
@@ -349,6 +350,15 @@ class Pace:
         self.run("CREATE TABLE IF NOT EXISTS pace (name TEXT PRIMARY KEY, at REAL)")
 
     def run(self, *statements: str, **values) -> float | None:
+        # Many programs share the file. A call that failed here kept its slot and its place in the
+        # queue for good, and its run waited for hours.
+        while True:
+            try:
+                return self.run_once(*statements, **values)
+            except sqlite3.OperationalError:
+                time.sleep(0.5)
+
+    def run_once(self, *statements: str, **values) -> float | None:
         base = sqlite3.connect(self.file, timeout=60, isolation_level=None)
         try:
             # Only the pace of the next minute: nothing worth a write to the disk.
@@ -529,7 +539,7 @@ class Gateway:
                 if err.code not in RETRY:
                     self.state(run, queued=1, answering=-1)
                     break
-            except OSError as err:
+            except (OSError, http.client.HTTPException) as err:
                 failed = (502, {"error": {"message": str(err)}})
             self.state(run, queued=1, answering=-1)
             self.refused()

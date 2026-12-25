@@ -254,14 +254,29 @@ struct Page {
     note: Option<&'static str>,
 }
 
+/// A page scripts fill that gives fewer characters is worth a real browser.
+const THIN_PAGE: usize = 1_500;
+
+/// What to do about a page only a browser gets, where there is one.
+fn browser_remedy() -> &'static str {
+    match crate::browser::installed() {
+        Some(_) => "\nRemedy: open it with the `browser` tool, or use another source.",
+        None => "",
+    }
+}
+
 async fn fetch(client: &reqwest::Client, url: &str) -> Result<Page, String> {
     let mut current = parse_allowed(url)?;
     for _ in 0..=MAX_REDIRECTS {
-        let mut response = client
-            .get(current.clone())
-            .send()
-            .await
-            .map_err(|err| format!("fetch_failed: {current}: {err}"))?;
+        let mut response = client.get(current.clone()).send().await.map_err(|err| {
+            // A site that drops the line may still answer a browser; one
+            // that cannot be reached does not.
+            let remedy = match err.is_connect() {
+                true => "",
+                false => browser_remedy(),
+            };
+            format!("fetch_failed: {current}: {err}{remedy}")
+        })?;
         let status = response.status();
         if status.is_redirection() {
             let location = response
@@ -286,12 +301,9 @@ async fn fetch(client: &reqwest::Client, url: &str) -> Result<Page, String> {
         }
         if !status.is_success() {
             // Some sites answer only a browser.
-            let refused = matches!(status.as_u16(), 401 | 403 | 406 | 429 | 503)
-                && crate::browser::installed().is_some();
-            let remedy = if refused {
-                "\nRemedy: open it with the `browser` tool, or use another source."
-            } else {
-                ""
+            let remedy = match status.as_u16() {
+                401 | 403 | 406 | 429 | 503 => browser_remedy(),
+                _ => "",
             };
             return Err(format!("http_error: {current} answered {status}.{remedy}"));
         }
@@ -480,8 +492,13 @@ fn framed(page: &Page, what: &str, text: &str) -> String {
         .as_deref()
         .map(|title| format!("Title: {title}\n"))
         .unwrap_or_default();
+    // Scripts fill this page, and little of it came.
+    let remedy = match page.note.is_some() && page.text.chars().count() < THIN_PAGE {
+        true => browser_remedy(),
+        false => "",
+    };
     format!(
-        "URL: {}\nContent-Type: {}\n{what}{}{}\n\n<page-content untrusted=\"true\">\n{title}{text}\n</page-content>",
+        "URL: {}\nContent-Type: {}\n{what}{}{}\n\n<page-content untrusted=\"true\">\n{title}{text}\n</page-content>{remedy}",
         page.url,
         if page.content_type.is_empty() {
             "unknown"

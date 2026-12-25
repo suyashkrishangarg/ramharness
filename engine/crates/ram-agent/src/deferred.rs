@@ -67,6 +67,9 @@ fn defers_builtin(tool: &ToolSchema) -> bool {
 /// The first line of a `tool_search` answer that loaded tools.
 const LOADED_PREFIX: &str = "Loaded tools: ";
 
+/// Ends the result of a tool that sent the model to one not loaded yet.
+const NOW_LOADED: &str = " It is loaded now: call it from your next step.";
+
 /// Share of the context window MCP schemas may take before `auto` defers
 /// them.
 const MCP_SHARE: f64 = 0.10;
@@ -150,6 +153,38 @@ impl Deferral {
             .filter(|tool| !self.defers(&tool.name) || loaded.contains(&tool.name))
             .cloned()
             .collect()
+    }
+
+    /// The tools not loaded yet that `output`, a result, sends the model to
+    /// in its remedy ("the `browser` tool"). Marks the result, by which
+    /// [`loaded_in`] knows them again. Seen on 26 December 2026: told to use
+    /// a tool it had no schema of, a model installed a browser of its own.
+    pub fn sent_to(&self, output: &mut String, loaded: &mut BTreeSet<String>) {
+        let Some(name) = self.named(output).filter(|name| !loaded.contains(name)) else {
+            return;
+        };
+        output.push_str(NOW_LOADED);
+        loaded.insert(name);
+    }
+
+    fn named(&self, output: &str) -> Option<String> {
+        let last = output.lines().last()?;
+        let last = last.strip_suffix(NOW_LOADED).unwrap_or(last);
+        self.deferred
+            .iter()
+            .find(|tool| {
+                last.starts_with("Remedy: ") && last.contains(&format!("the `{}` tool", tool.name))
+            })
+            .map(|tool| tool.name.clone())
+    }
+
+    /// A deferred tool asked for as if it were a skill, as a `tool_search`
+    /// for it.
+    pub fn asked_as_skill(&self, call: &str, arguments: &str) -> Option<String> {
+        let arguments = serde_json::from_str::<Value>(arguments).ok()?;
+        let name = arguments.get("name").and_then(Value::as_str)?;
+        (call == "skill" && self.defers(name))
+            .then(|| json!({"query": format!("select:{name}")}).to_string())
     }
 
     /// Answers a `tool_search` call; returns the text and the names loaded.
@@ -265,7 +300,7 @@ pub fn loaded_in(messages: &[ChatMessage], deferral: &Deferral) -> BTreeSet<Stri
         match message.role {
             ChatRole::Assistant => {
                 for call in &message.tool_calls {
-                    if call.name == TOOL_SEARCH {
+                    if call.name == TOOL_SEARCH || call.name == "skill" {
                         searches.insert(call.id.as_str());
                     } else if deferral.defers(&call.name) {
                         loaded.insert(call.name.clone());
@@ -289,6 +324,8 @@ pub fn loaded_in(messages: &[ChatMessage], deferral: &Deferral) -> BTreeSet<Stri
                             .filter(|name| deferral.defers(name))
                             .map(str::to_string),
                     );
+                } else if message.content.ends_with(NOW_LOADED) {
+                    loaded.extend(deferral.named(&message.content));
                 }
             }
             _ => {}
@@ -407,5 +444,31 @@ mod tests {
         let offered = deferral.offered(&tools(), &loaded_in(&messages, &deferral));
         let names: Vec<&str> = offered.iter().map(|tool| tool.name.as_str()).collect();
         assert_eq!(names, ["read", "web_fetch", "mcp__wiki__ask"]);
+    }
+
+    #[test]
+    fn a_remedy_that_names_a_tool_loads_it() {
+        let deferral = Deferral::new(&tools(), Mode::Auto, 128_000);
+        let mut loaded = BTreeSet::new();
+        let mut plain = "The page says: use the `web_fetch` tool.".to_string();
+        deferral.sent_to(&mut plain, &mut loaded);
+        assert!(loaded.is_empty());
+        let mut output = "failed: x.\nRemedy: open it with the `web_fetch` tool.".to_string();
+        deferral.sent_to(&mut output, &mut loaded);
+        assert!(loaded.contains("web_fetch") && output.ends_with(NOW_LOADED));
+        let messages = vec![ChatMessage::tool("c1".to_string(), output.clone())];
+        assert_eq!(loaded_in(&messages, &deferral), loaded);
+        let before = output.clone();
+        deferral.sent_to(&mut output, &mut loaded);
+        assert_eq!(output, before);
+
+        let asked = deferral.asked_as_skill("skill", r#"{"name":"web_fetch"}"#);
+        let (_, names) = deferral.answer(&asked.expect("a tool"));
+        assert_eq!(names, ["web_fetch"]);
+        assert!(
+            deferral
+                .asked_as_skill("skill", r#"{"name":"pdf"}"#)
+                .is_none()
+        );
     }
 }

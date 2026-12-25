@@ -187,6 +187,15 @@
           return end();
         }
       }
+      // The filters beside a list of results would push it off the first look.
+      if (block && start === document.body && el.tagName !== 'BODY') {
+        const boxes = el.querySelectorAll('input[type=checkbox]').length;
+        if (boxes > 15 && !el.querySelector('textarea, [required]') && el.innerText.length < boxes * 80) {
+          end();
+          line = `[${number(el)} filters] ${boxes} choices left out, such as ${short(tidy(el.innerText), 150)}; read it by its number`;
+          return end();
+        }
+      }
       const root = el.shadowRoot || el;
       for (const child of root.tagName === 'SLOT' ? root.assignedNodes({ flatten: true }) : root.childNodes) visit(child, style, quiet || !!kind);
       if (block && !cell) end();
@@ -237,6 +246,8 @@
     return { x, y, inner, empty: box.width < 1 || box.height < 1 };
   };
   const form = (el) => (el.form || el.closest('form'))?.querySelector('[type=submit], button:not([type=button])');
+
+  const veiled = new Map();
 
   globalThis.ramharness = {
     page() {
@@ -304,6 +315,16 @@
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
       return { done: tidy(found.text) };
+    },
+    // Hides what the user typed for themselves while a picture is taken.
+    veil(on) {
+      for (const el of document.querySelectorAll('input, textarea')) {
+        if (!on) { if (veiled.has(el)) el.style.filter = veiled.get(el); } else if (secret(el) && el.value) {
+          veiled.set(el, el.style.filter);
+          el.style.filter = 'opacity(0)';
+        }
+      }
+      if (!on) veiled.clear();
     },
     field(id) {
       const el = get(id);

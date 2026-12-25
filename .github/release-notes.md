@@ -1,46 +1,44 @@
-## What's new in v0.6.3
+## What's new in v0.7.0
 
-This release is about the first minutes with the app, and about answers that stay whole.
+This release gives the agent a browser of its own, and lets it work on until a job is really done.
 
-**Answers stay whole**
+**A browser of its own**
 
-- **A full answer is no longer replaced by a shorter one.** When something the agent started still ran at the end, it was reminded, wrote its answer again in short, and only that one counted. What it says after the reminder is now added to the answer.
+- **It uses web sites as you would**: it searches a shop, compares prices, fills in forms, looks for hotels and puts things in the cart. When we tried it, it found the cheapest well-rated kettle on amazon.in, put it in the cart and turned down the extra warranty, and it compared one pair of headphones across three Indian shops.
+- **It never orders or pays by itself.** Before a button that orders, pays or books, you see what, from whom and for how much, and only your yes presses it, in every mode.
+- **Passwords, codes and cards stay with you.** You type them in the browser window; the agent does not see them.
+- It is the Chrome, Edge, Brave or Chromium you have, with a profile of its own, so your daily browser is not touched. The app asks once for each site. You can turn it off under Permissions.
+- Some sites do not let any program in. It does not trick them or solve captchas: it says so, or uses another source. Flight sites are often like that, so it may give you the price and not the exact flight.
 
-**A wrong key is found at once**
+**Work that goes on until it is done**
 
-- **A key is tried before it is saved**, in the app and with `ramharness keys add`. Some providers list their models for any key, so a wrong one looked fine until the first chat. The check uses nothing up.
+- **`/goal` and a task**: the agent works until its checks pass and a second look at the files finds nothing missing. It waits out an outage and keeps the computer awake, and at the end it says honestly whether it finished. In the terminal: `ramharness run --check "npm test" "..."`.
+- In our test of a long job it made no mistake with a goal and one without, for about twice the tokens.
 
-**When something goes wrong**
+**Less asking**
 
-- Errors say what happened in plain words: no internet, no credit left, trouble at the provider.
-- **Try again** or **Continue** stands next to the error. Continue goes on from where the agent stopped, so the work done so far is kept.
+- In a chat without a folder, commands in the sandbox run without a question.
+- On Linux, a web page the agent serves in the sandbox opens in your own browser at the usual address.
 
-**Settings in plainer words**
+**What ten ordinary jobs taught us**
 
-- The ready providers come first, and so do your own instructions, under Memory.
-- Scheduled says that its examples are examples. Plugins and Connectors say what they are for.
-- "Network" is now "Internet", "Checkpoints" is "Undo for file changes", and "Generative UI" is "Charts and forms in replies".
+- Workbooks are read with their cell addresses, so formulas land in the right column, and it says when a formula uses an empty cell.
+- Files it makes can be opened by other programs, and commits carry your name.
+- `ramharness "fix the tests"` works, `ramharness run` prints readable lines, and a long command may take hours.
+- When an update of the app fails, it says so and offers to try again.
 
-## From v0.6.2
+**How it compares**
 
-This release is about long work: a server the agent starts stays up, and long chats forget less.
+OpenCode and Claude Code did the same work with the same model (Nemotron 3.5 Super). Claude Code is made for Claude models, so this does not show how it does with Claude.
 
-**What it starts keeps running**
+| | ramharness | OpenCode | Claude Code |
+|---|---|---|---|
+| 26 hard bugs solved (measured with v0.6.2) | **15** | 12 | 11 |
+| Tokens for them | **41.6 M** | 78.8 M | 73.0 M |
+| Small everyday jobs right, of 22 | 20 | 20 | 20 |
+| Time and tokens a job | **36 s, 20.5 k** | 45 s, 33.3 k | 41 s, 70.1 k |
 
-- **A web server started by the agent stays up after the command.** It used to be stopped without a word, and the agent took that for a crash and tried again, up to 26 times in one test. Now it goes on in the background, where the agent can read its output and stop it.
-- **You see it and can stop it.** The desktop app shows what runs in the background above the message box, with a Stop button.
-- **Stopping a program by its name no longer stops the agent's own shell** on Linux and macOS.
-- **It says when something cannot stay.** In the Linux sandbox every command has a network of its own, so a later command cannot open the page; the agent is told, and does both in one command.
-- A command that was stopped says so by name, instead of `exit=-1`.
-
-**Long chats forget less**
-
-- When a long chat is summarized, the files that were changed and read are listed by the program itself. It no longer depends on the model to remember them.
-- The reminders in a long turn fit any task, not only bug fixes.
-
-**The first start is clearer**
-
-- The start screen says "Connect a model to start" and tells you which providers are free to try and what their limits are like. The same words stand in Settings, under Providers.
+Fewer tokens is well shown. Three or four bugs more is a good sign and no proof. More in [the benchmarks](https://github.com/suyashkrishangarg/ramharness/blob/main/docs/benchmarks.md).
 
 ## Install (Windows 10/11, x64)
 

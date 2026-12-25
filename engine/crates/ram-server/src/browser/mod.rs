@@ -70,6 +70,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 static RUNNING: tokio::sync::Mutex<Option<Arc<Chrome>>> = tokio::sync::Mutex::const_new(None);
 
 /// The browser, started when there is none, and whether it is new.
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "a second chat waits until the one browser has started"
+)]
 async fn running(home: &Path) -> Result<(Arc<Chrome>, bool), String> {
     let mut running = RUNNING.lock().await;
     if let Some(chrome) = running.as_ref().filter(|chrome| chrome.alive()) {
@@ -131,7 +135,7 @@ fn schema() -> ToolSchema {
     ToolSchema {
         name: BROWSER_TOOL.to_string(),
         description:
-            "Open and use live web sites: current prices and seats, search forms, shopping, \
+            "Live web sites (`action` open, `url`): prices and seats now, forms, shopping, \
                       booking, sign-ins. Use it when a page needs clicks or typing or refuses \
                       `web_fetch`, and to check on the shop's own page what a search only says. \
                       Pages come as text; what can be used has a number: `[7] Shoes` is a link, \
@@ -544,6 +548,10 @@ impl Inner {
     }
 
     /// Runs one call the policy let through.
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the calls of a chat share its tabs and run one after the other"
+    )]
     async fn run(&self, arguments: &Value) -> Result<Answer, String> {
         let action = arguments["action"].as_str().unwrap_or_default();
         let text = arguments["text"].as_str().unwrap_or_default();
@@ -630,7 +638,7 @@ impl Inner {
                 let moved = tabs.eval(&format!("ramharness.scroll({down})")).await?;
                 if moved != json!(true) {
                     return Ok(plain(
-                        "The page does not scroll further. `read` shows all of its text.",
+                        "The page does not scroll further. The browser's action `read` shows all of its text.",
                     ));
                 }
             }
@@ -737,12 +745,21 @@ impl Inner {
         for file in chrome.take_files() {
             notes.push(format!("Downloaded {DOWNLOADS}/{file}."));
         }
-        let page = tabs.filled_page().await?;
+        let mut page = tabs.filled_page().await?;
+        // Nothing yet: the site may still be asking its server.
+        for _ in 0..5 {
+            let tab = tabs.tab()?;
+            if whole || page["url"] != tab.address || strings(&page["lines"]) != tab.lines {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            page = tabs.filled_page().await?;
+        }
         let address = page["url"].as_str().unwrap_or_default().to_string();
         let title = page["title"].as_str().unwrap_or_default().to_string();
         let new_site = self.arrive(&address);
         if let Some(site) = new_site {
-            notes.push(format!("The page is now on {site}, a site not used in this chat yet. `read` shows it; the user may be asked first."));
+            notes.push(format!("The page is now on {site}, a site not used in this chat yet. The browser's action `read` shows it; the user may be asked first."));
             return Ok(plain(&notes.join("\n")));
         }
         let over = strings(&page["over"]);
@@ -763,7 +780,9 @@ impl Inner {
             let (text, count) = cut(changed.iter().copied(), CHANGE_CHARS);
             let more = match changed.len() - count {
                 0 => String::new(),
-                left => format!("[{left} more changed lines; `read` shows the page]"),
+                left => format!(
+                    "[{left} more changed lines; the browser's action `read` shows the page]"
+                ),
             };
             notes.push("New on the page:".to_string());
             format!("{text}{more}")
@@ -777,7 +796,7 @@ impl Inner {
         } else {
             let (lines, left) = without_repeats(&old, &tab.lines);
             if left > 0 {
-                notes.push(format!("{left} lines are left out, as they were on the page before (menus); `read` shows them."));
+                notes.push(format!("{left} lines are left out, as they were on the page before (menus); the browser's action `read` shows them."));
             }
             if left > 0 && !whole {
                 part_of(&lines, 0)
@@ -851,13 +870,16 @@ impl Inner {
     }
 
     async fn look(&self, tabs: &Tabs) -> Result<Answer, String> {
+        tabs.eval("ramharness.veil(true)").await?;
         let shot = tabs
             .ask(
                 "Page.captureScreenshot",
                 json!({"format": "jpeg", "quality": 70}),
                 STEP,
             )
-            .await?;
+            .await;
+        tabs.eval("ramharness.veil(false)").await?;
+        let shot = shot?;
         let data = shot["data"].as_str().ok_or("no picture came back")?;
         Ok(Answer {
             text: "The part of the page that is in view.".to_string(),
@@ -1100,7 +1122,9 @@ fn plain(text: &str) -> Answer {
 }
 
 fn gone(number: i64) -> String {
-    format!("not_found: {number} is not on the page any more. `read` shows what is.")
+    format!(
+        "not_found: {number} is not on the page any more. The browser's action `read` shows what is."
+    )
 }
 
 /// The refusals of the page's script, in words.
@@ -1144,7 +1168,7 @@ fn part_of(lines: &[String], from: usize) -> String {
     let end = from + count;
     if end < lines.len() {
         return format!(
-            "{text}[lines {}-{end} of {}; go on with read `from` {}, or `find`]",
+            "{text}[lines {}-{end} of {}; go on with the browser's action `read` and `from` {}, or `find`]",
             from + 1,
             lines.len(),
             end + 1

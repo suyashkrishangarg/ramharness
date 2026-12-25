@@ -1419,10 +1419,6 @@ impl AgentLoop {
             None => self.profile.max_steps,
         };
         let mut step = 0;
-        // Whether the last step only looked something up, and how many steps
-        // in a row went without a thought.
-        let mut looked = false;
-        let mut quick_steps = 0;
         while step < last_step {
             step += 1;
             if let Some(pursuit) = &mut pursuit
@@ -1554,28 +1550,10 @@ impl AgentLoop {
             }
             let item_id = format!("msg-{step}");
             let mut overflow_retried = false;
-            // Nothing to weigh after a look that went well: which file to
-            // open next follows from what was read.
-            let mut quick = step > 2
-                && std::mem::take(&mut looked)
-                && quick_steps < self.profile.quick_steps
-                && self.sampling.get().effort().is_none()
-                && messages
-                    .last()
-                    .is_some_and(|last| last.role == ChatRole::Tool);
-            quick_steps = if quick { quick_steps + 1 } else { 0 };
             let mut sampling;
             let mut reply = loop {
                 bytes_at_call = message_bytes(&messages);
                 sampling = self.sampling.get();
-                if quick {
-                    sampling = sampling.unthinking();
-                }
-                // Text of a quick step is shown once it is known to stay.
-                let (held, mut dropped) = tokio::sync::mpsc::channel(64);
-                if quick {
-                    tokio::spawn(async move { while dropped.recv().await.is_some() {} });
-                }
                 let result = client
                     .complete(
                         ModelRequest {
@@ -1584,27 +1562,13 @@ impl AgentLoop {
                             sampling: sampling.clone(),
                         },
                         StreamTarget {
-                            events: if quick { held } else { events.clone() },
+                            events: events.clone(),
                             item_id: item_id.clone(),
                         },
                         cancel.clone(),
                     )
                     .await;
                 match result {
-                    // It wants to finish: a reply deserves a thought.
-                    Ok(reply) if quick && reply.tool_calls.is_empty() => {
-                        total.add(reply.usage);
-                        quick = false;
-                        quick_steps = 0;
-                    }
-                    Ok(reply) if quick && !reply.text.is_empty() => {
-                        let delta = TurnEvent::ItemDelta {
-                            item_id: item_id.clone(),
-                            delta: reply.text.clone(),
-                        };
-                        emit(&events, &cancel, delta).await?;
-                        break reply;
-                    }
                     Err(CoreError::Provider(error))
                         if !overflow_retried && compact::is_context_overflow(&error) =>
                     {
@@ -1637,7 +1601,7 @@ impl AgentLoop {
                             "no answer from the model ({error}); asking again in {} min",
                             wait.as_secs().div_ceil(60)
                         );
-                        let attempt = pursuit.as_ref().map_or(1, crate::goal::Pursuit::outages) + 1;
+                        let attempt = pursuit.as_ref().map_or(1, |goal| goal.outages()) + 1;
                         let retry = TurnEvent::ModelRetry {
                             limited: false,
                             wait_secs: wait.as_secs(),
@@ -1950,6 +1914,12 @@ impl AgentLoop {
                     internal.push(Some(text));
                     continue;
                 }
+                if let Some(query) = deferral.asked_as_skill(&call.name, &call.arguments) {
+                    let (text, names) = deferral.answer(&query);
+                    loaded.extend(names);
+                    internal.push(Some(text));
+                    continue;
+                }
                 if (call.name == crate::jobs::JOB_OUTPUT_TOOL
                     || call.name == crate::jobs::JOB_STOP_TOOL)
                     && self.profile.allows(&call.name)
@@ -2119,7 +2089,6 @@ impl AgentLoop {
                     crate::figures::see(&mut guards.seen, shown.unwrap_or_default());
                 }
             }
-            let failures = guards.failures;
             let (results, shown) = self
                 .run_tools(
                     &calls,
@@ -2130,12 +2099,8 @@ impl AgentLoop {
                     &cancel,
                 )
                 .await?;
-            looked = guards.failures == failures
-                && results.iter().all(|(id, output)| {
-                    let call = calls.iter().find(|call| call.id == *id);
-                    call.is_some_and(|call| only_looks(call, output))
-                });
-            for (call_id, output) in results {
+            for (call_id, mut output) in results {
+                deferral.sent_to(&mut output, &mut loaded);
                 messages.push(ChatMessage::tool(call_id, output));
             }
             images.extend(shown);
@@ -4050,22 +4015,6 @@ impl TurnProvider for AgentLoop {
 struct ModelState {
     last: Option<String>,
     notes: Vec<String>,
-}
-
-/// Whether a call only read something and found it.
-fn only_looks(call: &ModelToolCall, output: &str) -> bool {
-    use ram_tools::shell::ShellKind;
-    let shell = match call.name.as_str() {
-        "read" | "grep" | "glob" | "list_dir" => return !output.trim().is_empty(),
-        "bash" => ShellKind::Bash,
-        "pwsh" => ShellKind::PowerShell,
-        _ => return false,
-    };
-    let command = serde_json::from_str::<Value>(&call.arguments)
-        .ok()
-        .and_then(|arguments| arguments["command"].as_str().map(str::to_string));
-    output.starts_with("exit=0 ")
-        && command.is_some_and(|command| ram_tools::readonly::is_read_only_command(&command, shell))
 }
 
 /// Said before the last step a turn may take.

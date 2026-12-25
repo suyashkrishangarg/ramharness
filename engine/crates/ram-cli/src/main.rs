@@ -3611,8 +3611,7 @@ mod tests {
             out: std::sync::Mutex::new(Box::new(captured.clone())),
             streamed: AtomicBool::new(false),
             in_text: AtomicBool::new(false),
-            busy: (!json && std::io::IsTerminal::is_terminal(&std::io::stderr()))
-                .then(Mutex::default),
+            busy: None,
             models: std::sync::Mutex::default(),
             display: None,
         };

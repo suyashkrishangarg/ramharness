@@ -2860,4 +2860,10 @@ At every checkpoint:
   installed Chrome, Edge, Brave or Chromium over a pipe: it reads pages as numbered text, fills forms and shops up to the order, which
   only the user's yes places (ADR 0087). On amazon.in it compared kettles, put the right one in the cart and checked the cart. Chats
   without a project run sandboxed commands without asking, and a site served in the Linux sandbox opens in the user's browser (ADR 0088).
-  Everyday jobs, 22 runs each: ramharness 36 s and 20.5 k tokens, Claude Code 41 s and 70.1 k, OpenCode 45 s and 33.3 k; all passed.
+  Everyday jobs, 22 runs each: ramharness 36 s and 20.5 k tokens, Claude Code 41 s and 70.1 k, OpenCode 45 s and 33.3 k; 20 of 22 right each,
+  where the two misses were one unfair check (sorting a file named README), mended since.
+- On 26 harder bugs, once each (v0.6.2): 15 solved with 41.6 M tokens, OpenCode 12 with 78.8 M, Claude Code 11 with 73.0 M.
+- Tried and dropped: steps without a thought after a step that only looked something up. Two or four in a row: 11 of 14 bugs and 238 and 248 s
+  a run, without them 12 of 14 and 230 s.
+- A remedy that names a tool not loaded yet loads it. A model told to use `browser` had installed a browser of its own.
+- The gateway of the benchmarks lost calls when its queue file was locked: such a run waited for hours.
