@@ -376,9 +376,9 @@ async fn session_start_pre_compact_and_notification_hooks_run() {
     let post: serde_json::Value = serde_json::from_str(post.trim()).expect("json");
     assert_eq!(post["hook_event_name"], "PostCompact");
     assert!(
-        post["compact_summary"]
-            .as_str()
-            .is_some_and(|summary| summary.ends_with("SUMMARY: read a.txt.")),
+        post["compact_summary"].as_str().is_some_and(
+            |summary| summary.ends_with("SUMMARY: read a.txt.\n\nFiles read so far: a.txt")
+        ),
         "{post}"
     );
     let end = std::fs::read_to_string(workspace.path().join("end.json")).expect("end.json");

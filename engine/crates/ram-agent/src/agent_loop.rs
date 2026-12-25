@@ -2608,6 +2608,10 @@ impl AgentLoop {
             summary = compact::plain_summary(messages, &plan);
         }
         let mut summary = compact::with_said(messages, &plan, &summary);
+        if let Some(files) = compact::files(messages, &plan, self.dispatcher.workspace().root()) {
+            summary.push_str("\n\n");
+            summary.push_str(&files);
+        }
         // The todo list lives in tool-call arguments the summary replaces;
         // carry it in the logged summary so replay rebuilds the same text.
         // A list in the kept steps is still visible and is not repeated.

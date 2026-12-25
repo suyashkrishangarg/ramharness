@@ -139,7 +139,7 @@ An agent that runs in Claude Code wrote this list from its own long session, in 
 
 | What happens | ramharness |
 |---|---|
-| After a summary it gets the newest messages word for word, the state of Git, the files it had read, and the background work that still runs | Newest steps, the user's messages and running jobs: yes. Git's state and the list of files: only if the summary names them |
+| After a summary it gets the newest messages word for word, the state of Git, the files it had read, and the background work that still runs | Newest steps, the user's messages, running jobs, and the files changed and read (ADR 0081): yes. Git's state: only if the summary names it |
 | A refused action comes with the reason and with "take another way if it does something else, but do not get the same thing done by a detour", and to go on with the rest | A reason and a remedy, without the difference between another way and a detour |
 | What the user types during the work arrives with the next result | Yes (ADR 0049) |
 | It hears that a command was slow, and to run independent checks at the same time | No |

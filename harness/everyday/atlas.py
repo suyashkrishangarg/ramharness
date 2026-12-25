@@ -14,6 +14,7 @@ import os
 import random
 import re
 import subprocess
+import sys
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -24,7 +25,9 @@ REPOS = ("secdev/scapy", "paperless-ngx/paperless-ngx", "foxcpp/maddy", "drakkan
 ROWS = "https://datasets-server.huggingface.co/rows?dataset=ArtificialAnalysis%2FSWE-Atlas-QnA-AA&config=default&split=test&offset={}&length=100"
 STORE = Path(os.environ.get("ATLAS_STORE", Path.home() / ".cache" / "ramharness-atlas"))
 FETCHING = Lock()
+# ATLAS_JUDGE=later keeps the answers and judges none; `python atlas.py <out>...` judges them afterwards.
 JUDGE = os.environ.get("ATLAS_JUDGE", "thinkingmachines/inkling-2-small")
+LATER = "not judged yet"
 
 ASK = """You check an answer to a question about a codebase against a list of criteria written by experts.
 For each criterion decide only this: is what it states present in the answer? Meaning counts, not wording.
@@ -82,13 +85,15 @@ def judged(prompt: str) -> str:
 def grade(row: dict):
     criteria = [(re.sub(r"^\d+(\.\d+)*:\s*", "", item["title"]).strip(), item["annotations"]["type"].startswith("negative")) for item in json.loads(row["rubric"])]
 
-    def check(reply: str, folder: Path) -> list[str]:
+    def check(reply: str, folder: Path | None, now: bool = False) -> list[str]:
+        if JUDGE == "later" and not now:
+            return [LATER]
         if not reply.strip():
             return [f"{n}: no answer" for n in range(1, len(criteria) + 1)]
         prompt = ASK.format(question=row["prompt"], answer=reply, criteria="\n".join(f"{n}. {text}" for n, (text, _) in enumerate(criteria, 1)))
 
         def vote(_: int) -> dict | None:
-            for tried in range(9):
+            for tried in range(4):
                 try:
                     found = json.loads(re.findall(r"\{[^{}]*\}", judged(prompt))[-1])
                     return {n: bool(found[str(n)]) for n in range(1, len(criteria) + 1)}
@@ -118,3 +123,29 @@ def tasks() -> list[dict]:
         check, count = grade(row)
         made.append(dict(id=f"{row['repository_url'].split('/')[1]}-{row['task_id'][-4:]}", group="atlas", judge=False, files=source(row), check=check, criteria=count, turns=[row["prompt"]]))
     return made
+
+
+def judge_later(outs: list[Path]) -> None:
+    """Judges what has no verdict yet, from the recordings, and keeps the verdicts in <out>/<harness>/verdicts.json."""
+    from run import reply_in
+
+    checks = {task["id"]: task["check"] for task in tasks()}
+    for folder in (path for out in outs for path in sorted(out.iterdir()) if path.is_dir()):
+        kept = folder / "verdicts.json"
+        verdicts = json.loads(kept.read_text(encoding="utf-8")) if kept.exists() else {}
+        for log in sorted(folder.glob("*.1.log")):
+            name = log.name.removesuffix(".1.log")
+            task = name.removeprefix(f"{folder.name}-").rsplit("-", 1)[0]
+            if name in verdicts or task not in checks:
+                continue
+            try:
+                verdicts[name] = checks[task](reply_in(folder.name, log.read_text(encoding="utf-8", errors="replace")), None, now=True)
+            except RuntimeError as err:
+                print(f"ERROR {name}: {err}", flush=True)
+                continue
+            kept.write_text(json.dumps(verdicts, indent=1), encoding="utf-8")
+            print(f"{'FAIL' if verdicts[name] else 'PASS'} {name}: {len(verdicts[name])} not met", flush=True)
+
+
+if __name__ == "__main__":
+    judge_later([Path(out) for out in sys.argv[1:]])

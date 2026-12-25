@@ -7,6 +7,8 @@
 //! [`ram_core::apply_summary`] rebuilds the same list on replay, so the
 //! model-visible-iff-logged invariant holds.
 
+use std::path::Path;
+
 use ram_core::summary_notice;
 
 use crate::model::ChatMessage;
@@ -300,6 +302,88 @@ pub fn with_said(messages: &[ChatMessage], plan: &Plan, summary: &str) -> String
     format!("{SAID}{}{HAPPENED}{summary}", said.join("\n---\n"))
 }
 
+/// Start the lists of files a summary ends with.
+const CHANGED: &str = "Files changed so far: ";
+const READ: &str = "Files read so far: ";
+/// Most files in each list; the newest stay.
+const MOST_FILES: usize = 25;
+
+/// The files the summarized steps changed and read, from the calls
+/// themselves and from the lists of an earlier summary. A model that writes
+/// the summary forgets some, and one it forgot is changed a second time or
+/// left out of the last check. `None` when there were none.
+pub fn files(messages: &[ChatMessage], plan: &Plan, root: &Path) -> Option<String> {
+    let mut changed: Vec<String> = Vec::new();
+    let mut read: Vec<String> = Vec::new();
+    // The newest mention counts.
+    let add = |list: &mut Vec<String>, path: &str| {
+        list.retain(|known| known != path);
+        list.push(path.to_string());
+    };
+    let went = &messages[1..plan.keep_at];
+    for message in went {
+        if message.role == ChatRole::User && message.content.contains(SUMMARY_START) {
+            for line in message.content.lines() {
+                for (start, list) in [(CHANGED, &mut changed), (READ, &mut read)] {
+                    if let Some(paths) = line.strip_prefix(start) {
+                        paths.split(", ").for_each(|path| add(list, path));
+                    }
+                }
+            }
+        }
+        for call in &message.tool_calls {
+            let list = match call.name.as_str() {
+                "edit" | "write" => &mut changed,
+                "read" => &mut read,
+                _ => continue,
+            };
+            let Some(path) = serde_json::from_str::<serde_json::Value>(&call.arguments)
+                .ok()
+                .and_then(|arguments| Some(arguments.get("path")?.as_str()?.to_string()))
+            else {
+                continue;
+            };
+            let worked = went
+                .iter()
+                .find(|answer| answer.tool_call_id.as_deref() == Some(&call.id))
+                .is_some_and(|answer| {
+                    if call.name == "read" {
+                        !is_refusal(&answer.content)
+                    } else {
+                        ["edited ", "created ", "wrote "]
+                            .iter()
+                            .any(|done| answer.content.starts_with(done))
+                    }
+                });
+            if worked {
+                let short = Path::new(&path).strip_prefix(root).map_or_else(
+                    |_| path.clone(),
+                    |inside| inside.to_string_lossy().replace('\\', "/"),
+                );
+                add(list, short.trim_start_matches("./"));
+            }
+        }
+    }
+    read.retain(|path| !changed.contains(path));
+    let lines: Vec<String> = [(CHANGED, changed), (READ, read)]
+        .into_iter()
+        .filter(|(_, list)| !list.is_empty())
+        .map(|(start, list)| {
+            let newest = &list[list.len().saturating_sub(MOST_FILES)..];
+            format!("{start}{}", newest.join(", "))
+        })
+        .collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// Whether a result is an error: those start with a code, as in
+/// `not_found: no such file`.
+fn is_refusal(result: &str) -> bool {
+    result.split_once(": ").is_some_and(|(code, _)| {
+        !code.is_empty() && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+    })
+}
+
 /// Applies a summary to the live messages exactly as
 /// [`ram_core::apply_summary`] applies it to the logged history.
 pub fn apply(messages: &mut Vec<ChatMessage>, plan: &Plan, summary: &str) {
@@ -510,6 +594,49 @@ mod tests {
         assert!(summary.len() < ALL_SAID_BYTES + 200);
         assert!(summary.contains("\n0 x") || summary.contains(&format!("{SAID}0 x")));
         assert!(summary.contains("---\n28 x"));
+    }
+
+    #[test]
+    fn the_files_worked_on_outlive_every_summary() {
+        let root = std::env::temp_dir().join("shop");
+        let work = |id: &str, tool: &str, path: &str, result: &str| {
+            let mut pair = step(id);
+            pair[0].tool_calls[0].name = tool.to_string();
+            pair[0].tool_calls[0].arguments = serde_json::json!({ "path": path }).to_string();
+            pair[1].content = result.to_string();
+            pair
+        };
+        let inside = root.join("src").join("a.rs");
+        let mut messages = vec![ChatMessage::system("sys"), ChatMessage::user("fix it")];
+        messages.extend(work("1", "read", &inside.to_string_lossy(), "1\tfn a() {}"));
+        messages.extend(work("2", "read", "b.rs", "1\tfn b() {}"));
+        messages.extend(work("3", "read", "gone.rs", "not_found: no such file"));
+        messages.extend(work(
+            "4",
+            "edit",
+            "src/a.rs",
+            "edited src/a.rs: 1 replacement(s)",
+        ));
+        messages.extend(work("5", "edit", "b.rs", "invalid_arguments: no match"));
+        messages.extend(work("6", "read", "z.rs", "1\tkept"));
+        let plan = super::plan(&messages, 1).expect("plan");
+        let listed = files(&messages, &plan, &root).expect("files");
+        assert_eq!(
+            listed,
+            "Files changed so far: src/a.rs\nFiles read so far: b.rs"
+        );
+        // The next summary carries them on, and adds what came after.
+        apply(&mut messages, &plan, &format!("Goal: fix.\n\n{listed}"));
+        messages.extend(work("7", "write", "new.rs", "created new.rs (3 bytes)"));
+        messages.extend(work("8", "read", "y.rs", "1\tkept"));
+        let plan = super::plan(&messages, 1).expect("plan");
+        assert_eq!(
+            files(&messages, &plan, &root).expect("files"),
+            "Files changed so far: src/a.rs, new.rs\nFiles read so far: b.rs, z.rs"
+        );
+        let nothing = conversation();
+        let plan = super::plan(&nothing, 1).expect("plan");
+        assert_eq!(files(&nothing, &plan, &root), None);
     }
 
     #[test]
