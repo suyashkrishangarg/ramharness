@@ -1192,14 +1192,55 @@ fn setup_hooks_run_for_init_only_and_maintenance() {
     assert!(!output.status.success(), "run still needs a prompt");
 }
 
+/// A provider that refuses keys with "wrong" in them and complains about the
+/// missing messages to the others.
+fn provider_that_checks_keys() -> String {
+    let server = tiny_http::Server::http("127.0.0.1:0").expect("bind");
+    let address = server.server_addr().to_ip().expect("an IP listener");
+    std::thread::spawn(move || {
+        for request in server.incoming_requests() {
+            let wrong = request.headers().iter().any(|header| {
+                header.field.equiv("Authorization") && header.value.as_str().contains("wrong")
+            });
+            let (status, body) = if wrong {
+                (401, "Incorrect API key")
+            } else {
+                (400, "messages is empty")
+            };
+            let answer = tiny_http::Response::from_string(body).with_status_code(status);
+            let _ = request.respond(answer);
+        }
+    });
+    format!("http://{address}/v1")
+}
+
+#[test]
+fn a_key_that_its_provider_refuses_is_not_saved() {
+    let home = tempfile::tempdir().expect("tempdir");
+    let output = ramharness()
+        .env("RAMHARNESS_USER_HOME", home.path())
+        .env("RAMHARNESS_GEMINI_BASE_URL", provider_that_checks_keys())
+        .env_remove("GEMINI_API_KEY")
+        .args(["keys", "add", "gemini"])
+        .write_stdin("a-wrong-key-dddd\n")
+        .output()
+        .expect("keys runs");
+    assert!(!output.status.success());
+    let said = stderr(&output);
+    assert!(said.contains("gemini does not accept this key"), "{said}");
+    assert!(!said.contains("a-wrong-key"), "{said}");
+}
+
 /// A made-up key in a home of its own, so the entry is not one a person uses.
 #[cfg(windows)]
 #[test]
 fn a_saved_key_is_listed_by_its_end_and_removed() {
     let home = tempfile::tempdir().expect("tempdir");
+    let provider = provider_that_checks_keys();
     let keys = |args: &[&str], typed: &str| {
         let output = ramharness()
             .env("RAMHARNESS_USER_HOME", home.path())
+            .env("RAMHARNESS_GEMINI_BASE_URL", &provider)
             .env_remove("GEMINI_API_KEY")
             .arg("keys")
             .args(args)
