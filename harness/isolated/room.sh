@@ -24,7 +24,9 @@ socat -t 60 "UNIX-LISTEN:$sock,fork,mode=600" "TCP:127.0.0.1:$port" & doors=$!
 ip netns exec "$ns" socat -t 60 "TCP-LISTEN:$port,bind=127.0.0.1,fork,reuseaddr" "UNIX-CONNECT:$sock" & doors="$doors $!"
 for _ in $(seq 50); do [ -S "$sock" ] && ip netns exec "$ns" ss -ltn | grep -q ":$port " && break; sleep 0.1; done
 export USER=bench LOGNAME=bench WORK=$work HERE=$here
-ip netns exec "$ns" unshare --mount --propagation private --pid --fork --kill-child --mount-proc bash -c '
+# One script of an agent once took all the memory and ended every run on the machine.
+systemd-run --quiet --scope --unit="room-$n-$$" -p MemoryMax=3G -p MemorySwapMax=512M -p CPUQuota=400% -p TasksMax=2000 -p OOMPolicy=continue \
+  ip netns exec "$ns" unshare --mount --propagation private --pid --fork --kill-child --mount-proc bash -c '
   set -e
   mount --bind "$WORK.room/tmp" /tmp; mount --bind "$WORK.room/home" /home/bench
   own=$(mktemp -d /run/own.XXXX); mount --bind "$WORK" "$own"

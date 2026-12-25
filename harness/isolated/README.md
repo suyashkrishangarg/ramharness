@@ -14,7 +14,8 @@ Any disposable Linux machine will do. This is the one used here, a WSL distribut
    Only root may read the tasks and the results: they hold the answers.
 5. Check as `bench`: no Windows files under `/mnt`, no `sudo`, `/srv/bench/*.json` cannot be read, the router does not answer.
 
-Each agent runs in a room of its own (`room.sh`): its own network, `/tmp`, home and processes. Before that, one agent found the Go
+Each agent runs in a room of its own (`room.sh`): its own network, `/tmp`, home and processes. It gets at most 3 GB of memory and
+four processors. Before that, one agent found the Go
 download of another in `/tmp`, and two needed the same port.
 
 Other agents run with every permission. For tasks that build or start a project, run ramharness with `--full-access` too: its sandbox
@@ -23,5 +24,6 @@ keeps commands off the internet, so the others could install a compiler and it c
 The runner is root and holds the API keys, which arrive on standard input. Agents, and tests of code they changed, run as `bench` without
 any key. After each run everything that was started for it is ended, and the result says how many processes had been left (`left_running`).
 
-WSL switches a distribution off when no window is attached to it, so keep a session open during a run.
+WSL switches a distribution off when no window is attached to it, so keep a session open during a run, and start the run with
+`systemd-run` so that it does not end with that session.
 WSL distributions share one kernel. This stops accidents, which is what agents cause; it is not a wall against an attacker.
