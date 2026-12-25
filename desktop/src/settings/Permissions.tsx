@@ -53,15 +53,6 @@ export function Permissions() {
   const rules = useCli<{ rules: { decision?: string; rule?: string; source?: string; entry?: string }[]; notes: string[] }>(['permissions']);
   return (
     <Page title="Permissions" lead="What the agent may do without asking. Each chat can change its mode from the composer.">
-      {s.projects.length > 0 && (
-        <Section title="Trusted folders" lead="In a trusted folder the agent may run commands, such as tests and builds, and load the project's hooks, plugins and connectors.">
-          {s.projects.map((p) => (
-            <Row key={p.path} title={p.name} desc={p.path}>
-              <Switch on={p.trusted === true} onChange={(x) => void s.setTrust(p.path, x)} />
-            </Row>
-          ))}
-        </Section>
-      )}
       <Section title="New chats">
         <Row title="Mode" desc={MODES.find((m) => m.id === v.permissionMode)?.desc}>
           <select className="select" value={v.permissionMode} onChange={(e) => s.update({ permissionMode: e.target.value as PermissionMode })}>
@@ -84,6 +75,15 @@ export function Permissions() {
           <Switch on={v.checkpoints} onChange={(x) => s.update({ checkpoints: x })} />
         </Row>
       </Section>
+      {s.projects.length > 0 && (
+        <Section title="Trusted folders" lead="In a trusted folder the agent may run commands, such as tests and builds, and load the project's hooks, plugins and connectors.">
+          {s.projects.map((p) => (
+            <Row key={p.path} title={p.name} desc={p.path}>
+              <Switch on={p.trusted === true} onChange={(x) => void s.setTrust(p.path, x)} />
+            </Row>
+          ))}
+        </Section>
+      )}
       <ToolRules />
       <Section title="Rules from settings files" action={<button className="icon-btn sm" title="Read again" onClick={rules.reload}><Icon.Retry size={13} /></button>}>
         {!rules.data ? <Loading error={rules.error} /> : rules.data.rules.length === 0 ? (

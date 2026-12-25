@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { type SettingsPage, useStore } from '../lib/store';
 import { useDismiss } from '../components/common';
+import { Guard } from '../components/Guard';
 import * as Icon from '../components/icons';
 import { About, Shortcuts } from './About';
 import { findSettings } from './find';
@@ -96,6 +97,7 @@ export function Settings() {
           <Icon.X size={17} />
         </button>
         <div className="page" ref={body}>
+          <Guard on={page}>
           {page === 'general' && <General />}
           {page === 'models' && <Models />}
           {page === 'keys' && <Providers />}
@@ -105,6 +107,7 @@ export function Settings() {
           {page === 'engine' && <Engine />}
           {page === 'shortcuts' && <Shortcuts />}
           {page === 'about' && <About />}
+          </Guard>
         </div>
       </div>
     </div>

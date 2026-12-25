@@ -65,6 +65,8 @@ export async function saveKey(name: string, key: string): Promise<void> {
 function Keys({ name, provider, onChange }: { name: string; provider: string; onChange: () => void }) {
   const [saved, setSaved] = useState<string[]>([]);
   const [val, setVal] = useState('');
+  // The box shows once it is asked for: a page of empty boxes reads like a form to fill in.
+  const [adding, setAdding] = useState(false);
   const load = useCallback(() => void native.secretList(name).then(setSaved, () => setSaved([])), [name]);
   useEffect(load, [load]);
   const after = (said: string) => {
@@ -79,6 +81,7 @@ function Keys({ name, provider, onChange }: { name: string; provider: string; on
     if (!val.trim()) return;
     void run(native.secretAdd(name, val), saved.length ? `Another ${provider} key added` : `${provider} key saved`);
     setVal('');
+    setAdding(false);
   };
   return (
     <div className="keys">
@@ -88,8 +91,12 @@ function Keys({ name, provider, onChange }: { name: string; provider: string; on
           <button className="icon-btn sm" title={`Remove ${saved.length > 1 ? 'this key' : `the ${provider} key`}`} onClick={() => void run(native.secretDrop(name, i), `${provider} key removed`)}><Icon.X size={12} /></button>
         </span>
       ))}
-      <input className="input" type="password" autoComplete="off" aria-label={`${provider} key`} placeholder={saved.length ? 'Add another key' : 'Paste key'} value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+      {!adding ? (
+        <button className="btn sm" aria-label={`Add a key for ${provider}`} onClick={() => setAdding(true)}><Icon.Plus size={13} /> {saved.length ? 'Another key' : 'Add key'}</button>
+      ) : <>
+      <input className="input" type="password" autoComplete="off" autoFocus onBlur={() => !val.trim() && setAdding(false)} aria-label={`${provider} key`} placeholder={saved.length ? 'Add another key' : 'Paste key'} value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
       <button className={`btn sm ${val ? 'primary' : ''}`} disabled={!val.trim()} onClick={add}>{saved.length ? 'Add' : 'Save'}</button>
+      </>}
     </div>
   );
 }

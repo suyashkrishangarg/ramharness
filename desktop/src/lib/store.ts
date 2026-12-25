@@ -1076,6 +1076,14 @@ export class Store {
     this.emit();
   }
 
+  /** Opens a new chat with `text` in its box, for the person to finish. */
+  startChat(text: string): void {
+    this.newChat();
+    const chat = this.active();
+    if (chat) chat.draft = text;
+    this.emit();
+  }
+
   async openSession(sessionId: string): Promise<void> {
     const existing = this.openChat(sessionId);
     if (existing) {

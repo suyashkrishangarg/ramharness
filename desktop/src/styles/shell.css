@@ -15,6 +15,9 @@
 button.title:hover, button.title.open { background: var(--hover); }
 .topbar .title input { width: 340px; max-width: 40vw; border: 0; outline: 0; background: var(--sunk); border-radius: var(--r-xs); padding: 2px 6px; user-select: text; }
 .topbar .spacer { align-self: stretch; }
+.topbar .btn.ghost { color: var(--muted); }
+.topbar .btn.ghost:hover, .topbar .btn.ghost.on { color: var(--text); }
+.topbar .btn.ghost.on { background: var(--press); }
 .nav { display: flex; gap: 2px; flex: none; }
 
 .win-controls { position: fixed; z-index: 50; top: 0; right: 0; height: var(--bar-h); display: flex; }

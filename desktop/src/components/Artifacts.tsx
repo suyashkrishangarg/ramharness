@@ -10,6 +10,7 @@ import { stills } from '../lib/stills';
 import { type Chat, type LibraryEntry, libraryKey, store, useStore } from '../lib/store';
 import { CopyButton, Markdown, confirmAction, relativeDay } from './common';
 import * as Icon from './icons';
+import { LOOSE_STARTERS } from './starters';
 
 const Mermaid = lazy(() => import('./Mermaid'));
 
@@ -285,7 +286,7 @@ export function Library() {
       <div className="page-inner page">
         <h1>Library</h1>
         <p className="lead">Pages, drawings, diagrams and documents your chats made. Opening one opens its chat beside it.</p>
-        <div className="page-tools">
+        {s.library.length > 0 && <div className="page-tools">
           <input className="input" placeholder="Search the library" value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="seg small">
             <button className={!kind ? 'on' : ''} aria-pressed={!kind} onClick={() => setKind('')}>All</button>
@@ -293,12 +294,15 @@ export function Library() {
               <button key={k} className={kind === k ? 'on' : ''} aria-pressed={kind === k} onClick={() => setKind(k)}>{KIND_NAMES[k]}s</button>
             ))}
           </div>
-        </div>
+        </div>}
         {!list.length && (
           <div className="blank">
             <Icon.Library size={26} />
             <b>{s.library.length ? 'Nothing matches' : 'Nothing here yet'}</b>
             <span>{s.library.length ? 'Try another word or kind.' : 'Ask for a page, a diagram or a document and it is kept here.'}</span>
+            {!s.library.length && <div className="starters">
+              {LOOSE_STARTERS.map((f) => <button key={f.label} onClick={() => s.startChat(f.prompt)}><f.icon size={15} /> <span>{f.label}</span></button>)}
+            </div>}
           </div>
         )}
         <div className="library-grid">

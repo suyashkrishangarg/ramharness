@@ -7,23 +7,12 @@ import { Menu } from './Menu';
 import { ApprovalCard, QuestionCard } from './Prompts';
 import { Scene } from './Scene';
 import { Setup } from './Setup';
+import { LOOSE_STARTERS, STARTERS } from './starters';
 import { ChatTitle } from './Sidebar';
 import { blockedByTrust, blockedOffline } from '../lib/transcript';
 import { Thread } from './Thread';
 import { chatEntries } from './chat-actions';
 import * as Icon from './icons';
-
-const STARTERS = [
-  { icon: Icon.Book, label: 'Explain this project', prompt: 'Give me a tour of this project: what it does, how it is laid out, and where the main entry points are.' },
-  { icon: Icon.Tasks, label: 'Fix failing tests', prompt: 'Run the test suite, find what fails, and fix it. Tell me what you changed.' },
-  { icon: Icon.Eye, label: 'Review my changes', prompt: '/review' },
-];
-/** For a chat without a folder. */
-const LOOSE_STARTERS = [
-  { icon: Icon.Window, label: 'Make a page or tool', prompt: 'Make a small web page I can keep: ' },
-  { icon: Icon.Flow, label: 'Draw a diagram', prompt: 'Draw a diagram of ' },
-  { icon: Icon.File, label: 'Write a document', prompt: 'Help me write ' },
-];
 
 function greeting(): string {
   const h = new Date().getHours();
@@ -56,13 +45,13 @@ function ChatBar({ chat }: { chat: Chat }) {
           )}
         </>
       ) : (
-        <span className="crumb">{chat.temporary ? 'Temporary chat' : ''}</span>
+        <span className="crumb" />
       )}
       {id && title && chat.temporary && <span className="tag" title="It is deleted when you open another chat">Temporary</span>}
       <span className="spacer" data-tauri-drag-region />
       {!id && !chat.busy && (
         <button
-          className={`icon-btn ${chat.temporary ? 'on' : ''}`}
+          className={`btn sm ghost ${chat.temporary ? 'on' : ''}`}
           title={chat.temporary ? 'Keep this chat' : 'Temporary chat: not listed, and deleted when you open another one'}
           aria-pressed={chat.temporary}
           onClick={() => {
@@ -70,7 +59,7 @@ function ChatBar({ chat }: { chat: Chat }) {
             s.emit();
           }}
         >
-          <Icon.Hourglass size={17} />
+          <Icon.Hourglass size={14} /> Temporary
         </button>
       )}
       {chat.project && !s.rightPanel && (
