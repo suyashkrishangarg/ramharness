@@ -471,7 +471,10 @@ fn python_venv_dirs(workspace: &Path, venv: &Path) -> Vec<PathBuf> {
         let (key, value) = line.split_once('=')?;
         (key.trim() == "home").then(|| PathBuf::from(value.trim()))
     });
-    let Some(base) = base.and_then(|home| dunce::canonicalize(home).ok()) else {
+    let Some(named) = base else {
+        return Vec::new();
+    };
+    let Ok(base) = dunce::canonicalize(&named) else {
         return Vec::new();
     };
     let install = if base.join("python.exe").is_file() && base.join("Lib").join("os.py").is_file() {
@@ -493,7 +496,20 @@ fn python_venv_dirs(workspace: &Path, venv: &Path) -> Vec<PathBuf> {
     if workspace.starts_with(&install) || home.is_some_and(|home| home.starts_with(&install)) {
         return Vec::new();
     }
+    // uv names its Pythons by a link (`cpython-3.12` to `cpython-3.12.4`), and
+    // the environment's `python` leads through it: without the link there is
+    // no Python in the sandbox. It opens nothing but the same installation.
+    let alias = named.parent().filter(|alias| {
+        cfg!(unix)
+            && alias.is_absolute()
+            && *alias != install
+            && !alias.starts_with(workspace)
+            && !alias.components().any(|part| part.as_os_str() == "..")
+            && dunce::canonicalize(alias).is_ok_and(|real| real == install)
+    });
+    let alias = alias.map(Path::to_path_buf);
     let mut dirs = vec![install];
+    dirs.extend(alias);
     if !workspace.starts_with(venv) && !venv.starts_with(workspace) {
         dirs.push(dunce::canonicalize(venv).unwrap_or_else(|_| venv.to_path_buf()));
     }
@@ -1033,6 +1049,17 @@ mod tests {
         std::fs::write(unix.join("bin").join("python3"), "").expect("exe");
         std::fs::write(unix.join("lib").join("python3.12").join("os.py"), "").expect("os.py");
         assert_eq!(names(&unix.join("bin")), vec![unix.clone()]);
+
+        // uv's short name for it comes along; one the agent could turn does not.
+        #[cfg(unix)]
+        {
+            let alias = root.join("short");
+            std::os::unix::fs::symlink(&unix, &alias).expect("link");
+            assert_eq!(names(&alias.join("bin")), vec![unix.clone(), alias]);
+            let own = workspace.join("short");
+            std::os::unix::fs::symlink(&unix, &own).expect("link");
+            assert_eq!(names(&own.join("bin")), vec![unix]);
+        }
 
         // A folder of secrets is not a Python, whatever the file says.
         let secrets = root.join(".ssh");
