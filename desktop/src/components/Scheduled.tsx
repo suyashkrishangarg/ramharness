@@ -143,7 +143,8 @@ export function Scheduled() {
             );
           })}
         </div>}
-        {!editing && !s.schedules.length && (
+        {!editing && !s.schedules.length && (<>
+          <p className="ideas-title">Nothing is scheduled yet. Start from an example:</p>
           <div className="ideas">
             {IDEAS.map((idea) => (
               <button key={idea.name} onClick={() => setEditing(blank(idea))}>
@@ -153,7 +154,7 @@ export function Scheduled() {
               </button>
             ))}
           </div>
-        )}
+        </>)}
       </div>
     </div>
   );

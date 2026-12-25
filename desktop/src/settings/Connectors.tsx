@@ -55,8 +55,8 @@ export function Connectors() {
     });
   };
   return (
-    <Page title="Connectors" lead="MCP servers give the agent tools from other apps and services. Servers you add here go in ~/.ramharness/mcp.json and work in the terminal too.">
-      <Section title="Your servers" action={<button className="btn sm" aria-expanded={adding} onClick={() => setAdding(!adding)}><Icon.Plus size={13} /> Add server</button>}>
+    <Page title="Connectors" lead="Let the agent work with other apps and services, such as your issue tracker or notes. Connectors are MCP servers; yours are kept in ~/.ramharness/mcp.json and work in the terminal too.">
+      <Section title="Your connectors" action={<button className="btn sm" aria-expanded={adding} onClick={() => setAdding(!adding)}><Icon.Plus size={13} /> Add your own</button>}>
         {adding && (
           <form className="source" onSubmit={(e) => { e.preventDefault(); add(); }}>
             <input autoFocus className="input name" aria-label="Name" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />
@@ -65,7 +65,7 @@ export function Connectors() {
           </form>
         )}
         {!servers.data ? <Loading error={servers.error} /> : servers.data.servers.length === 0 && !adding ? (
-          <Row title="No servers yet" desc="Add one, or pick from the directory below." />
+          <Row title="No connectors yet" desc="Pick one below, or add your own." />
         ) : (
           servers.data.servers.map((sv) => (
             <div className="list-item" key={sv.name}>

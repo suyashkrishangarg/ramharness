@@ -30,7 +30,7 @@ export const INDEX: { page: SettingsPage; where: string; file: string; titles: s
   },
   { page: 'memory', where: 'Memory', file: 'Memory', titles: ['Let the agent keep notes|remember', 'Added to the system prompt|instructions personal agents.md'] },
   { page: 'usage', where: 'Usage', file: 'Usage', titles: ['Usage|tokens limit cost'] },
-  { page: 'connectors', where: 'Plugins', file: 'Connectors', titles: ['Your servers|mcp tools', 'Directory|mcp add'] },
+  { page: 'connectors', where: 'Plugins', file: 'Connectors', titles: ['Your connectors|mcp servers tools', 'Directory|mcp add'] },
   { page: 'plugins', where: 'Plugins', file: 'Plugins', titles: ['Plugins|marketplace extensions', 'Your plugins'] },
   { page: 'skills', where: 'Plugins', file: 'Addons', titles: ['Skills'] },
   { page: 'commands', where: 'Plugins', file: 'Addons', titles: ['Commands|slash'] },

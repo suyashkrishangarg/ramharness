@@ -193,7 +193,7 @@ export function Plugins() {
       const found = await store.cliJson<{ plugins: Offer[] }>(['plugins', 'look', where], true);
       fresh.add(where);
       keep(where, () => found.plugins);
-      if (found.plugins.length === 1 && asked.current === where) setOpen(found.plugins[0].name);
+      if (again && found.plugins.length === 1 && asked.current === where) setOpen(found.plugins[0].name);
     } catch (e) {
       if (asked.current === where && !known) setError(plain(e));
     }
@@ -245,7 +245,7 @@ export function Plugins() {
   const mineList = (added.data?.plugins ?? []).filter(has);
 
   return (
-    <Page title="Plugins" lead="Bundles of skills, commands, subagents, hooks and servers in Claude Code's plugin format. They work in the terminal too.">
+    <Page title="Plugins" lead="Teach the agent new things. A plugin can bring skills, commands, subagents, hooks and connectors; Claude Code's plugins work here, and in the terminal too.">
       <div className="page-tools">
         <input className="input" aria-label="Search plugins" placeholder="Search plugins" value={filter} onChange={(e) => setFilter(e.target.value)} />
         <button className="btn" aria-expanded={own} onClick={() => setOwn(!own)}><Icon.Plus size={14} /> Add your own</button>

@@ -393,7 +393,7 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
   };
 
   const addEntries = (): (MenuEntry | false)[] => [
-    { label: 'Add files or images', icon: Icon.Paperclip, kbd: 'Ctrl U', run: () => fileInput.current?.click() },
+    { label: 'Add files or images', icon: Icon.Paperclip, kbd: 'Ctrl+U', run: () => fileInput.current?.click() },
     !!navigator.mediaDevices?.getDisplayMedia && {
       label: 'Take a screenshot',
       icon: Icon.Camera,
@@ -406,7 +406,7 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
     { label: 'Commands and skills', icon: Icon.Slash, kbd: '/', run: () => insert('/') },
     'line',
     { label: 'Research a topic', icon: Icon.Search, run: () => { if (!s.allowNetwork) store.update({ allowNetwork: true }); setText((t) => `/research ${t}`); ta.current?.focus(); } },
-    { label: 'Internet for commands', icon: Icon.Globe, on: s.allowNetwork, run: () => store.update({ allowNetwork: !s.allowNetwork }) },
+    { label: 'Let commands use the internet', icon: Icon.Globe, on: s.allowNetwork, run: () => store.update({ allowNetwork: !s.allowNetwork }) },
     {
       label: 'More',
       icon: Icon.Dots,
