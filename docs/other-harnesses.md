@@ -113,6 +113,10 @@ bases, with the same model, step by step.
   once. Ours wrote into the database, and looked for the reason of a failed login for about 100 steps. One question, so a hint and no proof.
 - **Ours repeats a round in pieces.** Stop, start, try, wait and read were four calls, ten times over; one command does it.
 - **Clearing old outputs is not what costs us.** Little is read again.
+- **The size of a step is not the difference.** One long run looked as if ours read, edited and built in smaller bites. Over 69 recordings
+  (25, 24 and 20) it does not hold: 1.16, 1.18 and 1.16 calls per step, and 66, 74 and 62 steps per run. So the prompt stays as it is.
+- **A few long runs cost most.** The dearest fifth of the runs took 65% of our tokens and 54% of OpenCode's. Our four dearest were the four
+  questions that need a running server, which is where ADR 0080 helps, if it does. The runs that show it are under way.
 
 What papers of the last months measured, and what we make of it:
 
