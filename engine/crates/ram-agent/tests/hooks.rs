@@ -288,7 +288,9 @@ async fn session_start_pre_compact_and_notification_hooks_run() {
             .expect("dispatcher"),
     );
     let mut profile =
-        Profile::build(ProfileKind::Standard, workspace.path(), &shells).with_context_window(1700);
+        Profile::build(ProfileKind::Standard, workspace.path(), &shells).with_context_window(700);
+    // The real prompt names the folder, so its length is another on each computer.
+    profile.system_prompt = "Do the task.".to_string();
     profile.clear_tool_outputs_at = None;
     profile.compact_at = Some(0.5);
     profile.keep_steps_on_compact = 1;

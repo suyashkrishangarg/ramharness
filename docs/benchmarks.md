@@ -46,8 +46,9 @@ round of three readings.
 
 - **Everyday tasks with a right or wrong answer** have not improved: 46 of 56 over four models, v0.5.0 48 and OpenCode 47. The same model gave
   14 of 14 on one build and 10 on the next, which was nearly the same, so this set cannot tell them apart.
-- **Questions about large code bases** (six of SWE-Atlas QnA, one run each): v0.6.0 met 56 of 80 points, an earlier build 58. The runs of the others
-  that finished are too few to compare; several hit the time limit of 15 minutes. Some questions need programs this computer does not have.
+- **Questions about large code bases** (six of SWE-Atlas QnA, one run each) are not better than in an earlier build of ours: 56 of 80 points, 58 before.
+  OpenCode met 38 and Claude Code 26, but mostly because five of their twelve runs hit the limit of 15 minutes, on a computer that was busy with
+  other runs. Some questions need programs this computer does not have. So take this as unfinished.
 - **Slides, video, animation and 3D** are not measured yet: NVIDIA's service for pictures was down.
 
 ## v0.5.0: real bugs in sympy and django
