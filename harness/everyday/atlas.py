@@ -88,7 +88,7 @@ def grade(row: dict):
         prompt = ASK.format(question=row["prompt"], answer=reply, criteria="\n".join(f"{n}. {text}" for n, (text, _) in enumerate(criteria, 1)))
 
         def vote(_: int) -> dict | None:
-            for tried in range(4):
+            for tried in range(9):
                 try:
                     found = json.loads(re.findall(r"\{[^{}]*\}", judged(prompt))[-1])
                     return {n: bool(found[str(n)]) for n in range(1, len(criteria) + 1)}
