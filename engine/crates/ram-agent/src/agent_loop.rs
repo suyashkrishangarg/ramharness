@@ -1710,15 +1710,17 @@ impl AgentLoop {
                 if !running.is_empty() && !guards.jobs_reminded {
                     guards.jobs_reminded = true;
                     let message = format!(
-                        "[jobs] Still running: {}. Wait for them with job_output (wait_secs), stop them with job_stop, or say in your reply that they are still running.",
+                        "[jobs] Still running: {}. The user has your reply above. If it needs their result, wait with job_output (wait_secs); stop what is of no more use with job_stop. Then write only what to add to the reply, such as what still runs, and do not repeat it.",
                         running.join(", ")
                     );
+                    guards.answered = Some(whole);
                     note("jobs", message, &mut messages, &events, &cancel).await?;
                     continue;
                 }
                 // A message the user sent during the last step is answered
                 // in this turn; with none, steering closes here.
                 if let Some(text) = steerable.as_ref().and_then(crate::steer::Running::finish) {
+                    guards.answered = None;
                     note("steer", text, &mut messages, &events, &cancel).await?;
                     continue;
                 }
@@ -1734,6 +1736,14 @@ impl AgentLoop {
                         return Err(CoreError::Cancelled);
                     }
                 }
+                // What came after the reminder adds to the reply; only a
+                // reply as long as the first one stands in its place.
+                let whole = match guards.answered.take() {
+                    Some(first) if whole.len() < first.len() => {
+                        format!("{}\n\n{}", first.trim_end(), whole.trim_start())
+                    }
+                    _ => whole,
+                };
                 if stop_continues < MAX_STOP_HOOK_CONTINUES
                     && let Some(hooks) = self.hooks_for(HookEvent::Stop, None)
                 {
@@ -3799,6 +3809,8 @@ struct TurnGuards {
     programs: bool,
     /// Whether the model was reminded of running jobs before finishing.
     jobs_reminded: bool,
+    /// The reply that was finished when that reminder came.
+    answered: Option<String>,
     /// How often in a row the model was asked to go on after an empty reply.
     empty_nudges: u32,
     /// Whether the model was told that a reply was a tool call written as text.

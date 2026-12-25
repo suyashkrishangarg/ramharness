@@ -223,6 +223,21 @@ async fn finishing_with_a_running_job_gets_one_reminder() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn what_follows_the_reminder_adds_to_the_reply() {
+    let (shell, command) = slow(20_000, "never-read");
+    let start = json!({"command": command, "run_in_background": true}).to_string();
+    let answer = "The queue holds a signed payload: {\"func\": \"consume_file\"}.";
+    let (_, message) = turn(vec![
+        tools(vec![call("b1", shell, &start)]),
+        text_reply(answer),
+        tools(vec![call("s1", "job_stop", r#"{"id":"job-1"}"#)]),
+        text_reply("The server is stopped."),
+    ])
+    .await;
+    assert_eq!(message, format!("{answer}\n\nThe server is stopped."));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_running_command_shows_its_output_so_far() {
     // Prints at once, then keeps running: the line must be readable before
     // the command ends.
