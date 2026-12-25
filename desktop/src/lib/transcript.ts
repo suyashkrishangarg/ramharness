@@ -24,6 +24,15 @@ export function blockedByTrust(items: Item[]): string | null {
   return null;
 }
 
+/** The last command of the newest turn that failed because the sandbox keeps commands offline. */
+export function blockedOffline(items: Item[]): string | null {
+  for (let i = items.length - 1; i >= 0 && items[i].kind !== 'user'; i--) {
+    const it = items[i];
+    if (it.kind === 'tool' && it.offline) return it.id;
+  }
+  return null;
+}
+
 /** What to say when a reply did not end on its own (`finish_reason` on `model.call`). */
 export function cutShort(finishReason: unknown): string | null {
   switch (finishReason) {
@@ -69,6 +78,8 @@ export type Item =
       status: ToolStatus;
       output: string;
       change?: ToolChange;
+      /** The sandbox kept this command off the internet. */
+      offline?: boolean;
       startedAt?: number;
       endedAt?: number;
     }
@@ -383,6 +394,8 @@ export class Transcript {
                 ? 'denied'
                 : 'interrupted';
         const output = plainOutput(str(p.output ?? p.error ?? p.reason));
+        // Looked for before the output is cut to size.
+        if (output.includes('The sandbox of this session keeps commands off the internet')) item.offline = true;
         item.output = output.length > OUTPUT_LIMIT ? output.slice(0, OUTPUT_LIMIT) + '\n…' : output;
         item.endedAt = at;
         this.stepAt = at ?? 0;

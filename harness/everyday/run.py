@@ -157,7 +157,7 @@ def run(args) -> None:
 
     def one(job) -> None:
         trial, task, harness = job
-        wait_for_room()
+        wait_for_room(harness)
         try:
             result = attempt(args, gateway, harness, task, trial)
         except Exception as err:  # noqa: BLE001 - one broken task must not end the run
@@ -297,6 +297,7 @@ def main() -> None:
     r.add_argument("--suite", choices=["everyday", "fresh", "media", "atlas"], default="everyday", help="fresh: writing nobody tuned on; media: slides, video, animation, 3D; atlas: questions about codebases")
     r.add_argument("--limit", type=int, default=900, help="seconds one run may take, waiting for its turn not counted")
     r.add_argument("--full-access", action="store_true", help="ramharness without its sandbox, as the others always run")
+    r.add_argument("--variant", type=Path, help="a ramharness variant file, to compare settings; not for comparing harnesses")
     r.add_argument("--only", nargs="*", default=[], help="tasks or groups")
     r.add_argument("--out", type=Path, required=True)
     j = sub.add_parser("judge")
@@ -317,7 +318,6 @@ def main() -> None:
     if args.what == "run":
         if why := needs_isolation(args.harness, args.suite):
             parser.error(why)
-        args.variant = None
         args.exe = dict(e.split("=", 1) for e in args.exe)
     {"run": run, "judge": judge, "report": report}[args.what](args)
 

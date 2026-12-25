@@ -104,8 +104,10 @@ def free_memory() -> float:
 STARTING = Lock()
 
 
-def wait_for_room(need: float = 3.0) -> None:
+def wait_for_room(harness: str) -> None:
     """One more agent on a full computer slows them all down, or ends them."""
+    # ramharness itself takes some 11 MB, the others up to 800.
+    need = 1.0 if harness == "ramharness" else 3.0
     with STARTING:
         for _ in range(120):
             if free_memory() >= need:
@@ -540,7 +542,7 @@ def run(args) -> None:
 
     def one(job) -> None:
         trial, task, harness = job
-        wait_for_room()
+        wait_for_room(harness)
         try:
             result = attempt(args, gateway, harness, task, trial)
         except Exception as err:  # noqa: BLE001 - one broken task must not end the run

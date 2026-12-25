@@ -640,9 +640,16 @@ export class Store {
     if (sig !== this.signature) {
       this.signature = sig;
       if ('enginePath' in patch) void this.locateEngine();
-      void this.renewEngines();
+      this.renewing = this.renewEngines();
     }
     this.emit();
+  }
+  private renewing: Promise<void> = Promise.resolve();
+
+  /** Lets commands use the internet, from the next message on. */
+  async allowInternet(): Promise<void> {
+    this.update({ allowNetwork: true });
+    await this.renewing;
   }
 
   /** Whether any chat has a turn running. */
@@ -722,9 +729,9 @@ export class Store {
   }
 
   /** The blocked call after which the user chose to leave the folder untrusted. */
-  trustLeft = '';
-  leaveTrust(call: string): void {
-    this.trustLeft = call;
+  cardLeft = '';
+  leaveCard(call: string): void {
+    this.cardLeft = call;
     this.emit();
   }
 

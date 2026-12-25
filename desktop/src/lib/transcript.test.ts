@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Transcript, blockedByTrust, lineDiff, summarize, type EngineEvent } from './transcript';
+import { Transcript, blockedByTrust, blockedOffline, lineDiff, summarize, type EngineEvent } from './transcript';
 import { splitParts } from './genui';
 
 let seq = 0;
@@ -148,6 +148,17 @@ describe('Transcript', () => {
     t.apply(ev('turn.started', { turn_id: 'u', prompt: 'never mind' }, 2));
     t.apply(ev('tool.denied', { turn_id: 'u', call_id: 'e', tool: 'pwsh', reason: 'policy' }, 3));
     expect(blockedByTrust(t.items)).toBeNull();
+  });
+
+  it('finds a command the sandbox kept offline, in the newest turn only', () => {
+    const t = new Transcript();
+    const note = '[ramharness] The sandbox of this session keeps commands off the internet; the computer itself may be online.';
+    t.apply(ev('turn.started', { turn_id: 't', prompt: 'install it' }, 0));
+    t.apply(ev('tool.failed', { turn_id: 't', call_id: 'd', tool: 'pwsh', output: `${'x\n'.repeat(200_000)}${note}` }, 1));
+    t.apply(ev('tool.completed', { turn_id: 't', call_id: 'e', tool: 'pwsh', output: 'fine' }, 2));
+    expect(blockedOffline(t.items)).toBe(t.items.at(-2)!.id);
+    t.apply(ev('turn.started', { turn_id: 'u', prompt: 'never mind' }, 3));
+    expect(blockedOffline(t.items)).toBeNull();
   });
 
   it('shows a denied call that never started', () => {

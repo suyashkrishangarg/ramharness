@@ -8,7 +8,7 @@ import { ApprovalCard, QuestionCard } from './Prompts';
 import { Scene } from './Scene';
 import { Setup } from './Setup';
 import { ChatTitle } from './Sidebar';
-import { blockedByTrust } from '../lib/transcript';
+import { blockedByTrust, blockedOffline } from '../lib/transcript';
 import { Thread } from './Thread';
 import { chatEntries } from './chat-actions';
 import * as Icon from './icons';
@@ -142,11 +142,13 @@ export function ChatView() {
   };
   const project = s.projectAt(chat.project);
   const blocked = project?.trusted === false && !chat.busy ? blockedByTrust(chat.transcript.items) : null;
+  const offline = !s.settings.allowNetwork && !chat.busy && !blocked ? blockedOffline(chat.transcript.items) : null;
   const cards = (
     <div className="cards">
       {!s.exe && <EngineCard />}
       {project && project.trusted === undefined && <TrustCard path={project.path} name={project.name} />}
-      {project && blocked && s.trustLeft !== chat.key + blocked && <BlockedCard chat={chat} path={project.path} name={project.name} call={blocked} />}
+      {project && blocked && s.cardLeft !== chat.key + blocked && <BlockedCard chat={chat} path={project.path} name={project.name} call={blocked} />}
+      {offline && s.cardLeft !== chat.key + offline && <OfflineCard chat={chat} call={offline} />}
       {chat.approvals.map((a) => <ApprovalCard key={a.id} chat={chat} a={a} />)}
       {chat.questions.map((q) => <QuestionCard key={q.id} chat={chat} q={q} />)}
     </div>
@@ -226,7 +228,25 @@ function BlockedCard({ chat, path, name, call }: { chat: Chat; path: string; nam
       <p>You have not trusted this folder, so the agent could not run anything in it. It can still read and edit files.</p>
       <div className="acts">
         <button className="btn primary" onClick={() => void go()}>Trust and continue</button>
-        <button className="btn" onClick={() => store.leaveTrust(chat.key + call)}>Leave it off</button>
+        <button className="btn" onClick={() => store.leaveCard(chat.key + call)}>Leave it off</button>
+      </div>
+    </div>
+  );
+}
+
+/** Says that a command had no internet, and turns it on right there. */
+function OfflineCard({ chat, call }: { chat: Chat; call: string }) {
+  const go = async () => {
+    await store.allowInternet();
+    await store.send(chat, 'Commands can use the internet now. Please continue.');
+  };
+  return (
+    <div className="ask-card" role="alert">
+      <div className="h">A command needed the internet</div>
+      <p>The sandbox keeps commands offline, so nothing could be downloaded or installed. Allowing it applies to all chats; you can turn it off in Settings, under Permissions.</p>
+      <div className="acts">
+        <button className="btn primary" onClick={() => void go()}>Allow and continue</button>
+        <button className="btn" onClick={() => store.leaveCard(chat.key + call)}>Stay offline</button>
       </div>
     </div>
   );
