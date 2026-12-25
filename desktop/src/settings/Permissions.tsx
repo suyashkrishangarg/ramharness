@@ -52,7 +52,7 @@ export function Permissions() {
   const v = s.settings;
   const rules = useCli<{ rules: { decision?: string; rule?: string; source?: string; entry?: string }[]; notes: string[] }>(['permissions']);
   return (
-    <Page title="Permissions" lead="What the agent may do without asking. Each chat can change its mode from the composer.">
+    <Page title="Permissions" lead="What the agent may do without asking. Each chat can change its mode in the message box.">
       <Section title="New chats">
         <Row title="Mode" desc={MODES.find((m) => m.id === v.permissionMode)?.desc}>
           <select className="select" value={v.permissionMode} onChange={(e) => s.update({ permissionMode: e.target.value as PermissionMode })}>
@@ -62,7 +62,7 @@ export function Permissions() {
         <Row title="Plan first" desc="New chats start in plan mode: read, then propose.">
           <Switch on={v.planByDefault} onChange={(x) => s.update({ planByDefault: x })} />
         </Row>
-        <Row title="Network" desc="Let commands use the internet and open any page without asking. Searching the web, and reading what a search found, always works.">
+        <Row title="Internet" desc="Let commands use the internet and open any page without asking. Searching the web, and reading what a search found, always works.">
           <Switch on={v.allowNetwork} onChange={(x) => s.update({ allowNetwork: x })} />
         </Row>
         <Row title="Computer use" desc="Offer a tool that takes screenshots and uses the mouse and keyboard on this desktop, outside the sandbox. A Mac asks you to allow it; Linux needs an X11 session.">
@@ -71,7 +71,7 @@ export function Permissions() {
         <Row title="Images for every model" desc="Offer the image viewer even when the model's name does not say it reads images.">
           <Switch on={v.vision} onChange={(x) => s.update({ vision: x })} />
         </Row>
-        <Row title="Checkpoints" desc="Snapshot files before each turn changes them, so a turn can be undone.">
+        <Row title="Undo for file changes" desc="Keep a copy of the files before each turn changes them, so you can put them back.">
           <Switch on={v.checkpoints} onChange={(x) => s.update({ checkpoints: x })} />
         </Row>
       </Section>

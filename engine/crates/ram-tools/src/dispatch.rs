@@ -1358,7 +1358,7 @@ fn plain_errors(stderr: &str) -> String {
 const NETWORK_IS_OFF: &str = "[ramharness] The sandbox of this session keeps commands off the internet; the computer \
      itself may be online. Nothing can be downloaded or installed, so do not look for a way around it. Do what \
      works without it, and tell the user what they can turn on for the rest: `--allow-network` in the terminal, \
-     Settings > Permissions > Network in the app.\n";
+     Settings > Permissions > Internet in the app.\n";
 
 /// Whether a program says it could not look up or reach a host.
 fn missed_the_network(output: &str) -> bool {

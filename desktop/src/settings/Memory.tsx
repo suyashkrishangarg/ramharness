@@ -10,8 +10,13 @@ export function Memory() {
   const v = s.settings;
   const p = s.activeProject;
   return (
-    <Page title="Memory" lead="What the agent knows before you say anything. AGENTS.md (and CLAUDE.md) files are read from the project root down, then the project's memory file.">
-      <Section title="Auto memory">
+    <Page title="Memory" lead="What the agent knows before you say anything: your instructions, the project's AGENTS.md or CLAUDE.md files, and its notes.">
+      <Section title="Your instructions">
+        <Row stack title="For every chat" desc="How you like it to work and write. Applies to chats this app starts.">
+          <textarea className="textarea" rows={5} defaultValue={v.appendSystemPrompt} onBlur={(e) => s.update({ appendSystemPrompt: e.target.value })} placeholder="e.g. Reply in British English. Prefer small commits." />
+        </Row>
+      </Section>
+      <Section title="What it learns">
         <Row title="Let the agent keep notes" desc="It saves what it learns about a project with its memory tool, under ~/.ramharness/projects.">
           <Switch on={v.autoMemory} onChange={(x) => s.update({ autoMemory: x })} />
         </Row>
@@ -24,11 +29,6 @@ export function Memory() {
       ) : (
         <Section><Row title="Open a project" desc="Its instruction and memory files show here." /></Section>
       )}
-      <Section title="Extra instructions for every chat">
-        <Row stack title="Added to the system prompt" desc="Applies to chats this app starts.">
-          <textarea className="textarea" rows={5} defaultValue={v.appendSystemPrompt} onBlur={(e) => s.update({ appendSystemPrompt: e.target.value })} placeholder="e.g. Reply in British English. Prefer small commits." />
-        </Row>
-      </Section>
     </Page>
   );
 }

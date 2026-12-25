@@ -220,6 +220,9 @@ export function Providers() {
   return (
     <Page title="Providers" lead="Where models come from. Keys are kept in this computer's credential store, never in a file. The ramharness terminal and VS Code extension use the same ones.">
       <ChatGpt />
+      <Section title="Ready to use" lead="Paste a key and its models are there. With more than one key for a provider, the next one takes over when a key reaches its limit. raminfer and Ollama need no key.">
+        {builtIn.map((k) => <KeyRow key={k.name} k={k} stored={!!stored[k.name]} inEnv={!!env[k.name]} onChange={load} />)}
+      </Section>
       <Section title="Your own" lead="Any server that speaks the OpenAI Chat Completions API, in the cloud or on this computer." action={form === null && <button className="btn sm" onClick={() => setForm('')}><Icon.Plus size={13} /> Add a provider</button>}>
         {form === '' && <ServerForm onDone={() => setForm(null)} />}
         {servers.map((p) => form === p.name ? <ServerForm key={p.name} of={p} onDone={() => setForm(null)} /> : (
@@ -230,9 +233,6 @@ export function Providers() {
           </Row>
         ))}
         {!servers.length && form === null && <Row title="None yet" desc="Groq, DeepSeek, Mistral, LM Studio, your company's gateway and others." />}
-      </Section>
-      <Section title="Built in" lead="With more than one key for a provider, the next one takes over when a key reaches its limit. raminfer and Ollama need no key.">
-        {builtIn.map((k) => <KeyRow key={k.name} k={k} stored={!!stored[k.name]} inEnv={!!env[k.name]} onChange={load} />)}
       </Section>
       <Section title="Web search" lead="Works without a key, through Exa and then DuckDuckGo. The services you add here are asked when those fail or find nothing.">
         {SEARCH.map((k) => <KeyRow key={k.name} k={k} stored={!!stored[k.name]} inEnv={!!env[k.name]} onChange={load} />)}

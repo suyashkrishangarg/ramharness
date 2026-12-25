@@ -77,7 +77,7 @@ export function General() {
             <button className={v.sendKey === 'ctrl-enter' ? 'on' : ''} aria-pressed={v.sendKey === 'ctrl-enter'} onClick={() => s.update({ sendKey: 'ctrl-enter' })}>{keys('Ctrl+Enter')}</button>
           </div>
         </Row>
-        <Row title="Generative UI" desc="Let the agent answer with charts, tables, choices and forms where they help.">
+        <Row title="Charts and forms in replies" desc="Let the agent answer with charts, tables, choices and forms where they help.">
           <Switch on={v.generativeUi} onChange={(x) => s.update({ generativeUi: x })} />
         </Row>
         <Row title="Steps in a chat" desc="What you see of the agent's work once it is done. While it works you see the last steps.">

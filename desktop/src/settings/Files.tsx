@@ -57,7 +57,7 @@ export function TextFile({ path, title, desc }: { path: string; title: string; d
   return (
     <Section title={title}>
       <Row stack title={<code style={{ fontFamily: 'var(--mono)', fontSize: 12.5 }}>{path}</code>} desc={desc}>
-        <textarea className="textarea" rows={9} value={text} onChange={(e) => setText(e.target.value)} placeholder="Empty" />
+        <textarea className="textarea" rows={9} value={text} onChange={(e) => setText(e.target.value)} placeholder="Nothing written yet. For example: how to build and test, and what to leave alone." />
         <div className="save-bar">
           <button className="btn sm primary" disabled={text === saved} onClick={async () => {
             await native.writeText(path, text);
