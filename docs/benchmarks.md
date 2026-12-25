@@ -44,8 +44,10 @@ round of three readings.
 
 ## v0.6.0: where it does not lead
 
-- **Everyday tasks with a right or wrong answer** have not improved: 46 of 56 over four models, v0.5.0 48 and OpenCode 47. The same model gave
+- **Everyday tasks with a right or wrong answer** have not improved: 46 of 56 over four models with 1.77 M tokens, v0.5.0 48 and OpenCode 47. The same model gave
   14 of 14 on one build and 10 on the next, which was nearly the same, so this set cannot tell them apart.
+- **The check of figures without a source** (ADR 0077) shows no gain in total: 38 of 48 texts passed with it, 39 without (four tasks, three models).
+  A summary of visitor numbers went from 6 of 9 to 9 of 9, reading two papers from 9 of 15 to 7 of 15, and the other two lost one each.
 - **Questions about large code bases** (six of SWE-Atlas QnA, one run each) are not better than in an earlier build of ours: 56 of 80 points, 58 before.
   OpenCode met 38 and Claude Code 26, but mostly because five of their twelve runs hit the limit of 15 minutes, on a computer that was busy with
   other runs. Some questions need programs this computer does not have. So take this as unfinished.

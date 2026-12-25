@@ -1,6 +1,6 @@
 ## What's new in v0.6.0
 
-This release is about work you can rely on: more bugs fixed for good, and texts whose figures and claims hold.
+This release is about work you can rely on: more bugs fixed for good, and texts whose figures and claims are checked.
 
 **On 16 real bugs nobody had tuned on**, all with Nemotron 3.5 Super VL 120B, one run each:
 
@@ -14,9 +14,9 @@ This release is about work you can rely on: more bugs fixed for good, and texts 
 
 Every harness ran on the same model with the same files and words. This does not show how Claude Code does with Claude. On everyday tasks with a right or wrong answer ramharness and OpenCode are level. [All numbers, and where we do not lead](https://github.com/suyashkrishangarg/ramharness/blob/main/docs/benchmarks.md).
 
-**Texts that are true**
+**Texts that are checked**
 
-- **Figures need a source.** When a report holds numbers that are in no file and no output the agent saw, it is told which, and calculates them before you read them. One small model got every total of a sales report wrong in its first draft, ten times out of ten. Asked about it, it corrected the total and each region every time.
+- **Figures need a source.** When a report holds numbers that are in no file and no output the agent saw, it is told which, and calculates them before you read them. It is a safety net, not a proof: a small model corrected the totals of its sales report each time it was asked, but still named the wrong best month in one of five. Over four tasks as many texts passed with the check as without (38 and 39 of 48).
 - **Big claims are checked.** "In every month", "the lowest", "despite fewer sales": such sentences are named once, and the agent holds them against the data.
 - **It knows how long its text is,** so "at most 150 words" needs no second try.
 - **A question gets a whole answer:** each thing you asked, with the code, output or line that shows it. Replies about changes stay short.
