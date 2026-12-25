@@ -1,4 +1,27 @@
-## What's new in v0.6.2
+## What's new in v0.6.3
+
+This release is about the first minutes with the app, and about answers that stay whole.
+
+**Answers stay whole**
+
+- **A full answer is no longer replaced by a shorter one.** When something the agent started still ran at the end, it was reminded, wrote its answer again in short, and only that one counted. What it says after the reminder is now added to the answer.
+
+**A wrong key is found at once**
+
+- **A key is tried before it is saved**, in the app and with `ramharness keys add`. Some providers list their models for any key, so a wrong one looked fine until the first chat. The check uses nothing up.
+
+**When something goes wrong**
+
+- Errors say what happened in plain words: no internet, no credit left, trouble at the provider.
+- **Try again** or **Continue** stands next to the error. Continue goes on from where the agent stopped, so the work done so far is kept.
+
+**Settings in plainer words**
+
+- The ready providers come first, and so do your own instructions, under Memory.
+- Scheduled says that its examples are examples. Plugins and Connectors say what they are for.
+- "Network" is now "Internet", "Checkpoints" is "Undo for file changes", and "Generative UI" is "Charts and forms in replies".
+
+## From v0.6.2
 
 This release is about long work: a server the agent starts stays up, and long chats forget less.
 
@@ -18,39 +41,6 @@ This release is about long work: a server the agent starts stays up, and long ch
 **The first start is clearer**
 
 - The start screen says "Connect a model to start" and tells you which providers are free to try and what their limits are like. The same words stand in Settings, under Providers.
-
-## From v0.6.1, the same day
-
-This release is about what gets in the way: programs the sandbox hid, work that ended without an answer, and settings that were hard to find.
-
-**On 20 real bugs nobody had tuned on**, all with Nemotron 3.5 Super VL 120B, three runs each:
-
-| | v0.6.1 | v0.6.0 | v0.5.0 | OpenCode 2.6.7 | Claude Code 2.1.358 |
-|---|---|---|---|---|---|
-| Solved, of 60 | 54 | 55 | 53 | 55 | 54 |
-| Tokens | 23.7 M | 27.6 M | 23.0 M | 39.0 M | 76.2 M |
-
-All five fix about the same number. ramharness needs 39% fewer tokens than OpenCode for it. One run of Claude Code took 28.1 M; its other 59 took 48.1 M. Against our own older versions this is no clear step: the 14% fewer tokens than v0.6.0 may be luck, and v0.5.0 needed about as few. Every harness ran on the same model, so this does not show how Claude Code does with Claude.
-
-**Commands find what you have**
-
-- **Programs from winget work in the sandbox.** An agent on Windows used to say that ffmpeg was missing when you had installed it.
-- **Python environments made by uv work on Linux and macOS.** `.venv/bin/python` ended in "No such file", and the agent went looking for a way around it.
-- **No internet is said plainly.** When the sandbox keeps a command offline, the agent hears so at once, does what works without it, and tells you which setting changes it.
-- **The desktop app asks right there.** When a command needed the internet, a card offers "Allow and continue".
-
-**It knows when to stop**
-
-- **Tests that pass with the change in are named once per edit,** so the agent replies instead of checking the same thing again.
-- **A very long turn ends with an answer.** The last step is kept for a reply that says what was found and what is still open. It used to end in the middle of the work.
-- When a test run could not start, the agent is told how your project runs its tests; and at the first failing test, how to tell an old failure from its own.
-
-**The desktop app is easier to find your way in**
-
-- **Providers** is a short list. The box for a key appears when you press Add key.
-- **Permissions** starts with what the agent may do in new chats; the folders you trust come after it.
-- **An empty library** offers three things to begin with.
-- The button for a temporary chat has its name on it.
 
 ## Install (Windows 10/11, x64)
 
