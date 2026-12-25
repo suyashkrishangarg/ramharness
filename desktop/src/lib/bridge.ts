@@ -100,6 +100,14 @@ export function relativeTo(root: string, path: string): string {
   return root && same ? full.slice(base.length) : path;
 }
 
+/** `path` for one line of text: from `root`, else its last three parts, so that a long one
+ * loses its start and not the file's name. */
+export function shortPath(root: string, path: string): string {
+  const seen = relativeTo(root, path);
+  const parts = seen.split(/[\\/]/).filter(Boolean);
+  return /^([a-z]:[\\/]|[\\/])/i.test(seen) && parts.length > 4 ? `…/${parts.slice(-3).join('/')}` : seen;
+}
+
 export function baseName(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? path;

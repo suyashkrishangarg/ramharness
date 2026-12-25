@@ -89,6 +89,7 @@ input, textarea, [contenteditable] { user-select: text; }
 .tag.bad { color: color-mix(in srgb, var(--del) 88%, var(--ink)); background: var(--del-bg); }
 .tag.ok { color: color-mix(in srgb, var(--add) 88%, var(--ink)); background: var(--add-bg); }
 .stat-add, .stat-del { font: 12px var(--mono); }
+.stats { flex: none; white-space: nowrap; }
 .stat-add { color: var(--add); }
 .stat-del { color: var(--del); }
 

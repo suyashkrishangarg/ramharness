@@ -247,8 +247,8 @@ function TrustCard({ path, name }: { path: string; name: string }) {
     <div className="ask-card" role="dialog" aria-label="Trust this folder">
       <div className="h">Do you trust the files in {name}?</div>
       <p>
-        Trusting lets the agent run commands here, such as tests and builds, and load this folder's hooks, plugins and
-        connectors. Without trust it can still read and edit files. You can change this in Settings.
+        Trust lets the agent run commands here, and starts this folder's own hooks, plugins and connectors.
+        Trust only what you know. Without it, the agent can still read and edit files.
       </p>
       <div className="acts">
         <button className="btn primary" onClick={() => void store.setTrust(path, true)}>Trust this folder</button>

@@ -1,4 +1,4 @@
-import { relativeTo } from './bridge';
+import { relativeTo, shortPath } from './bridge';
 import { describe, expect, it } from 'vitest';
 import { collect, dress } from './artifacts';
 import { artifactBlocks, splitParts } from './genui';
@@ -53,6 +53,15 @@ describe('relativeTo', () => {
     ['/home/x', '/home/x/a.ts', 'a.ts'],
     ['/home/x', 'cargo test', 'cargo test'],
   ])('%s and %s', (root, path, want) => expect(relativeTo(root, path)).toBe(want));
+});
+
+describe('shortPath', () => {
+  it.each([
+    ['C:\\code\\app', 'C:\\code\\app\\src\\deep\\er\\still\\a.ts', 'src/deep/er/still/a.ts'],
+    ['C:\\code\\app', 'D:\\work\\other\\src\\lib\\a.ts', '…/src/lib/a.ts'],
+    ['/home/x', '/etc/hosts', '/etc/hosts'],
+    ['/home/x', 'cargo test --workspace', 'cargo test --workspace'],
+  ])('%s and %s', (root, path, want) => expect(shortPath(root, path)).toBe(want));
 });
 
 describe('dress', () => {

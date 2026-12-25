@@ -3,7 +3,7 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { hasParts, splitParts } from '../lib/genui';
 import { type Item } from '../lib/transcript';
 import { diffStats, summarize } from '../lib/transcript';
-import { relativeTo } from '../lib/bridge';
+import { relativeTo, shortPath } from '../lib/bridge';
 import type { Chat } from '../lib/store';
 import { store } from '../lib/store';
 import { MANAGE_USAGE, modelName } from '../lib/models';
@@ -127,9 +127,9 @@ function ToolRow({ t, root, defaultOpen }: { t: ToolItem; root: string; defaultO
       <button className="tool-row" onClick={() => setOpen(!open)} aria-expanded={open}>
         {t.status === 'running' ? <span className="spin" /> : <I size={15} className="ic" />}
         {!said && <span className="name">{toolLabel(t.tool, t.status === 'running' ? 'doing' : notDone(t) ? 'todo' : 'did')}{typeof t.args?.pattern === 'string' && ' for'}</span>}
-        <span className={`sum ${said ? 'said' : ''}`} title={t.summary}>{said || (t.args ? summarize(t.tool, t.args, (path) => relativeTo(root, path)) : relativeTo(root, t.summary))}</span>
+        <span className={`sum ${said ? 'said' : ''}`} title={t.summary}>{said || (t.args ? summarize(t.tool, t.args, (path) => shortPath(root, path)) : shortPath(root, t.summary))}</span>
         {stats && (stats.add > 0 || stats.del > 0) && (
-          <span>
+          <span className="stats">
             <span className="stat-add">+{stats.add}</span> <span className="stat-del">−{stats.del}</span>
           </span>
         )}
