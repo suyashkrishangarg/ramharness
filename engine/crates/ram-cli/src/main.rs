@@ -450,9 +450,8 @@ struct ListArgs {
 
 #[derive(Debug, clap::Args)]
 struct RunArgs {
-    /// What to do, in quotes. Text piped in is added to it. (`chat`: an
-    /// optional first message.)
-    #[arg(required = true)]
+    /// What to do, in quotes. Text piped in is added to it, or is it. (`chat`:
+    /// an optional first message.)
     prompt: Option<String>,
 
     #[command(flatten)]
@@ -1200,26 +1199,13 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-/// Parses the command line; `chat`'s prompt is optional.
+/// Parses the command line.
 fn parse_cli<I, T>(args: I) -> Result<TopCli, clap::Error>
 where
     I: IntoIterator<Item = T>,
     T: Into<std::ffi::OsString> + Clone,
 {
-    use clap::CommandFactory;
-    use clap::FromArgMatches;
-    let command = TopCli::command()
-        .mut_subcommand("chat", |chat| {
-            chat.mut_arg("prompt", |prompt| prompt.required(false))
-        })
-        .mut_subcommand("run", |run| {
-            run.mut_arg("prompt", |prompt| {
-                // Without one, it comes through a pipe or `run` says so.
-                prompt.required(false)
-            })
-        });
-    let matches = command.try_get_matches_from(args)?;
-    TopCli::from_arg_matches(&matches)
+    TopCli::try_parse_from(args)
 }
 
 fn clap_exit(err: &clap::Error) -> std::process::ExitCode {

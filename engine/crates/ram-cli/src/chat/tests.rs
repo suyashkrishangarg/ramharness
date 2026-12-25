@@ -459,11 +459,12 @@ fn a_custom_status_replaces_the_built_in_line() {
 }
 
 #[test]
-fn chat_takes_an_optional_prompt_and_run_still_needs_one() {
+fn chat_and_run_take_an_optional_prompt() {
     let cli = crate::parse_cli(["ramharness", "chat", "--provider", "echo"]).expect("chat parses");
     assert!(matches!(cli.command, crate::Command::Chat(args) if args.prompt.is_none()));
-    let err = crate::parse_cli(["ramharness", "run"]).expect_err("run needs a prompt");
-    assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    // Without one it comes through a pipe, or `run` says that it is missing.
+    let cli = crate::parse_cli(["ramharness", "run"]).expect("run parses");
+    assert!(matches!(cli.command, crate::Command::Run(args) if args.prompt.is_none()));
 }
 
 /// The whole loop against a real server with the echo provider: a first

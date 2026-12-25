@@ -70,6 +70,10 @@ pub struct Variant {
     pub keep_recent_steps: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output_share: Option<f64>,
+    /// How many steps in a row may go without a long thought
+    /// ([`Profile::quick_steps`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quick_steps: Option<u32>,
 }
 
 impl Variant {
@@ -207,6 +211,9 @@ impl Variant {
         }
         if let Some(share) = self.max_output_share {
             profile.max_output_share = share;
+        }
+        if let Some(steps) = self.quick_steps {
+            profile.quick_steps = steps;
         }
         Ok(profile)
     }

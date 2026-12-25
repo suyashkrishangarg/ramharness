@@ -341,6 +341,14 @@ impl Sampling {
         self.0.get("effort").and_then(Value::as_str)
     }
 
+    /// The same without a thought before the answer.
+    pub(crate) fn unthinking(&self) -> Self {
+        let mut quick = self.clone();
+        quick.0.insert("effort".to_string(), json!("off"));
+        quick.0.remove("thinking_budget");
+        quick
+    }
+
     /// With the next lower effort, or without one when the model takes no
     /// level near it.
     pub(crate) fn lower_effort(&self) -> Self {

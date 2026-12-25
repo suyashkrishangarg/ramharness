@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "swe"))
 from gateway import Gateway, Pace  # noqa: E402
 from run import HARNESSES, command_for, end_leftovers, needs_isolation, new_folder, remove, say, start_agent, stay_awake, stop_tree, wait_for_room, without_keys  # noqa: E402
 import atlas  # noqa: E402
+import daily  # noqa: E402
 import fresh  # noqa: E402
 import media  # noqa: E402
 from tasks import TASKS, decoded, words  # noqa: E402
@@ -143,7 +144,7 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
 
 def run(args) -> None:
     stay_awake()
-    suite = {"everyday": lambda: TASKS, "fresh": lambda: fresh.TASKS, "media": lambda: media.TASKS, "atlas": atlas.tasks}[args.suite]()
+    suite = {"everyday": lambda: TASKS, "fresh": lambda: fresh.TASKS, "daily": lambda: daily.TASKS, "media": lambda: media.TASKS, "atlas": atlas.tasks}[args.suite]()
     tasks = [t for t in suite if not args.only or t["id"] in args.only or t["group"] in args.only]
     settings = json.loads(args.settings)
     data = {}
@@ -214,7 +215,7 @@ def judge(args) -> None:
     scores = json.loads(kept.read_text(encoding="utf-8")) if kept.exists() else {}
     jobs = []
     here = [h for h in HARNESSES if (args.out / h / "results.json").exists()]
-    for task in (t for t in [*TASKS, *fresh.TASKS] if t["judge"]):
+    for task in (t for t in [*TASKS, *fresh.TASKS, *daily.TASKS] if t["judge"]):
         for trial in range(1, args.trials + 1):
             files = {h: args.out / h / f"{h}-{task['id']}-{trial}.txt" for h in here}
             if all(f.exists() for f in files.values()):
@@ -294,7 +295,7 @@ def main() -> None:
     r.add_argument("--jobs", type=int, default=2, help="agents at once")
     r.add_argument("--parallel", type=int, default=2, help="model calls at once, of all agents together")
     r.add_argument("--per-minute", type=int, default=24, help="model calls a minute, of all agents together")
-    r.add_argument("--suite", choices=["everyday", "fresh", "media", "atlas"], default="everyday", help="fresh: writing nobody tuned on; media: slides, video, animation, 3D; atlas: questions about codebases")
+    r.add_argument("--suite", choices=["everyday", "fresh", "daily", "media", "atlas"], default="everyday", help="fresh: writing nobody tuned on; daily: small jobs nobody tuned on; media: slides, video, animation, 3D; atlas: questions about codebases")
     r.add_argument("--limit", type=int, default=900, help="seconds one run may take, waiting for its turn not counted")
     r.add_argument("--full-access", action="store_true", help="ramharness without its sandbox, as the others always run")
     r.add_argument("--variant", type=Path, help="a ramharness variant file, to compare settings; not for comparing harnesses")

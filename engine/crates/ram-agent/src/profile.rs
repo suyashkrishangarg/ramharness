@@ -130,6 +130,9 @@ pub struct Profile {
     pub plan_mode: bool,
     /// The session ends with this turn's reply, as in `ramharness run`.
     pub one_turn: bool,
+    /// How many steps in a row may be taken without a long thought: each only
+    /// after a step that just looked something up, and never the last one.
+    pub quick_steps: u32,
     /// When set, the only tools offered, external ones included (a custom
     /// subagent's `tools` list; see [`Profile::with_only_tools`]).
     pub only_tools: Option<Vec<String>>,
@@ -276,6 +279,7 @@ impl Profile {
             skills: crate::skills::Skills::default(),
             plan_mode: false,
             one_turn: false,
+            quick_steps: 0,
             only_tools: None,
             sees_images: false,
             image_tool_barred: false,
