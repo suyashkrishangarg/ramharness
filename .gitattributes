@@ -1,0 +1,2 @@
+# Scripts that bash reads: Windows line endings break them.
+*.sh text eol=lf

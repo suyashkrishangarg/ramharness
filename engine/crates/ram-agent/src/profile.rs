@@ -106,7 +106,8 @@ pub struct Profile {
     /// soon: at 12,000 behind 10,000 a 35B model read the same files again (44
     /// of its next 50 reads) and never finished (2026-12-23).
     pub clear_stale_tokens: Option<u64>,
-    /// The newest tool outputs that stay when stale ones are cleared.
+    /// The newest tool outputs that stay whenever old ones are cleared, in
+    /// tokens as the provider counts them (a fifth of a small window).
     pub keep_output_tokens: u64,
     /// Tool outputs of this many most recent steps are never cleared.
     pub keep_recent_steps: usize,
@@ -259,9 +260,9 @@ impl Profile {
             },
             clear_stale_tokens: match kind {
                 ProfileKind::Minimal => None,
-                ProfileKind::Standard => Some(20_000),
+                ProfileKind::Standard => Some(15_000),
             },
-            keep_output_tokens: 25_000,
+            keep_output_tokens: 20_000,
             keep_recent_steps: 3,
             compact_at: match kind {
                 ProfileKind::Minimal => None,

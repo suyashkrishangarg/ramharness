@@ -2137,39 +2137,34 @@ impl AgentLoop {
             return Ok(());
         };
         // The new tool results are not in `input_tokens` yet; estimate them.
-        let pending: u64 = messages
+        let new = messages
             .iter()
             .rev()
             .take_while(|message| message.role == ChatRole::Tool)
-            .map(|message| message.content.len() as u64 / 4)
-            .sum();
-        let threshold = (self.window() as f64 * share) as u64;
-        let mut ids = clearable_tool_outputs(messages, self.profile.keep_recent_steps);
-        if input_tokens + pending <= threshold {
-            let Some(enough) = self.profile.clear_stale_tokens else {
-                return Ok(());
-            };
-            let sizes = output_sizes(messages);
-            let mut newer = 0;
-            let stale: HashSet<String> = sizes
-                .into_iter()
-                .rev()
-                .filter(|(_, tokens)| {
-                    newer += tokens;
-                    newer > self.profile.keep_output_tokens
-                })
-                .map(|(id, _)| id)
-                .collect();
-            ids.retain(|id| stale.contains(id));
-            if tokens_of(messages, &ids) < enough {
-                return Ok(());
-            }
-        } else if !worth_clearing(messages, &ids, self.window()) {
+            .count();
+        let (sent, unsent) = messages.split_at(messages.len() - new);
+        let per_token = bytes_per_token(sent, &self.profile.tools, input_tokens);
+        let bytes: usize = unsent.iter().map(|message| message.content.len()).sum();
+        let pending = (bytes as f64 / per_token) as u64;
+        let window = self.window();
+        let full = input_tokens + pending > (window as f64 * share) as u64;
+        let old = clearable_tool_outputs(messages, self.profile.keep_recent_steps);
+        // The newest outputs stay, also when the window fills up: a model that
+        // lost all but its last steps read the same files again. A small
+        // window has less room for them.
+        let keep = self.profile.keep_output_tokens.min(window / 5);
+        let mut ids = behind_the_newest(messages, &old, keep, per_token);
+        let freed = tokens_of(messages, &ids, per_token);
+        let stale = self.profile.clear_stale_tokens;
+        if !(full && worth_clearing(freed, window)) && stale.is_none_or(|enough| freed < enough) {
             // Clearing rewrites earlier messages, so the provider's prompt
             // cache misses from there on. Clear only when it frees a real
             // share of the window, not one more output each step (Anthropic's
             // `clear_at_least`); compaction remains the backstop.
-            return Ok(());
+            if !full || !worth_clearing(tokens_of(messages, &old, per_token), window) {
+                return Ok(());
+            }
+            ids = old;
         }
         emit(
             events,
@@ -3947,31 +3942,74 @@ pub fn close_open_calls(messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
 /// The least share of the context window one clearing must free.
 pub const CLEAR_AT_LEAST_SHARE: f64 = 0.05;
 
-/// Whether clearing `ids` frees at least [`CLEAR_AT_LEAST_SHARE`] of the
-/// window.
-pub fn worth_clearing(messages: &[ChatMessage], ids: &[String], window: u64) -> bool {
-    !ids.is_empty() && tokens_of(messages, ids) >= (window as f64 * CLEAR_AT_LEAST_SHARE) as u64
+/// Whether freeing `tokens` is at least [`CLEAR_AT_LEAST_SHARE`] of the window.
+pub fn worth_clearing(tokens: u64, window: u64) -> bool {
+    tokens > 0 && tokens >= (window as f64 * CLEAR_AT_LEAST_SHARE) as u64
 }
 
-/// The tool outputs in the conversation, oldest first, with about how many
-/// tokens each takes (four bytes a token).
-fn output_sizes(messages: &[ChatMessage]) -> Vec<(String, u64)> {
-    messages
+/// How many bytes one token of this conversation takes, from what was sent and
+/// what the provider counted. Prose has about four, code nearer to three:
+/// with a fixed four, old outputs were cleared a third too late.
+fn bytes_per_token(
+    sent: &[ChatMessage],
+    tools: &[crate::model::ToolSchema],
+    input_tokens: u64,
+) -> f64 {
+    if input_tokens == 0 {
+        return 4.0;
+    }
+    let messages: usize = sent
         .iter()
-        .filter(|message| message.role == ChatRole::Tool)
-        .filter_map(|message| {
-            let id = message.tool_call_id.clone()?;
-            Some((id, message.content.len() as u64 / 4))
+        .map(|message| {
+            let calls: usize = message
+                .tool_calls
+                .iter()
+                .map(|call| call.name.len() + call.arguments.len())
+                .sum();
+            let thought = message.thought.as_ref().map_or(0, |t| t.text.len());
+            message.content.len() + calls + thought
         })
-        .collect()
+        .sum();
+    let tools: usize = tools
+        .iter()
+        .map(|tool| tool.name.len() + tool.description.len() + tool.parameters.to_string().len())
+        .sum();
+    ((messages + tools) as f64 / input_tokens as f64).clamp(2.5, 4.0)
 }
 
-fn tokens_of(messages: &[ChatMessage], ids: &[String]) -> u64 {
-    output_sizes(messages)
+/// Those of `ids` that lie behind the newest `keep` tokens of tool output.
+fn behind_the_newest(
+    messages: &[ChatMessage],
+    ids: &[String],
+    keep: u64,
+    per_token: f64,
+) -> Vec<String> {
+    let mut newer = 0.0;
+    let mut behind: Vec<String> = messages
         .iter()
-        .filter(|(id, _)| ids.contains(id))
-        .map(|(_, tokens)| tokens)
-        .sum()
+        .rev()
+        .filter_map(|message| {
+            let id = message.tool_call_id.as_ref()?;
+            newer += message.content.len() as f64 / per_token;
+            (newer > keep as f64 && ids.contains(id)).then(|| id.clone())
+        })
+        .collect();
+    behind.reverse();
+    behind
+}
+
+fn tokens_of(messages: &[ChatMessage], ids: &[String], per_token: f64) -> u64 {
+    let bytes: usize = messages
+        .iter()
+        .filter(|message| {
+            message
+                .tool_call_id
+                .as_ref()
+                .is_some_and(|id| ids.contains(id))
+        })
+        .map(|message| message.content.len())
+        .sum();
+    (bytes as f64 / per_token) as u64
 }
 
 /// Tool results worth clearing: older than the last `keep_recent` assistant
@@ -4262,16 +4300,29 @@ mod tests {
 
     #[test]
     fn clearing_waits_until_it_frees_a_twentieth_of_the_window() {
+        // 5% of 32 000 is 1 600.
+        assert!(!worth_clearing(1_000, 32_000));
+        assert!(worth_clearing(2_000, 32_000));
+        assert!(!worth_clearing(0, 0));
+    }
+
+    #[test]
+    fn sizes_follow_what_the_provider_counted() {
         let messages = vec![
-            ChatMessage::tool("a", "x".repeat(4_000)),
-            ChatMessage::tool("b", "x".repeat(4_000)),
+            ChatMessage::tool("a", "x".repeat(3_000)),
+            ChatMessage::tool("b", "x".repeat(3_000)),
+            ChatMessage::tool("c", "x".repeat(3_000)),
         ];
-        let one = vec!["a".to_string()];
-        let both = vec!["a".to_string(), "b".to_string()];
-        // 1 000 tokens each; 5% of 32 000 is 1 600.
-        assert!(!worth_clearing(&messages, &one, 32_000));
-        assert!(worth_clearing(&messages, &both, 32_000));
-        assert!(!worth_clearing(&messages, &[], 0));
+        let all: Vec<String> = ["a", "b", "c"].map(str::to_string).to_vec();
+        let code = bytes_per_token(&messages, &[], 3_000);
+        assert!((3.0..3.01).contains(&code), "{code}");
+        assert_eq!(bytes_per_token(&messages, &[], 0), 4.0);
+        assert_eq!(bytes_per_token(&messages, &[], 100), 4.0);
+        assert_eq!(bytes_per_token(&messages, &[], 90_000), 2.5);
+        assert_eq!(tokens_of(&messages, &all, 3.0), 3_000);
+        // The newest 1 500 tokens are `c` and half of `b`.
+        assert_eq!(behind_the_newest(&messages, &all, 1_500, 3.0), all[..2]);
+        assert_eq!(behind_the_newest(&messages, &all, 9_000, 3.0), all[..0]);
     }
 
     #[test]

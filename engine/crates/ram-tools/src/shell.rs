@@ -79,29 +79,47 @@ impl Shell {
 
     /// Like [`Self::argv`] for bash, with an end of its own: when the script
     /// left programs running, it says so ([`left_running`]) and, with `stay`,
-    /// lives as long as they do. Returns the argv and the variables it needs.
+    /// lives as long as they do. It also names a program whose failure a pipe
+    /// hid (`pipes.sh`). Returns the argv and the variables it needs.
     ///
     /// On Unix the script is not in the argv: `pkill -f "app serve"` matched
     /// the shell that ran it, and the call died without a word.
     pub fn attended(&self, script: &str, stay: bool) -> (Vec<String>, Vec<(String, String)>) {
         let wait = if stay { "wait || :; " } else { "" };
+        let watched = has_a_pipe_to_watch(script);
+        let say = if watched { "__ramh_say; " } else { "" };
         let end = format!(
-            "__ramh_end() {{ local r=$? j; j=$(jobs -pr); if [ -n \"$j\" ]; then \
+            "__ramh_end() {{ local r=$? j; {say}j=$(jobs -pr); if [ -n \"$j\" ]; then \
              printf '\\036left:%s:%s\\036\\n' \"$r\" \"${{j//$'\\n'/ }}\"; {wait}fi; exit \"$r\"; }}; \
              trap __ramh_end EXIT; disown() {{ :; }}; "
         );
+        let pipes = if watched { PIPES } else { "" };
+        // The statuses of a pipe in the last line are gone once `eval` ends.
+        let last = script.trim_end().lines().last().unwrap_or_default();
+        let keep = if watched && last.contains('|') && !last.ends_with('\\') {
+            "$'\\n'__ramh_keep"
+        } else {
+            ""
+        };
         let mut argv = self.argv("");
         argv.pop();
         if cfg!(unix) {
             argv.push(format!(
-                "{end}__ramh=${SCRIPT_VARIABLE}; unset {SCRIPT_VARIABLE}; eval \"$__ramh\""
+                "{end}__ramh=${SCRIPT_VARIABLE}; __ramh_p=${PIPES_VARIABLE}; \
+                 unset {SCRIPT_VARIABLE} {PIPES_VARIABLE}; eval \"$__ramh_p\"; eval \"$__ramh\"{keep}"
             ));
-            let variables = vec![(SCRIPT_VARIABLE.to_string(), script.to_string())];
+            let variables = vec![
+                (SCRIPT_VARIABLE.to_string(), script.to_string()),
+                (PIPES_VARIABLE.to_string(), pipes.to_string()),
+            ];
             (argv, variables)
         } else {
-            argv.push(format!("{end}__ramh=$1; shift; eval \"$__ramh\""));
+            argv.push(format!(
+                "{end}__ramh=$1 __ramh_p=$2; shift 2; eval \"$__ramh_p\"; eval \"$__ramh\"{keep}"
+            ));
             argv.push("bash".to_string());
             argv.push(script.to_string());
+            argv.push(pipes.to_string());
             (argv, Vec::new())
         }
     }
@@ -147,6 +165,23 @@ impl Shell {
 
 /// Carries the script to a bash that must not show it in its argv.
 const SCRIPT_VARIABLE: &str = "RAMHARNESS_SCRIPT";
+/// Carries [`PIPES`] the same way: `pkill -f` must not find its words either.
+const PIPES_VARIABLE: &str = "RAMHARNESS_PIPES";
+/// Notices a failure that a pipe hides.
+const PIPES: &str = include_str!("pipes.sh");
+
+/// Whether a bash script has a pipe whose first program could fail unseen. A
+/// script that looks at the statuses itself is left alone, and so is one that
+/// traces itself: it would show our lines.
+fn has_a_pipe_to_watch(script: &str) -> bool {
+    let own = ["pipefail", "PIPESTATUS", "xtrace", "DEBUG"];
+    let traces = script.split("set -").skip(1).any(|rest| {
+        rest.split(|c: char| !c.is_ascii_alphabetic())
+            .next()
+            .is_some_and(|flags| flags.contains('x'))
+    });
+    script.replace("||", "").contains('|') && !traces && !own.iter().any(|w| script.contains(w))
+}
 
 /// What a bash started with [`Shell::attended`] left running when its script
 /// ended.
@@ -489,6 +524,54 @@ mod tests {
             argv.last()
                 .is_some_and(|last| last.ends_with("}; Write-Output hi"))
         );
+    }
+
+    #[test]
+    fn a_failure_hidden_by_a_pipe_is_named() {
+        let Some(bash) = discover_bash() else { return };
+        let run = |script: &str| {
+            let (argv, variables) = bash.attended(script, false);
+            let out = std::process::Command::new(&argv[0])
+                .args(&argv[1..])
+                .envs(variables)
+                .output()
+                .expect("bash runs");
+            assert!(out.stderr.is_empty(), "{script}: {out:?}");
+            let text = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
+            (text.trim().to_string(), out.status.code())
+        };
+        let hid = |text: &str| (text.to_string(), Some(0));
+        // In the last line, before other commands, in a loop, in brackets.
+        assert_eq!(
+            run("sh -c 'echo a; exit 4' 2>&1 | tail -1"),
+            hid("a\n\n[sh -c 'echo a; exit 4' ended with 4; the pipe hid it]")
+        );
+        assert_eq!(
+            run("set -eu; false | cat\necho on"),
+            hid("on\n\n[false ended with 1; the pipe hid it]")
+        );
+        assert_eq!(
+            run("for i in 1 2; do false | cat; done; true"),
+            hid("[false ended with 1; the pipe hid it]")
+        );
+        assert_eq!(
+            run("cd /; (exit 3) | cat"),
+            hid("[the first program of a pipe ended with 3; the pipe hid it]")
+        );
+        // Nothing to say, and nothing changed.
+        for (script, text, code) in [
+            ("echo a | cat", "a", 0),
+            ("grep nothing /dev/null | cat", "", 0),
+            ("yes | head -1", "y", 0),
+            ("echo a | grep b", "", 1),
+            ("false || echo or", "or", 0),
+            ("false | cat; echo ${PIPESTATUS[0]}", "1", 0),
+            ("echo a | cat; echo b c >/dev/null; echo $_", "a\nc", 0),
+            ("echo a | cat; exit 7", "a", 7),
+            ("cat <<'X' | cat\na\nX", "a", 0),
+        ] {
+            assert_eq!(run(script), (text.to_string(), Some(code)), "{script}");
+        }
     }
 
     #[test]
