@@ -1,5 +1,7 @@
 # SWE-bench Verified, without Docker
 
+**Other agents run only in the [isolated machine](../isolated/README.md), never on a person's computer.**
+
 Real bugs from [SWE-bench Verified](https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified)
 in sympy and django. An agent gets the project as it was and the issue text, and changes the code.
 The project's own tests, which the agent never sees, decide.

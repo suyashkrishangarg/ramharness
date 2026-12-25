@@ -14,7 +14,6 @@ import json
 import os
 import random
 import re
-import subprocess
 import sys
 import time
 import urllib.request
@@ -25,7 +24,7 @@ from threading import Lock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "swe"))
 
 from gateway import Gateway, Pace  # noqa: E402
-from run import HARNESSES, command_for, needs_isolation, new_folder, remove, say, stay_awake, stop_tree, wait_for_room  # noqa: E402
+from run import HARNESSES, command_for, end_leftovers, needs_isolation, new_folder, remove, say, start_agent, stay_awake, stop_tree, wait_for_room, without_keys  # noqa: E402
 import atlas  # noqa: E402
 import fresh  # noqa: E402
 import media  # noqa: E402
@@ -103,8 +102,7 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
     folder.mkdir()
     if task.get("files"):
         task["files"](folder)
-    # Keys on this computer are not the model's business.
-    env = {name: value for name, value in os.environ.items() if "API_KEY" not in name}
+    env = without_keys(os.environ)
     scripts = Path(sys.executable).parent
     env.update(PATH=f"{scripts}{os.pathsep}{env['PATH']}", VIRTUAL_ENV=str(scripts.parent), PYTHONUTF8="1")
     command = first(args, harness, task, folder, gateway.url(run_id), env)
@@ -114,8 +112,7 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
     for number, prompt in enumerate(task["turns"]):
         log = out / f"{run_id}.{number + 1}.log"
         with log.open("w", encoding="utf-8") as file:
-            process = subprocess.Popen(later(harness, command, prompt) if number else command, cwd=folder, env=env,
-                                       stdin=subprocess.DEVNULL, stdout=file, stderr=subprocess.STDOUT)
+            process = start_agent(later(harness, command, prompt) if number else command, work, folder, env, file)
             while process.poll() is None:
                 if time.monotonic() - started - gateway.waited(run_id) > args.limit:
                     timed_out = True
@@ -124,6 +121,7 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
                 time.sleep(0.1)
         said.append(reply_in(harness, log.read_text(encoding="utf-8", errors="replace")))
     seconds = time.monotonic() - started - gateway.waited(run_id)
+    left = end_leftovers(work)
     usage = gateway.usage.get(run_id, {})
     if usage.get("errors") or (usage.get("hung") and not timed_out):
         remove(work)
@@ -137,7 +135,7 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
     (out / f"{run_id}.reply.txt").write_text(said[-1], encoding="utf-8")
     remove(work)
     say(f"{'FAIL' if faults else 'PASS'} {run_id} {seconds:.0f}s {usage.get('input', 0) + usage.get('output', 0):,} tokens, {usage.get('calls', 0)} calls {'; '.join(faults)[:200]}")
-    return {"task": task["id"], "group": task["group"], "trial": trial, "passed": not faults, "faults": faults, "timed_out": timed_out,
+    return {"task": task["id"], "group": task["group"], "trial": trial, "passed": not faults, "faults": faults, "timed_out": timed_out, "left_running": left,
             "seconds": round(seconds, 1), "words": words(said[-1]), "criteria": task.get("criteria"), **usage}
 
 

@@ -1,7 +1,8 @@
 # Code signing policy
 
-**Status:** releases are not signed with a code signing certificate yet. We plan to apply to the
-[SignPath Foundation](https://signpath.org/), which signs open-source projects for free.
+**Status:** releases are not signed with a code signing certificate yet. The
+[SignPath Foundation](https://signpath.org/), which signs open-source projects for free, turned our application down in
+December 2026. How to check a download without a signature is below.
 
 ## How a release is made
 

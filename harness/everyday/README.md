@@ -1,5 +1,7 @@
 # Everyday work
 
+**Other agents run only in the [isolated machine](../isolated/README.md), never on a person's computer.**
+
 Not everything asked of an assistant is code. These 14 tasks are the rest: a short chat, a question
 answered from a folder of papers or a web page, meeting and lecture notes, a report, a Word file, a
 workbook, a PDF, an email and a letter. ramharness, OpenCode, Claude Code and Codex get the same words,

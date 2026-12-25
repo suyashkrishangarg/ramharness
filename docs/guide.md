@@ -294,7 +294,8 @@ first, or set `RAMHARNESS_REQUIRE_SANDBOX=1` to refuse to run without a sandbox.
 
 Commands can read, not change, the developer tools on your `PATH` (Python, Node.js, Git, Rust, Go,
 Java and others), so the agent can build and test. That includes the Python installation behind a
-virtual environment, on `PATH` or in the project's `.venv` or `venv` folder, and rustup's toolchains.
+virtual environment, on `PATH` or in the project's `.venv` or `venv` folder, rustup's toolchains, and programs you
+installed with winget that are on `PATH`, such as ffmpeg.
 `RAMHARNESS_SANDBOX_TOOLCHAINS=0` turns this off.
 
 When the sandbox blocks something, the model gets a structured explanation with a remedy instead

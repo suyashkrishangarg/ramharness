@@ -110,7 +110,10 @@ pub fn workspace_policy(workspace: &Path, shells: &ShellInventory) -> SandboxPol
             );
             policy = policy.with_readonly_root(rustup);
         }
-        for directory in on_path {
+        let installed = winget_packages()
+            .map(|packages| winget_dirs(&packages, std::env::var_os("PATH").as_deref()))
+            .unwrap_or_default();
+        for directory in on_path.into_iter().chain(installed) {
             if !policy.readonly_roots.contains(&directory) {
                 policy = policy.with_readonly_root(&directory);
             }
@@ -361,6 +364,47 @@ pub fn toolchain_dirs(workspace: &Path, path: Option<&std::ffi::OsStr>) -> Vec<P
                 }
             }
             found.push(directory);
+        }
+    }
+    found
+}
+
+/// Where winget unpacks the portable programs of this person.
+fn winget_packages() -> Option<PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA")?;
+    let packages = Path::new(&local).join(r"Microsoft\WinGet\Packages");
+    packages.is_dir().then_some(packages)
+}
+
+/// The folders of programs the person installed with winget that are on
+/// `path`, directly or through winget's folder of links beside `packages`.
+/// Read-only like every toolchain, and only what lies inside a package: a
+/// link in that folder may lead anywhere. The owner allowed it on
+/// 25 December 2026 (ADR 0078).
+fn winget_dirs(packages: &Path, path: Option<&std::ffi::OsStr>) -> Vec<PathBuf> {
+    let (Some(path), Ok(packages)) = (path, dunce::canonicalize(packages)) else {
+        return Vec::new();
+    };
+    let links = packages.with_file_name("Links");
+    let mut found: Vec<PathBuf> = Vec::new();
+    for directory in std::env::split_paths(path) {
+        let Ok(directory) = dunce::canonicalize(&directory) else {
+            continue;
+        };
+        let programs: Vec<PathBuf> = if directory == links {
+            let entries = std::fs::read_dir(&links).into_iter().flatten().flatten();
+            entries
+                .filter_map(|link| dunce::canonicalize(link.path()).ok())
+                .filter_map(|program| program.parent().map(Path::to_path_buf))
+                .collect()
+        } else {
+            vec![directory]
+        };
+        for program in programs {
+            let inside = program != packages && program.starts_with(&packages);
+            if inside && program.is_dir() && !found.contains(&program) {
+                found.push(program);
+            }
         }
     }
     found
@@ -875,6 +919,22 @@ mod tests {
         assert_eq!(found, vec![canonical]);
         // A folder that contains the workspace is never exposed.
         assert!(toolchain_dirs(&workspace, Some(&path)).is_empty());
+    }
+
+    #[test]
+    fn programs_from_winget_are_found_and_nothing_beside_them() {
+        let winget = tempfile::tempdir().expect("winget");
+        let packages = winget.path().join("Packages");
+        let bin = packages.join("Some.Tool_1").join("tool").join("bin");
+        let other = winget.path().join("Other");
+        for folder in [&bin, &other, &winget.path().join("Links")] {
+            std::fs::create_dir_all(folder).expect("folder");
+        }
+        let path = std::env::join_paths([&packages, &other, &bin, &bin]).expect("join");
+        let found = winget_dirs(&packages, Some(&path));
+        assert_eq!(found, vec![dunce::canonicalize(&bin).expect("bin")]);
+        assert!(winget_dirs(&packages, None).is_empty());
+        assert!(winget_dirs(&winget.path().join("none"), Some(&path)).is_empty());
     }
 
     #[test]

@@ -17,6 +17,7 @@ import os
 import random
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -120,7 +121,41 @@ def stay_awake() -> None:
         ctypes.windll.kernel32.SetThreadExecutionState(continuous | system_required)
 
 
+AGENT_USER = "bench"
+
+
+def without_keys(env: dict) -> dict:
+    """Keys on this computer are not the model's business."""
+    return {name: value for name, value in env.items() if not re.search("API_KEY|TOKEN|SECRET|PASSWORD", name.upper())}
+
+
+def lowered(env: dict | None = None) -> dict:
+    """What runs an agent, or code it wrote, as a user without rights when this
+    is the root of a throwaway machine: the runner holds the keys."""
+    if os.name == "nt" or os.geteuid() != 0:
+        return {} if env is None else {"env": env}
+    env = without_keys(os.environ if env is None else env) if env is None else dict(env)
+    if env.get("HOME", "/root") == "/root":
+        env["HOME"] = f"/home/{AGENT_USER}"
+    return {"env": env, "user": AGENT_USER, "group": AGENT_USER, "extra_groups": []}
+
+
+def hand_over(folder: Path) -> None:
+    """Gives `folder` to the user the agent runs as."""
+    if os.name != "nt" and os.geteuid() == 0:
+        subprocess.run(["chown", "-R", f"{AGENT_USER}:{AGENT_USER}", str(folder)], check=True)
+
+
+def start_agent(command: list, work: Path, cwd: Path, env: dict, log) -> subprocess.Popen:
+    hand_over(work)
+    env = {**env, "BENCH_RUN": work.name}
+    return subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                            start_new_session=os.name != "nt", **lowered(env))
+
+
 def sh(command: list, cwd: Path | None = None, **more) -> subprocess.CompletedProcess:
+    if cwd is not None:
+        more = {**more, **lowered(more.get("env"))}
     return subprocess.run([str(c) for c in command], cwd=cwd, capture_output=True, text=True,
                           encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, **more)
 
@@ -184,6 +219,7 @@ def checkout(cache: Path, task: dict, workspace: Path) -> None:
     must(["git", "-C", source, "archive", "-o", packed, task["base_commit"]])
     shutil.unpack_archive(packed, workspace)
     packed.unlink()
+    hand_over(workspace.parent)
     git = ["git", "-c", "user.name=bench", "-c", "user.email=bench@localhost", "-c", "core.autocrlf=false"]
     must([*git, "init", "-q"], workspace)
     must([*git, "add", "-A"], workspace)
@@ -381,7 +417,32 @@ def stop_tree(process: subprocess.Popen) -> None:
     if os.name == "nt":
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
     else:
-        process.kill()
+        # The agent leads a session of its own.
+        os.killpg(process.pid, signal.SIGKILL)
+
+
+def end_leftovers(work: Path) -> int:
+    """Ends what outlived the agent of this work folder, such as a server or a search it left in
+    the background: it would slow the runs after it. What was started for a run carries its name."""
+    if not Path("/proc").is_dir() or os.name == "nt":
+        return 0
+    mark, ended = f"BENCH_RUN={work.name}".encode(), set()
+    for _ in range(20):
+        found = 0
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                if mark in (entry / "environ").read_bytes().split(b"\0"):
+                    os.kill(int(entry.name), signal.SIGKILL)
+                    ended.add(entry.name)
+                    found += 1
+            except OSError:
+                pass
+        if not found:
+            break
+        time.sleep(0.1)
+    return len(ended)
 
 
 def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dict:
@@ -391,13 +452,13 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
     workspace = work / "repo"
     checkout(args.cache, task, workspace)
     env = environment(args.cache, name_of(task), workspace)
-    env.pop("NVIDIA_API_KEY", None)
+    env = without_keys(env)
     prompt = PROMPT.format(issue=task["problem_statement"].strip())
     command = command_for(args, harness, workspace, gateway.url(run_id), prompt, env)
     started = time.monotonic()
     timed_out = False
     with (out / f"{run_id}.log").open("w", encoding="utf-8") as log:
-        process = subprocess.Popen(command, cwd=workspace, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+        process = start_agent(command, work, workspace, env, log)
         looked = time.time()
         while process.poll() is None:
             if time.time() - looked > 120:
@@ -412,6 +473,7 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
             time.sleep(0.2)
     # Time in the queue for the provider is not the harness's.
     seconds = time.monotonic() - started - gateway.waited(run_id)
+    left = end_leftovers(work)
     told = gateway.usage.get(run_id, {})
     if told.get("errors") or (told.get("hung") and not timed_out):
         remove(work)
@@ -433,7 +495,7 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
     usage = gateway.usage.get(run_id, {})
     result = {
         "task": task["instance_id"], "trial": trial, "passed": not missing, "missing": missing[:10],
-        "changed": bool(diff.strip()), "exit": process.returncode, "timed_out": timed_out,
+        "changed": bool(diff.strip()), "exit": process.returncode, "timed_out": timed_out, "left_running": left,
         "seconds": round(seconds, 1), **usage,
     }
     if (work / "sessions").exists():

@@ -2604,9 +2604,8 @@ Driven control by control with the stand-in model, on Windows, in the debug buil
    working shell under MXC, and `bash` reports the MSYS2/`BaseNamedObjects`
    limitation instead of running (ADR 0007).
 7. Formally sign off the Phase 1 and Phase 2 gates -> RESOLVED: Formally approved and signed off by Project Owner on 31 October 2026 based on `docs/phase1-gate.md` (20/20 benchmark) and `docs/phase2-gate.md` (50/50 benchmark). Phase 3 continuation approved.
-8. Code signing: apply to the SignPath Foundation (free for open-source projects) so the installer
-   and binaries are Authenticode-signed and SmartScreen stops warning. The repository meets its
-   basic conditions as it is; SignPath reviews each application (docs/release.md).
+8. Code signing: SignPath Foundation declined the application (December 2026). No other free signer was found; the cheapest paid one is
+   Certum's open-source certificate (docs/release.md). Until then SmartScreen warns and Smart App Control blocks.
 9. Apple Developer Program ($99 a year), to end the "Open Anyway" step on a Mac. Optional.
 10. ~~Helpers that run a person's own Claude Code or Antigravity on their plan.~~ No (22 December
     2026, ADR 0062).

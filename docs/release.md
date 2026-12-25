@@ -85,25 +85,12 @@ Each program carries its name, version and publisher (Properties → Details). `
 downloads the installer without a browser and checks its SHA-256, so SmartScreen does not ask. Smart
 App Control still does.
 
-### Windows, free: SignPath Foundation
+### Windows, free: SignPath Foundation (declined)
 
-SignPath signs open-source projects at no cost, in its own name
-([conditions](https://signpath.org/terms)), and decides about each project. Smart App Control accepts
-a trusted certificate; SmartScreen may go on warning until enough people have run the file.
-
-Ready: an OSI licence in the repository's root, the [code signing policy](code-signing-policy.md), the
-[privacy policy](https://ramyaai.tech/ramharness/privacy), product details in both programs, a notice
-before the installer adds other programs, an uninstaller, and builds made only by GitHub Actions.
-
-Still open: SignPath looks at a project's reputation, and does not sign tools that get around the
-security of the system they run on. ramharness does the opposite, but it does run commands, so say in
-the application that the sandbox and the approvals limit what the agent may do.
-
-1. The owner turns on two-factor sign-in on GitHub and applies at <https://signpath.org/apply>.
-2. Once accepted, the release workflow sends `ramharness.exe` and `ramharness-desktop.exe` to be
-   signed first, then the installer around them, and only then makes the updater's signature: it
-   covers the installer's bytes, which signing changes.
-3. The owner approves each signing request, and the policy page gets SignPath's credit line.
+SignPath signs open-source projects at no cost, in its own name ([conditions](https://signpath.org/terms)), and looks at a project's
+reputation. It declined ramharness in December 2026. Another application makes sense once the project is better known. What it asks for
+stays in place: an OSI licence, the [code signing policy](code-signing-policy.md), the
+[privacy policy](https://ramyaai.tech/ramharness/privacy), and builds made only by GitHub Actions.
 
 ### Windows, free: a false alarm
 
@@ -111,6 +98,11 @@ If Defender names a threat in a release (that is more than "unknown publisher"),
 <https://www.microsoft.com/wdsi/filesubmission> as "Software developer". It needs a Microsoft account.
 
 ### Windows, paid
+
+Certum sells a certificate for open-source developers, the cheapest found (checked 25 December 2026): from 69 euros in
+[its shop](https://shop.certum.eu/open-source-code-signing-code.html), for one year. Before buying, ask Certum whether that price
+includes signing in its cloud, which GitHub Actions needs, and whether the country is accepted. The seed of its sign-in codes would be a
+repository secret as sensitive as the key.
 
 An OV certificate costs about $150 to $300 a year. Azure Artifact Signing costs about $10 a month,
 but a person can use it only from the USA or Canada, and an organization only from there, the EU or

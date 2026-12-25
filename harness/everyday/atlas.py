@@ -16,6 +16,7 @@ import re
 import subprocess
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Lock
 
@@ -85,15 +86,19 @@ def grade(row: dict):
         if not reply.strip():
             return [f"{n}: no answer" for n in range(1, len(criteria) + 1)]
         prompt = ASK.format(question=row["prompt"], answer=reply, criteria="\n".join(f"{n}. {text}" for n, (text, _) in enumerate(criteria, 1)))
-        votes: list[dict] = []
-        for tried in range(12):
-            if len(votes) == 3:
-                break
-            try:
-                found = json.loads(re.findall(r"\{[^{}]*\}", judged(prompt))[-1])
-                votes.append({n: bool(found[str(n)]) for n in range(1, len(criteria) + 1)})
-            except (OSError, ValueError, KeyError, IndexError):
-                time.sleep(min(5 * 2 ** tried, 60))
+
+        def vote(_: int) -> dict | None:
+            for tried in range(4):
+                try:
+                    found = json.loads(re.findall(r"\{[^{}]*\}", judged(prompt))[-1])
+                    return {n: bool(found[str(n)]) for n in range(1, len(criteria) + 1)}
+                except (OSError, ValueError, KeyError, IndexError):
+                    time.sleep(min(5 * 2 ** tried, 60))
+            return None
+
+        # The judge is slow, so it is asked three times at once.
+        with ThreadPoolExecutor(3) as pool:
+            votes = [found for found in pool.map(vote, range(3)) if found]
         if len(votes) < 3:
             raise RuntimeError("the judge did not give three votes")
         return [f"{n}: {text[:90]}" for n, (text, negative) in enumerate(criteria, 1) if (sum(vote[n] for vote in votes) >= 2) == negative]

@@ -1,0 +1,4 @@
+#!/bin/sh
+# No windows on the Windows desktop, no folder shared with other WSL machines, no way to start Windows programs.
+for d in /tmp/.X11-unix /mnt/wslg /mnt/wsl; do umount -l "$d" 2>/dev/null; done
+chmod 755 /mnt/wslg /mnt/wsl; chmod 700 /run/WSL
