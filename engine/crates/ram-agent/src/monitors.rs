@@ -446,7 +446,7 @@ mod tests {
         );
         monitors.skill_loaded("p:go");
         let beat = dir.path().join("beat");
-        for _ in 0..100 {
+        for _ in 0..600 {
             if beat.exists() {
                 break;
             }

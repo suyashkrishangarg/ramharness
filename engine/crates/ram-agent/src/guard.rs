@@ -547,6 +547,8 @@ pub struct TestGuard {
     asked: bool,
     /// The project's own way to run its tests was named already.
     told: bool,
+    /// How to tell old failures from new ones was said already.
+    compared: bool,
 }
 
 impl TestGuard {
@@ -586,7 +588,7 @@ impl TestGuard {
         {
             self.told = true;
             return Some(format!(
-                "\n[ramharness] This ran no test. {way} No need to look further."
+                "\n[ramharness] This ran no test. {way} It takes its own options, not those of the runner you tried."
             ));
         }
         if missing {
@@ -624,6 +626,22 @@ impl TestGuard {
             self.failing = failed.then(|| command.trim().chars().take(160).collect());
         }
         None
+    }
+
+    /// A note for the first test run that fails among others that pass, after
+    /// a file was changed. Of 46 recorded runs 19 set the change aside to see
+    /// what had failed before, a median of four calls later (2026-12-25).
+    pub fn older_failures(&mut self, output: &str) -> Option<&'static str> {
+        let others = counted(output).iter().any(|(count, word)| {
+            *count > 2 && ["passed", "passing", "tests"].contains(&word.as_str())
+        });
+        if self.compared || self.stashed || self.failing.is_none() || !others {
+            return None;
+        }
+        self.compared = true;
+        Some(
+            "\n[ramharness] Some of these may have failed before your change. If they do not look like yours, find out in one command: `git stash`, the same tests, `git stash pop`. Only what your change broke is yours to fix.",
+        )
     }
 
     /// What to ask, once a turn, before it ends: about a failure that is the
@@ -836,17 +854,18 @@ fn uses(command: &str, way: &str) -> bool {
 }
 
 /// Pairs of a number and the word after it, as in "3 passed" and "Ran 3 tests".
-fn counted(output: &str) -> impl Iterator<Item = (u32, String)> {
+fn counted(output: &str) -> Vec<(u32, String)> {
+    // Next to each other but for spaces: a seed at the end of one line and
+    // "tests finished" further on are no count.
     let words: Vec<&str> = output
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|word| !word.is_empty())
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| c.is_ascii_punctuation()))
         .collect();
-    let pairs: Vec<(u32, String)> = words
+    words
         .windows(2)
         .filter_map(|pair| Some((pair[0].parse().ok()?, pair[1].to_ascii_lowercase())))
         .filter(|(_, word)| COUNTED.contains(&word.as_str()))
-        .collect();
-    pairs.into_iter()
+        .collect()
 }
 
 /// What runners count when a test ran.
@@ -865,14 +884,14 @@ const COUNTED: &[&str] = &[
 ];
 
 fn counts_tests(output: &str) -> bool {
-    counted(output).any(|(count, _)| count > 0)
+    counted(output).iter().any(|(count, _)| *count > 0)
 }
 
 /// Whether the runner started and counted none. `0 failed` alone says nothing.
 fn none_matched(output: &str) -> bool {
     let lower = output.to_ascii_lowercase();
-    let none = counted(output).any(|(count, word)| {
-        count == 0 && ["passed", "passing", "test", "tests"].contains(&word.as_str())
+    let none = counted(output).iter().any(|(count, word)| {
+        *count == 0 && ["passed", "passing", "test", "tests"].contains(&word.as_str())
     });
     let said = [
         "no tests ran",
@@ -1554,6 +1573,21 @@ mod tests {
     }
 
     #[test]
+    fn failures_among_passes_are_compared_once() {
+        let mut guard = TestGuard::default();
+        let mut note = |command: &str, output: &str, failed: bool| {
+            guard.observe(command, output, failed, || None);
+            guard.older_failures(output).is_some()
+        };
+        assert!(!note("run tests", "9 passed", false));
+        assert!(!note("run tests a", "1 failed", true));
+        assert!(!note("git stash; run tests a", "2 failed, 9 passed", true));
+        assert!(!note("git stash pop; run tests a", "9 passed", false));
+        assert!(note("run tests", "2 failed, 9 passed", true));
+        assert!(!note("run tests", "2 failed, 9 passed", true));
+    }
+
+    #[test]
     fn a_run_that_matched_no_test_is_no_test_run() {
         let ran_none = |output: &str| {
             let mut guard = TestGuard::default();
@@ -1562,6 +1596,9 @@ mod tests {
         };
         assert!(ran_none(
             "exit=0\n== tests finished: 0 passed, in 0.00 seconds =="
+        ));
+        assert!(ran_none(
+            "hash randomization: on (PYTHONHASHSEED=892419322)\n\n== tests finished: 0 passed, in 0.00 seconds =="
         ));
         assert!(ran_none("exit=0\nRan 0 tests in 0.000s\n\nOK"));
         assert!(ran_none("collected 0 items\n\nno tests ran in 0.01s"));

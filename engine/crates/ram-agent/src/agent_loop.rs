@@ -3428,6 +3428,11 @@ impl AgentLoop {
                     crate::project_tests::line(self.dispatcher.workspace().root())
                 }) {
                     text.push_str(&note);
+                } else if !guards.changed.is_empty()
+                    && self.dispatcher.workspace().root().join(".git").exists()
+                    && let Some(note) = guards.tests.older_failures(&text)
+                {
+                    text.push_str(note);
                 }
                 if let Some(note) = error {
                     text.push_str(&note);
