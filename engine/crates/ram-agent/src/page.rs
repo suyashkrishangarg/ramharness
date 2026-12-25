@@ -144,8 +144,9 @@ pub fn browser() -> Option<PathBuf> {
         .clone()
 }
 
+/// The browser on this computer, whatever it is for.
 #[cfg(windows)]
-fn find_browser() -> Option<PathBuf> {
+pub fn find_browser() -> Option<PathBuf> {
     ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"]
         .iter()
         .filter_map(|name| std::env::var_os(name).map(PathBuf::from))
@@ -153,6 +154,7 @@ fn find_browser() -> Option<PathBuf> {
             [
                 "Microsoft/Edge/Application/msedge.exe",
                 "Google/Chrome/Application/chrome.exe",
+                "BraveSoftware/Brave-Browser/Application/brave.exe",
             ]
             .map(|tail| root.join(tail))
         })
@@ -160,11 +162,12 @@ fn find_browser() -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-fn find_browser() -> Option<PathBuf> {
+pub fn find_browser() -> Option<PathBuf> {
     [
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
         "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
     ]
     .iter()
     .map(PathBuf::from)
@@ -172,7 +175,7 @@ fn find_browser() -> Option<PathBuf> {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn find_browser() -> Option<PathBuf> {
+pub fn find_browser() -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     let names = [
         "google-chrome",
@@ -180,6 +183,7 @@ fn find_browser() -> Option<PathBuf> {
         "chromium",
         "chromium-browser",
         "microsoft-edge",
+        "brave-browser",
     ];
     std::env::split_paths(&path)
         .flat_map(|dir| names.map(|name| dir.join(name)))

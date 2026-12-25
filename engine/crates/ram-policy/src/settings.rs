@@ -232,7 +232,7 @@ fn parse(entry: &str, decision: Decision, home: Option<&Path>) -> Result<Vec<Rul
     let files = tools
         .iter()
         .all(|tool| READ_TOOLS.contains(&tool.as_str()) || EDIT_TOOLS.contains(&tool.as_str()));
-    let template = if tools == ["web_fetch"] {
+    let template = if tools == ["web_fetch"] || tools == ["browser"] {
         let domain = argument
             .strip_prefix("domain:")
             .map(str::trim)

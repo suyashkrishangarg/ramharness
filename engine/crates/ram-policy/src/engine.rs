@@ -271,6 +271,10 @@ pub struct PolicyConfig {
     /// trust nor a sandbox is needed. Rules and a managed policy still
     /// apply. Off, full access means everything the sandbox allows.
     pub unconfined: bool,
+    /// The chat has no project: its folder holds only what the agent made, so
+    /// a sandboxed command is not asked about. Never read from the folder
+    /// itself; the program that starts the session says so.
+    pub no_project: bool,
     /// Optional verified organization-managed policy (C3.7).
     pub managed: Option<VerifiedManagedPolicy>,
 }
@@ -287,6 +291,7 @@ impl PolicyConfig {
             sandboxed: true,
             allow_full_access: false,
             unconfined: false,
+            no_project: false,
             managed: None,
         }
     }
@@ -313,6 +318,12 @@ impl PolicyConfig {
 
     pub fn with_unconfined(mut self, unconfined: bool) -> Self {
         self.unconfined = unconfined;
+        self
+    }
+
+    /// See [`Self::no_project`].
+    pub fn with_no_project(mut self, no_project: bool) -> Self {
+        self.no_project = no_project;
         self
     }
 
@@ -406,6 +417,7 @@ pub struct PolicyEngine {
     trust: ProjectTrust,
     sandboxed: bool,
     unconfined: bool,
+    no_project: bool,
     managed: Option<VerifiedManagedPolicy>,
     capability_secret: [u8; 32],
     decision_log: DecisionLog,
@@ -466,6 +478,7 @@ impl PolicyEngine {
             trust: config.trust,
             sandboxed: config.sandboxed,
             unconfined,
+            no_project: config.no_project,
             managed: config.managed,
             capability_secret,
             decision_log: DecisionLog::new(),
@@ -506,6 +519,7 @@ impl PolicyEngine {
             trust: self.trust,
             sandboxed: self.sandboxed,
             unconfined: self.unconfined,
+            no_project: self.no_project,
             managed: self.managed.clone(),
             capability_secret: self.capability_secret,
             decision_log: DecisionLog::new(),
@@ -637,7 +651,10 @@ impl PolicyEngine {
 
     fn baseline(&self, request: &PolicyRequest) -> PolicyDecision {
         let (decision, reason) = match self.mode {
-            _ if request.free => (Decision::Allow, "searching the web needs no approval"),
+            _ if request.free => (
+                Decision::Allow,
+                "what is found on the web may be read without approval",
+            ),
             PermissionMode::ReadOnly => match request.class {
                 ToolClass::ReadOnly => (Decision::Allow, "read-only mode allows reads"),
                 ToolClass::Write
@@ -668,6 +685,10 @@ impl PolicyEngine {
                         )
                     }
                 }
+                ToolClass::Exec if self.no_project && self.sandboxed => (
+                    Decision::Allow,
+                    "without a project, the sandbox holds the command",
+                ),
                 ToolClass::Exec => (
                     Decision::Ask,
                     "workspace-write mode requires approval for commands",
@@ -828,6 +849,33 @@ mod tests {
             vec![path(&temp, "a.txt", ResourceAccess::Write)],
         );
         assert!(engine.evaluate(&write).requires_approval());
+    }
+
+    #[test]
+    fn without_a_project_only_a_sandboxed_command_is_not_asked_about() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let verdict = |mode, sandboxed, no_project, class| {
+            let config = PolicyConfig::new(temp.path(), mode)
+                .with_trust(ProjectTrust::Trusted)
+                .with_sandboxed(sandboxed)
+                .with_no_project(no_project);
+            let engine = PolicyEngine::new(config).expect("engine");
+            engine
+                .evaluate(&request("bash", class, Vec::new()))
+                .is_allowed()
+        };
+        let write = PermissionMode::WorkspaceWrite;
+        assert!(verdict(write, true, true, ToolClass::Exec));
+        assert!(!verdict(write, true, false, ToolClass::Exec));
+        assert!(!verdict(write, false, true, ToolClass::Exec));
+        assert!(!verdict(
+            PermissionMode::ReadOnly,
+            true,
+            true,
+            ToolClass::Exec
+        ));
+        assert!(!verdict(write, true, true, ToolClass::Mcp));
+        assert!(!verdict(write, true, true, ToolClass::Browser));
     }
 
     #[test]

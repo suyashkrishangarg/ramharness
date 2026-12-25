@@ -214,6 +214,23 @@ describe('context notes', () => {
     expect(t.items.map((i) => (i as { text?: string }).text)).toEqual(['reviewer: done']);
   });
 
+  it('shows what a goal still misses, not the words to the model', () => {
+    const t = new Transcript();
+    t.apply({ seq: 0, kind: 'context.note', payload: { source: 'goal', message: '[goal] You work on this until it is done.' } });
+    t.apply({ seq: 1, kind: 'context.note', payload: { source: 'goal', message: '[goal] Not done yet. `npm test` ended with exit=1.\n2 failed\n\nGo on until it is: put the work right, not the check.' } });
+    expect(t.items).toMatchObject([{ kind: 'note', source: 'goal', text: 'Not done yet. `npm test` ended with exit=1.\n2 failed' }]);
+  });
+
+  it('does not repeat a reply that was put together from its parts', () => {
+    const t = new Transcript();
+    t.apply({ seq: 0, kind: 'turn.started', payload: { turn_id: 't', prompt: 'x' } });
+    for (const [i, text] of ['The server is up.', 'Let me look.', 'It still runs.'].entries()) {
+      t.apply({ seq: i + 1, kind: 'item.completed', payload: { turn_id: 't', item_id: `m${i}`, text } });
+    }
+    t.apply({ seq: 9, kind: 'turn.completed', payload: { turn_id: 't', message: 'The server is up.\n\nIt still runs.' } });
+    expect(t.items.filter((i) => i.kind === 'assistant')).toHaveLength(3);
+  });
+
   it('shows who wrote, once per teammate', () => {
     const t = new Transcript();
     t.apply({ seq: 0, kind: 'context.note', payload: { source: 'team', message: '[message from ann] [idle; its final reply] Done.\n\nAll green.\n\n[message from bob] half way' } });

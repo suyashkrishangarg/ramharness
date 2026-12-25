@@ -115,6 +115,8 @@ const SHOWN_NOTES = new Set(['team', 'monitor', 'jobs']);
 /** What a teammate wrote, as the engine words it for the model. */
 const MATE_NOTE = /^\[message from ([^\]]+)\] (?:\[idle; its final reply\] )?([^]*)$/;
 const MATE_SPLIT = /\n\n(?=\[message from )/;
+/** What a goal still misses, without the words that send the model back to work. */
+const GOAL_NOTE = /^\[goal\] (Not done yet\. [^]*?)(?:\n\nGo on until it is: [^]*)?$/;
 const STEER_PREFIX = '[the user, while you worked] ';
 const STEER_SPLIT = /\n(?=\[the user, while you worked\] )/;
 
@@ -154,6 +156,7 @@ export function extractChange(tool: string, value: Record<string, unknown> | und
 /** One line saying what a tool call does: its path, command or pattern. `short` writes a path. */
 export function summarize(tool: string, value: Record<string, unknown> | undefined, short = (path: string) => path): string {
   if (!value) return '';
+  if (tool === 'browser') return browserStep(value);
   const path = typeof value.path === 'string' ? short(value.path) : '';
   if (tool === 'list_dir' && path === '.') return 'this folder';
   if (typeof value.pattern === 'string' && value.pattern) {
@@ -169,6 +172,19 @@ export function summarize(tool: string, value: Record<string, unknown> | undefin
     if (typeof v === 'string' && v) return clip(key.endsWith('path') ? short(v) : v);
   }
   return '';
+}
+
+const BROWSER_STEPS: Record<string, string> = {
+  open: 'opened', read: 'read the page', click: 'clicked', type: 'typed', choose: 'chose', key: 'pressed', scroll: 'scrolled',
+  back: 'went back', tab: 'changed the tab', look: 'took a picture', upload: 'uploaded', hand_over: 'handed over to you',
+};
+
+/** One step in the browser. The number of a button means nothing to a person, so it is left out. */
+function browserStep(value: Record<string, unknown>): string {
+  const text = (key: string) => (typeof value[key] === 'string' ? (value[key] as string) : '');
+  const step = BROWSER_STEPS[text('action')] ?? '';
+  const what = text('order') || text('url').replace(/^https?:\/\/(www\.)?/, '') || text('find') || text('text');
+  return clip(`${step}${what && ` ${what}`}`);
 }
 
 function clip(text: string, most = 160): string {
@@ -443,6 +459,11 @@ export class Transcript {
           this.items.push({ kind: 'status', id: this.id(), text: 'This model does not take images, so it did not get yours. If you know it does, turn on "Images for every model" in Settings, Permissions.', tone: 'info' });
           return true;
         }
+        const missing = source === 'goal' ? GOAL_NOTE.exec(message)?.[1] : undefined;
+        if (missing) {
+          this.items.push({ kind: 'note', id: this.id(), source, text: missing });
+          return true;
+        }
         if (!SHOWN_NOTES.has(source)) return false;
         for (const part of message.split(MATE_SPLIT)) {
           const [, name, text] = MATE_NOTE.exec(part) ?? [];
@@ -458,10 +479,12 @@ export class Transcript {
       case 'turn.completed': {
         const message = str(p.message);
         if (message) {
-          const has = this.items.some(
-            (it) => it.kind === 'assistant' && it.turnId === turnId && it.text.trim() === message.trim(),
-          );
-          if (!has) {
+          // The message can be several texts of the turn put together.
+          let left = message;
+          for (const it of this.items) {
+            if (it.kind === 'assistant' && it.turnId === turnId && it.text.trim()) left = left.replace(it.text.trim(), () => '');
+          }
+          if (left.trim()) {
             const last = this.items[this.items.length - 1];
             if (!(last && last.kind === 'assistant' && last.text.trim() === message.trim())) {
               this.items.push({ kind: 'assistant', id: this.id(), text: message, streaming: false, turnId });

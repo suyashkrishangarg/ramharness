@@ -1686,6 +1686,12 @@ impl<W: Write> Ui<W> {
             ram_events::kinds::CONTEXT_REDUCED => {
                 self.note("context reduced to fit the window");
             }
+            ram_events::kinds::CONTEXT_NOTE => {
+                if let Some(said) = goal_note(payload) {
+                    self.end_message();
+                    self.note(&truncate(said, self.cols.saturating_sub(4)));
+                }
+            }
             ram_events::kinds::SYSTEM_NOTICE => {
                 if let Some(message) = payload["message"].as_str() {
                     let message = truncate(message, self.cols.saturating_sub(4));
@@ -2041,6 +2047,16 @@ fn tokens(n: u64) -> String {
 
 /// The argument that says most about a tool call.
 pub fn summarize(arguments: &Value) -> String {
+    // A step in the browser; the number of a button says nothing to a person.
+    if let Some(action) = arguments["action"].as_str() {
+        let what = ["order", "url", "find", "text"]
+            .iter()
+            .find_map(|key| arguments[*key].as_str())
+            .unwrap_or_default();
+        return format!("{} {what}", action.replace('_', " "))
+            .trim_end()
+            .to_string();
+    }
     // A search: what it looks for, and where.
     if let Some(pattern) = arguments["pattern"].as_str() {
         let places: Vec<&str> = ["path", "include"]
@@ -2175,6 +2191,17 @@ pub fn result_line(output: &str, cols: usize) -> String {
     format!("  └  {}{more}", truncate(first.trim_end(), room))
 }
 
+/// What was missing when the work on a goal went on: the part of its note
+/// that is news to a person.
+pub fn goal_note(payload: &Value) -> Option<&str> {
+    if payload["source"] != "goal" {
+        return None;
+    }
+    let said = payload["message"].as_str()?.split("\n\n").next()?;
+    said.strip_prefix("[goal] ")
+        .filter(|said| said.starts_with("Not done yet"))
+}
+
 /// The verb a person would use for a tool.
 pub fn tool_label(tool: &str) -> &str {
     match tool {
@@ -2186,6 +2213,7 @@ pub fn tool_label(tool: &str) -> &str {
         "list_dir" => "List",
         "bash" | "pwsh" | "powershell" | "shell" => "Run",
         "web_fetch" => "Fetch",
+        "browser" => "Browser",
         "web_search" => "Web search",
         "todo_write" => "Update tasks",
         "task" => "Agent",

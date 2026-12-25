@@ -40,6 +40,7 @@ pub const TOOL_SEARCH: &str = "tool_search";
 pub const DEFERRED_BUILTINS: &[&str] = &[
     "web_fetch",
     "web_search",
+    "browser",
     "todo_write",
     "forget",
     "notebook_edit",

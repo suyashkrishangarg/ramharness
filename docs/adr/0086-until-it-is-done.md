@@ -32,4 +32,4 @@ It is one turn: Esc stops it, a message sent meanwhile steers it, and it may sta
 - The second look reads files; it runs nothing. Whether a program works is a matter for `--check`.
 - It is made by the same model, which can miss what it missed before. A check is the stronger half.
 - When ramharness itself is closed the goal ends. Resume the session and send `/goal` again; the conversation is still there.
-- The desktop app can keep the computer awake (Settings). On the command line, a computer that goes to sleep pauses the work.
+- The computer is kept awake while a goal runs. The screen may turn off; closing the lid of a laptop still sends it to sleep and pauses the work.

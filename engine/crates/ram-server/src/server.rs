@@ -141,6 +141,8 @@ pub struct ServerConfig {
     pub client_approvals: bool,
     /// Sandboxed commands and `web_fetch` may use the network.
     pub allow_network: bool,
+    /// The workspace is the app's folder for chats without a project.
+    pub no_project: bool,
     /// Offer the `computer` tool on this desktop (ADR 0048).
     pub computer_use: bool,
     /// Folders added to the workspace (`--add-dir`).
@@ -178,6 +180,7 @@ impl ServerConfig {
             monitors: false,
             client_approvals: false,
             allow_network: false,
+            no_project: false,
             computer_use: false,
             added_dirs: Vec::new(),
             vision: false,
@@ -215,6 +218,13 @@ impl ServerConfig {
     /// Lets sandboxed commands and `web_fetch` use the network.
     pub fn with_network(mut self, allow: bool) -> Self {
         self.allow_network = allow;
+        self
+    }
+
+    /// Sessions have no project: their sandboxed commands, which have no
+    /// internet, run without a question.
+    pub fn with_no_project(mut self, on: bool) -> Self {
+        self.no_project = on;
         self
     }
 
@@ -1586,6 +1596,7 @@ impl Server {
             routing: self.config.routing.clone(),
             variant: self.config.variant.clone(),
             allow_network: self.config.allow_network,
+            no_project: self.config.no_project,
             computer_use: self.config.computer_use,
             steering: Some(steering),
             jobs: Some(jobs),

@@ -285,7 +285,15 @@ async fn fetch(client: &reqwest::Client, url: &str) -> Result<Page, String> {
             continue;
         }
         if !status.is_success() {
-            return Err(format!("http_error: {current} answered {status}."));
+            // Some sites answer only a browser.
+            let refused = matches!(status.as_u16(), 401 | 403 | 406 | 429 | 503)
+                && crate::browser::installed().is_some();
+            let remedy = if refused {
+                "\nRemedy: open it with the `browser` tool, or use another source."
+            } else {
+                ""
+            };
+            return Err(format!("http_error: {current} answered {status}.{remedy}"));
         }
         let reached = response.remote_addr();
         let content_type = response

@@ -66,6 +66,7 @@ const VERBS: [RegExp, string, string, string, string][] = [
   [/^(shell|bash|pwsh|powershell|exec)/, 'Ran', 'command', 'Running', 'Run'],
   [/^list_dir/, 'Listed', 'folder', 'Listing', 'List'],
   [/^(grep|glob|search|find|list)/, 'Searched', 'time', 'Searching', 'Search'],
+  [/^browser/, 'Used the browser', '', 'In the browser', 'Use the browser'],
   [/^web_fetch/, 'Fetched', 'page', 'Fetching', 'Fetch'],
   [/^web_search/, 'Searched the web', '', 'Searching the web', 'Search the web'],
   [/^todo/, 'Updated the plan', '', 'Updating the plan', 'Update the plan'],

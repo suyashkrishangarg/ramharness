@@ -1134,7 +1134,8 @@ impl ToolDispatcher {
         if cfg!(target_os = "linux") && outcome.backend != "local" {
             text.push_str(
                 " In this sandbox each command has a network of its own, so later commands cannot \
-                 reach its ports: use it in the command that starts it.",
+                 reach its ports: use it in the command that starts it. The user's browser can \
+                 open them, under the same http://localhost address.",
             );
         }
         Some((text, left.code == 0))

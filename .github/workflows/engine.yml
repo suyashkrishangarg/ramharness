@@ -43,6 +43,11 @@ jobs:
       - name: Use the real screen, mouse and keyboard
         run: cargo test --workspace --locked --test live -- --ignored
 
+      - name: Use a real browser
+        env:
+          RAMHARNESS_BROWSER: headless
+        run: cargo test -p ram-server --locked live_a_small_shop -- --ignored --nocapture
+
       - name: Red team adversarial suite
         run: cargo test --workspace --locked --test red_team --test shell_corpus
 
@@ -116,6 +121,11 @@ jobs:
       - name: Use the real screen, mouse and keyboard
         run: bash "$GITHUB_WORKSPACE/scripts/apt-install.sh" xvfb xterm && xvfb-run -a -s "-screen 0 1280x800x24 -noreset" cargo test --workspace --locked --test live -- --ignored
 
+      - name: Use a real browser
+        env:
+          RAMHARNESS_BROWSER: headless
+        run: cargo test -p ram-server --locked live_a_small_shop -- --ignored --nocapture
+
       - name: Red team adversarial suite
         run: cargo test --workspace --locked --test red_team --test shell_corpus
 
@@ -155,6 +165,11 @@ jobs:
 
       - name: Use the real screen, mouse and keyboard
         run: cargo test --workspace --locked --test live -- --ignored
+
+      - name: Use a real browser
+        env:
+          RAMHARNESS_BROWSER: headless
+        run: cargo test -p ram-server --locked live_a_small_shop -- --ignored --nocapture
 
       - name: Red team adversarial suite
         run: cargo test --workspace --locked --test red_team --test shell_corpus

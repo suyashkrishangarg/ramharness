@@ -65,6 +65,9 @@ export function Permissions() {
         <Row title="Internet" desc="Let commands use the internet and open any page without asking. Searching the web, and reading what a search found, always works.">
           <Switch on={v.allowNetwork} onChange={(x) => s.update({ allowNetwork: x })} />
         </Row>
+        <Row title="Browser" desc="Let the agent use sites in a browser window of its own: compare, fill in forms, shop. It asks once for each site, and always before it orders or pays. What you sign in to there stays signed in.">
+          <Switch on={v.browser} onChange={(x) => s.update({ browser: x })} />
+        </Row>
         <Row title="Computer use" desc="Offer a tool that takes screenshots and uses the mouse and keyboard on this desktop, outside the sandbox. A Mac asks you to allow it; Linux needs an X11 session.">
           <Switch on={v.computerUse} onChange={(x) => s.update({ computerUse: x })} />
         </Row>

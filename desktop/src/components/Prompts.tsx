@@ -26,27 +26,29 @@ export function ApprovalCard({ chat, a }: { chat: Chat; a: Approval }) {
   const shell = SHELLS.has(a.tool);
   if (shell) what = what.replace(/^run\s+`([\s\S]*)`$/, '$1');
   const change = extractChange(a.tool, a.args);
-  const title = shell ? 'Run this command?' : change ? 'Make this change?' : `Allow ${a.tool.replace(/_/g, ' ')}?`;
+  const site = a.tool === 'browser' ? siteOf(a.args?.url) : '';
+  const title = site ? `Use ${site} in the browser?` : shell ? 'Run this command?' : change ? 'Make this change?' : `Allow ${a.tool.replace(/_/g, ' ')}?`;
   const purpose = typeof a.args?.description === 'string' ? a.args.description : '';
   return (
     <div className="ask-card" role="alertdialog" aria-label={title}>
       <div className="h">{title}</div>
       {purpose && <p className="q">{purpose}</p>}
-      {why && <p>{why}</p>}
+      {why && !site && <p>{why}</p>}
+      {site && <p>The agent can then read, click and type there in this chat. It asks you again before it orders or pays, and leaves passwords and cards to you.</p>}
       {change ? (
         <div className="io">
           {change.kind !== 'patch' && <div className="io-head">{relativeTo(chat.project, change.path)}</div>}
           <DiffView change={change} />
         </div>
       ) : (
-        <div className="sum">{what}</div>
+        !site && <div className="sum">{what}</div>
       )}
       <div className="acts">
         <button className="btn primary" title="Alt+Y" onClick={() => void store.resolveApproval(chat, a.id, true)}>
-          Allow once <span className="kbd">{keys('Alt Y')}</span>
+          {site ? 'Allow this site' : 'Allow once'} <span className="kbd">{keys('Alt Y')}</span>
         </button>
         <button className="btn" onClick={() => void store.resolveApproval(chat, a.id, true, true)}>
-          {shell ? 'Allow commands in this chat' : 'Allow in this chat'}
+          {site ? 'Allow every site in this chat' : shell ? 'Allow commands in this chat' : 'Allow in this chat'}
         </button>
         <span className="grow" />
         <button className="btn ghost" title="Alt+N" onClick={() => void store.resolveApproval(chat, a.id, false)}>
@@ -80,6 +82,15 @@ function PlanCard({ chat, a, plan }: { chat: Chat; a: Approval; plan: string }) 
 }
 
 const SHELLS = new Set(['pwsh', 'powershell', 'bash', 'shell', 'sh', 'cmd', 'exec_command', 'run_command']);
+
+/** The host of an address, as people say it. */
+function siteOf(url: unknown): string {
+  try {
+    return new URL(String(url)).host.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
 
 /** The policy's reason, in words for people. */
 function friendlyReason(reason: string): string {

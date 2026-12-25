@@ -41,6 +41,8 @@ It is written in Rust and runs on Windows, Linux and macOS.
   clears outputs itself (keeping notes), automatic clearing, output caps, and compaction.
 - **Works until it is done.** `/goal`, or `run --check "npm test" --for 8h`, goes on after the first "done": your test has to pass and a
   second look at the files has to find nothing missing.
+- **Runs errands on the web.** A browser of its own compares shops, looks for flights and fills in forms, in a window
+  you can watch. It asks once for each site, always before it orders or pays, and leaves passwords and cards to you.
 - **Steer while it works.** Type during a turn and the agent reads it at its next step.
 - **Built to be measured.** The same tasks, on the same model, go through ramharness, OpenCode and Claude Code ([results](docs/benchmarks.md)).
   `evolve` tunes the harness for each model and keeps only changes that score better.

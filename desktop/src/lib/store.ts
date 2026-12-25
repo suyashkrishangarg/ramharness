@@ -815,6 +815,7 @@ export class Store {
       }
       const args = serveArgs(this.settings);
       if (this.isTrusted(project)) args.push('--trust-workspace');
+      if (project === this.looseFolder) args.push('--no-project');
       if (this.home) {
         const dir = joinPath(this.home, '.ramharness', 'desktop');
         const prompt = [ARTIFACTS_PROMPT];

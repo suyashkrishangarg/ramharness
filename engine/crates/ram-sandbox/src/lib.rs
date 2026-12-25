@@ -37,6 +37,7 @@ pub mod backend;
 pub mod cancel;
 pub mod command;
 pub mod denial;
+pub mod door;
 pub mod egress;
 pub mod local;
 pub mod mxc;

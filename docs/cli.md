@@ -128,6 +128,7 @@ or until the process is stopped (`--uds <PATH>`).
 | `--stdio` | serve on stdin/stdout; conflicts with `--uds` |
 | `--uds <PATH>` | serve on a Unix domain socket; on Windows the path is a named-pipe rendezvous |
 | `--provider`, `--model`, `--root`, `--workspace` | as for `run` |
+| `--no-project` | the workspace is only a place for chats without a project: in the workspace-write mode, sandboxed commands without network run without asking (ADR 0088). The desktop app passes it for a chat without a folder |
 
 ### `ramharness sessions [--limit N] [--json] [--root DIR]`
 
@@ -723,6 +724,7 @@ drift-checked.
 | `RAMHARNESS_AUTO_MEMORY` | `0` turns off auto memory, the per-project notes kept in `~/.ramharness/projects/<key>/memory` (ADR 0036) |
 | `RAMHARNESS_APPROVAL_TIMEOUT_SECS` | how long a client has to answer an approval before it counts as denied, for clients that keep showing it, such as the desktop app |
 | `RAMHARNESS_NO_UPDATE_CHECK` | `1` stops `chat` from checking, once a day, whether a newer release is out (ADR 0055) |
+| `RAMHARNESS_BROWSER` | `off` turns the `browser` tool off, `headless` works without a window, a path names the browser to use. Without it: the installed Chrome, Edge, Brave or Chromium, with a profile of its own (ADR 0087) |
 | `RAMHARNESS_UPDATE_URL` | the repository URL `update` and that check read releases from, for a fork or a test server |
 | `GEMINI_API_KEY` | key for `--provider gemini` (Google's OpenAI-compatible endpoint; default model `gemini-3.5-flash-lite`) |
 | `RAMHARNESS_GEMINI_BASE_URL` | overrides the Gemini base URL |

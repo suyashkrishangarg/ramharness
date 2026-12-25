@@ -149,6 +149,29 @@ fn object(mut map: Map<String, Value>, schema: &Value) -> Map<String, Value> {
             map.insert((*name).to_string(), given);
         }
     }
+    // One text is missing and one is left over: `path` for `url`, from a model
+    // that calls a tool it has not loaded. Words about the call are no such text.
+    let missing: Vec<&&str> = required
+        .iter()
+        .filter(|name| map.get(**name).is_none_or(Value::is_null))
+        .collect();
+    let over: Vec<String> = map
+        .iter()
+        .filter(|(key, given)| {
+            given.is_string()
+                && !properties.contains_key(*key)
+                && !["description", "reason", "explanation", "title"].contains(&key.as_str())
+        })
+        .map(|(key, _)| key.clone())
+        .collect();
+    if let ([name], [key]) = (missing.as_slice(), over.as_slice())
+        && properties
+            .get(**name)
+            .is_some_and(|property| property["type"] == "string" && property["enum"].is_null())
+        && let Some(given) = map.remove(key)
+    {
+        map.insert((**name).to_string(), given);
+    }
     map.into_iter()
         .filter(|(key, given)| !given.is_null() || required.contains(&key.as_str()))
         .map(|(key, given)| {
@@ -242,6 +265,10 @@ mod tests {
                 json!({"path": "a", "limit": 20}),
             ),
             (json!({"file_path": "a"}), json!({"path": "a"})),
+            (
+                json!({"url": "a", "description": "why"}),
+                json!({"path": "a", "description": "why"}),
+            ),
             (
                 json!({"path": "a", "names": "[\"x\", \"y\"]"}),
                 json!({"path": "a", "names": ["x", "y"]}),

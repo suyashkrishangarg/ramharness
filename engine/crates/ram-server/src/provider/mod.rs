@@ -544,6 +544,9 @@ impl ProviderSpec {
         }
         let profile = options.overrides.apply(profile);
         let sandboxed = dispatcher.backend_name() == "mxc";
+        if sandboxed {
+            ram_sandbox::door::keep();
+        }
         // Plan mode and the policy live in the switch, so a client can
         // change them between turns (`session/mode`).
         let switch = options.mode.clone().unwrap_or_default();
@@ -583,6 +586,21 @@ impl ProviderSpec {
             let found = crate::web::FoundPages::default();
             let open = options.allow_network || options.permission_mode.is_some();
             let fetch = crate::web::WebFetch::new(open).with_found(found.clone());
+            // One browser per person: subagents read the web, they do not shop.
+            if !options.is_subagent
+                && let Some(home) = home
+                    .as_ref()
+                    .filter(|_| crate::browser::installed().is_some())
+            {
+                agent = agent.with_external_tools(Arc::new(crate::browser::Browser::new(
+                    home.clone(),
+                    root.clone(),
+                    open,
+                    found.clone(),
+                    options.approver.clone(),
+                    switch.clone(),
+                )));
+            }
             let search = crate::web_search::WebSearch::new().with_found(found);
             agent = agent
                 .with_external_tools(Arc::new(fetch))
@@ -733,6 +751,8 @@ impl ProviderSpec {
         // do not name runs as before.
         let trust = options.trust;
         let managed = options.managed_policy.clone();
+        // With the internet open, a command could carry something out.
+        let no_project = options.no_project && !options.allow_network;
         let provider = name.to_string();
         let factory: ram_agent::mode::PolicyFactory = Box::new(move |mode| {
             let mut config = match mode {
@@ -740,6 +760,7 @@ impl ProviderSpec {
                     .with_sandboxed(sandboxed)
                     .with_full_access(mode == PermissionMode::DangerFullAccess)
                     .with_unconfined(unconfined)
+                    .with_no_project(no_project)
                     .with_trust(trust),
                 None if managed.is_some() => {
                     let fallback = managed
@@ -1020,6 +1041,8 @@ pub struct AgentOptions {
     pub overrides: SessionOverrides,
     /// Sandboxed commands and `web_fetch` may use the network.
     pub allow_network: bool,
+    /// The workspace is a folder for chats without a project.
+    pub no_project: bool,
     /// The session's switchable mode, kept by the server to change it
     /// between turns; `None` makes a private one.
     pub mode: Option<Arc<ram_agent::mode::ModeSwitch>>,
@@ -1163,8 +1186,17 @@ pub fn agent_dispatcher(
             }
         };
     }
+    let mxc = MxcBackend::new();
     if allow_network {
-        policy = policy.with_network(ram_sandbox::NetworkMode::Allow);
+        // Less than was asked for, but commands that need no network work;
+        // the sandbox would refuse every one of them.
+        match mxc.network_gap().filter(|_| mxc.available()) {
+            Some(gap) => ram_events::notice!(
+                "commands run without the internet: the Linux sandbox can only open it with \
+                 slirp4netns and iptables (or nftables) installed ({gap})"
+            ),
+            None => policy = policy.with_network(ram_sandbox::NetworkMode::Allow),
+        }
     }
     policy = ram_tools::policy::with_path_dirs(policy, &plugin_bins());
     // A skill's scripts sit beside its instructions: commands may read the
@@ -1186,7 +1218,6 @@ pub fn agent_dispatcher(
     {
         policy = policy.with_readonly_root(folder);
     }
-    let mxc = MxcBackend::new();
     let backend: Arc<dyn SandboxBackend> = if mxc.available() {
         Arc::new(mxc)
     } else {

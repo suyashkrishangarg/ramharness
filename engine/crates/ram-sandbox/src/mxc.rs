@@ -419,6 +419,15 @@ impl MxcBackend {
         &self.probe
     }
 
+    /// Why commands cannot be given the network here, when they cannot.
+    pub fn network_gap(&self) -> Option<String> {
+        if !cfg!(target_os = "linux") || self.probe.proxy_enforcement() != Some(false) {
+            return None;
+        }
+        let support = self.probe.platform().bubblewrap_network.as_ref();
+        Some(support.map_or_else(String::new, |support| support.warnings.join("; ")))
+    }
+
     /// Whether MXC reports a usable ProcessContainer backend on this host.
     pub fn process_container_available() -> bool {
         MxcProbe::detect().containment() == Some(MxcContainment::ProcessContainer)

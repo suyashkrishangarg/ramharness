@@ -111,7 +111,7 @@ export function toolIcon(tool: string) {
   if (/^(read|view|cat|notebook_read)/.test(tool)) return Eye;
   if (/^(edit|write|apply_patch|notebook_edit|multi_edit)/.test(tool)) return Pencil;
   if (/^(grep|glob|search|find|list|ls)/.test(tool)) return Search;
-  if (/^web/.test(tool)) return Globe;
+  if (/^(web|browser)/.test(tool)) return Globe;
   if (/^(todo|task)/.test(tool)) return Tasks;
   if (/^(agent|subagent|spawn|send_message|team)/.test(tool)) return Bot;
   if (/^skill/.test(tool)) return Wand;

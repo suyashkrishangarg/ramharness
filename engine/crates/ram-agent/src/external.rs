@@ -69,6 +69,12 @@ pub trait ExternalTools: Send + Sync {
         false
     }
 
+    /// The arguments the policy, its rules and the user see: with what the
+    /// call is about when the model's own do not say.
+    fn seen_by_policy(&self, _name: &str, arguments: &Value) -> Value {
+        arguments.clone()
+    }
+
     /// How long one call may run.
     fn timeout(&self, _name: &str) -> Duration {
         Duration::from_secs(120)

@@ -2856,3 +2856,8 @@ At every checkpoint:
 - v0.6.1, prepared and not released: uv's Python and winget's programs in the sandbox, no internet said plainly with a button in the app, a reply at the step
   limit, one note when tests pass (ADR 0078, 0079). On 20 unseen bugs, three runs each: 54 of 60 with 23.7 M tokens; v0.6.0 55 with 27.6 M, v0.5.0 53 with
   23.0 M, OpenCode 55 with 39.0 M, Claude Code 54 with 76.2 M. Level on fixes, so harder bugs are needed to tell versions apart.
+- After v0.6.3, 26 December: `/goal` works on until a check passes and a second look agrees (ADR 0086). A `browser` tool of its own drives the
+  installed Chrome, Edge, Brave or Chromium over a pipe: it reads pages as numbered text, fills forms and shops up to the order, which
+  only the user's yes places (ADR 0087). On amazon.in it compared kettles, put the right one in the cart and checked the cart. Chats
+  without a project run sandboxed commands without asking, and a site served in the Linux sandbox opens in the user's browser (ADR 0088).
+  Everyday jobs, 22 runs each: ramharness 36 s and 20.5 k tokens, Claude Code 41 s and 70.1 k, OpenCode 45 s and 33.3 k; all passed.

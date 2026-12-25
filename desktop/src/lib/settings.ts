@@ -52,6 +52,7 @@ export interface AppSettings {
   planByDefault: boolean;
   allowNetwork: boolean;
   computerUse: boolean;
+  browser: boolean;
   vision: boolean;
   checkpoints: boolean;
   profile: 'standard' | 'minimal' | 'chat';
@@ -107,6 +108,7 @@ export const DEFAULTS: AppSettings = {
   planByDefault: false,
   allowNetwork: false,
   computerUse: false,
+  browser: true,
   vision: false,
   checkpoints: true,
   profile: 'standard',
@@ -154,7 +156,7 @@ export function saveSettings(s: AppSettings): void {
 /** Settings that change the engine's command line; a change restarts idle engines. */
 export function engineSignature(s: AppSettings): string {
   return JSON.stringify([
-    s.enginePath, s.permissionMode, s.allowNetwork, s.computerUse, s.vision, s.checkpoints, s.profile,
+    s.enginePath, s.permissionMode, s.allowNetwork, s.computerUse, s.browser, s.vision, s.checkpoints, s.profile,
     s.contextWindow, s.maxSteps, s.outputStyle, s.appendSystemPrompt, s.allowedTools, s.disallowedTools,
     s.agentTeams, s.autoMemory, s.env, s.generativeUi, s.backupModel,
   ]);
@@ -194,6 +196,7 @@ export function engineEnv(s: AppSettings): Record<string, string> {
   // A request stays on screen until it is answered; the engine's own limit is two minutes.
   const env: Record<string, string> = { RAMHARNESS_APPROVAL_TIMEOUT_SECS: '86400', ...s.env };
   if (s.agentTeams) env.RAMHARNESS_AGENT_TEAMS = '1';
+  if (!s.browser) env.RAMHARNESS_BROWSER = 'off';
   if (!s.autoMemory) env.RAMHARNESS_AUTO_MEMORY = '0';
   return env;
 }

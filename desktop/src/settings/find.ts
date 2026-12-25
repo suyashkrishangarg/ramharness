@@ -24,7 +24,7 @@ export const INDEX: { page: SettingsPage; where: string; file: string; titles: s
   {
     page: 'permissions', where: 'Permissions', file: 'Permissions',
     titles: [
-      'Trusted folders', 'Mode|full access sandbox approval ask', 'Plan first', 'Internet|web network', 'Computer use|mouse screen', 'Images for every model|vision',
+      'Trusted folders', 'Mode|full access sandbox approval ask', 'Plan first', 'Internet|web network', 'Browser|sites shopping sign in chrome edge', 'Computer use|mouse screen', 'Images for every model|vision',
       'Undo for file changes|checkpoints rewind restore', 'Tool rules for this app|always never allow deny block tools',
     ],
   },

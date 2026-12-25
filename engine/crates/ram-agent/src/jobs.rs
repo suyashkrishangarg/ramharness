@@ -564,6 +564,14 @@ fn render(job: &mut Job) -> String {
                     last_lines(&so_far, 40)
                 ));
             }
+            let ports = ram_sandbox::door::ports();
+            if !ports.is_empty() {
+                let ports: Vec<String> = ports.iter().map(u16::to_string).collect();
+                text.push_str(&format!(
+                    "\nPorts of commands in the sandbox that the user's browser can open at http://localhost: {}",
+                    ports.join(", ")
+                ));
+            }
             text
         }
         State::Stopped => format!("{} was stopped after {secs} s.", job.id),

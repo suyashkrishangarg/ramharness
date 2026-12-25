@@ -894,6 +894,12 @@ struct ServeArgs {
     #[arg(long)]
     any_permission_mode: bool,
 
+    /// The workspace is a folder for chats without a project: in
+    /// workspace-write mode, sandboxed commands run without a question as
+    /// long as they have no network.
+    #[arg(long)]
+    no_project: bool,
+
     /// Do not snapshot the workspace before each turn's first change.
     #[arg(long)]
     no_checkpoints: bool,
@@ -1107,6 +1113,9 @@ fn with_a_command(mut typed: Vec<OsString>, at_a_terminal: bool) -> Vec<OsString
 }
 
 fn main() -> std::process::ExitCode {
+    if let Some(code) = ram_sandbox::door::run_if_asked() {
+        return code;
+    }
     // clap owns usage errors: help and version print to stdout and exit 0,
     // a malformed command line prints to stderr and exits 2. Both match the
     // documented codes, so parsing happens before the engine starts.
@@ -2768,6 +2777,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         .with_context_window(args.context_window)
         .with_permissions(permission_mode(args.permission_mode.as_deref())?, None)
         .with_any_permission_mode(args.any_permission_mode)
+        .with_no_project(args.no_project)
         .with_client_approvals(true)
         .with_routing(routing)
         .with_variant(variant)
@@ -3134,6 +3144,9 @@ struct Printer {
     streamed: AtomicBool,
     /// The last thing printed was a piece of the answer.
     in_text: AtomicBool,
+    /// Since when the model thinks or writes a call, and the second last
+    /// shown. Only on a terminal: `None` leaves a log without it.
+    busy: Option<Mutex<Option<(std::time::Instant, u64)>>>,
     /// Calls and tokens per `provider:model`, from the `model.call` events.
     models: Mutex<std::collections::BTreeMap<String, (u64, u64)>>,
     /// MessageDisplay hooks for text output (each message once, whole).
@@ -3147,6 +3160,8 @@ impl Printer {
             out: Mutex::new(Box::new(std::io::stdout())),
             streamed: AtomicBool::new(false),
             in_text: AtomicBool::new(false),
+            busy: (!json && std::io::IsTerminal::is_terminal(&std::io::stderr()))
+                .then(Mutex::default),
             models: Mutex::default(),
             display: None,
         }
@@ -3223,8 +3238,11 @@ impl Printer {
             self.write_line(&line);
             return;
         }
+        self.clear_busy();
         if self.streamed.load(Ordering::Relaxed) {
-            println!();
+            if self.in_text.load(Ordering::Relaxed) {
+                println!();
+            }
         } else if let Some(message) = result["message"].as_str() {
             println!("{message}");
         }
@@ -3269,11 +3287,42 @@ impl Notifier for Printer {
 }
 
 impl Printer {
+    /// Shows that the model is at work, in a line that is written over.
+    fn show_busy(&self, what: &str) {
+        let Some(busy) = &self.busy else { return };
+        let mut busy = busy
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (since, shown) = busy.get_or_insert_with(|| (std::time::Instant::now(), 0));
+        let secs = since.elapsed().as_secs();
+        // Two seconds of silence need no word, and a line per second is enough.
+        if secs >= 2 && secs != *shown && !self.in_text.load(Ordering::Relaxed) {
+            *shown = secs;
+            eprint!("\r\x1b[2K  {what}, {secs} s");
+        }
+    }
+
+    fn clear_busy(&self) {
+        let Some(busy) = &self.busy else { return };
+        let was = busy
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if was.is_some_and(|(_, shown)| shown > 0) {
+            eprint!("\r\x1b[2K");
+        }
+    }
+
     /// Prints one session event: as JSON, or the answer's text on stdout
     /// and tool activity on stderr.
     fn show(&self, session_id: &Value, event: Value) {
         if event["kind"] == ram_events::kinds::MODEL_CALL {
             self.count_model_call(&event["payload"]);
+        }
+        match event["kind"].as_str().unwrap_or_default() {
+            ram_events::kinds::REASONING_DELTA => self.show_busy("Thinking"),
+            ram_events::kinds::TOOL_INPUT => self.show_busy("Writing"),
+            _ => self.clear_busy(),
         }
         if self.json {
             self.write_line(&json!({
@@ -3292,6 +3341,20 @@ impl Printer {
             let _ = out.flush();
             self.streamed.store(true, Ordering::Relaxed);
             self.in_text.store(true, Ordering::Relaxed);
+        } else if event["kind"] == ram_events::kinds::ITEM_COMPLETED {
+            // The next message begins on a line of its own.
+            if self.in_text.swap(false, Ordering::Relaxed) {
+                let mut out = self
+                    .out
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let _ = writeln!(out);
+                let _ = out.flush();
+            }
+        } else if event["kind"] == ram_events::kinds::CONTEXT_NOTE {
+            if let Some(said) = chat::ui::goal_note(&event["payload"]) {
+                eprintln!("{said}");
+            }
         } else if let Some(kind) = event["kind"].as_str()
             && kind.starts_with("tool.")
             && kind != ram_events::kinds::TOOL_INPUT
@@ -3548,6 +3611,8 @@ mod tests {
             out: std::sync::Mutex::new(Box::new(captured.clone())),
             streamed: AtomicBool::new(false),
             in_text: AtomicBool::new(false),
+            busy: (!json && std::io::IsTerminal::is_terminal(&std::io::stderr()))
+                .then(Mutex::default),
             models: std::sync::Mutex::default(),
             display: None,
         };

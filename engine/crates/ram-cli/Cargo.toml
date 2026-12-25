@@ -25,6 +25,7 @@ ram-mcp = { workspace = true }
 ram-policy = { workspace = true }
 ram-protocol = { workspace = true }
 ram-rag = { workspace = true }
+ram-sandbox = { workspace = true }
 ram-server = { workspace = true }
 reqwest = { workspace = true }
 semver = { workspace = true }

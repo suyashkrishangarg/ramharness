@@ -3091,6 +3091,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3305,6 +3306,7 @@ dependencies = [
  "uds_windows",
  "url",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3356,6 +3358,7 @@ dependencies = [
  "ram-policy",
  "ram-protocol",
  "ram-rag",
+ "ram-sandbox",
  "ram-server",
  "reqwest 0.12.28",
  "semver",

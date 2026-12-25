@@ -531,8 +531,11 @@ Fields we do not read yet are listed in [claude-code-study.md](claude-code-study
   a service to ask when those fail: `ramharness keys add tinyfish`. You can also use only Brave, only
   your own SearXNG, or an order of your own ([cli.md](cli.md)). Pages that need JavaScript are read
   with Jina Reader. When they may run: §5, The network.
-- **A browser.** The Playwright connector gives clicking, typing and screenshots in a new,
-  empty browser.
+- **A browser.** Ask for something on a live site, such as the cheapest flight on a date or a kettle
+  with good ratings. ramharness opens the Chrome, Edge, Brave or Chromium you have in a window of its own,
+  reads, clicks and types there. It asks once for each site, and always before it orders or pays. You
+  type passwords and cards yourself in that window; a sign-in lasts. Turn it off in Settings →
+  Permissions or with `RAMHARNESS_BROWSER=off` (ADR 0087).
 - **The desktop.** `--computer-use` gives vision models the `computer` tool: screenshots, clicks,
   typing, keys, scrolling and dragging on the real desktop. It runs outside the sandbox, so each
   call goes through the permission policy and is asked about unless a mode or rule allows it.

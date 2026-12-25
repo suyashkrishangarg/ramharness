@@ -19,6 +19,7 @@ pub mod agents;
 pub mod approval;
 pub mod ask;
 pub mod automemory;
+mod awake;
 mod claims;
 pub mod commands;
 pub mod compact;

@@ -1404,6 +1404,8 @@ impl AgentLoop {
             }
         }
         let mut stop_continues: u32 = 0;
+        // Until the turn ends, however it ends.
+        let _awake = pursuit.as_ref().and_then(|_| crate::awake::Hold::new());
         if let Some(pursuit) = &pursuit {
             let opening = pursuit.goal.opening();
             note("goal", opening, &mut messages, &events, &cancel).await?;
@@ -3095,7 +3097,7 @@ impl AgentLoop {
         }
         let request = PolicyRequest::new(call.id.clone(), call.name.clone(), class)
             .with_free(external.is_free(&call.name, arguments))
-            .with_arguments(arguments.clone());
+            .with_arguments(external.seen_by_policy(&call.name, arguments));
         let mut updated = None;
         let denial = self
             .check_policy(call, request, preset, &mut updated, events, cancel)
