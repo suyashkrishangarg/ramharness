@@ -9,6 +9,8 @@ Any disposable Linux machine will do. This is the one used here, a WSL distribut
 1. Import a fresh Ubuntu 24.04 with `wsl --import`, in a folder of its own. Add a user `bench` without `sudo`.
 2. Copy `wsl.conf` and `nftables.conf` to `/etc`, and `close-doors` to `/usr/local/sbin`. The distribution then sees no Windows drive and
    cannot start Windows programs, and `bench` reaches the internet but not the home or office network.
+   Copy `oom.conf` to `/etc/systemd/system.conf.d`: without it, one script that ran out of memory made the machine end itself 90 seconds
+   after every later start, because the kernel's count of such events outlives a restart of the distribution.
 3. Install git, a compiler, Python, Node.js, uv, ripgrep and bubblewrap. Put each agent in a folder below `/opt/agents`.
 4. Copy `harness/swe`, `harness/everyday` and `harness/isolated` to `/srv/bench/runner/harness`, `go.sh` beside them, and the tasks to `/srv/bench`.
    Only root may read the tasks and the results: they hold the answers.
