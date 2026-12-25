@@ -12,10 +12,10 @@ import { Page, Section, failure } from './parts';
 
 export interface BuiltIn { name: string; provider: string; url?: string; base?: string; what?: string }
 export const KEYS: BuiltIn[] = [
-  { name: 'NVIDIA_API_KEY', provider: 'NVIDIA', url: 'https://build.nvidia.com', base: 'RAMHARNESS_NIM_BASE_URL' },
-  { name: 'GEMINI_API_KEY', provider: 'Google Gemini', url: 'https://aistudio.google.com/apikey', base: 'RAMHARNESS_GEMINI_BASE_URL' },
-  { name: 'OPENAI_API_KEY', provider: 'OpenAI', url: 'https://platform.openai.com/api-keys', base: 'RAMHARNESS_OPENAI_BASE_URL' },
-  { name: 'OPENROUTER_API_KEY', provider: 'OpenRouter', url: 'https://openrouter.ai/keys', base: 'RAMHARNESS_OPENROUTER_BASE_URL' },
+  { name: 'NVIDIA_API_KEY', provider: 'NVIDIA', url: 'https://build.nvidia.com', what: 'Free to try, with a limit per minute.', base: 'RAMHARNESS_NIM_BASE_URL' },
+  { name: 'GEMINI_API_KEY', provider: 'Google Gemini', url: 'https://aistudio.google.com/apikey', what: 'Has a free level. Google may use what you send there.', base: 'RAMHARNESS_GEMINI_BASE_URL' },
+  { name: 'OPENAI_API_KEY', provider: 'OpenAI', url: 'https://platform.openai.com/api-keys', what: 'You pay for what you use.', base: 'RAMHARNESS_OPENAI_BASE_URL' },
+  { name: 'OPENROUTER_API_KEY', provider: 'OpenRouter', url: 'https://openrouter.ai/keys', what: 'Some models are free, with a limit per day.', base: 'RAMHARNESS_OPENROUTER_BASE_URL' },
 ];
 /** Services `web_search` asks when the ones without a key find nothing (`web_search::KEYED`). */
 const SEARCH: BuiltIn[] = [

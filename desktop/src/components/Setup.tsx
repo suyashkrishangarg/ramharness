@@ -13,7 +13,7 @@ export function Setup() {
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState('');
-  const { provider, url } = KEYS.find((k) => k.name === name)!;
+  const { provider, url, what } = KEYS.find((k) => k.name === name)!;
   const save = async () => {
     if (!key.trim() || busy) return;
     setBusy(true);
@@ -31,10 +31,10 @@ export function Setup() {
     }
   };
   return (
-    <section className="setup" aria-label="Choose what answers">
-      <h2>Choose what answers</h2>
+    <section className="setup" aria-label="Connect a model to start">
+      <h2>Connect a model to start</h2>
       <SignIn title="Your ChatGPT plan" desc={PLAN_HINT} />
-      <Row title="A key from a provider" desc={<a href="#" onClick={(e) => { e.preventDefault(); void openUrl(url!); }}>Get a key from {provider}</a>}>
+      <Row title="A key from a provider" desc={<>{what} <a href="#" onClick={(e) => { e.preventDefault(); void openUrl(url!); }}>Get a key</a></>}>
         <form className="keys" onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <select className="select" aria-label="Provider" value={name} onChange={(e) => setName(e.target.value)}>
             {KEYS.map((k) => <option key={k.name} value={k.name}>{k.provider}</option>)}

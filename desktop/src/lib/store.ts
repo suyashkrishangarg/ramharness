@@ -582,7 +582,7 @@ export class Store {
   /** Whether something can answer in `chat`; else it shows where to add a provider. */
   hasModel(chat: Chat): boolean {
     if (chat.model || this.defaultRoute) return true;
-    this.toast('Choose what answers first. Your message stays in the box.');
+    this.toast('Connect a model first. Your message stays in the box.');
     // The start page has the choice on it; elsewhere it is in the settings.
     const setup = document.querySelector<HTMLElement>('.setup button');
     if (setup) setup.focus();
