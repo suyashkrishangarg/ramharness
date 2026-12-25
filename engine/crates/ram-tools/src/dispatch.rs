@@ -1259,6 +1259,37 @@ fn plain_errors(stderr: &str) -> String {
     text
 }
 
+/// Without this a model took the computer for offline, tried eight ways around
+/// it, and told the user so.
+const NETWORK_IS_OFF: &str = "[ramharness] The sandbox of this session keeps commands off the internet; the computer \
+     itself may be online. Nothing can be downloaded or installed, so do not look for a way around it. Do what \
+     works without it, and tell the user what they can turn on for the rest: `--allow-network` in the terminal, \
+     Settings > Permissions > Network in the app.\n";
+
+/// Whether a program says it could not look up or reach a host.
+fn missed_the_network(output: &str) -> bool {
+    let output = output.to_ascii_lowercase();
+    [
+        "temporary failure resolving",
+        "temporary failure in name resolution",
+        "could not resolve host",
+        "couldn't resolve host",
+        "name or service not known",
+        "nodename nor servname",
+        "remote name could not be resolved",
+        "no such host is known",
+        "getaddrinfo failed",
+        "getaddrinfo enotfound",
+        "getaddrinfo eai_again",
+        "network is unreachable",
+        "dns error:",
+        "failed to lookup address",
+        "winerror 10013",
+    ]
+    .iter()
+    .any(|said| output.contains(said))
+}
+
 fn shell_result(
     tool: &str,
     outcome: &CommandOutcome,
@@ -1308,6 +1339,16 @@ fn shell_result(
 
     let (mut output, truncated) =
         crate::reduce::cap_keeping(&output, limits.max_command_bytes, keep);
+    // Also after a success: in a pipe the last program decides the exit code.
+    if policy.network == ram_sandbox::NetworkMode::Deny
+        && outcome.backend != "local"
+        && missed_the_network(&output)
+    {
+        if !output.ends_with('\n') {
+            output.push('\n');
+        }
+        output.push_str(NETWORK_IS_OFF);
+    }
     let failure = if !outcome.success() {
         if outcome.outcome == ExitOutcome::Killed && cancel.is_some_and(CancelToken::is_cancelled) {
             Some(ToolFailure::new(
@@ -1489,6 +1530,27 @@ mod tests {
             "Get-Item : Cannot find path 'C:\\x'.\nAt line:2 char:3\n+   Get-Item C:\\x\n"
         );
         assert_eq!(plain_errors("At last char: no\n"), "At last char: no\n");
+    }
+
+    #[test]
+    fn a_missing_network_is_put_down_to_the_sandbox() {
+        let show = |said: &str, policy: &SandboxPolicy| {
+            shell_result(
+                "bash",
+                &outcome(said, 0),
+                &Limits::default(),
+                policy,
+                None,
+                |_| None,
+            )
+            .0
+        };
+        let closed = SandboxPolicy::new("/work");
+        let open = closed.clone().with_network(ram_sandbox::NetworkMode::Allow);
+        let failed = "W: Temporary failure resolving 'archive.ubuntu.com'";
+        assert!(show(failed, &closed).ends_with(NETWORK_IS_OFF));
+        assert!(!show(failed, &open).contains("[ramharness]"));
+        assert!(!show("12 passed", &closed).contains("[ramharness]"));
     }
 
     fn outcome(stderr: &str, code: i32) -> CommandOutcome {

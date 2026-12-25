@@ -80,6 +80,8 @@ def remove(folder: Path) -> None:
             pass
 
     shutil.rmtree(folder, onexc=writable)
+    if Path(f"{folder}.room").exists():
+        shutil.rmtree(f"{folder}.room", onexc=writable)
 
 
 def free_memory() -> float:
@@ -149,6 +151,12 @@ def hand_over(folder: Path) -> None:
 def start_agent(command: list, work: Path, cwd: Path, env: dict, log) -> subprocess.Popen:
     hand_over(work)
     env = {**env, "BENCH_RUN": work.name}
+    room = Path(__file__).resolve().parents[1] / "isolated" / "room.sh"
+    if os.name != "nt" and os.geteuid() == 0:
+        env = lowered(env)["env"]
+        command = ["bash", str(room), str(work), env["BENCH_GATEWAY_PORT"], *command]
+        return subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                start_new_session=True, env=env)
     return subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                             start_new_session=os.name != "nt", **lowered(env))
 
@@ -417,8 +425,12 @@ def stop_tree(process: subprocess.Popen) -> None:
     if os.name == "nt":
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True)
     else:
-        # The agent leads a session of its own.
-        os.killpg(process.pid, signal.SIGKILL)
+        # The agent leads a session of its own; its room clears itself when asked.
+        process.terminate()
+        try:
+            process.wait(20)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
 
 
 def end_leftovers(work: Path) -> int:

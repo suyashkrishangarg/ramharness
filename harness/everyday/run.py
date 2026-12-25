@@ -38,6 +38,8 @@ def first(args, harness: str, task: dict, folder: Path, url: str, env: dict) -> 
     command = command_for(args, harness, folder, url, task["turns"][0], env)
     if harness == "codex":
         command.insert(2, "--skip-git-repo-check")
+    if harness == "ramharness" and args.full_access:
+        command[2:2] = ["--permission-mode", "danger-full-access"]
     if not task.get("web"):
         return command
     # The page may be read; searching stays off, as only some have a search that works with this model.
@@ -294,6 +296,7 @@ def main() -> None:
     r.add_argument("--per-minute", type=int, default=24, help="model calls a minute, of all agents together")
     r.add_argument("--suite", choices=["everyday", "fresh", "media", "atlas"], default="everyday", help="fresh: writing nobody tuned on; media: slides, video, animation, 3D; atlas: questions about codebases")
     r.add_argument("--limit", type=int, default=900, help="seconds one run may take, waiting for its turn not counted")
+    r.add_argument("--full-access", action="store_true", help="ramharness without its sandbox, as the others always run")
     r.add_argument("--only", nargs="*", default=[], help="tasks or groups")
     r.add_argument("--out", type=Path, required=True)
     j = sub.add_parser("judge")

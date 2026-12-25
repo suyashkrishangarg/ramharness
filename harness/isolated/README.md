@@ -10,9 +10,15 @@ Any disposable Linux machine will do. This is the one used here, a WSL distribut
 2. Copy `wsl.conf` and `nftables.conf` to `/etc`, and `close-doors` to `/usr/local/sbin`. The distribution then sees no Windows drive and
    cannot start Windows programs, and `bench` reaches the internet but not the home or office network.
 3. Install git, a compiler, Python, Node.js, uv, ripgrep and bubblewrap. Put each agent in a folder below `/opt/agents`.
-4. Copy `harness/swe` and `harness/everyday` to `/srv/bench/runner/harness`, `go.sh` beside them, and the tasks to `/srv/bench`.
+4. Copy `harness/swe`, `harness/everyday` and `harness/isolated` to `/srv/bench/runner/harness`, `go.sh` beside them, and the tasks to `/srv/bench`.
    Only root may read the tasks and the results: they hold the answers.
 5. Check as `bench`: no Windows files under `/mnt`, no `sudo`, `/srv/bench/*.json` cannot be read, the router does not answer.
+
+Each agent runs in a room of its own (`room.sh`): its own network, `/tmp`, home and processes. Before that, one agent found the Go
+download of another in `/tmp`, and two needed the same port.
+
+Other agents run with every permission. For tasks that build or start a project, run ramharness with `--full-access` too: its sandbox
+keeps commands off the internet, so the others could install a compiler and it could not. Results from before that say little.
 
 The runner is root and holds the API keys, which arrive on standard input. Agents, and tests of code they changed, run as `bench` without
 any key. After each run everything that was started for it is ended, and the result says how many processes had been left (`left_running`).

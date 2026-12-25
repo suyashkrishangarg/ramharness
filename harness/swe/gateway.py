@@ -14,6 +14,7 @@ The model's thinking goes to each harness and comes back as each harness sends i
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import tempfile
 import threading
@@ -425,6 +426,8 @@ class Gateway:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
         self.port = self.server.server_address[1]
+        # A room of the isolated machine lets its agent reach this port and no other of ours.
+        os.environ["BENCH_GATEWAY_PORT"] = str(self.port)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
     def url(self, run: str) -> str:
