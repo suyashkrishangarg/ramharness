@@ -2053,6 +2053,18 @@ impl AgentLoop {
                     usage: total,
                 });
             }
+            // Without this a turn of 200 steps ended with "let me upload it
+            // again" as its answer, and all it had found was lost.
+            if step > 1 && step + 1 == self.profile.max_steps {
+                note(
+                    "harness",
+                    LAST_STEP.to_string(),
+                    &mut messages,
+                    &events,
+                    &cancel,
+                )
+                .await?;
+            }
             self.maybe_clear_tool_outputs(
                 &mut messages,
                 reply.usage.input_tokens,
@@ -3368,6 +3380,7 @@ impl AgentLoop {
                     guards.created.extend(new.cloned());
                 }
                 guards.changed.extend(files.iter().cloned());
+                guards.tests.edited();
                 if let Some(page) = files.iter().find(|file| crate::page::is_page(file))
                     && let Ok(page) = self.dispatcher.workspace().resolve_existing(page)
                     && let Some(look) = self.page(&page).await
@@ -3431,6 +3444,14 @@ impl AgentLoop {
                 } else if !guards.changed.is_empty()
                     && self.dispatcher.workspace().root().join(".git").exists()
                     && let Some(note) = guards.tests.older_failures(&text)
+                {
+                    text.push_str(note);
+                } else if !failed
+                    && guards
+                        .changed
+                        .iter()
+                        .any(|file| !guards.created.contains(file))
+                    && let Some(note) = guards.tests.passed(&command, &text)
                 {
                     text.push_str(note);
                 }
@@ -3657,6 +3678,9 @@ struct ModelState {
     notes: Vec<String>,
 }
 
+/// Said before the last step a turn may take.
+const LAST_STEP: &str = "[harness] This is the last step of this turn, so make no tool call: it would not be followed up. Reply to the user now, in full: the answer or the result as far as you have it, with what shows it, then what is unfinished or unchecked and how to go on.";
+
 /// What a long turn is told about its length. The step number on every result
 /// ("step 40/200") read as room to go on: models kept testing finished work.
 /// Others read and wrote test scripts for 200 steps without touching the
@@ -3666,7 +3690,7 @@ fn pace(step: u32, budget: u32, changed: &BTreeSet<String>) -> Option<String> {
     let left = budget.saturating_sub(step);
     if left > 0 && left <= 10 {
         return Some(format!(
-            "\n[meter] {left} steps are left in this turn. Finish the change and reply."
+            "\n[meter] {left} steps are left in this turn. Finish what matters most, and keep the last step for your reply."
         ));
     }
     (step > 0 && step.is_multiple_of(EVERY)).then(|| {

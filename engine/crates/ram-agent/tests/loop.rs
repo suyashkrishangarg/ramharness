@@ -978,6 +978,31 @@ async fn an_empty_reply_is_nudged_once_and_replayed_identically() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_last_step_of_a_turn_is_kept_for_the_reply() {
+    let replies = vec![
+        read_big("r1"),
+        read_big("r2"),
+        read_big("r3"),
+        text_reply("Found it; the upload is unchecked."),
+    ];
+    let (requests, rebuilt, _sessions) = run_and_replay("limit", "look", replies, |profile| {
+        profile.max_steps = 4;
+    })
+    .await;
+    assert_eq!(requests.len(), 4);
+    let told = |request: &ModelRequest| {
+        request
+            .messages
+            .iter()
+            .filter(|message| message.content.contains("last step of this turn"))
+            .count()
+    };
+    assert_eq!(requests.iter().map(told).collect::<Vec<_>>(), [0, 0, 0, 1]);
+    let last = &requests[3].messages;
+    assert_eq!(&rebuilt[..last.len()], &last[..]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn endless_thinking_is_told_so_twice() {
     let endless = |reason: &str| ModelReply {
         finish_reason: Some(reason.to_string()),

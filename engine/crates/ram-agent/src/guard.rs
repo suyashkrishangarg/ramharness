@@ -549,6 +549,8 @@ pub struct TestGuard {
     told: bool,
     /// How to tell old failures from new ones was said already.
     compared: bool,
+    /// That the tests pass was said already for the change as it is.
+    settled: bool,
 }
 
 impl TestGuard {
@@ -641,6 +643,29 @@ impl TestGuard {
         self.compared = true;
         Some(
             "\n[ramharness] Some of these may have failed before your change. If they do not look like yours, find out in one command: `git stash`, the same tests, `git stash pop`. Only what your change broke is yours to fix.",
+        )
+    }
+
+    /// A file was changed: what passed before says nothing about it.
+    pub fn edited(&mut self) {
+        self.settled = false;
+    }
+
+    /// A note for the first tests that ran and passed with the change as it is.
+    /// In 56 recorded runs 26% of all tokens came after that point, most of
+    /// them for more test runs, one by one; 6 runs changed the code once more
+    /// (2026-12-25).
+    pub fn passed(&mut self, command: &str, output: &str) -> Option<&'static str> {
+        let ran = counted(output).iter().any(|(count, word)| {
+            *count > 0 && ["passed", "passing", "test", "tests"].contains(&word.as_str())
+        });
+        let tests = parts(command).any(runs_tests);
+        if self.settled || self.stashed || self.failing.is_some() || !tests || !ran {
+            return None;
+        }
+        self.settled = true;
+        Some(
+            "\n[ramharness] These tests pass with your change in. If they cover it and the reported case works, reply now. If more has to be checked, check all of it in one command.",
         )
     }
 
@@ -1570,6 +1595,24 @@ mod tests {
             "python -m pytest tests",
             &format!("{wrong}\n3 passed, 1 failed")
         ));
+    }
+
+    #[test]
+    fn tests_that_pass_with_the_change_in_are_named_once_per_edit() {
+        let mut guard = TestGuard::default();
+        let (run, green) = (
+            "python -m pytest tests/test_a.py",
+            "exit=0\n12 passed in 0.31s",
+        );
+        assert!(guard.passed("ls tests", green).is_none());
+        assert!(guard.passed(run, "exit=0\nno tests ran").is_none());
+        assert!(guard.passed(run, green).is_some());
+        assert!(guard.passed(run, green).is_none());
+        guard.edited();
+        guard.observe(run, "2 failed, 10 passed", true, || None);
+        assert!(guard.passed(run, "2 failed, 10 passed").is_none());
+        guard.observe(run, green, false, || None);
+        assert!(guard.passed(run, green).is_some());
     }
 
     #[test]
