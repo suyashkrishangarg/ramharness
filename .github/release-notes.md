@@ -1,4 +1,25 @@
-## What's new in v0.6.1
+## What's new in v0.6.2
+
+This release is about long work: a server the agent starts stays up, and long chats forget less.
+
+**What it starts keeps running**
+
+- **A web server started by the agent stays up after the command.** It used to be stopped without a word, and the agent took that for a crash and tried again, up to 26 times in one test. Now it goes on in the background, where the agent can read its output and stop it.
+- **You see it and can stop it.** The desktop app shows what runs in the background above the message box, with a Stop button.
+- **Stopping a program by its name no longer stops the agent's own shell** on Linux and macOS.
+- **It says when something cannot stay.** In the Linux sandbox every command has a network of its own, so a later command cannot open the page; the agent is told, and does both in one command.
+- A command that was stopped says so by name, instead of `exit=-1`.
+
+**Long chats forget less**
+
+- When a long chat is summarized, the files that were changed and read are listed by the program itself. It no longer depends on the model to remember them.
+- The reminders in a long turn fit any task, not only bug fixes.
+
+**The first start is clearer**
+
+- The start screen says "Connect a model to start" and tells you which providers are free to try and what their limits are like. The same words stand in Settings, under Providers.
+
+## From v0.6.1, the same day
 
 This release is about what gets in the way: programs the sandbox hid, work that ended without an answer, and settings that were hard to find.
 
@@ -30,48 +51,6 @@ All five fix about the same number. ramharness needs 39% fewer tokens than OpenC
 - **Permissions** starts with what the agent may do in new chats; the folders you trust come after it.
 - **An empty library** offers three things to begin with.
 - The button for a temporary chat has its name on it.
-
-## From v0.6.0, the day before
-
-This release is about work you can rely on: more bugs fixed for good, and texts whose figures and claims are checked.
-
-**On 16 real bugs nobody had tuned on**, all with Nemotron 3.5 Super VL 120B, one run each:
-
-| | ramharness | OpenCode 2.6.7 | Claude Code 2.1.358 |
-|---|---|---|---|
-| Solved | 15 | 12 | 12 |
-| Tokens | 14.6 M | 18.6 M | 25.5 M |
-| Time | 2 h 12 min | 3 h 15 min | 2 h 30 min |
-
-**On four new writing tasks** (a summary, a survey, an incident report, a memo), three runs each, a model from another maker scored the texts without knowing whose they were: ramharness 8.4 of 10, OpenCode 7.0, Claude Code 6.6.
-
-Every harness ran on the same model with the same files and words. This does not show how Claude Code does with Claude. On everyday tasks with a right or wrong answer ramharness and OpenCode are level. [All numbers, and where we do not lead](https://github.com/suyashkrishangarg/ramharness/blob/main/docs/benchmarks.md).
-
-**Texts that are checked**
-
-- **Figures need a source.** When a report holds numbers that are in no file and no output the agent saw, it is told which, and calculates them before you read them. It is a safety net, not a proof: a small model corrected the totals of its sales report each time it was asked, but still named the wrong best month in one of five. Over four tasks as many texts passed with the check as without (38 and 39 of 48).
-- **Big claims are checked.** "In every month", "the lowest", "despite fewer sales": such sentences are named once, and the agent holds them against the data.
-- **It knows how long its text is,** so "at most 150 words" needs no second try.
-- **A question gets a whole answer:** each thing you asked, with the code, output or line that shows it. Replies about changes stay short.
-
-**Fewer detours in code**
-
-- **A search for a function shows the function.** When there are only one or two definitions, their code comes with the result.
-- **A long file opens as its outline,** and the agent reads the part it needs.
-- It is told when pytest is missing, and does not mistake its own scratch scripts for changes that need tests.
-- `shell` or `bash` is understood as the shell this computer has.
-
-**It sees what it made**
-
-- **Web pages** it writes are opened in your browser out of sight, without internet, and the agent hears about script errors, missing files, empty pages and animations that do not move. `RAMHARNESS_PAGE_CHECK=0` turns this off.
-- **Pictures, videos and 3D models** a command makes are measured: size, length, sound, whether a part is closed.
-- **PowerPoint files can be changed,** not only made: replace text and notes, add, move and remove slides, with the look kept.
-
-**When a provider has a bad day**
-
-- If it cannot take pictures for a while, the agent is told and goes on without them, instead of failing.
-
-Earlier versions: [all releases](https://github.com/suyashkrishangarg/ramharness/releases).
 
 ## Install (Windows 10/11, x64)
 
