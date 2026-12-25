@@ -37,7 +37,10 @@
 .attach button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: var(--r-xs); background: var(--ink); color: var(--on-ink); display: grid; place-items: center; }
 .attach button svg { color: inherit; }
 .queued { display: flex; gap: 8px; margin: 0 4px 6px; font-size: 13px; color: var(--muted); }
-.queued span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queued.job { align-items: center; }
+.queued.job .btn { margin-left: auto; flex: none; }
+.queued > .d { flex: none; }
+.queued span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* models */
 .picker-more { font-size: var(--t-s); color: var(--muted); padding: 5px 9px; text-align: left; border-radius: var(--r-sm); width: 100%; }

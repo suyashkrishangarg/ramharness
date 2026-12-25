@@ -789,8 +789,12 @@ impl AgentLoop {
         self
     }
 
-    /// Takes part in an agent team: messages are read before each step, and
-    /// a lead waits for working teammates before ending its turn.
+    /// Shares the session's background jobs, so a client can show and stop them.
+    pub fn with_jobs(mut self, jobs: Arc<crate::jobs::Jobs>) -> Self {
+        self.jobs = jobs;
+        self
+    }
+
     /// Reads the user's messages sent during a turn before each step.
     pub fn with_steering(mut self, steering: Arc<crate::steer::Steering>) -> Self {
         self.steering = Some(steering);
@@ -843,6 +847,8 @@ impl AgentLoop {
         self
     }
 
+    /// Takes part in an agent team: messages are read before each step, and
+    /// a lead waits for working teammates before ending its turn.
     pub fn with_team(mut self, link: crate::team::TeamLink) -> Self {
         self.team = Some(link);
         self
@@ -1485,6 +1491,9 @@ impl AgentLoop {
             }
             if let Some(text) = self.steering.as_ref().and_then(|steering| steering.take()) {
                 note("steer", text, &mut messages, &events, &cancel).await?;
+            }
+            if let Some(text) = self.jobs.take_stopped_by_user() {
+                note("jobs", text, &mut messages, &events, &cancel).await?;
             }
             if let Some(text) = self.jobs.take_watched() {
                 note("monitor", text, &mut messages, &events, &cancel).await?;

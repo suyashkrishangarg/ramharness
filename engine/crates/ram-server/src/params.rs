@@ -98,6 +98,15 @@ pub struct TitleParams {
     pub model: String,
 }
 
+/// `session/jobs`: what runs in the background, after stopping `stop`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobsParams {
+    pub session_id: String,
+    #[serde(default)]
+    pub stop: Option<String>,
+}
+
 /// `session/steer`: words for the session's running turn.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]

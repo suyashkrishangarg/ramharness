@@ -74,6 +74,8 @@ struct Job {
     state: State,
     /// Whether the model was told the job ended.
     reported: bool,
+    /// Whether the user stopped it and the model has not heard of that.
+    by_user: bool,
     stop: Option<Box<dyn FnOnce() + Send>>,
     /// The output so far, for a job whose backend streams it.
     peek: Option<Box<dyn Fn() -> Option<String> + Send>>,
@@ -156,6 +158,7 @@ impl Jobs {
                 ended: None,
                 state: State::Running,
                 reported: false,
+                by_user: false,
                 stop: Some(Box::new(stop)),
                 peek,
                 watch: None,
@@ -421,6 +424,56 @@ impl Jobs {
         format!("{id} stopped.")
     }
 
+    /// What runs now, for the user to see: id, tool, what it does and for how
+    /// many seconds.
+    pub fn shown(&self) -> Value {
+        self.lock()
+            .jobs
+            .iter()
+            .filter(|job| job.state == State::Running)
+            .map(|job| {
+                serde_json::json!({
+                    "id": job.id,
+                    "tool": job.tool,
+                    "summary": job.summary,
+                    "seconds": elapsed(job).as_secs(),
+                })
+            })
+            .collect()
+    }
+
+    /// Stops a job because the user asked. The model hears of it at its next
+    /// step, or it would take the end for a crash. `false` when it did not run.
+    pub fn stop_for_user(&self, id: &str) -> bool {
+        if !self.running().iter().any(|running| running == id) {
+            return false;
+        }
+        self.stop(id);
+        if let Some(job) = self.lock().jobs.iter_mut().find(|job| job.id == id) {
+            job.by_user = true;
+        }
+        true
+    }
+
+    /// What the model has to hear before its next step: the jobs the user
+    /// stopped since the last one.
+    pub fn take_stopped_by_user(&self) -> Option<String> {
+        let mut inner = self.lock();
+        let lines: Vec<String> = inner
+            .jobs
+            .iter_mut()
+            .filter(|job| job.by_user)
+            .map(|job| {
+                job.by_user = false;
+                format!(
+                    "[jobs] {} ({}: {}) was stopped by the user. Do not start it again unless they ask.",
+                    job.id, job.tool, job.summary
+                )
+            })
+            .collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
+    }
+
     /// Stops every running job.
     pub fn stop_all(&self) {
         for id in self.running() {
@@ -633,6 +686,33 @@ pub async fn answer(jobs: &Jobs, name: &str, arguments: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_job_the_user_stops_is_told_to_the_model_once() {
+        let jobs = Arc::new(Jobs::default());
+        let stopped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = stopped.clone();
+        let id = jobs.start(
+            "bash",
+            "Start the web server",
+            std::future::pending(),
+            move || {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            },
+        );
+        let shown = jobs.shown();
+        assert_eq!(shown[0]["id"], id.as_str());
+        assert_eq!(shown[0]["summary"], "Start the web server");
+        assert!(!jobs.stop_for_user("job-9"));
+        assert!(jobs.stop_for_user(&id));
+        assert!(stopped.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(jobs.shown(), serde_json::json!([]));
+        assert!(!jobs.stop_for_user(&id), "it runs no more");
+        assert!(jobs.take_endings().is_empty(), "told in its own words");
+        let told = jobs.take_stopped_by_user().expect("told");
+        assert!(told.contains("was stopped by the user"), "{told}");
+        assert_eq!(jobs.take_stopped_by_user(), None);
+    }
 
     #[tokio::test]
     async fn a_watched_job_streams_each_line_once() {

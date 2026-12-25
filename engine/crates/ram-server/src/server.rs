@@ -366,6 +366,9 @@ pub struct Server {
     teams: Arc<crate::team::TeamDirectory>,
     /// Each open session's steering queue (ADR 0049).
     steerings: std::sync::Mutex<std::collections::HashMap<String, Arc<ram_agent::steer::Steering>>>,
+    /// Each open session's background jobs. Weak: they end with the session.
+    jobs:
+        std::sync::Mutex<std::collections::HashMap<String, std::sync::Weak<ram_agent::jobs::Jobs>>>,
 }
 
 /// What `session/mode` answers and broadcasts.
@@ -411,6 +414,7 @@ impl Server {
             places: std::sync::Mutex::default(),
             teams: Arc::default(),
             steerings: std::sync::Mutex::default(),
+            jobs: std::sync::Mutex::default(),
         })
     }
 
@@ -478,6 +482,7 @@ impl Server {
             "session/end" => self.session_end(params).await,
             "session/events" => self.session_events(params).await,
             "session/steer" => self.session_steer(params),
+            "session/jobs" => self.session_jobs(params),
             "team/list" => self.team_list(params),
             "team/message" => self.team_message(params),
             "mcp/list" => Ok(self.mcp_list()),
@@ -1306,6 +1311,24 @@ impl Server {
         Ok(json!({ "session_id": params.session_id, "queued": true }))
     }
 
+    /// `session/jobs`: what the session has running in the background. With
+    /// `stop`, that job is stopped first, and the model hears that the user
+    /// did it.
+    fn session_jobs(&self, params: Option<Value>) -> Result<Value, ServerError> {
+        let params: crate::params::JobsParams = decode(params)?;
+        let jobs = self
+            .jobs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&params.session_id)
+            .and_then(std::sync::Weak::upgrade)
+            .ok_or_else(|| ServerError::SessionNotFound(params.session_id.clone()))?;
+        if let Some(id) = &params.stop {
+            jobs.stop_for_user(id);
+        }
+        Ok(json!({ "session_id": params.session_id, "jobs": jobs.shown() }))
+    }
+
     /// `team/list`: the session's agent team, if it has one (ADR 0046).
     fn team_list(&self, params: Option<Value>) -> Result<Value, ServerError> {
         let params: SessionParams = decode(params)?;
@@ -1519,6 +1542,11 @@ impl Server {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(session_id.to_string(), steering.clone());
+        let jobs = Arc::new(ram_agent::jobs::Jobs::default());
+        self.jobs
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(session_id.to_string(), Arc::downgrade(&jobs));
         let models = Arc::new(ram_agent::model_switch::ModelSwitch::default());
         let sampling = Arc::new(ram_agent::sampling::SharedSampling::new(
             self.config.sampling.clone(),
@@ -1560,6 +1588,7 @@ impl Server {
             allow_network: self.config.allow_network,
             computer_use: self.config.computer_use,
             steering: Some(steering),
+            jobs: Some(jobs),
             managed_policy: self.config.managed_policy.clone(),
             added_dirs: self.config.added_dirs.clone(),
             session_dirs: Some(session_dirs.clone()),

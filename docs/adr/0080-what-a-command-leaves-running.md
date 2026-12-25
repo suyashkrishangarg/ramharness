@@ -27,6 +27,8 @@ the long ones ours took far more steps, and three faults of ours explain much of
   server's ports.
 - **On Unix the script reaches bash in a variable,** which is gone before the script runs. A kill by name sees only the program.
 - An end by a signal is `exit=143` and names the signal, not `-1`.
+- **The user sees it and can stop it.** `session/jobs` lists what runs in the background; the desktop app shows it above the message box with a
+  Stop button. The model is told that the user stopped it, or it would take the end for a crash and start it again.
 - The notes about a long turn say "what was asked".
 
 ## Limits

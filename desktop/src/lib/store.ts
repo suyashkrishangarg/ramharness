@@ -8,7 +8,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { isPermissionGranted, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
-import { type Attachment, Chat, type Project, type Question, type SessionMeta, type SessionRow } from './chat';
+import { type Attachment, Chat, type Job, type Project, type Question, type SessionMeta, type SessionRow } from './chat';
 import { baseName, fullPath, joinPath, native, type FileEntry } from './bridge';
 import { Engine, RpcError } from './engine';
 import {
@@ -847,6 +847,7 @@ export class Store {
           }
           c.approvals = [];
           c.questions = [];
+          c.jobs = [];
         }
         this.emit();
       });
@@ -870,6 +871,33 @@ export class Store {
     return this.engineError ? 'error' : 'none';
   }
 
+  private jobTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  /** Asks what runs in the background, soon; and again while something does. */
+  private watchJobs(chat: Chat, after: number): void {
+    if (this.jobTimers.has(chat.key)) return;
+    this.jobTimers.set(chat.key, setTimeout(() => {
+      this.jobTimers.delete(chat.key);
+      void this.loadJobs(chat);
+    }, after));
+  }
+
+  async loadJobs(chat: Chat, stop?: string): Promise<void> {
+    const engine = this.engines.get(chat.project);
+    let jobs: Job[] = [];
+    if (engine?.alive && chat.sessionId) {
+      try {
+        jobs = (await engine.request<{ jobs: Job[] }>('session/jobs', { session_id: chat.sessionId, ...(stop ? { stop } : {}) })).jobs ?? [];
+      } catch (e) {
+        if (stop) this.toast(`Not stopped: ${e instanceof Error ? e.message : e}`, 'error');
+      }
+    }
+    const changed = jobs.length > 0 || chat.jobs.length > 0;
+    chat.jobs = jobs;
+    if (jobs.length) this.watchJobs(chat, 5000);
+    if (changed) this.emit();
+  }
+
   /** The chat of a session that is loaded in the app. */
   openChat(sessionId: unknown): Chat | undefined {
     if (typeof sessionId !== 'string') return undefined;
@@ -885,6 +913,7 @@ export class Store {
         const event = params.event as EngineEvent;
         if (event.kind === 'turn.started') chat.optimistic = null;
         if (chat.transcript.apply(event)) this.emit();
+        if (event.kind === 'tool.completed' || event.kind === 'tool.failed') this.watchJobs(chat, 300);
         return;
       }
       case 'approval/request': {

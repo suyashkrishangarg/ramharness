@@ -12,7 +12,7 @@ import { type Attachment, type Chat, store } from '../lib/store';
 import { Menu, type MenuEntry } from './Menu';
 import { ModelPicker } from './ModelPicker';
 import { exportChat, projectEntries } from './chat-actions';
-import { formatTokens } from './common';
+import { formatDuration, formatTokens } from './common';
 import * as Icon from './icons';
 
 export const MODES: { id: PermissionMode; label: string; desc: string; icon: typeof Icon.Eye }[] = [
@@ -431,6 +431,13 @@ export function Composer({ chat, hero, focusKey }: { chat: Chat; hero?: boolean;
 
   return (
     <div className="composer-wrap">
+      {chat.jobs.map((j) => (
+        <div key={j.id} className="queued job">
+          <span className="d">Running</span> <span title={j.summary}>{j.summary || j.id}</span>
+          <span className="d">{formatDuration(j.seconds * 1000)}</span>
+          <button className="btn sm" aria-label={`Stop ${j.summary || j.id}`} onClick={() => void store.loadJobs(chat, j.id)}>Stop</button>
+        </div>
+      ))}
       {chat.queue.map((q, i) => (
         <div key={i} className="queued"><span className="d">Next</span> <span>{q.text}</span></div>
       ))}

@@ -691,6 +691,9 @@ impl ProviderSpec {
         if let Some(steering) = options.steering.clone().filter(|_| !options.is_subagent) {
             agent = agent.with_steering(steering);
         }
+        if let Some(jobs) = options.jobs.clone().filter(|_| !options.is_subagent) {
+            agent = agent.with_jobs(jobs);
+        }
         // The desktop is outside the sandbox: only the main agent, and only
         // when asked for.
         if options.computer_use && !options.is_subagent && options.team.is_none() {
@@ -1043,6 +1046,9 @@ pub struct AgentOptions {
     /// The user's messages to the running turn (`session/steer`, ADR 0049).
     /// Never for a subagent.
     pub steering: Option<Arc<ram_agent::steer::Steering>>,
+    /// The session's background jobs, for clients (`session/jobs`). Never for
+    /// a subagent.
+    pub jobs: Option<Arc<ram_agent::jobs::Jobs>>,
     /// Verified organization-managed policy enforced across this session and
     /// all subagents (C3.7).
     pub managed_policy: Option<Arc<ram_policy::VerifiedManagedPolicy>>,

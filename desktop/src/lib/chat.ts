@@ -57,6 +57,14 @@ export interface Approval {
   args?: Record<string, unknown>;
 }
 
+/** A command or helper that goes on in the background (`session/jobs`). */
+export interface Job {
+  id: string;
+  tool: string;
+  summary: string;
+  seconds: number;
+}
+
 export interface QuestionOption {
   label: string;
   description?: string;
@@ -81,6 +89,8 @@ export class Chat {
   /** Tools the user allowed for the rest of this chat. */
   allowed = new Set<string>();
   questions: Question[] = [];
+  /** What it left running in the background. */
+  jobs: Job[] = [];
   queue: { text: string; images: Attachment[] }[] = [];
   optimistic: { text: string; images: Attachment[] } | null = null;
   model: string;
