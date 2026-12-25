@@ -509,6 +509,23 @@ def report(dirs: list[str]) -> None:
         say(f"| {task}{f' #{trial}' if trial > 1 else ''} | " + " | ".join(marks) + " |")
 
 
+def needs_isolation(harnesses, suite: str = "") -> str | None:
+    """Why this run may not start on a computer somebody works on, or None.
+
+    Other harnesses run here without asking and without a sandbox, and some
+    tasks need programs that are missing. On 25 December 2026 they installed
+    five programs, opened servers to the network and changed the WSL system.
+    A profile folder of their own does not hold them; a throwaway machine does.
+    """
+    if os.environ.get("RAMHARNESS_BENCH_ISOLATED") == "1":
+        return None
+    others = [name for name in harnesses if name != "ramharness"]
+    if others or suite == "atlas":
+        what = ", ".join(others) or f"the {suite} suite"
+        return f"{what}: only in a virtual machine or container made for it. Set RAMHARNESS_BENCH_ISOLATED=1 there."
+    return None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="what", required=True)
@@ -543,6 +560,8 @@ def main() -> None:
     if args.what == "prepare":
         prepare(args)
     elif args.what == "run":
+        if why := needs_isolation(args.harness):
+            parser.error(why)
         args.out = args.out.resolve()
         args.cache = args.cache.resolve()
         args.exe = dict(e.split("=", 1) for e in args.exe)

@@ -25,7 +25,7 @@ from threading import Lock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "swe"))
 
 from gateway import Gateway, Pace  # noqa: E402
-from run import HARNESSES, command_for, new_folder, remove, say, stay_awake, stop_tree, wait_for_room  # noqa: E402
+from run import HARNESSES, command_for, needs_isolation, new_folder, remove, say, stay_awake, stop_tree, wait_for_room  # noqa: E402
 import atlas  # noqa: E402
 import fresh  # noqa: E402
 import media  # noqa: E402
@@ -314,6 +314,8 @@ def main() -> None:
     if args.what != "report":
         args.cache = args.cache.resolve()
     if args.what == "run":
+        if why := needs_isolation(args.harness, args.suite):
+            parser.error(why)
         args.variant = None
         args.exe = dict(e.split("=", 1) for e in args.exe)
     {"run": run, "judge": judge, "report": report}[args.what](args)
