@@ -944,7 +944,7 @@ impl Inner {
             }
         }
         // Models stop at the cart and leave the rest to the user as a list.
-        let next = match fills_cart(&name) {
+        let next = match fills_cart(name) {
             true => {
                 " If the user wants it ordered, do not stop here: open the checkout, use `hand_over` \
                  for the sign-in, then choose the address and payment and click with `order`."

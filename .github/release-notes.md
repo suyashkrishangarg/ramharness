@@ -5,6 +5,7 @@ This release gives the agent a browser of its own, and lets it work on until a j
 **A browser of its own**
 
 - **It uses web sites as you would**: it searches a shop, compares prices, fills in forms, looks for hotels and flights and puts things in the cart. When we tried it, it found the cheapest well-rated kettle on amazon.in, put it in the cart and turned down the extra warranty, and it compared one pair of headphones across three Indian shops.
+- **"Order me this book from amazon.in" works**: it finds the right edition, puts it in the cart, opens the checkout and asks you to sign in.
 - **It never orders or pays by itself.** Before a button that orders, pays or books, you see what, from whom and for how much, and only your yes presses it, in every mode.
 - **Passwords, codes and cards stay with you.** You type them in the browser window; the agent does not see them.
 - It is the Chrome, Edge, Brave or Chromium you have, with a profile of its own, so your daily browser is not touched. The app asks once for each site. You can turn it off under Permissions.
@@ -25,6 +26,7 @@ This release gives the agent a browser of its own, and lets it work on until a j
 - Workbooks are read with their cell addresses, so formulas land in the right column, and it says when a formula uses an empty cell.
 - Files it makes can be opened by other programs, and commits carry your name.
 - `ramharness "fix the tests"` works, `ramharness run` prints readable lines, and a long command may take hours.
+- It works on a copy of a database or a damaged file, and says when something it needs is blocked or gone, instead of looking for a way round.
 - When an update of the app fails, it says so and offers to try again.
 
 **How it compares**
