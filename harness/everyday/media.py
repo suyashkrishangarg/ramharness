@@ -360,9 +360,12 @@ def page_at(file: Path, milliseconds: int):
     import numpy
     from PIL import Image
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as place:
+        from run import sh  # the runner of ../swe: opens the page as the agents' own user, never as root
+
+        os.chmod(place, 0o777)
         shot = Path(place) / "page.png"
-        tool(browser(), "--headless=new", "--enable-unsafe-swiftshader", "--hide-scrollbars", "--window-size=1000,700", f"--user-data-dir={place}/profile",
-             f"--virtual-time-budget={milliseconds}", f"--screenshot={shot}", file.resolve().as_uri())
+        sh([browser(), "--headless=new", "--enable-unsafe-swiftshader", "--hide-scrollbars", "--window-size=1000,700", f"--user-data-dir={place}/profile",
+             f"--virtual-time-budget={milliseconds}", f"--screenshot={shot}", file.resolve().as_uri()], cwd=place, timeout=120)
         if not shot.is_file():
             return None
         with Image.open(shot) as image:

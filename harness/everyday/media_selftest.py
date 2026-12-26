@@ -8,6 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "swe"))
 from media import BLUE, GREEN, RED, TASKS, hexed, make
 
 
@@ -132,6 +133,7 @@ for task in TASKS:
         continue
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as place:
         folder = Path(place)
+        folder.chmod(0o755)
         if task.get("files"):
             task["files"](folder)
         untouched = task["check"]("", folder)
