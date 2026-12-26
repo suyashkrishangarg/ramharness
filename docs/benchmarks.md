@@ -25,6 +25,25 @@ Nemotron 3.5 Super VL 120B.
 - **More solved is a good sign and no proof.** Against OpenCode five bugs were solved only by ramharness and two only by OpenCode; against
   Claude Code six and two.
 
+## After v0.6.3: terminal tasks
+
+Fifteen tasks of Terminal-Bench 2, one run each, with twice each task's own time limit because the free model answers slowly. How they ran is in
+[harness/terminal](../harness/terminal/README.md). Sixteen were drawn by a seed before anything ran; the one about a picture of a chess board is left out, because the
+service that reads pictures was down. The build was between v0.6.3 and v0.7.0. Model: Nemotron 3.5 Super VL 120B.
+
+| | ramharness | OpenCode | Claude Code |
+|---|---|---|---|
+| Solved, of 15 | **11** | 10 | **11** |
+| Tokens, all 15 | 25.4 M | 24.2 M | **19.5 M** |
+| Tokens, the 10 all three solved | 4.4 M | **3.6 M** | 8.1 M |
+| Time, all 15 | 4 h 1 min | 3 h 54 min | **3 h 37 min** |
+
+- **Solving them is level.** One run each and one task between them shows nobody ahead.
+- **ramharness does not lead on tokens here.** Two tasks took the most: a MIPS interpreter (ramharness 13.7 M, OpenCode 15.5 M, Claude Code
+  6.2 M) and drawing a picture again in C (5.7 M, 3.7 M, 3.1 M). All three ran out of an hour on both.
+- Nobody solved four: those two, a database to recover and a slow query. OpenCode also missed a regular expression.
+- We looked into the runs of ramharness afterwards and changed it because of them, so later results on these tasks are no fair comparison with the others.
+
 ## After v0.6.3: small everyday jobs
 
 Eleven jobs nobody tuned on (a bill to split, contacts to clean up, files to sort, a rota, a budget, two letters and the like), two runs each. The

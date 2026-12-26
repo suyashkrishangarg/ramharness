@@ -95,7 +95,9 @@ END_AGENT = "for p in /proc/[0-9]*; do case \"$(readlink $p/exe)\" in /agent/*) 
 
 def attempt(args, gateway: Gateway, harness: str, name: str, trial: int) -> dict:
     folder, run_id = args.tasks / name, f"{harness}-{name}-{trial}"
-    out, box, home = args.out / harness, f"tb-{run_id}", args.work / run_id
+    # Two runs side by side must not share a machine: named after the run too.
+    own = f"{args.out.name}-{run_id}"
+    out, box, home = args.out / harness, f"tb-{own}", args.work / own
     task = settings_of(folder)
     room, image = task["environment"], task["environment"]["docker_image"]
     shutil.rmtree(home, ignore_errors=True)
