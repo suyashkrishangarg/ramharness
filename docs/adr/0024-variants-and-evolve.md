@@ -25,7 +25,7 @@ thresholds. So a change the loop proposes can be a small, typed document, not a 
     - `lessons`, appended as "Lessons from earlier runs of this harness";
     - `tool_descriptions`, which replace a tool's description;
     - `disabled_tools`;
-    - `max_steps` (4–200), `meter`;
+    - `max_steps` (4–10,000), `meter`;
     - `clear_tool_outputs_at`, `compact_at` (0 = off), `keep_recent_steps`, `max_output_share`.
   - Limits keep variants small: at most 20 rules and lessons together, 600 bytes each.
   - Applying a variant refuses an unknown tool name or disabling every tool.

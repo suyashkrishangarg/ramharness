@@ -68,7 +68,7 @@ export function Permissions() {
         <Row title="Browser" desc="Let the agent use sites in a browser window of its own: compare, fill in forms, shop. It asks once for each site, and always before it orders or pays. What you sign in to there stays signed in.">
           <Switch on={v.browser} onChange={(x) => s.update({ browser: x })} />
         </Row>
-        <Row title="Computer use" desc="Offer a tool that takes screenshots and uses the mouse and keyboard on this desktop, outside the sandbox. A Mac asks you to allow it; Linux needs an X11 session.">
+        <Row title="Computer use" desc="Offer a tool that takes screenshots and uses the mouse and keyboard on this desktop, outside the sandbox. A Mac asks you to allow it; on Linux it works with X11, Sway and Hyprland.">
           <Switch on={v.computerUse} onChange={(x) => s.update({ computerUse: x })} />
         </Row>
         <Row title="Images for every model" desc="Offer the image viewer even when the model's name does not say it reads images.">

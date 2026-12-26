@@ -37,6 +37,7 @@ struct Item {
 
 #[derive(Debug, Deserialize)]
 struct Arguments {
+    #[serde(alias = "tasks")]
     todos: Vec<Item>,
 }
 

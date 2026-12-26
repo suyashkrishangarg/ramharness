@@ -2,7 +2,7 @@
 //! extension for the mouse and keyboard. Nothing needs to be installed.
 //!
 //! A Wayland desktop shows an X11 program neither the screen nor other
-//! programs' windows, so it is refused with what to do about it.
+//! programs' windows: `wayland.rs` handles those.
 
 use std::time::Duration;
 
@@ -43,13 +43,6 @@ struct Screen {
 /// tells the user, where a missing tool would say nothing.
 fn open() -> Result<Screen, String> {
     let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
-    if set("WAYLAND_DISPLAY") {
-        return Err(
-            "computer use needs an X11 desktop, and this one is Wayland. Tell the user: log out, \
-             choose the \"Xorg\" or \"X11\" session on the login screen, and log in again"
-                .to_string(),
-        );
-    }
     if !set("DISPLAY") {
         return Err("computer use needs a desktop, and this session has none".to_string());
     }
@@ -171,7 +164,7 @@ impl Keyboard {
 }
 
 /// The X11 symbol of a character: Latin-1 as it is, the rest by code point.
-fn symbol_of(c: char) -> u32 {
+pub(crate) fn symbol_of(c: char) -> u32 {
     match c {
         '\n' | '\r' => RETURN,
         '\t' => TAB,
@@ -181,7 +174,7 @@ fn symbol_of(c: char) -> u32 {
 }
 
 /// The X11 symbol of a key name from `ram_agent::computer::parse_keys`.
-fn named_symbol(name: &str) -> Option<u32> {
+pub(crate) fn named_symbol(name: &str) -> Option<u32> {
     Some(match name {
         "ctrl" => 0xffe3,
         "shift" => SHIFT,

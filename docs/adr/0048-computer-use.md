@@ -94,7 +94,18 @@ sharp than the screen.
   terminal that started ramharness; without them each call says what to turn on.
 - **Linux:** the X11 root window and the XTEST extension, in Rust, so nothing is installed. A
   character the layout lacks is put on a free key for a moment. A Wayland desktop hides the screen
-  from X11 programs, so there each call says to choose an X11 session.
+  from X11 programs; see the next addendum.
 - The tool is offered wherever `--computer-use` is on; a desktop that cannot be used says why.
 - `ram-computer/tests/live.rs` moves the mouse, types into a program and reads the text back. CI
   runs it on Linux (Xvfb), macOS and Windows.
+
+## Addendum, 26 December 2026: Wayland
+
+- Desktops with the wlroots protocols (Sway, Hyprland, river, labwc, Wayfire) are used directly: screen copy for the
+  picture, a virtual pointer and a virtual keyboard, in Rust, so nothing is installed. Tried on Sway without a screen.
+- Each action brings its own keyboard layout with just the characters it needs, so any script can be typed whatever the
+  user's layout is. Keys that exist on a usual keyboard keep their place, as some programs look at that.
+- Wayland does not tell where the pointer is. `cursor` answers with where the agent last put it.
+- The connection stays open between actions: a pointer that goes away lets go of its button, which would end a drag.
+- GNOME and KDE have none of these protocols. They would need the desktop portal, with a question of its own at every
+  start and a video stream for the picture. Not built; each call says to choose an X11 session.

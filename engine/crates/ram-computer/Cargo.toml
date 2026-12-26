@@ -22,6 +22,10 @@ image = { workspace = true, features = ["png"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 x11rb = { version = "0.13", features = ["xtest"] }
+wayland-client = "0.31"
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+tempfile = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

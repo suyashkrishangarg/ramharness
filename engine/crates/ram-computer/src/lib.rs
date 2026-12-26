@@ -1,6 +1,6 @@
 //! The host desktop behind the `computer` tool (ADR 0048): the main
 //! screen's pixels, the mouse and the keyboard, on Windows, macOS and Linux
-//! with X11.
+//! with X11 or a Wayland desktop that has the wlroots protocols.
 
 use std::sync::Arc;
 
@@ -8,6 +8,8 @@ use ram_agent::computer::Desktop;
 
 #[cfg(target_os = "macos")]
 mod mac;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod wayland;
 #[cfg(windows)]
 mod windows;
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -19,6 +21,10 @@ pub fn desktop() -> Arc<dyn Desktop> {
     let desktop = windows::WindowsDesktop;
     #[cfg(target_os = "macos")]
     let desktop = mac::MacDesktop::default();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty()) {
+        return Arc::new(wayland::WaylandDesktop::default());
+    }
     #[cfg(all(unix, not(target_os = "macos")))]
     let desktop = x11::X11Desktop;
     Arc::new(desktop)
