@@ -37,7 +37,7 @@ our own code and words, and test each one before it stays.
 | OpenCode starts a tool while the reply is still coming in | After the whole reply | No: it helps only a reply with several calls, and the ones that can start early take milliseconds |
 | OpenCode writes the summary ahead, in the background | The turn waits | No: it saves one short wait in a long chat, and is paid for in vain when the chat ends first |
 | Codex can type into a running command | No | `interactive` and `job_input` (after v0.4.15, ADR 0069) |
-| Codex takes a snapshot of the user's shell set-up once | To check | Open |
+| Codex takes a snapshot of the user's shell set-up once | The desktop app asks the login shell for its `PATH`; a terminal hands its own on | Closed: aliases are not worth reading someone's start files for each command |
 | Codex learns from old chats in the background | The agent writes notes itself | Later: costs tokens nobody asked for |
 | OpenCode and Codex let a model write a small program that calls tools | Yes, for MCP tools: `run_program` (ADR 0070) | Closed. Our shell does the rest |
 | Extra prompts for GPT, Claude, Kimi and others | None, by choice: one general prompt | No |
@@ -144,6 +144,17 @@ An agent that runs in Claude Code wrote this list from its own long session, in 
 | What the user types during the work arrives with the next result | Yes (ADR 0049) |
 | It hears that a command was slow, and to run independent checks at the same time | No |
 | Reports of helpers are marked as not being the user's words | Notices yes, reports to check |
+
+## Fourth round, 26 December: what OpenCode changed since
+
+Its 425 commits from 22 to 26 December (up to f21569a) are nearly all repairs; no new way of working. We looked whether we had the same faults:
+
+| Repair there | Here |
+|---|---|
+| A search pattern that starts with `./` found nothing | The same fault, mended. A pattern may now also be written from the searched folder, or as a whole path |
+| A reply that announces a tool call and holds none | Already asked again, whatever reason the reply gives |
+| More wordings for a full context | Ours looks for the words, not whole sentences; it knows these |
+| Front matter with signs YAML does not like | Ours reads the line, not YAML |
 
 ## Open
 

@@ -6,11 +6,11 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
-use globset::GlobBuilder;
 use regex::Regex;
 use regex::RegexBuilder;
 
 use crate::error::ToolFailure;
+use crate::glob::Names;
 use crate::glob::ignored_note;
 use crate::glob::relative_path;
 use crate::glob::walk;
@@ -55,25 +55,14 @@ pub fn grep(
             )
         })?;
     let include = match &request.include {
-        Some(pattern) => Some(
-            GlobBuilder::new(pattern)
-                .literal_separator(true)
-                .case_insensitive(cfg!(windows))
-                .build()
-                .map_err(|error| {
-                    ToolFailure::invalid(
-                        format!("invalid include glob `{pattern}`: {error}"),
-                        "Use a glob such as `*.rs` or `src/**/*.ts`.",
-                    )
-                })?
-                .compile_matcher(),
-        ),
+        Some(pattern) => Some(Names::new(pattern).map_err(|error| {
+            ToolFailure::invalid(
+                format!("invalid include glob `{pattern}`: {error}"),
+                "Use a glob such as `*.rs` or `src/**/*.ts`.",
+            )
+        })?),
         None => None,
     };
-    let include_anywhere = request
-        .include
-        .as_ref()
-        .is_some_and(|pattern| !pattern.contains('/') && !pattern.contains('\\'));
 
     if !request.base.exists() {
         return Err(crate::list_dir::missing_base(&request.base, workspace));
@@ -84,14 +73,9 @@ pub fn grep(
         walk(&request.base, &request.protected)
             .map(|entry| entry.path)
             .filter(|path| {
-                let file_name = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                include.as_ref().is_none_or(|matcher| {
-                    matcher.is_match(relative_path(path, workspace.root()))
-                        || (include_anywhere && matcher.is_match(&file_name))
-                })
+                include
+                    .as_ref()
+                    .is_none_or(|names| names.fit(path, &request.base, workspace.root()))
             })
             .collect()
     };

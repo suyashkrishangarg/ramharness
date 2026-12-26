@@ -29,6 +29,7 @@ import atlas  # noqa: E402
 import daily  # noqa: E402
 import fresh  # noqa: E402
 import media  # noqa: E402
+import polyglot  # noqa: E402
 from tasks import TASKS, decoded, words  # noqa: E402
 
 
@@ -144,7 +145,7 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
 
 def run(args) -> None:
     stay_awake()
-    suite = {"everyday": lambda: TASKS, "fresh": lambda: fresh.TASKS, "daily": lambda: daily.TASKS, "media": lambda: media.TASKS, "atlas": atlas.tasks}[args.suite]()
+    suite = {"everyday": lambda: TASKS, "fresh": lambda: fresh.TASKS, "daily": lambda: daily.TASKS, "media": lambda: media.TASKS, "atlas": atlas.tasks, "polyglot": polyglot.tasks}[args.suite]()
     tasks = [t for t in suite if not args.only or t["id"] in args.only or t["group"] in args.only]
     settings = json.loads(args.settings)
     data = {}
@@ -295,7 +296,7 @@ def main() -> None:
     r.add_argument("--jobs", type=int, default=2, help="agents at once")
     r.add_argument("--parallel", type=int, default=2, help="model calls at once, of all agents together")
     r.add_argument("--per-minute", type=int, default=24, help="model calls a minute, of all agents together")
-    r.add_argument("--suite", choices=["everyday", "fresh", "daily", "media", "atlas"], default="everyday", help="fresh: writing nobody tuned on; daily: small jobs nobody tuned on; media: slides, video, animation, 3D; atlas: questions about codebases")
+    r.add_argument("--suite", choices=["everyday", "fresh", "daily", "media", "atlas", "polyglot"], default="everyday", help="fresh: writing nobody tuned on; daily: small jobs nobody tuned on; media: slides, video, animation, 3D; atlas: questions about codebases; polyglot: Aider's Python exercises")
     r.add_argument("--limit", type=int, default=900, help="seconds one run may take, waiting for its turn not counted")
     r.add_argument("--full-access", action="store_true", help="ramharness without its sandbox, as the others always run")
     r.add_argument("--variant", type=Path, help="a ramharness variant file, to compare settings; not for comparing harnesses")

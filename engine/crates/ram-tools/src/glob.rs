@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use globset::GlobBuilder;
+use globset::GlobMatcher;
 
 use crate::error::ToolFailure;
 use crate::path::ProtectedPaths;
@@ -24,39 +25,61 @@ struct Match {
     modified: SystemTime,
 }
 
+/// The files a pattern names, in the ways a model writes one: from the
+/// workspace, from the folder that is searched, whole paths, with `./` in
+/// front, or a bare name for any folder.
+pub struct Names {
+    matcher: GlobMatcher,
+    bare: bool,
+}
+
+impl Names {
+    pub fn new(pattern: &str) -> Result<Self, globset::Error> {
+        let bare = !pattern.contains(['/', '\\']);
+        let mut plain = pattern;
+        while let Some(rest) = plain.strip_prefix("./").filter(|rest| !rest.is_empty()) {
+            plain = rest;
+        }
+        let matcher = GlobBuilder::new(plain)
+            .literal_separator(true)
+            .case_insensitive(cfg!(windows))
+            .build()?
+            .compile_matcher();
+        Ok(Self { matcher, bare })
+    }
+
+    pub fn fit(&self, path: &Path, base: &Path, root: &Path) -> bool {
+        let fits = |path: &Path| self.matcher.is_match(path);
+        path.strip_prefix(root).is_ok_and(fits)
+            || path.strip_prefix(base).is_ok_and(fits)
+            || fits(path)
+            || self.bare && path.file_name().is_some_and(|name| fits(Path::new(name)))
+    }
+}
+
 /// Finds files below `request.base`.
 pub fn glob(
     request: &GlobRequest,
     workspace: &Workspace,
     limits: &Limits,
 ) -> Result<(String, bool), ToolFailure> {
-    let glob = GlobBuilder::new(&request.pattern)
-        .literal_separator(true)
-        .case_insensitive(cfg!(windows))
-        .build()
-        .map_err(|error| {
-            ToolFailure::invalid(
-                format!("invalid glob pattern `{}`: {error}", request.pattern),
-                "Use a pattern such as `**/*.rs` or `src/**/*.ts`.",
-            )
-        })?;
+    let names = Names::new(&request.pattern).map_err(|error| {
+        ToolFailure::invalid(
+            format!("invalid glob pattern `{}`: {error}", request.pattern),
+            "Use a pattern such as `**/*.rs` or `src/**/*.ts`.",
+        )
+    })?;
     if !request.base.exists() {
         return Err(crate::list_dir::missing_base(&request.base, workspace));
     }
-    let matcher = glob.compile_matcher();
-    let matches_anywhere = !request.pattern.contains('/') && !request.pattern.contains('\\');
 
     let mut matches = Vec::new();
     for entry in walk(&request.base, &request.protected) {
         let path = &entry.path;
-        let relative = relative_path(path, workspace.root());
-        let file_name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        if !(matcher.is_match(&relative) || (matches_anywhere && matcher.is_match(&file_name))) {
+        if !names.fit(path, &request.base, workspace.root()) {
             continue;
         }
+        let relative = relative_path(path, workspace.root());
         let modified = entry
             .metadata
             .and_then(|metadata| metadata.modified().ok())
@@ -188,6 +211,25 @@ mod tests {
         assert!(output.contains("src/main.rs"));
         assert!(output.contains("src/deep/lib.rs"));
         assert!(!output.contains("README.md"));
+    }
+
+    #[test]
+    fn a_pattern_may_be_written_from_the_workspace_the_folder_or_the_disk() {
+        let root = Path::new(if cfg!(windows) { "C:/w" } else { "/w" });
+        let (base, file) = (root.join("src"), root.join("src/deep/lib.rs"));
+        let fit = |pattern: &str| {
+            Names::new(pattern)
+                .expect("a pattern")
+                .fit(&file, &base, root)
+        };
+        assert!(fit("src/deep/*.rs"), "from the workspace");
+        assert!(fit("./src/deep/*.rs"), "the same with a dot");
+        assert!(fit("deep/*.rs"), "from the folder that is searched");
+        assert!(fit("lib.rs"), "a bare name");
+        assert!(fit(&format!("{}/**/*.rs", root.display())), "a whole path");
+        assert!(!fit("./lib.rs"), "a dot means right there");
+        assert!(!fit("deep/*.py"));
+        assert!(!fit("other/*.rs"));
     }
 
     #[test]
