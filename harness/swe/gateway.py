@@ -516,6 +516,7 @@ class Gateway:
         self.state(run, queued=1)
         self.slots.acquire()
         for tried in range(TRIES):
+            asked = ""
             self.pace.turn()
             if gone and gone.is_set():
                 break
@@ -527,6 +528,7 @@ class Gateway:
                 self.state(run, queued=-1, answering=1)
                 return urllib.request.urlopen(request, timeout=READ_TIMEOUT)
             except urllib.error.HTTPError as err:
+                asked = err.headers.get("Retry-After") or ""
                 text = err.read().decode("utf-8", "replace")
                 try:
                     said = json.loads(text)
@@ -543,7 +545,9 @@ class Gateway:
                 failed = (502, {"error": {"message": str(err)}})
             self.state(run, queued=1, answering=-1)
             self.refused()
-            self.pace.hold(min(BACK_OFF[0] * 2 ** min(tried, 8), BACK_OFF[1]))
+            # Some providers say how long to wait; otherwise longer each time.
+            wait = int(asked) + 1 if asked.isdigit() else BACK_OFF[0] * 2 ** min(tried, 8)
+            self.pace.hold(min(wait, BACK_OFF[1]))
         self.slots.release()
         self.state(run, queued=-1)
         if gone and gone.is_set():
