@@ -4400,21 +4400,67 @@ pub(crate) fn freed_by_call(messages: &[ChatMessage]) -> Vec<(&str, usize)> {
     freed
 }
 
+/// The path and the lines a `read` call asked for.
+fn looked_at(call: &ModelToolCall) -> Option<(String, u64, u64)> {
+    if call.name != "read" {
+        return None;
+    }
+    let arguments: Value = serde_json::from_str(&call.arguments).ok()?;
+    let number = |name: &str| arguments.get(name).and_then(Value::as_u64);
+    let from = number("offset").unwrap_or(1);
+    let to = number("limit").map_or(u64::MAX, |lines| from.saturating_add(lines));
+    Some((arguments.get("path")?.as_str()?.to_string(), from, to))
+}
+
+/// The calls that read lines again whose first copy was cleared: the model
+/// needs these. In long runs more than half of all reads were such ones, as
+/// each copy was cleared like the one before (26 December 2026).
+fn read_again(messages: &[ChatMessage]) -> Vec<&str> {
+    let cleared: HashSet<&str> = messages
+        .iter()
+        .filter(|message| message.role == ChatRole::Tool && is_cleared(&message.content))
+        .filter_map(|message| message.tool_call_id.as_deref())
+        .collect();
+    let mut gone: Vec<(String, u64, u64)> = Vec::new();
+    let mut again = Vec::new();
+    for call in messages.iter().flat_map(|message| &message.tool_calls) {
+        let Some((path, from, to)) = looked_at(call) else {
+            continue;
+        };
+        if gone
+            .iter()
+            .any(|(known, start, end)| *known == path && *start < to && from < *end)
+        {
+            again.push(call.id.as_str());
+        }
+        if cleared.contains(call.id.as_str()) {
+            gone.push((path, from, to));
+        }
+    }
+    again
+}
+
 /// Those of `ids` that lie behind the newest `keep` tokens of what clearing
-/// could free.
+/// could free. What was read again has as much room again of its own.
 fn behind_the_newest(
     messages: &[ChatMessage],
     ids: &[String],
     keep: u64,
     per_token: f64,
 ) -> Vec<String> {
-    let mut newer = 0.0;
+    let again = read_again(messages);
+    let (mut newer, mut needed) = (0.0, 0.0);
     let mut behind: Vec<String> = freed_by_call(messages)
         .into_iter()
         .rev()
         .filter_map(|(id, bytes)| {
-            newer += bytes as f64 / per_token;
-            let old = newer > keep as f64 && ids.iter().any(|known| known == id);
+            let room = if again.contains(&id) {
+                &mut needed
+            } else {
+                &mut newer
+            };
+            *room += bytes as f64 / per_token;
+            let old = *room > keep as f64 && ids.iter().any(|known| known == id);
             old.then(|| id.to_string())
         })
         .collect();
@@ -4807,6 +4853,33 @@ mod tests {
         assert_eq!(messages[2].content, "wrote vm.js");
         assert!(messages[3].tool_calls[0].arguments.len() > 9_000);
         assert_eq!(clearable_calls(&messages, 3), old[1..]);
+    }
+
+    #[test]
+    fn what_was_read_again_stays_longer() {
+        let mut messages = vec![ChatMessage::user("go")];
+        let mut read = |id: &str, path: &str, offset: u64, content: String| {
+            let mut call = call(id);
+            call.name = "read".to_string();
+            call.arguments =
+                serde_json::json!({"path": path, "offset": offset, "limit": 100}).to_string();
+            messages.push(ChatMessage::assistant("", vec![call]));
+            messages.push(ChatMessage::tool(id, content));
+        };
+        read("first", "vm.js", 1, cleared_stub(3_000));
+        read("elsewhere", "vm.js", 500, "x".repeat(3_000));
+        read("again", "vm.js", 50, "x".repeat(3_000));
+        read("other", "a.js", 1, "x".repeat(3_000));
+        read("new", "b.js", 1, "x".repeat(3_000));
+        assert_eq!(read_again(&messages), vec!["again"]);
+        let all: Vec<String> = ["elsewhere", "again", "other", "new"]
+            .map(str::to_string)
+            .to_vec();
+        // Room for one and a half: only the newest, and the one that was needed.
+        assert_eq!(
+            behind_the_newest(&messages, &all, 1_500, 3.0),
+            ["elsewhere", "other"]
+        );
     }
 
     #[test]
