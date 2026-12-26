@@ -97,6 +97,8 @@ impl Mode {
 #[derive(Debug, Clone, Default)]
 pub struct Deferral {
     deferred: Vec<ToolSchema>,
+    /// Whether the user asked for something done on a live web site.
+    errand: bool,
 }
 
 impl Deferral {
@@ -117,7 +119,19 @@ impl Deferral {
             .filter(|tool| defers_builtin(tool) || (defer_mcp && is_mcp(&tool.name)))
             .cloned()
             .collect();
-        Self { deferred }
+        Self {
+            deferred,
+            errand: false,
+        }
+    }
+
+    /// The same for a transcript: one with an errand is told what it can do.
+    pub fn for_messages(mut self, messages: &[ChatMessage]) -> Self {
+        self.errand = self.defers("browser")
+            && messages
+                .iter()
+                .any(|message| message.role == ChatRole::User && is_errand(&message.content));
+        self
     }
 
     pub fn is_empty(&self) -> bool {
@@ -135,12 +149,16 @@ impl Deferral {
 (for example query \"select:{}\") before you call them:",
             self.deferred.first().map_or("", |tool| tool.name.as_str())
         );
-        for tool in &self.deferred {
+        let browser = |tool: &&ToolSchema| self.errand && tool.name == "browser";
+        for tool in self.deferred.iter().filter(|tool| !browser(tool)) {
             text.push_str(&format!(
                 "\n- {}: {}",
                 tool.name,
                 summary(&tool.description)
             ));
+        }
+        if self.errand {
+            text.push_str(ERRAND_NOTE);
         }
         text
     }
@@ -291,6 +309,12 @@ matches by name and description."
     }
 }
 
+/// Models say that they have no account and leave the errand undone.
+const ERRAND_NOTE: &str = "\n\nYou have a real browser, the `browser` tool, with a window the user \
+sees. Shopping, ordering and booking are work you do there: find the item, compare, put it in the \
+cart. The user signs in and confirms in that window when you ask, so a missing account, address or \
+payment is no reason to decline or to hand back instructions. Start by opening the site.";
+
 /// Words of a request that is done on a live web site.
 const ERRANDS: &[&str] = &[
     "flight", "flights", "airfare", "hotel", "hotels", "cheapest", "browser", "website",
@@ -341,6 +365,9 @@ fn is_errand(request: &str) -> bool {
 /// answer, called directly, or needed by what the user asked for.
 pub fn loaded_in(messages: &[ChatMessage], deferral: &Deferral) -> BTreeSet<String> {
     let mut loaded = BTreeSet::new();
+    if deferral.errand {
+        loaded.insert("browser".to_string());
+    }
     let mut searches: BTreeSet<&str> = BTreeSet::new();
     for message in messages {
         match message.role {
@@ -373,9 +400,6 @@ pub fn loaded_in(messages: &[ChatMessage], deferral: &Deferral) -> BTreeSet<Stri
                 } else if message.content.ends_with(NOW_LOADED) {
                     loaded.extend(deferral.named(&message.content));
                 }
-            }
-            ChatRole::User if deferral.defers("browser") && is_errand(&message.content) => {
-                loaded.insert("browser".to_string());
             }
             _ => {}
         }
@@ -514,10 +538,17 @@ mod tests {
             assert!(!is_errand(work), "{work}");
         }
         assert!(!is_errand(&"see github.com for details ".repeat(40)));
-        let deferral = Deferral::new(&[tool("browser", "A browser.")], Mode::Auto, 128_000);
-        let loaded = |text: &str| loaded_in(&[ChatMessage::user(text.to_string())], &deferral);
-        assert!(loaded("open example.com").contains("browser"));
-        assert!(loaded("fix the test").is_empty());
+        let offer = |text: &str| {
+            let messages = [ChatMessage::user(text.to_string())];
+            let tools = [tool("web_fetch", "Read."), tool("browser", "A browser.")];
+            let deferral = Deferral::new(&tools, Mode::Auto, 128_000).for_messages(&messages);
+            (loaded_in(&messages, &deferral), deferral.prompt_section())
+        };
+        let (loaded, prompt) = offer("open example.com");
+        assert!(loaded.contains("browser") && prompt.ends_with(ERRAND_NOTE));
+        assert!(!prompt.contains("- browser:"));
+        let (loaded, prompt) = offer("fix the test");
+        assert!(loaded.is_empty() && prompt.ends_with("- browser: A browser"));
     }
 
     #[test]

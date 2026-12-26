@@ -1026,7 +1026,7 @@ impl AgentLoop {
         // Rarely used tools are listed by name and loaded with tool_search.
         // The list includes external tools here, so it replaces the one
         // `initial_messages` made from the profile's own tools.
-        let deferral = self.deferral(&tools);
+        let deferral = self.deferral(&tools).for_messages(&messages);
         if !deferral.is_empty() {
             tools.push(crate::deferred::schema());
             if let Some(system) = messages.first_mut() {
