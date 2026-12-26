@@ -1114,6 +1114,7 @@ impl ToolDispatcher {
     ) -> (String, bool, Option<ToolMetadata>, Option<ToolFailure>) {
         shell_result(
             &request.tool,
+            &request.script,
             outcome,
             &self.limits,
             &self.policy,
@@ -1406,8 +1407,50 @@ fn missed_the_network(output: &str) -> bool {
     .any(|said| output.contains(said))
 }
 
+/// Whether the script's last program is a search, which ends with 1 when it
+/// found nothing: an answer, not a failure.
+fn ends_with_a_search(script: &str) -> bool {
+    let (mut last, mut part) = (String::new(), String::new());
+    let mut quote = None;
+    let mut chars = script.chars();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            // The end of `2>&1`.
+            (None, '&') if part.ends_with('>') => {}
+            (None, '|' | ';' | '&' | '\n') => {
+                if !part.trim().is_empty() {
+                    last = std::mem::take(&mut part);
+                }
+                part.clear();
+                continue;
+            }
+            (None | Some('"'), '\\') => {
+                chars.next();
+            }
+            (None, '\'' | '"') => quote = Some(c),
+            (Some(open), _) if c == open => quote = None,
+            _ => {}
+        }
+        part.push(c);
+    }
+    if !part.trim().is_empty() {
+        last = part;
+    }
+    let mut words = last
+        .split_whitespace()
+        .skip_while(|word| word.contains('=') && !word.starts_with('-'));
+    let program = words.next().unwrap_or_default();
+    let program = program.rsplit(['/', '\\']).next().unwrap_or_default();
+    match program.trim_end_matches(".exe") {
+        "grep" | "egrep" | "fgrep" | "zgrep" | "rg" | "ag" | "pgrep" => true,
+        "git" => words.next() == Some("grep"),
+        _ => false,
+    }
+}
+
 fn shell_result(
     tool: &str,
+    script: &str,
     outcome: &CommandOutcome,
     limits: &Limits,
     policy: &SandboxPolicy,
@@ -1465,7 +1508,15 @@ fn shell_result(
         }
         output.push_str(NETWORK_IS_OFF);
     }
-    let failure = if !outcome.success() {
+    let silent = outcome.stdout.trim_ascii().is_empty() && outcome.stderr.trim_ascii().is_empty();
+    let nothing_found = silent
+        && outcome.outcome == ExitOutcome::Exited(1)
+        && outcome.denials.is_empty()
+        && ends_with_a_search(script);
+    if nothing_found {
+        output.push_str("nothing found\n");
+    }
+    let failure = if !outcome.success() && !nothing_found {
         if outcome.outcome == ExitOutcome::Killed && cancel.is_some_and(CancelToken::is_cancelled) {
             Some(ToolFailure::new(
                 ToolErrorCode::Cancelled,
@@ -1519,7 +1570,7 @@ fn shell_result(
     let said = failure
         .as_ref()
         .is_some_and(|failure| failure.code == ToolErrorCode::CommandFailed)
-        && !(outcome.stdout.trim_ascii().is_empty() && outcome.stderr.trim_ascii().is_empty());
+        && !silent;
     if let Some(failure) = failure.as_ref().filter(|_| !said) {
         if !output.ends_with('\n') {
             output.push('\n');
@@ -1658,10 +1709,46 @@ mod tests {
     }
 
     #[test]
+    fn a_search_that_finds_nothing_has_not_failed() {
+        let policy = SandboxPolicy::new("/work");
+        let run = |script: &str, stderr: &str, code: i32| {
+            let outcome = outcome(stderr, code);
+            shell_result(
+                "bash",
+                script,
+                &outcome,
+                &Limits::default(),
+                &policy,
+                None,
+                |_| None,
+            )
+        };
+        for script in [
+            "grep -rn todo src",
+            "cd src && grep 'a|b; c' x.rs 2>&1",
+            "cat log | LC_ALL=C /usr/bin/grep -E \"x\\\"|y\"\n",
+            "git grep todo",
+        ] {
+            let (output, _, _, failure) = run(script, "", 1);
+            assert!(failure.is_none(), "{script}");
+            assert!(output.ends_with("nothing found\n"), "{output}");
+        }
+        for (script, stderr, code) in [
+            ("grep x missing", "grep: missing: No such file", 2),
+            ("grep x a", "", 2),
+            ("grep -q x a; make", "", 1),
+            ("echo grep | false", "", 1),
+        ] {
+            assert!(run(script, stderr, code).3.is_some(), "{script}");
+        }
+    }
+
+    #[test]
     fn a_missing_network_is_put_down_to_the_sandbox() {
         let show = |said: &str, policy: &SandboxPolicy| {
             shell_result(
                 "bash",
+                "",
                 &outcome(said, 0),
                 &Limits::default(),
                 policy,

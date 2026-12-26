@@ -1,8 +1,8 @@
 """The 34 Python exercises of Aider's polyglot benchmark (https://github.com/Aider-AI/polyglot-benchmark).
 
 An agent gets the exercise's text and its stub, with Aider's own words, and never the tests or the
-reference solution. Afterwards the exercise's own tests decide. One attempt each, where Aider's table
-gives a second one with the tests' output, so these numbers are lower than those there.
+reference solution. Afterwards the exercise's own tests decide. As in Aider's benchmark, whoever fails is
+shown the start of the tests' output and has one more try; `passed` counts that one, `first_try` does not.
 
 POLYGLOT_STORE is the benchmark's folder. Keep it unreadable for the user the agents run as.
 """
@@ -24,6 +24,14 @@ Only use standard libraries, don't suggest installing any packages.
 """
 
 
+AGAIN = """{errors}
+
+See the testing errors above.
+The tests are correct, don't try and change them.
+Fix the code in {files} to resolve the errors.
+"""
+
+
 def copy(exercise: Path, names: list[str], folder: Path) -> None:
     for name in names:
         shutil.copyfile(exercise / name, folder / name)
@@ -38,7 +46,11 @@ def grade(exercise: Path, tests: list[str]):
             done = sh([sys.executable, "-m", "unittest", *[Path(name).stem for name in tests]], cwd=folder, timeout=180)
         except subprocess.TimeoutExpired:
             return ["the tests took more than three minutes"]
-        return [] if done.returncode == 0 else [" ".join((done.stdout + done.stderr).split())[-300:]]
+        finally:
+            for name in tests:
+                (folder / name).unlink(missing_ok=True)
+        # Aider shows the first 50 lines.
+        return [] if done.returncode == 0 else ["\n".join((done.stdout + done.stderr).splitlines()[:50])]
     return check
 
 
@@ -51,5 +63,6 @@ def tasks() -> list[dict]:
         made.append(dict(
             id=exercise.name, group="polyglot", judge=False, turns=[text + TAIL.format(files=" ".join(files["solution"]))],
             files=lambda folder, exercise=exercise, stub=files["solution"]: copy(exercise, stub, folder),
-            check=grade(exercise, files["test"])))
+            check=grade(exercise, files["test"]),
+            again=lambda faults, stub=files["solution"]: AGAIN.format(errors=faults[0], files=" ".join(stub))))
     return made

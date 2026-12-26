@@ -24,7 +24,7 @@ from threading import Lock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "swe"))
 
 from gateway import Gateway, Pace  # noqa: E402
-from run import HARNESSES, command_for, end_leftovers, needs_isolation, new_folder, remove, say, start_agent, stay_awake, stop_tree, wait_for_room, without_keys  # noqa: E402
+from run import HARNESSES, command_for, end_leftovers, hand_over, needs_isolation, new_folder, remove, say, start_agent, stay_awake, stop_tree, wait_for_room, without_keys  # noqa: E402
 import atlas  # noqa: E402
 import daily  # noqa: E402
 import fresh  # noqa: E402
@@ -113,7 +113,9 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
     if harness == "ramharness":
         command.insert(2, "--json")
     started, timed_out, said = time.monotonic(), False, []
-    for number, prompt in enumerate(task["turns"]):
+
+    def turn(number: int, prompt: str) -> None:
+        nonlocal timed_out
         log = out / f"{run_id}.{number + 1}.log"
         with log.open("w", encoding="utf-8") as file:
             process = start_agent(later(harness, command, prompt) if number else command, work, folder, env, file)
@@ -124,13 +126,21 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
                     process.wait()
                 time.sleep(0.1)
         said.append(reply_in(harness, log.read_text(encoding="utf-8", errors="replace")))
+
+    for number, prompt in enumerate(task["turns"]):
+        turn(number, prompt)
+    faults = task["check"](said[-1], folder)
+    first_try = not faults
+    if faults and task.get("again") and not timed_out:
+        hand_over(folder)
+        turn(len(task["turns"]), task["again"](faults))
+        faults = task["check"](said[-1], folder)
     seconds = time.monotonic() - started - gateway.waited(run_id)
     left = end_leftovers(work)
     usage = gateway.usage.get(run_id, {})
     if usage.get("errors") or (usage.get("hung") and not timed_out):
         remove(work)
         raise RuntimeError("the provider never answered one of its calls; run the same command again for this one")
-    faults = task["check"](said[-1], folder)
     made = folder / task["output"] if task.get("output") else None
     # What the judge reads: the file that was asked for, else the talk.
     text = decoded(made) if made and made.is_file() else "\n\n".join(
@@ -138,8 +148,8 @@ def attempt(args, gateway: Gateway, harness: str, task: dict, trial: int) -> dic
     (out / f"{run_id}.txt").write_text(text, encoding="utf-8")
     (out / f"{run_id}.reply.txt").write_text(said[-1], encoding="utf-8")
     remove(work)
-    say(f"{'FAIL' if faults else 'PASS'} {run_id} {seconds:.0f}s {usage.get('input', 0) + usage.get('output', 0):,} tokens, {usage.get('calls', 0)} calls {'; '.join(faults)[:200]}")
-    return {"task": task["id"], "group": task["group"], "trial": trial, "passed": not faults, "faults": faults, "timed_out": timed_out, "left_running": left,
+    say(f"{'FAIL' if faults else 'PASS'} {run_id} {seconds:.0f}s {usage.get('input', 0) + usage.get('output', 0):,} tokens, {usage.get('calls', 0)} calls {' '.join('; '.join(faults).split())[-200:]}")
+    return {"task": task["id"], "group": task["group"], "trial": trial, "passed": not faults, "first_try": first_try, "faults": faults, "timed_out": timed_out, "left_running": left,
             "seconds": round(seconds, 1), "words": words(said[-1]), "criteria": task.get("criteria"), **usage}
 
 
