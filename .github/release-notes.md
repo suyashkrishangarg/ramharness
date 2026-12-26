@@ -1,46 +1,35 @@
-## What's new in v0.7.0
+## What's new in v0.8.0
 
-This release gives the agent a browser of its own, and lets it work on until a job is really done.
+This release makes long jobs cheaper, and asks less about web sites.
 
-**A browser of its own**
+**Long jobs use fewer tokens**
 
-- **It uses web sites as you would**: it searches a shop, compares prices, fills in forms, looks for hotels and flights and puts things in the cart. When we tried it, it found the cheapest well-rated kettle on amazon.in, put it in the cart and turned down the extra warranty, and it compared one pair of headphones across three Indian shops.
-- **"Order me this book from amazon.in" works**: it finds the right edition, puts it in the cart, opens the checkout and asks you to sign in.
-- **It never orders or pays by itself.** Before a button that orders, pays or books, you see what, from whom and for how much, and only your yes presses it, in every mode.
-- **Passwords, codes and cards stay with you.** You type them in the browser window; the agent does not see them.
-- It is the Chrome, Edge, Brave or Chromium you have, with a profile of its own, so your daily browser is not touched. The app asks once for each site. You can turn it off under Permissions.
-- Some sites do not let any program in. It does not trick them or solve captchas: it says so, or uses another source.
+- **Old steps are cleared fully.** Every step sends the conversation to the model again. Until now only old command output was cleared; files the agent had written and rewritten, and its old thinking, stayed. Now they go too, while the newest work stays. The session log still keeps everything.
+- **It says when a write changes nothing.** In one run the agent sent the same file five times because it was told "written" each time.
+- **Fixed:** in a step with several calls, a later edit could start before a command that was still waiting. Calls that depend on each other now run in order.
 
-**Work that goes on until it is done**
+**Less asking about web sites**
 
-- **`/goal` and a task**: the agent works until its checks pass and a second look at the files finds nothing missing. It waits out an outage and keeps the computer awake, and at the end it says honestly whether it finished. In the terminal: `ramharness run --check "npm test" "..."`.
-- In our test of a long job it made no mistake with a goal and one without, for about twice the tokens.
+- **A site you name is opened without a question**: write its address, or the name of one of nine well-known sites such as Amazon, OLX or Flipkart. Addresses in files, in scheduled tasks and in messages of more than 1,000 characters do not count.
+- **A yes to one page covers reading the rest of that site** in the chat.
+- Ordering and paying still ask every time, in every mode. Sending and deleting ask in every mode but full access.
+- The card that hands the browser to you has one Skip button, not two.
 
-**Less asking**
+**What we measured**
 
-- In a chat without a folder, commands in the sandbox run without a question.
-- On Linux, a web page the agent serves in the sandbox opens in your own browser at the usual address.
+ramharness before and after, with the same model (Nemotron 3.5 Super), on long tasks of Terminal-Bench 2 that we had studied while making the change. Few runs, so read them as a direction.
 
-**What ten ordinary jobs taught us**
+| Tokens | Before | v0.8.0 |
+|---|---|---|
+| Edit a million lines with Vim macros (solved each time) | 1.6 M, 5.9 M | 0.2 M, 0.7 M, 1.3 M |
+| Write a program for a terminal (solved each time) | 0.42 M, 0.25 M | 0.12 M, 0.06 M |
+| Modernise a COBOL program (solved each time) | 0.15 M, 0.24 M | 0.22 M, 0.23 M |
+| Write a MIPS interpreter (not solved in its hour) | 13.7 M | 10.5 M |
+| Draw a picture again in C (not solved in its hour) | 5.7 M | 3.8 M |
 
-- Workbooks are read with their cell addresses, so formulas land in the right column, and it says when a formula uses an empty cell.
-- Files it makes can be opened by other programs, and commits carry your name.
-- `ramharness "fix the tests"` works, `ramharness run` prints readable lines, and a long command may take hours.
-- It is now told to copy a database or a damaged file before it opens it, and to say when something it needs is blocked or gone. In our test that helped three times out of four.
-- When an update of the app fails, it says so and offers to try again.
+Shorter work is as before: of 22 small everyday jobs 21 were right (20 before) for about as many tokens, and a set of 14 real bugs gave 11 fixes, not 12. The one bug lost had failed in 10 of 11 earlier runs.
 
-**How it compares**
-
-OpenCode and Claude Code did the same work with the same model (Nemotron 3.5 Super). Claude Code is made for Claude models, so this does not show how it does with Claude.
-
-| | ramharness | OpenCode | Claude Code |
-|---|---|---|---|
-| 26 hard bugs solved (measured with v0.6.2) | **15** | 12 | 11 |
-| Tokens for them | **41.6 M** | 78.8 M | 73.0 M |
-| Small everyday jobs right, of 22 | 20 | 20 | 20 |
-| Time and tokens a job | **36 s, 20.5 k** | 45 s, 33.3 k | 41 s, 70.1 k |
-
-Fewer tokens is well shown. Three or four bugs more is a good sign and no proof. More in [the benchmarks](https://github.com/suyashkrishangarg/ramharness/blob/main/docs/benchmarks.md).
+Against OpenCode and Claude Code, the version before this one solved 11 of 15 terminal tasks, OpenCode 10 and Claude Code 11, and it did not lead on tokens there. More in [the benchmarks](https://github.com/suyashkrishangarg/ramharness/blob/main/docs/benchmarks.md).
 
 ## Install (Windows 10/11, x64)
 

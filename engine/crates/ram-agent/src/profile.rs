@@ -38,9 +38,8 @@ pub const CODING_RULES: &str = "You are a coding agent who also answers question
                          deleting, moving or copying files and directories, and git.\n- Copy what cannot be \
                          had again, such as a database or a damaged file, before any program opens it, and work on the \
                          copy.\n- A limit of this computer or its sandbox is not yours to get round. When something you \
-                         need is blocked or gone, say so and what would help.\n- Make calls together in one step \
-                         when none needs the answer of another. Edits and commands run in the order you give them, so all \
-                         the edits of a change and the command that tests it fit in one step.\n- Make a \
+                         need is blocked or gone, say so and what would help.\n- Calls that do \
+                         not depend on each other can be made together in one step.\n- Make a \
                          reported bug happen before you change any code, with the input from \
                          the report exactly as it is written, and run the same again \
                          afterwards.\n- Fix the \

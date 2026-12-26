@@ -21,8 +21,9 @@ outputs never set the clearing off.
 ## Steps
 
 - Calls of one step that conflict run in call order. A later edit could start before a command that
-  was still waiting. The rules now tell the model that edits and the command that tests them fit in
-  one step: in the recorded run 46 of 191 steps were an edit followed by another edit or a run.
+  was still waiting. In the recorded run 46 of 191 steps
+  were an edit followed by another edit or a run, so a rule told the model that those fit in one
+  step. In six runs it changed nothing, and it was dropped.
 
 ## Sites
 

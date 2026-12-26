@@ -1,6 +1,6 @@
 # ramharness, OpenCode and Claude Code on the same work
 
-**Date:** 25 December 2026. **Versions:** ramharness v0.6.1, v0.6.0 and v0.5.0, OpenCode 2.6.7, Claude Code 2.1.358.
+**Date:** 26 December 2026. **Versions:** ramharness v0.8.0, v0.6.1, v0.6.0 and v0.5.0, OpenCode 2.6.7, Claude Code 2.1.358.
 
 **What this compares:** the harness, not the model. All three got the same model, the same settings, the same files and the
 same words, each with an empty profile and no add-ons. Claude Code is built for Claude models,
@@ -8,6 +8,24 @@ so this does not say how Claude Code does with Claude.
 
 Everything ran on one Windows 11 computer; the runs for v0.6.1 in a Linux machine (WSL, Ubuntu 24.04) on it. How it was kept fair is in [harness/swe](../harness/swe/README.md) and
 [harness/everyday](../harness/everyday/README.md); both can be run by anyone with a key.
+
+## v0.8.0: long tasks, before and after
+
+ramharness alone, the build of the table below against v0.8.0, on five terminal tasks **we had studied while making the change**, so this is no
+comparison with the others and no fresh test. Same model. All the newer runs clear old steps fully. Except in the last two rows and
+the run marked *, the build also had a rule that edits and their test fit in one step; the model did not follow it, and it is not in v0.8.0.
+
+| Tokens a run | Before | v0.8.0 |
+|---|---|---|
+| large-scale-text-editing (solved each time) | 1.63 M, 5.92 M | 0.71 M*, 0.18 M, 1.27 M |
+| headless-terminal (solved each time) | 0.42 M, 0.25 M | 0.12 M, 0.06 M |
+| cobol-modernization (solved each time) | 0.15 M, 0.24 M | 0.22 M, 0.23 M |
+| make-mips-interpreter (out of time) | 13.71 M | 10.48 M |
+| path-tracing (out of time) | 5.74 M | 3.79 M |
+
+- **Long jobs use fewer tokens; how many fewer is not settled** with so few runs that differ this much.
+- **Short work gains nothing.** Everyday jobs: 21 of 22 right (20 before), 21.8 k tokens a job (20.5 k). Fourteen bugs we study: 11 solved (12 before); the
+  one lost failed in 10 of 11 earlier runs, and the other 13 took 5.1 M tokens (4.8 M).
 
 ## v0.6.2: 26 harder bugs
 
