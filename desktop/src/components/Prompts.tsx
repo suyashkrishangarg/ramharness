@@ -112,6 +112,8 @@ export function QuestionCard({ chat, q }: { chat: Chat; q: Question }) {
   const [other, setOther] = useState('');
   const cur = q.questions[step];
   if (!cur) return null;
+  // The hand-over card brings its own way to skip; a second button would do something else.
+  const skips = cur.options.some((o) => /^skip\b/i.test(o.label));
   const finish = (value: string | string[]) => {
     const next = { ...answers, [cur.question]: value };
     setAnswers(next);
@@ -163,9 +165,11 @@ export function QuestionCard({ chat, q }: { chat: Chat; q: Question }) {
             Continue
           </button>
         )}
-        <button className="btn ghost" onClick={() => void store.answer(chat, q.id, null)}>
-          Skip
-        </button>
+        {!skips && (
+          <button className="btn ghost" onClick={() => void store.answer(chat, q.id, null)}>
+            Skip
+          </button>
+        )}
       </div>
     </div>
   );

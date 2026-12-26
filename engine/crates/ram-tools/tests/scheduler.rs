@@ -367,6 +367,33 @@ fn a_plan_with_no_resources_serializes() {
 }
 
 #[test]
+fn a_later_edit_does_not_overtake_a_waiting_command() {
+    let recorder = recorder(20);
+    let executor = executor(&recorder);
+    let command = plan(
+        2,
+        vec![Resource::shell(
+            "workspace",
+            PathBuf::from("/work"),
+            ResourceAccess::Execute,
+        )],
+    );
+    let plans = vec![
+        write_plan(0, "/work/a.txt"),
+        write_plan(1, "/work/b.txt"),
+        command,
+        write_plan(3, "/work/c.txt"),
+    ];
+    let outcome = scheduler::run(&executor, plans, options(8), &CancelToken::new());
+
+    assert_eq!(outcome.peak_parallelism, 2);
+    let events = recorder.events();
+    let at = |event: &str| events.iter().position(|seen| seen == event).expect(event);
+    assert!(at("end:call-0") < at("start:call-2") && at("end:call-1") < at("start:call-2"));
+    assert!(at("end:call-2") < at("start:call-3"));
+}
+
+#[test]
 fn case_aliases_serialize_where_the_filesystem_does() {
     let recorder = recorder(40);
     let executor = executor(&recorder);

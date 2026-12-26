@@ -351,6 +351,10 @@ searches too, or to stop them, add `"ask": ["WebSearch"]` or `"deny": ["WebSearc
 permissions (ADR 0066). Fetched pages and search results are wrapped as untrusted content,
 so the model treats them as data, not instructions (ADR 0026).
 
+A site you name in your own message (`bikes.example.com`, or a shop such as Amazon or OLX by name) is opened without a
+question too. A yes to reading one page covers reading the rest of that site in the chat. You are still
+asked before the agent orders or pays, and, outside full access, before it presses a button that sends or deletes.
+
 ### Workspace trust
 
 Starting ramharness in a folder is the decision to trust it. Its settings, hooks, MCP servers

@@ -18,12 +18,18 @@ outputs never set the clearing off.
 - A call that repeats a cut text is refused, so a stump can never be written into a file.
 - The `context.reduced` event carries `inputs: true`. Logs without it replay as they were.
 
+## Steps
+
+- Calls of one step that conflict run in call order. A later edit could start before a command that
+  was still waiting. The rules now tell the model that edits and the command that tests them fit in
+  one step: in the recorded run 46 of 191 steps were an edit followed by another edit or a run.
+
 ## Sites
 
 The owner approved both on 26 December 2026.
 
-- A site the user names in their own message may be opened and used without a question. Ordering,
-  paying, sending and deleting still ask. Only typed messages of up to 1,000 characters count: not
+- A site the user names in their own message may be opened and used without a question. Ordering
+  and paying still ask in every mode, sending and deleting in every mode but full access. Only typed messages of up to 1,000 characters count: not
   schedules, files, subagents' prompts or steering. Addresses count, and a short list of shops by name.
 - A yes to `web_fetch` covers reading the rest of that site in the chat, not acting on it.
 - Only `https` sites with a public name. Deny rules and a managed policy still win.

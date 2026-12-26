@@ -227,7 +227,8 @@ fn describe(resource: &Resource) -> String {
 }
 
 /// Runs a batch of prepared plans, starting every call that does not conflict
-/// with one already in flight.
+/// with one already in flight or an earlier one still waiting: calls that
+/// conflict run in call order.
 ///
 /// The function blocks until every call has a result or the batch is
 /// cancelled. It never launches more than `options.max_parallel` calls, and a
@@ -270,7 +271,12 @@ pub fn run<X: PlanExecutor + ?Sized>(
                     if !pending[index] {
                         continue;
                     }
-                    if running.iter().any(|other| graph[index].contains(other)) {
+                    // An earlier call still waiting counts too: otherwise the
+                    // read after a command could overtake the command.
+                    let waits = |other: &usize| {
+                        running.contains(other) || (*other < index && pending[*other])
+                    };
+                    if graph[index].iter().any(waits) {
                         continue;
                     }
                     let plan = plans[index].clone();

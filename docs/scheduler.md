@@ -66,8 +66,9 @@ exactly the case where the engine does not know what the plugin touches, and
    run together.
 2. Keep `pending`, `running` and a result slot per plan.
 3. On each pass, scan plans in call order and launch every pending plan that
-   has no edge to a running plan, until `max_parallel` is reached. Scanning in
-   call order gives earlier calls priority.
+   has no edge to a running plan or to an earlier pending one, until
+   `max_parallel` is reached. Calls that conflict therefore run in call order:
+   an edit, the command that tests it, the next edit.
 4. Receive one completed result, free its slot, and repeat. A freed slot can
    unblock a waiting call immediately, which is what makes reads eager.
 5. If the token is cancelled, stop launching. Wait for in-flight calls, then
