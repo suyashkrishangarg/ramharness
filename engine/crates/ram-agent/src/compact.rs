@@ -133,6 +133,50 @@ pub fn plan(messages: &[ChatMessage], keep: usize) -> Option<Plan> {
     None
 }
 
+/// What clearing leaves of the current turn's older steps, in tokens, and how
+/// many steps are newer than those: the ones holding the newest `keep` tokens.
+pub fn leftovers(messages: &[ChatMessage], keep: u64, per_token: f64) -> (u64, usize) {
+    let bytes = |message: &ChatMessage| {
+        let calls: usize = message
+            .tool_calls
+            .iter()
+            .map(|call| call.name.len() + call.arguments.len())
+            .sum();
+        let thought = message.thought.as_ref().map_or(0, |t| t.text.len());
+        message.content.len() + calls + thought
+    };
+    let Some(prompt_at) = messages
+        .iter()
+        .rposition(|message| message.role == ChatRole::User && !message.note)
+    else {
+        return (0, 0);
+    };
+    let turn = &messages[prompt_at + 1..];
+    let (mut newer, mut steps) = (0.0, 0);
+    for (at, message) in turn.iter().enumerate().rev() {
+        newer += bytes(message) as f64 / per_token;
+        if message.role != ChatRole::Assistant || message.tool_calls.is_empty() {
+            continue;
+        }
+        steps += 1;
+        if newer > keep as f64 {
+            let older = &turn[..at];
+            let ids: Vec<&str> = older
+                .iter()
+                .flat_map(|message| message.tool_calls.iter().map(|call| call.id.as_str()))
+                .collect();
+            let freed: usize = crate::agent_loop::freed_by_call(messages)
+                .iter()
+                .filter(|(id, _)| ids.contains(id))
+                .map(|(_, bytes)| bytes)
+                .sum();
+            let left = older.iter().map(bytes).sum::<usize>().saturating_sub(freed);
+            return ((left as f64 / per_token) as u64, steps);
+        }
+    }
+    (0, steps)
+}
+
 /// The summarizer's input: the older messages as plain text, each capped,
 /// and the whole capped at `budget` bytes keeping the start (the goal) and
 /// the most recent part.
@@ -282,8 +326,16 @@ fn parts(summary: &str) -> (Vec<&str>, &str) {
 /// and the newest stay when there is no room for all.
 pub fn with_said(messages: &[ChatMessage], plan: &Plan, summary: &str) -> String {
     let mut said: Vec<String> = Vec::new();
-    for message in &messages[1..plan.prompt_at] {
+    let older = messages[1..plan.prompt_at]
+        .iter()
+        .chain(&messages[plan.prompt_at + 1..plan.keep_at.max(plan.prompt_at + 1)]);
+    for message in older {
         if message.role != ChatRole::User {
+            continue;
+        }
+        // Sent while the agent worked: a note in form, but the user's words.
+        if message.note && message.content.starts_with(crate::steer::SENT_MEANWHILE) {
+            said.push(head_and_tail(message.content.trim(), SAID_BYTES));
             continue;
         }
         if let Some((_, earlier)) = message.content.split_once(SUMMARY_START) {
@@ -594,6 +646,40 @@ mod tests {
         assert!(summary.len() < ALL_SAID_BYTES + 200);
         assert!(summary.contains("\n0 x") || summary.contains(&format!("{SAID}0 x")));
         assert!(summary.contains("---\n28 x"));
+    }
+
+    #[test]
+    fn what_the_user_sent_meanwhile_outlives_a_summary() {
+        let mut messages = conversation();
+        let mut sent = ChatMessage::user(format!(
+            "{} leave main.rs alone",
+            crate::steer::SENT_MEANWHILE
+        ));
+        sent.note = true;
+        messages.insert(6, sent);
+        let plan = plan(&messages, 1).expect("plan");
+        let summary = with_said(&messages, &plan, "S");
+        assert!(summary.contains("leave main.rs alone"), "{summary}");
+    }
+
+    #[test]
+    fn leftovers_are_what_clearing_cannot_free_behind_the_newest_steps() {
+        let mut messages = vec![ChatMessage::system("sys"), ChatMessage::user("go")];
+        for n in 0..10 {
+            let mut pair = step(&format!("s{n}"));
+            // 400 bytes that stay and, in the oldest step, 9 000 that can go.
+            pair[0].content = "x".repeat(400);
+            if n == 0 {
+                pair[1].content = "y".repeat(9_000);
+            }
+            messages.extend(pair);
+        }
+        let (left, steps) = leftovers(&messages, 500, 1.0);
+        assert_eq!(steps, 2);
+        assert!((3_200..3_600).contains(&left), "{left}");
+        assert_eq!(leftovers(&messages, 100_000, 1.0), (0, 10));
+        let plan = plan(&messages, steps).expect("plan");
+        assert_eq!(plan.keep_from_call.as_deref(), Some("s8"));
     }
 
     #[test]

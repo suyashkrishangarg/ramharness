@@ -3,38 +3,34 @@
 //! A checkpoint is a snapshot of the workspace taken before a mutating tool
 //! call. Rewind restores that snapshot byte for byte.
 //!
-//! The snapshot lives in a **shadow git repository** owned by the engine, not
-//! in the user's `.git`. The shadow repository has its own object database,
-//! its own ref namespace (`refs/checkpoints/*`) and its own index file. Every
-//! git invocation points `GIT_DIR`, `GIT_INDEX_FILE` and `GIT_CONFIG_GLOBAL`
-//! at the shadow store, so no code path can read or write the user's index.
+//! The snapshot lives in a store of its own (`objects.rs`), outside the
+//! user's repository. No other program is needed, git least of all.
 //!
 //! ```text
-//! workspace --walk(.gitignore)--> manifest --hash-object--> shadow objects
-//!                                   |                          |
-//!                                   +------- commit-tree ------+
+//! workspace --walk(.gitignore)--> contents (once each) --> packs
+//!                                   |
+//!                                   +--> manifest ------> records/<id>
 //!
 //! rewind: plan(manifest vs worktree, side effects) -> acknowledge -> apply
 //! ```
 //!
 //! Two invariants matter:
 //!
-//! 1. **The user's index is never touched.** The shadow repository never runs
-//!    `add`, `commit`, `checkout` or `reset` against the user's repository, and
-//!    every command runs with an index path inside the shadow store.
+//! 1. **The user's repository is never touched.** `.git` is neither read nor
+//!    written. Checkpoints from before this store are read from the git store
+//!    they were made in (`older.rs`), never from the user's.
 //! 2. **A rewind cannot silently lose work.** `plan_rewind` reports files that
 //!    are outside the checkpoint (ignored files, caller-reported side effects)
 //!    and `apply` refuses a plan with unacknowledged warnings.
 //!
-//! Snapshot content reaches git as plain bytes, without a path, so
-//! clean/smudge filters, `.gitattributes` and line-ending conversion never
-//! rewrite the bytes. Restore writes exactly those bytes back.
+//! Contents are kept as plain bytes: no filter, `.gitattributes` rule or
+//! line-ending conversion rewrites them. Restore writes exactly those back.
 
 mod error;
-mod import;
 mod known;
 pub mod manifest;
-mod repo;
+mod objects;
+mod older;
 mod store;
 mod walk;
 

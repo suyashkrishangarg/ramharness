@@ -1470,6 +1470,29 @@ impl AgentLoop {
                     compacted_at_bytes = Some(message_bytes(&messages));
                 }
             }
+            if let Some(most) = self.profile.summarize_leftovers
+                && last_input > most
+            {
+                let per_token = bytes_per_token(&messages, &self.profile.tools, last_input);
+                let keep = self.profile.keep_output_tokens.min(self.window() / 5);
+                let (left, steps) = compact::leftovers(&messages, keep, per_token);
+                if left > most {
+                    let last = LastCall {
+                        client: client.as_ref(),
+                        tools: self.offered(&deferral, &tools, &loaded),
+                    };
+                    self.compact(
+                        &mut messages,
+                        Trigger::Leftovers(steps),
+                        last_input,
+                        warm.then_some(last),
+                        &mut total,
+                        &events,
+                        &cancel,
+                    )
+                    .await?;
+                }
+            }
             // An approved `exit_plan_mode` turned plan mode off: the rest of
             // the turn carries the plan out with the full tool set.
             if self.profile.plan_mode
@@ -2747,16 +2770,21 @@ impl AgentLoop {
     /// failed snapshot is reported and does not stop the turn.
     async fn checkpoint(
         &self,
+        guards: &mut TurnGuards,
         events: &TurnEventSender,
         cancel: &CancellationToken,
     ) -> Result<(), CoreError> {
+        guards.checkpointed = true;
         let Some(store) = self.checkpoints.clone() else {
             return Ok(());
         };
-        match tokio::task::spawn_blocking(move || store.create("before the turn's first change"))
-            .await
+        match tokio::task::spawn_blocking(move || {
+            store.create_listed("before the turn's first change")
+        })
+        .await
         {
-            Ok(Ok(checkpoint)) => {
+            Ok(Ok((checkpoint, manifest))) => {
+                guards.before = crate::lost::Before::new(&manifest);
                 emit(
                     events,
                     cancel,
@@ -2780,8 +2808,31 @@ impl AgentLoop {
         }
     }
 
-    /// Summarizes older context (see [`crate::compact`]). Returns false when
-    /// there was nothing to summarize.
+    /// The files `command` took along, and where their copies are.
+    async fn lost(&self, guards: &mut TurnGuards, command: &str) -> String {
+        let (Some(store), Some(mut before)) = (self.checkpoints.clone(), guards.before.take())
+        else {
+            return String::new();
+        };
+        let dispatcher = self.dispatcher.clone();
+        let command = command.to_string();
+        let looked = tokio::task::spawn_blocking(move || {
+            let lost = before.lost(dispatcher.workspace().root(), &command);
+            let note = crate::lost::note(&lost, |file| {
+                let name = file.path.rsplit('/').next().unwrap_or(&file.path);
+                let path = dispatcher.new_kept_path(name)?;
+                store.copy_out(file, &path).ok()?;
+                Some(path.display().to_string())
+            });
+            (before, note)
+        });
+        let Ok((before, note)) = looked.await else {
+            return String::new();
+        };
+        guards.before = Some(before);
+        note
+    }
+
     /// The tools the next call offers. `job_output` and `job_stop` cost
     /// every call about 185 tokens and do nothing before the session's first
     /// background job.
@@ -2796,6 +2847,8 @@ impl AgentLoop {
         offered
     }
 
+    /// Summarizes older context (see [`crate::compact`]). Returns false when
+    /// there was nothing to summarize.
     #[allow(clippy::too_many_arguments)]
     async fn compact(
         &self,
@@ -2807,14 +2860,18 @@ impl AgentLoop {
         events: &TurnEventSender,
         cancel: &CancellationToken,
     ) -> Result<bool, CoreError> {
-        let Some(plan) = compact::plan(messages, self.profile.keep_steps_on_compact) else {
+        let keep = match trigger {
+            Trigger::Leftovers(steps) => steps,
+            _ => self.profile.keep_steps_on_compact,
+        };
+        let Some(plan) = compact::plan(messages, keep) else {
             return Ok(false);
         };
         // PreCompact hooks are told and cannot stop it: the context is full,
         // or the user asked.
         let (kind, focus) = match trigger {
             Trigger::Manual(focus) => ("manual", focus),
-            Trigger::Threshold | Trigger::Overflow => ("auto", None),
+            Trigger::Threshold | Trigger::Overflow | Trigger::Leftovers(_) => ("auto", None),
         };
         if let Some(hooks) = self.hooks_for(HookEvent::PreCompact, Some(kind)) {
             hooks
@@ -3089,8 +3146,7 @@ impl AgentLoop {
             *arguments = new_arguments;
         }
         if !guards.checkpointed {
-            guards.checkpointed = true;
-            self.checkpoint(events, cancel).await?;
+            self.checkpoint(guards, events, cancel).await?;
         }
         Ok(None)
     }
@@ -3432,8 +3488,7 @@ impl AgentLoop {
                     if !guards.checkpointed
                         && matches!(plan.class, ToolClass::Write | ToolClass::Exec)
                     {
-                        guards.checkpointed = true;
-                        self.checkpoint(events, cancel).await?;
+                        self.checkpoint(guards, events, cancel).await?;
                     }
                     if background {
                         let mut plan = plan;
@@ -3727,6 +3782,11 @@ impl AgentLoop {
                     let new = files.iter().filter(|file| !guards.changed.contains(*file));
                     guards.created.extend(new.cloned());
                 }
+                if let Some(before) = &mut guards.before {
+                    for file in &files {
+                        before.edited(self.dispatcher.workspace().root(), file);
+                    }
+                }
                 guards.changed.extend(files.iter().cloned());
                 guards.tests.edited();
                 if let Some(page) = files.iter().find(|file| crate::page::is_page(file))
@@ -3776,6 +3836,12 @@ impl AgentLoop {
                     text.truncate(text.trim_end().len());
                     text.push_str("\n\n");
                     text.push_str(&made);
+                }
+                let lost = self.lost(guards, &command).await;
+                if !lost.is_empty() {
+                    text.truncate(text.trim_end().len());
+                    text.push_str("\n\n");
+                    text.push_str(&lost);
                 }
                 let failed = status == ToolStatus::Failed;
                 let error = if failed {
@@ -4086,6 +4152,8 @@ struct TurnGuards {
     said: String,
     repeats: RepeatGuard,
     checkpointed: bool,
+    /// What was there then, to notice a file that a command took along.
+    before: Option<crate::lost::Before>,
     /// Whether the files are being stored ahead of the snapshot.
     warmed: bool,
     /// Files the edit tools changed this turn, for [`pace`].
@@ -4296,7 +4364,7 @@ fn bytes_per_token(
 
 /// The bytes clearing each call would free, oldest first: its output, the
 /// long texts it sent, and, for the first call of a step, the thinking.
-fn freed_by_call(messages: &[ChatMessage]) -> Vec<(&str, usize)> {
+pub(crate) fn freed_by_call(messages: &[ChatMessage]) -> Vec<(&str, usize)> {
     let mut freed: Vec<(&str, usize)> = Vec::new();
     for message in messages {
         let mut thought = message.thought.as_ref().map_or(0, |t| t.text.len());
@@ -4568,6 +4636,8 @@ enum Trigger<'a> {
     Threshold,
     /// The provider refused the request as too long.
     Overflow,
+    /// The leftovers of a long turn's old steps; this many newer steps stay.
+    Leftovers(usize),
     /// The user sent `/compact`, maybe with what the summary should keep.
     Manual(Option<&'a str>),
 }
@@ -4577,6 +4647,7 @@ impl Trigger<'_> {
         match self {
             Self::Threshold => "threshold",
             Self::Overflow => "overflow",
+            Self::Leftovers(_) => "leftovers",
             Self::Manual(_) => "manual",
         }
     }

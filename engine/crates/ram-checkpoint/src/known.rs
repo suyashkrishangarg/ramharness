@@ -24,14 +24,14 @@ pub(crate) struct Known {
 }
 
 /// Kept inside the repository, so it never outlives the objects it names.
-fn list(git_dir: &Path) -> PathBuf {
-    git_dir.join("known-files")
+fn list(dir: &Path) -> PathBuf {
+    dir.join("known-files")
 }
 
 impl Known {
     /// Anything unreadable counts as nothing known.
-    pub(crate) fn load(git_dir: &Path) -> Self {
-        let text = std::fs::read_to_string(list(git_dir)).unwrap_or_default();
+    pub(crate) fn load(dir: &Path) -> Self {
+        let text = std::fs::read_to_string(list(dir)).unwrap_or_default();
         let mut lines = text.lines();
         if lines.next() != Some(HEADER) {
             return Self::default();
@@ -61,7 +61,7 @@ impl Known {
     /// Writes down `files` for the next snapshot. `walked_at` is when the
     /// walk that read their stamps began. A failure only costs time later.
     pub(crate) fn save<'a>(
-        git_dir: &Path,
+        dir: &Path,
         walked_at: SystemTime,
         files: impl Iterator<Item = (&'a str, Stamp, &'a str)>,
     ) {
@@ -81,11 +81,11 @@ impl Known {
             } = stamp;
             text.push_str(&format!("{blob} {size} {modified} {changed} {path}\n"));
         }
-        let Ok(mut file) = tempfile::NamedTempFile::new_in(git_dir) else {
+        let Ok(mut file) = tempfile::NamedTempFile::new_in(dir) else {
             return;
         };
         if std::io::Write::write_all(&mut file, text.as_bytes()).is_ok() {
-            let _ = file.persist(list(git_dir));
+            let _ = file.persist(list(dir));
         }
     }
 }

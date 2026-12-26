@@ -19,15 +19,16 @@ use crate::manifest::FileEntry;
 use crate::manifest::FileMode;
 use crate::manifest::Manifest;
 use crate::manifest::validate_relative;
-use crate::repo::ShadowRepo;
+use crate::objects::Objects;
+use crate::objects::Record;
+use crate::objects::Source;
+use crate::older::Older;
 use crate::walk;
 
 /// How many ignored files a plan lists before it summarizes the rest.
 const WARNING_CAP: usize = 200;
-/// From this many files to store, one pack is faster than one object each.
-const PACK_FROM: usize = 48;
-/// Larger files are not held in memory for a pack.
-const PACK_MAX_BYTES: u64 = 8 << 20;
+/// How much of an old checkpoint is held in memory while it is brought over.
+const BROUGHT_BYTES: u64 = 64 << 20;
 /// The largest workspace that is stored before anything changes.
 const WARM_MAX_FILES: usize = 30_000;
 const WARM_MAX_BYTES: u64 = 512 << 20;
@@ -184,7 +185,7 @@ pub struct RewindOutcome {
     pub warnings: Vec<RewindWarning>,
 }
 
-/// A shadow-repository-backed checkpoint store for one workspace.
+/// The checkpoints of one workspace.
 #[derive(Debug)]
 pub struct CheckpointStore {
     workspace: PathBuf,
@@ -192,7 +193,9 @@ pub struct CheckpointStore {
     /// Folders inside the workspace that a checkpoint neither records nor
     /// restores: the store itself, and whatever `excluding` adds.
     excluded: Vec<PathBuf>,
-    repo: ShadowRepo,
+    objects: Objects,
+    /// Checkpoints from before the store of today.
+    older: Option<Older>,
     mutation: Mutex<()>,
 }
 
@@ -210,7 +213,7 @@ struct CurrentState {
 }
 
 impl CheckpointStore {
-    /// Opens the store, creating the shadow repository on first use.
+    /// Opens the store, creating it on first use.
     pub fn open(
         workspace: impl AsRef<Path>,
         root: impl AsRef<Path>,
@@ -231,12 +234,13 @@ impl CheckpointStore {
             .map_err(|error| CheckpointError::io(root.as_ref(), error))?;
         let root = dunce::canonicalize(root.as_ref())
             .map_err(|error| CheckpointError::io(root.as_ref(), error))?;
-        let repo = ShadowRepo::open(&workspace, &root)?;
+        let objects = Objects::open(root.join("store"))?;
         Ok(Self {
             excluded: vec![root.clone()],
             workspace,
+            older: Older::find(&root),
+            objects,
             root,
-            repo,
             mutation: Mutex::new(()),
         })
     }
@@ -262,13 +266,13 @@ impl CheckpointStore {
         &self.root
     }
 
-    /// The shadow repository directory.
-    pub fn git_dir(&self) -> &Path {
-        self.repo.git_dir()
-    }
-
     /// Takes a snapshot of the workspace.
     pub fn create(&self, label: &str) -> Result<Checkpoint, CheckpointError> {
+        Ok(self.create_listed(label)?.0)
+    }
+
+    /// Takes a snapshot of the workspace and says what is in it.
+    pub fn create_listed(&self, label: &str) -> Result<(Checkpoint, Manifest), CheckpointError> {
         let label = sanitize_label(label)?;
         let _guard = self.lock()?;
         let (walked, walked_at, hashes) =
@@ -283,82 +287,85 @@ impl CheckpointStore {
             });
         }
         let manifest = Manifest::new(entries, walked.empty_dirs)?;
-        let last = self.repo.list_refs()?.pop();
-        let id = match &last {
-            Some(last) => last
-                .id
-                .checked_add(1)
-                .ok_or_else(|| CheckpointError::Corrupt("checkpoint id overflow".to_string()))?,
-            None => 1,
-        };
-        // Git keeps whole seconds; the list reads them back.
+        let last = self.objects.ids()?.pop().unwrap_or(0);
+        let last = last.max(self.older.as_ref().map_or(0, Older::last_id));
+        let id = last
+            .checked_add(1)
+            .ok_or_else(|| CheckpointError::Corrupt("checkpoint id overflow".to_string()))?;
         let seconds = walked_at
             .duration_since(UNIX_EPOCH)
             .ok()
             .and_then(|time| i64::try_from(time.as_secs()).ok())
             .unwrap_or(0);
-        let commit = self.repo.commit_manifest(
-            &manifest.encode(),
-            &label,
-            seconds,
-            id,
-            last.as_ref().map(|last| last.commit.as_str()),
-        )?;
-        let created_at_ms = seconds.saturating_mul(1000);
-        Ok(Checkpoint {
-            id: CheckpointId(id),
-            label,
-            commit,
-            created_at_ms,
-            files: manifest.len(),
-            bytes: manifest.total_bytes(),
-            empty_dirs: manifest.empty_dirs().len(),
-        })
+        let record = self.objects.record(id, seconds, &label, &manifest)?;
+        Ok((described(record, &manifest), manifest))
+    }
+
+    /// Writes one file of a snapshot, as it was, to `to`.
+    pub fn copy_out(&self, file: &FileEntry, to: &Path) -> Result<(), CheckpointError> {
+        let mut out = std::fs::File::create(to).map_err(|error| CheckpointError::io(to, error))?;
+        self.objects.reader().copy(&file.blob, &mut out)
     }
 
     /// Every checkpoint, oldest first.
     pub fn list(&self) -> Result<Vec<Checkpoint>, CheckpointError> {
-        let mut checkpoints = Vec::new();
-        for info in self.repo.list_refs()? {
-            let manifest = self.repo.read_manifest(&info.commit)?;
-            checkpoints.push(Checkpoint {
-                id: CheckpointId(info.id),
-                label: info.label,
-                commit: info.commit,
-                created_at_ms: info.created_at_ms,
-                files: manifest.len(),
-                bytes: manifest.total_bytes(),
-                empty_dirs: manifest.empty_dirs().len(),
-            });
+        let mut all = BTreeMap::new();
+        if let Some(older) = &self.older {
+            // Without git, or with a damaged store, they cannot be used.
+            for record in older.list().unwrap_or_default() {
+                if let Ok(manifest) = older.manifest(&record.commit) {
+                    all.insert(record.id, described(record, &manifest));
+                }
+            }
         }
-        Ok(checkpoints)
+        for id in self.objects.ids()? {
+            if let Some((record, manifest)) = self.objects.load(id)? {
+                all.insert(id, described(record, &manifest));
+            }
+        }
+        Ok(all.into_values().collect())
     }
 
     /// Loads one checkpoint and its manifest.
     pub fn load(&self, id: CheckpointId) -> Result<(Checkpoint, Manifest), CheckpointError> {
-        let name = format!("refs/checkpoints/{}", id.0);
-        let Some(commit) = self.repo.resolve(&name)? else {
-            return Err(CheckpointError::Unknown(id));
+        let (record, manifest) = match self.objects.load(id.0)? {
+            Some(found) => found,
+            None => self.bring_over(id)?,
         };
-        let manifest = self.repo.read_manifest(&commit)?;
-        let info = self
-            .repo
-            .list_refs()?
-            .into_iter()
-            .find(|info| info.id == id.0)
-            .ok_or(CheckpointError::Unknown(id))?;
-        Ok((
-            Checkpoint {
-                id,
-                label: info.label,
-                commit: info.commit,
-                created_at_ms: info.created_at_ms,
-                files: manifest.len(),
-                bytes: manifest.total_bytes(),
-                empty_dirs: manifest.empty_dirs().len(),
-            },
-            manifest,
-        ))
+        Ok((described(record, &manifest), manifest))
+    }
+
+    /// Copies a checkpoint out of the old store.
+    fn bring_over(&self, id: CheckpointId) -> Result<(Record, Manifest), CheckpointError> {
+        let unknown = || CheckpointError::Unknown(id);
+        let older = self.older.as_ref().ok_or_else(unknown)?;
+        let record = older.list()?.into_iter().find(|record| record.id == id.0);
+        let record = record.ok_or_else(unknown)?;
+        let mut files = older.manifest(&record.commit)?;
+        let empty_dirs = files.empty_dirs().to_vec();
+        let mut contents = older.contents()?;
+        let mut brought = Vec::with_capacity(files.len());
+        let mut held: (Vec<FileEntry>, Vec<Source>, u64) = Default::default();
+        let mut keep = |held: &mut (Vec<FileEntry>, Vec<Source>, u64)| {
+            let (entries, sources, _) = std::mem::take(held);
+            for (entry, blob) in entries.into_iter().zip(self.objects.put(&sources)?) {
+                brought.push(FileEntry { blob, ..entry });
+            }
+            Ok::<(), CheckpointError>(())
+        };
+        for file in files.files() {
+            held.1.push(Source::Bytes(contents.read_blob(&file.blob)?));
+            held.0.push(file.clone());
+            held.2 += file.size;
+            if held.2 > BROUGHT_BYTES {
+                keep(&mut held)?;
+            }
+        }
+        keep(&mut held)?;
+        files = Manifest::new(brought, empty_dirs)?;
+        let seconds = record.created_at_ms / 1000;
+        let record = self.objects.record(id.0, seconds, &record.label, &files)?;
+        Ok((record, files))
     }
 
     /// Computes what a rewind would change and which side effects it cannot
@@ -472,7 +479,7 @@ impl CheckpointStore {
         }
 
         let mut restored = 0;
-        let mut batch = self.repo.cat_file_batch()?;
+        let mut reader = self.objects.reader();
         for entry in &plan.restore {
             let absolute = self.absolute(&entry.path)?;
             // `is_dir()` follows a symlink, so a link pointing at a directory
@@ -497,7 +504,8 @@ impl CheckpointStore {
                 std::process::id()
             ));
             if entry.mode.is_symlink() {
-                let target = batch.read_blob(&entry.blob)?;
+                let mut target = Vec::new();
+                reader.copy(&entry.blob, &mut target)?;
                 let target = String::from_utf8(target).map_err(|_| {
                     CheckpointError::Corrupt(format!(
                         "symlink target for {} is not UTF-8",
@@ -508,7 +516,7 @@ impl CheckpointStore {
             } else {
                 let mut file = std::fs::File::create(&temp)
                     .map_err(|error| CheckpointError::io(&temp, error))?;
-                batch.copy_blob(&entry.blob, &mut file)?;
+                reader.copy(&entry.blob, &mut file)?;
                 file.sync_all()
                     .map_err(|error| CheckpointError::io(&temp, error))?;
                 drop(file);
@@ -617,86 +625,45 @@ impl CheckpointStore {
         walked: &walk::Walked,
         walked_at: SystemTime,
     ) -> Result<Vec<String>, CheckpointError> {
-        let hashes = self.hash_files(&walked.files, &Known::load(self.git_dir()))?;
+        let known = Known::load(self.objects.dir());
+        self.objects.look_for_new();
+        let mut blobs: Vec<Option<String>> = walked
+            .files
+            .iter()
+            .map(|file| known.blob(&file.path, &file.stamp))
+            .map(|blob| blob.filter(|blob| self.objects.has(blob)))
+            .map(|blob| blob.map(str::to_string))
+            .collect();
+        let missing: Vec<&walk::WalkedFile> = walked
+            .files
+            .iter()
+            .zip(&blobs)
+            .filter_map(|(file, blob)| blob.is_none().then_some(file))
+            .collect();
+        let mut stored = self.objects.put(&sources(&missing)?)?.into_iter();
+        let blobs: Vec<String> = blobs
+            .iter_mut()
+            .filter_map(|blob| blob.take().or_else(|| stored.next()))
+            .collect();
         Known::save(
-            self.git_dir(),
+            self.objects.dir(),
             walked_at,
             walked
                 .files
                 .iter()
-                .zip(&hashes)
+                .zip(&blobs)
                 .filter(|(file, _)| !by_itself(file))
                 .map(|(file, blob)| (file.path.as_str(), file.stamp, blob.as_str())),
         );
-        Ok(hashes)
-    }
-
-    /// The blob of every file in walk order, storing what is not `known`.
-    fn hash_files(
-        &self,
-        files: &[walk::WalkedFile],
-        known: &Known,
-    ) -> Result<Vec<String>, CheckpointError> {
-        let mut hashes: Vec<Option<String>> = files
-            .iter()
-            .map(|file| known.blob(&file.path, &file.stamp).map(str::to_string))
-            .collect();
-        let missing: Vec<usize> = (0..files.len())
-            .filter(|&index| hashes[index].is_none() && !by_itself(&files[index]))
-            .collect();
-        // A pack is for many small files. A few, or large ones, go to
-        // `hash-object`, which does not hold them in memory.
-        let many = missing.len() >= PACK_FROM;
-        let (packed, listed): (Vec<usize>, Vec<usize>) = missing
-            .into_iter()
-            .partition(|&index| many && files[index].size <= PACK_MAX_BYTES);
-        if !packed.is_empty() {
-            let paths: Vec<PathBuf> = packed
-                .iter()
-                .map(|&index| files[index].absolute.clone())
-                .collect();
-            for (index, blob) in packed.into_iter().zip(self.repo.pack_files(&paths)?) {
-                hashes[index] = Some(blob);
-            }
-        }
-        let paths: Vec<String> = listed
-            .iter()
-            .map(|&index| files[index].path.clone())
-            .collect();
-        for (index, blob) in listed.into_iter().zip(self.repo.hash_paths(&paths)?) {
-            hashes[index] = Some(blob);
-        }
-        files
-            .iter()
-            .zip(hashes)
-            .map(|(file, blob)| match blob {
-                Some(blob) => Ok(blob),
-                None => self.hash_one(file),
-            })
-            .collect()
-    }
-
-    /// A symlink's target, or a file whose name `hash-object` cannot take.
-    fn hash_one(&self, file: &walk::WalkedFile) -> Result<String, CheckpointError> {
-        let fail = |error| CheckpointError::io(&file.absolute, error);
-        if !file.mode.is_symlink() {
-            return self
-                .repo
-                .hash_bytes(&std::fs::read(&file.absolute).map_err(fail)?);
-        }
-        let target = std::fs::read_link(&file.absolute).map_err(fail)?;
-        let target = target
-            .to_str()
-            .ok_or_else(|| CheckpointError::UnsupportedPath {
-                path: file.absolute.clone(),
-            })?;
-        self.repo.hash_bytes(target.as_bytes())
+        Ok(blobs)
     }
 
     fn current_state(&self) -> Result<CurrentState, CheckpointError> {
         // A rewind overwrites files, so it reads every one again.
-        let (walked, _, hashes) =
-            self.walk_and(|walked, _| self.hash_files(&walked.files, &Known::default()))?;
+        let (walked, _, hashes) = self.walk_and(|walked, _| {
+            let files: Vec<&walk::WalkedFile> = walked.files.iter().collect();
+            self.objects.hash(&sources(&files)?)
+        })?;
         let mut state = CurrentState {
             files: BTreeMap::new(),
             empty_dirs: walked.empty_dirs,
@@ -881,7 +848,43 @@ fn sanitize_label(label: &str) -> Result<String, CheckpointError> {
     Ok(label.to_string())
 }
 
-/// Stored one by one: symlinks, and names with a newline.
+fn described(record: Record, manifest: &Manifest) -> Checkpoint {
+    Checkpoint {
+        id: CheckpointId(record.id),
+        label: record.label,
+        commit: record.commit,
+        created_at_ms: record.created_at_ms,
+        files: manifest.len(),
+        bytes: manifest.total_bytes(),
+        empty_dirs: manifest.empty_dirs().len(),
+    }
+}
+
+/// What to read for each file: a symlink stands for its target.
+fn sources(files: &[&walk::WalkedFile]) -> Result<Vec<Source>, CheckpointError> {
+    files
+        .iter()
+        .map(|file| {
+            if !file.mode.is_symlink() {
+                return Ok(Source::File {
+                    path: file.absolute.clone(),
+                    size: file.size,
+                });
+            }
+            let target = std::fs::read_link(&file.absolute)
+                .map_err(|error| CheckpointError::io(&file.absolute, error))?;
+            let target = target
+                .to_str()
+                .ok_or_else(|| CheckpointError::UnsupportedPath {
+                    path: file.absolute.clone(),
+                })?;
+            Ok(Source::Bytes(target.as_bytes().to_vec()))
+        })
+        .collect()
+}
+
+/// Not in the list of known files, which has a line for each: symlinks, and
+/// names with a newline.
 fn by_itself(file: &walk::WalkedFile) -> bool {
     file.mode.is_symlink() || has_newline(&file.path)
 }

@@ -358,6 +358,11 @@ impl ToolDispatcher {
         self.kept.as_ref()?.keep(text)
     }
 
+    /// Where a copy of a file called `name` may be kept for the commands.
+    pub fn new_kept_path(&self, name: &str) -> Option<PathBuf> {
+        self.kept.as_ref()?.new_path(name)
+    }
+
     pub fn with_limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
         self

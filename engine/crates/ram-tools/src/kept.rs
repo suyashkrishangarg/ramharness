@@ -60,15 +60,22 @@ impl KeptOutputs {
         while !text.is_char_boundary(end) {
             end -= 1;
         }
-        std::fs::create_dir_all(&self.dir).ok()?;
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
-        let path = self.dir.join(format!(
-            "{:x}-{}.txt",
-            now.as_millis(),
-            self.next.fetch_add(1, Ordering::Relaxed)
-        ));
+        let path = self.new_path("")?;
         std::fs::write(&path, &text[..end]).ok()?;
         Some(path)
+    }
+
+    /// A path for a new file here, which ends in `name` and `.txt`: only
+    /// those are deleted when they are old.
+    pub fn new_path(&self, name: &str) -> Option<PathBuf> {
+        std::fs::create_dir_all(&self.dir).ok()?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+        let dash = if name.is_empty() { "" } else { "-" };
+        Some(self.dir.join(format!(
+            "{:x}-{}{dash}{name}.txt",
+            now.as_millis(),
+            self.next.fetch_add(1, Ordering::Relaxed)
+        )))
     }
 }
 

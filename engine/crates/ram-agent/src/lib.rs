@@ -34,6 +34,7 @@ pub mod hooks;
 pub mod image;
 pub mod jobs;
 pub mod keys;
+pub mod lost;
 pub mod lsp;
 mod made;
 pub mod mention;

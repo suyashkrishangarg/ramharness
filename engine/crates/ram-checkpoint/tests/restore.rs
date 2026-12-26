@@ -18,6 +18,7 @@ use std::process::Command;
 
 use pretty_assertions::assert_eq;
 use ram_checkpoint::CheckpointStore;
+use ram_checkpoint::Manifest;
 use ram_checkpoint::RewindWarning;
 use ram_checkpoint::SideEffect;
 
@@ -439,25 +440,6 @@ fn side_effects_are_warned_before_rewind() {
     assert_eq!(read(workspace.path(), "a.txt"), b"a");
 }
 
-fn cat_blob(git_dir: &Path, oid: &str) -> Vec<u8> {
-    let output = match Command::new("git")
-        .arg("--git-dir")
-        .arg(git_dir)
-        .args(["cat-file", "blob", oid])
-        .output()
-    {
-        Ok(output) => output,
-        Err(error) => panic!("git cat-file: {error}"),
-    };
-    if !output.status.success() {
-        panic!(
-            "git cat-file {oid} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-    output.stdout
-}
-
 #[test]
 fn filters_and_eol_attributes_never_rewrite_bytes() {
     let workspace = tempfile::tempdir().expect("workspace");
@@ -477,13 +459,71 @@ fn filters_and_eol_attributes_never_rewrite_bytes() {
 
     for name in ["a.txt", "b.bin"] {
         let entry = manifest.file(name).expect("entry");
-        assert_eq!(cat_blob(store.git_dir(), &entry.blob), original, "{name}");
+        let copy = store_dir.path().join("copy");
+        store.copy_out(entry, &copy).expect("copy");
+        assert_eq!(fs::read(&copy).expect("read"), original, "{name}");
     }
 
     write(workspace.path(), "a.txt", b"changed");
     let plan = store.plan_rewind(checkpoint.id, &[]).expect("plan");
     store.apply(&plan).expect("apply");
     assert_eq!(read(workspace.path(), "a.txt"), original);
+}
+
+/// A checkpoint as versions up to 0.8.0 made it.
+#[test]
+fn a_checkpoint_kept_in_git_is_brought_over() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let store_dir = tempfile::tempdir().expect("store");
+    let old = store_dir.path().join("repo.git");
+    let blob = |bytes: &[u8]| {
+        let path = store_dir.path().join("blob");
+        fs::write(&path, bytes).expect("blob");
+        let path = path.display().to_string();
+        git(&old, &["hash-object", "-w", "--no-filters", &path])
+            .trim()
+            .to_string()
+    };
+    fs::create_dir_all(&old).expect("old");
+    git(&old, &["init", "--quiet", "--bare"]);
+    let content = b"one\r\ntwo\0".to_vec();
+    let entry = ram_checkpoint::FileEntry {
+        path: "docs/a.txt".to_string(),
+        mode: ram_checkpoint::FileMode::File,
+        blob: blob(&content),
+        size: content.len() as u64,
+    };
+    let manifest = Manifest::new(vec![entry], vec!["empty".to_string()]).expect("manifest");
+    let manifest = blob(&manifest.encode());
+    let who = ["-c", "user.name=t", "-c", "user.email=t@t.invalid"];
+    git(
+        &old,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("100644,{manifest},manifest"),
+        ],
+    );
+    let tree = git(&old, &["write-tree"]).trim().to_string();
+    let commit = [&who[..], &["commit-tree", "-m", "from before", &tree]].concat();
+    let commit = git(&old, &commit).trim().to_string();
+    git(&old, &["update-ref", "refs/checkpoints/7", &commit]);
+
+    write(workspace.path(), "docs/a.txt", b"changed");
+    let store = CheckpointStore::open(workspace.path(), store_dir.path()).expect("store");
+    let newer = store.create("newer").expect("create");
+    assert_eq!(newer.id.get(), 8);
+    let all = store.list().expect("list");
+    let shown: Vec<(u64, &str)> = all.iter().map(|c| (c.id.get(), c.label.as_str())).collect();
+    assert_eq!(shown, [(7, "from before"), (8, "newer")]);
+    store.rewind(all[0].id, &[], false).expect("rewind");
+    assert_eq!(read(workspace.path(), "docs/a.txt"), content);
+    assert!(workspace.path().join("empty").is_dir());
+    // From now on without git.
+    fs::remove_dir_all(&old).expect("remove");
+    let store = CheckpointStore::open(workspace.path(), store_dir.path()).expect("store");
+    assert_eq!(store.load(all[0].id).expect("load").0.label, "from before");
 }
 
 #[test]

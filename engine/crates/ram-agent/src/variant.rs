@@ -201,6 +201,9 @@ impl Variant {
         }
         if let Some(share) = self.compact_at {
             profile.compact_at = (share > 0.0).then_some(share);
+            if profile.compact_at.is_none() {
+                profile.summarize_leftovers = None;
+            }
         }
         if let Some(keep) = self.keep_recent_steps {
             profile.keep_recent_steps = keep;

@@ -381,7 +381,7 @@ and language servers then load, as in Claude Code. Two things are never read fro
 
   It never runs a turn or a tool twice.
 - **Checkpoints and rewind.** Before a turn first changes a file, the workspace is snapshotted
-  into a shadow git store. `ramharness rewind --session-id ID` shows what it would restore, and
+  into a store of its own; git is not needed. `ramharness rewind --session-id ID` shows what it would restore, and
   `--yes` restores it. It also lists the shell commands it cannot undo (ADR 0011).
   `--no-checkpoints` turns snapshots off. A session a server holds open is rewound over
   JSON-RPC with `session/rewind` (between turns); the desktop app and the VS Code extension use

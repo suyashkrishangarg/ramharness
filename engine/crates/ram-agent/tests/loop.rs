@@ -725,6 +725,33 @@ async fn stale_outputs_go_in_one_batch_long_before_the_window_is_full() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_long_turn_sums_up_its_oldest_steps_and_replays_identically() {
+    let read = |n: u32| {
+        let arguments = format!("{{\"path\":\"big.txt\",\"limit\":{}}}", 100 + n);
+        let mut reply = tools_reply(vec![call(&format!("r{n}"), "read", &arguments)]);
+        reply.text = format!("Step {n}. {}", "word ".repeat(80));
+        reply.usage.input_tokens = 5_000;
+        reply
+    };
+    let mut replies: Vec<ModelReply> = (0..12).map(read).collect();
+    replies.insert(8, text_reply("Goal: read. SUMMARY of the oldest steps."));
+    replies.push(text_reply("done"));
+    let (requests, rebuilt, _sessions) =
+        run_and_replay("leftovers", "read big.txt", replies, |profile| {
+            profile.context_window = 128_000;
+            profile.clear_tool_outputs_at = None;
+            profile.keep_output_tokens = 1_000;
+            profile.summarize_leftovers = Some(700);
+        })
+        .await;
+    let last = &requests.last().expect("request").messages;
+    assert!(last[1].content.contains("ummary"), "{}", last[1].content);
+    assert_eq!(last[2].content, "read big.txt");
+    assert!(last.len() < 24, "{} messages", last.len());
+    assert_eq!(&rebuilt[..last.len()], &last[..]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_todo_list_survives_a_summary_and_replays_identically() {
     let todos = r#"{"todos":[{"content":"read big.txt","status":"completed"},{"content":"count lines","status":"in_progress"}]}"#;
     let overflow = ModelReply {
@@ -1156,6 +1183,56 @@ async fn edit_turn(id: &str, approve: Option<bool>) -> (String, Vec<(String, ser
         .map(|event| (event.kind.clone(), event.payload.clone()))
         .collect();
     (std::fs::read_to_string(&target).expect("file"), events)
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_a_script_took_along_is_told_with_a_copy() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let sessions = tempfile::tempdir().expect("sessions");
+    let kept = tempfile::tempdir().expect("kept");
+    std::fs::write(workspace.path().join("notes.md"), "mine").expect("seed");
+    std::fs::write(workspace.path().join("tidy.sh"), "rm *.md").expect("seed");
+    let shells = ShellInventory::discover();
+    let mut policy = workspace_policy(workspace.path(), &shells);
+    policy.allow_unconfined = true;
+    let dispatcher = Arc::new(
+        ToolDispatcher::new(workspace.path(), policy, Arc::new(LocalBackend::new()))
+            .expect("dispatcher")
+            .with_kept_outputs(ram_tools::kept::KeptOutputs::new(
+                kept.path(),
+                workspace.path(),
+            )),
+    );
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let model = ScriptedModel {
+        replies: Mutex::new(VecDeque::from(vec![
+            tools_reply(vec![call("b1", "bash", "{\"command\":\"sh tidy.sh\"}")]),
+            text_reply("finished"),
+        ])),
+        requests: requests.clone(),
+    };
+    let profile = Profile::build(ProfileKind::Standard, workspace.path(), &shells);
+    let store = ram_checkpoint::CheckpointStore::open(workspace.path(), sessions.path().join("cp"))
+        .expect("checkpoints");
+    let agent =
+        AgentLoop::new(Arc::new(model), dispatcher, profile).with_checkpoints(Arc::new(store));
+    let session = SessionActor::spawn(
+        SessionConfig::new(sessions.path(), Arc::new(agent)).with_session_id("lost"),
+    )
+    .expect("spawn");
+    let turn = session.prompt("tidy up").await.expect("prompt");
+    turn.wait().await.expect("turn");
+    session.shutdown().await.expect("shutdown");
+    let requests = requests.lock().expect("requests");
+    let output = &requests[1].messages.last().expect("output").content;
+    assert!(output.contains("- notes.md (gone)"), "{output}");
+    let copy = output
+        .lines()
+        .find_map(|line| line.split_once("copy from before: "))
+        .expect("copy")
+        .1;
+    assert_eq!(std::fs::read_to_string(copy).expect("copy"), "mine");
 }
 
 #[tokio::test(flavor = "multi_thread")]

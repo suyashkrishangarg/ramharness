@@ -7,6 +7,9 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
+/// Starts what the user sent while the agent worked.
+pub const SENT_MEANWHILE: &str = "[the user, while you worked]";
+
 /// One session's steering queue.
 #[derive(Debug, Default)]
 pub struct Steering {
@@ -80,7 +83,7 @@ impl Steering {
     fn join(queue: &mut Vec<String>) -> String {
         let lines: Vec<String> = queue
             .drain(..)
-            .map(|text| format!("[the user, while you worked] {text}"))
+            .map(|text| format!("{SENT_MEANWHILE} {text}"))
             .collect();
         lines.join("\n")
     }

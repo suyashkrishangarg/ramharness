@@ -1,6 +1,6 @@
 # ADR 0011 — Shadow-repository checkpoints and planned rewind
 
-- **Status:** accepted
+- **Status:** accepted; the git store is replaced by ADR 0090
 - **Date:** 28 October 2026
 - **Checkpoint:** C2.4
 - **Crates:** `engine/crates/ram-checkpoint` (new)

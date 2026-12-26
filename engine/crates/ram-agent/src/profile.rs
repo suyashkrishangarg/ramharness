@@ -119,6 +119,10 @@ pub struct Profile {
     /// the window. A provider's context-overflow error always triggers one
     /// summary and a retry, whatever this is.
     pub compact_at: Option<f64>,
+    /// Summarize the oldest steps of a turn once what clearing leaves of
+    /// them (stubs, short calls, remarks) passes this many tokens. After 200
+    /// steps it was 27,000, sent again with every step (26 December 2026).
+    pub summarize_leftovers: Option<u64>,
     /// Steps kept verbatim when the context is summarized.
     pub keep_steps_on_compact: usize,
     /// Largest share of the window one tool output may take.
@@ -273,6 +277,10 @@ impl Profile {
             compact_at: match kind {
                 ProfileKind::Minimal => None,
                 ProfileKind::Standard => Some(0.85),
+            },
+            summarize_leftovers: match kind {
+                ProfileKind::Minimal => None,
+                ProfileKind::Standard => Some(20_000),
             },
             keep_steps_on_compact: 2,
             max_output_share: 0.25,

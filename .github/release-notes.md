@@ -21,9 +21,9 @@ ramharness before and after, with the same model (Nemotron 3.5 Super), on long t
 
 | Tokens | Before | v0.8.0 |
 |---|---|---|
-| Edit a million lines with Vim macros (solved each time) | 1.6 M, 5.9 M, 1.0 M | 0.7 M, 0.2 M, 1.3 M |
-| Write a program for a terminal (solved each time) | 0.42 M, 0.25 M, 0.14 M | 0.12 M, 0.06 M |
-| Modernise a COBOL program (solved each time) | 0.15 M, 0.24 M, 0.13 M | 0.22 M, 0.23 M |
+| Edit a million lines with Vim macros (solved each time) | 1.6 M, 5.9 M, 1.0 M | 0.7 M, 0.2 M, 1.3 M, 2.7 M |
+| Write a program for a terminal (solved each time) | 0.42 M, 0.25 M, 0.14 M | 0.12 M, 0.06 M, 0.13 M |
+| Modernise a COBOL program (solved each time) | 0.15 M, 0.24 M, 0.13 M | 0.22 M, 0.23 M, 0.15 M |
 | Write a MIPS interpreter (not solved in its hour) | 13.7 M | 10.5 M |
 | Draw a picture again in C (not solved in its hour) | 5.7 M | 3.8 M |
 

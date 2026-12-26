@@ -17,13 +17,14 @@ the run marked *, the build also had a rule that edits and their test fit in one
 
 | Tokens a run | Before | v0.8.0 |
 |---|---|---|
-| large-scale-text-editing (solved each time) | 1.63 M, 5.92 M, 0.98 M | 0.71 M*, 0.18 M, 1.27 M |
-| headless-terminal (solved each time) | 0.42 M, 0.25 M, 0.14 M | 0.12 M, 0.06 M |
-| cobol-modernization (solved each time) | 0.15 M, 0.24 M, 0.13 M | 0.22 M, 0.23 M |
+| large-scale-text-editing (solved each time) | 1.63 M, 5.92 M, 0.98 M | 0.71 M*, 0.18 M, 1.27 M, 2.66 M |
+| headless-terminal (solved each time) | 0.42 M, 0.25 M, 0.14 M | 0.12 M, 0.06 M, 0.13 M |
+| cobol-modernization (solved each time) | 0.15 M, 0.24 M, 0.13 M | 0.22 M, 0.23 M, 0.15 M |
 | make-mips-interpreter (out of time) | 13.71 M | 10.48 M |
 | path-tracing (out of time) | 5.74 M | 3.79 M |
 
-- **Long jobs use fewer tokens; how many fewer is not settled** with so few runs that differ this much.
+- **Long jobs use fewer tokens; how many fewer is not settled** with so few runs that differ this much. On average a try of the
+  first three took 1.10 M tokens before and 0.57 M now; almost all of that is the first one, and the third gains nothing.
 - **Short work gains nothing.** Everyday jobs: 21 of 22 right (20 before), 21.8 k tokens a job (20.5 k). Fourteen bugs we study: 11 solved (12 before); the
   one lost failed in 10 of 11 earlier runs, and the other 13 took 5.1 M tokens (4.8 M).
 
