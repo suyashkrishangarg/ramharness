@@ -26,6 +26,20 @@
 - **A busy disk no longer stops a job from starting.** Opening the list of your sessions could take minutes then, and the job ended before it began.
 - **"Nothing found" is no longer called an error.** When a search in the terminal had no match, the agent was told its command had failed, and tried again.
 
+## What we measured
+
+All three programs ran the same model, Nemotron 3.5 Super VL 120B, on the same tasks, once each. This does not show how Claude Code does with Claude, the model it is made for.
+
+| | ramharness | OpenCode | Claude Code |
+|---|---|---|---|
+| Aider's 34 Python exercises, two tries: solved | **27** | 23 | 25 |
+| The same at the first try | 9 | **12** | 9 |
+| Tokens for them | **6.4 M** | 8.7 M | 28.7 M |
+| Twelve new terminal tasks: solved | **7** | 6 | **7** |
+| Tokens for them | **11.5 M** | 21.2 M | 20.1 M |
+
+Fewer tokens in both. The differences in solved tasks are small enough to be chance. The builds were from shortly before this release. Every number, and where ramharness does not lead: [benchmarks](https://github.com/suyashkrishangarg/ramharness/blob/{TAG}/docs/benchmarks.md).
+
 ## Install (Windows 10/11, x64)
 
 Download **[ramharness-setup-x64.exe](https://github.com/suyashkrishangarg/ramharness/releases/download/{TAG}/ramharness-setup-x64.exe)** and run it. One installer gives you both:
