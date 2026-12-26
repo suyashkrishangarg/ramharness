@@ -26,7 +26,7 @@ This release gives the agent a browser of its own, and lets it work on until a j
 - Workbooks are read with their cell addresses, so formulas land in the right column, and it says when a formula uses an empty cell.
 - Files it makes can be opened by other programs, and commits carry your name.
 - `ramharness "fix the tests"` works, `ramharness run` prints readable lines, and a long command may take hours.
-- It works on a copy of a database or a damaged file, and says when something it needs is blocked or gone, instead of looking for a way round.
+- It is now told to copy a database or a damaged file before it opens it, and to say when something it needs is blocked or gone. In our test that helped three times out of four.
 - When an update of the app fails, it says so and offers to try again.
 
 **How it compares**
