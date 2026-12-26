@@ -60,7 +60,9 @@ def sample(args) -> None:
         task = settings_of(file.parent)
         if task["environment"].get("memory_mb", 0) <= 2048 and task["agent"]["timeout_sec"] <= 1800:
             names.append(file.parent.name)
-    print(json.dumps(sorted(random.Random(SEED).sample(names, args.size))))
+    drawn = {name for file in args.without for name in json.loads(file.read_text())}
+    names = [name for name in names if name not in drawn]
+    print(json.dumps(sorted(random.Random(SEED + len(drawn)).sample(names, args.size))))
 
 
 def command_for(harness: str, model: str, context: int, url: str, home: Path, prompt: str) -> tuple[dict, list[str]]:
@@ -197,6 +199,7 @@ def main() -> None:
     one = commands.add_parser("sample")
     one.add_argument("--tasks", type=Path, required=True)
     one.add_argument("--size", type=int, default=15)
+    one.add_argument("--without", type=Path, nargs="*", default=[], help="files of tasks drawn before")
     two = commands.add_parser("run")
     two.add_argument("--tasks", type=Path, required=True)
     two.add_argument("--only", nargs="*", default=[])
