@@ -28,15 +28,14 @@ enum Status {
     Completed,
 }
 
+/// A model adds fields it knows from elsewhere, such as a priority.
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Item {
     content: String,
     status: Status,
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Arguments {
     todos: Vec<Item>,
 }

@@ -964,9 +964,9 @@ impl SessionOverrides {
             .flatten()
             .collect();
         if let Some(steps) = max_steps
-            && !(1..=500).contains(&steps)
+            && !(1..=10_000).contains(&steps)
         {
-            return Err(format!("--max-steps must be 1..=500, got {steps}"));
+            return Err(format!("--max-steps must be 1..=10000, got {steps}"));
         }
         Ok(Self {
             rules,

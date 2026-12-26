@@ -94,7 +94,9 @@ pub struct Profile {
     pub kind: ProfileKind,
     pub system_prompt: String,
     pub tools: Vec<ToolSchema>,
-    /// Model calls allowed in one turn.
+    /// Model calls allowed in one turn: a stop for one that never ends, not a
+    /// budget. At 200 it cut off an hour's work in the middle, three times
+    /// out of three (26 December 2026).
     pub max_steps: u32,
     /// Append a one-line meter (step, context, cache, time) after each step.
     pub meter: bool,
@@ -260,7 +262,7 @@ impl Profile {
             kind,
             system_prompt,
             tools,
-            max_steps: 200,
+            max_steps: 2_000,
             meter: true,
             context_window: DEFAULT_CONTEXT_WINDOW,
             clear_tool_outputs_at: match kind {
@@ -284,7 +286,7 @@ impl Profile {
             },
             keep_steps_on_compact: 2,
             max_output_share: 0.25,
-            max_compactions_per_turn: 4,
+            max_compactions_per_turn: 100,
             skills: crate::skills::Skills::default(),
             plan_mode: false,
             one_turn: false,

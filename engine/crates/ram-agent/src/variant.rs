@@ -108,9 +108,9 @@ impl Variant {
             ));
         }
         if let Some(steps) = self.max_steps
-            && !(4..=200).contains(&steps)
+            && !(4..=10_000).contains(&steps)
         {
-            return Err(format!("max_steps must be 4..=200, got {steps}"));
+            return Err(format!("max_steps must be 4..=10000, got {steps}"));
         }
         for (name, share) in [
             ("clear_tool_outputs_at", self.clear_tool_outputs_at),

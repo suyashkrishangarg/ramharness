@@ -1805,7 +1805,7 @@ impl AgentLoop {
                         }
                     };
                     let message = format!(
-                        "[jobs] Still running: {}.{end} The user has your reply above. If it needs their result, wait with job_output (wait_secs); stop what is of no more use with job_stop. Then write only what to add to the reply, such as what still runs, and do not repeat it.",
+                        "[jobs] Still running: {}.{end} The user has your reply above. What they asked to have running, such as a server, stays running. Stop with job_stop only what you started for your own checks. If the reply needs a result, wait with job_output (wait_secs). Then write only what to add to the reply, and do not repeat it.",
                         running.join(", ")
                     );
                     guards.answered = Some(whole);
