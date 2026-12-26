@@ -307,6 +307,23 @@ impl CheckpointStore {
         self.objects.reader().copy(&file.blob, &mut out)
     }
 
+    /// Which of these files, gone from their place, are somewhere else in the
+    /// workspace now with the same content.
+    pub fn moved(&self, files: &[&FileEntry]) -> Result<Vec<bool>, CheckpointError> {
+        let sizes: BTreeSet<u64> = files.iter().map(|file| file.size).collect();
+        let walked = walk::snapshot_set(&self.workspace, &self.excluded)?;
+        let alike: Vec<&walk::WalkedFile> = walked
+            .files
+            .iter()
+            .filter(|file| sizes.contains(&file.size))
+            .collect();
+        let there = self.objects.hash(&sources(&alike)?)?;
+        Ok(files
+            .iter()
+            .map(|file| there.contains(&file.blob))
+            .collect())
+    }
+
     /// Every checkpoint, oldest first.
     pub fn list(&self) -> Result<Vec<Checkpoint>, CheckpointError> {
         let mut all = BTreeMap::new();

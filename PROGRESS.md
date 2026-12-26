@@ -2867,3 +2867,7 @@ At every checkpoint:
   a run, without them 12 of 14 and 230 s.
 - A remedy that names a tool not loaded yet loads it. A model told to use `browser` had installed a browser of its own.
 - The gateway of the benchmarks lost calls when its queue file was locked: such a run waited for hours.
+- v0.8.0 is released (26 December): old steps are cleared whole, a write that changes nothing says so, and sites the user names open without
+  a question (ADR 0089). Nine tries of three terminal tasks: 9.9 M tokens before, 5.0 M after, all solved, with large differences between tries.
+- After v0.8.0: checkpoints no longer need git, so a computer without it has an undo too, and a command that takes a file along is told with a
+  copy of the file (ADR 0090). Under test: very long turns sum up their oldest steps.

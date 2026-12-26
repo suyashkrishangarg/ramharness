@@ -1192,7 +1192,12 @@ async fn a_file_a_script_took_along_is_told_with_a_copy() {
     let sessions = tempfile::tempdir().expect("sessions");
     let kept = tempfile::tempdir().expect("kept");
     std::fs::write(workspace.path().join("notes.md"), "mine").expect("seed");
-    std::fs::write(workspace.path().join("tidy.sh"), "rm *.md").expect("seed");
+    std::fs::write(workspace.path().join("photo.jpg"), "a cat").expect("seed");
+    std::fs::write(
+        workspace.path().join("tidy.sh"),
+        "rm *.md; mkdir pictures; mv *.jpg pictures",
+    )
+    .expect("seed");
     let shells = ShellInventory::discover();
     let mut policy = workspace_policy(workspace.path(), &shells);
     policy.allow_unconfined = true;
@@ -1227,6 +1232,7 @@ async fn a_file_a_script_took_along_is_told_with_a_copy() {
     let requests = requests.lock().expect("requests");
     let output = &requests[1].messages.last().expect("output").content;
     assert!(output.contains("- notes.md (gone)"), "{output}");
+    assert!(!output.contains("photo.jpg"), "{output}");
     let copy = output
         .lines()
         .find_map(|line| line.split_once("copy from before: "))

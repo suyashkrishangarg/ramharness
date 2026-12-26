@@ -28,6 +28,7 @@ first") helped in three of four runs.
   gone or empty now is named to the model, once, with a copy from before the turn in the folder for
   kept outputs, which commands may read.
 - A file whose name or folder the command itself names is gone on purpose and not mentioned. `*` and
-  `.` name nothing. An emptied file is always mentioned.
+  `.` name nothing. One whose content is elsewhere in the folder now was moved, and is not mentioned
+  either. An emptied file is always mentioned.
 - Nothing is put back by itself: the model knows whether it was meant.
 - Not covered: files `.gitignore` leaves out, background jobs, and folders with more files.

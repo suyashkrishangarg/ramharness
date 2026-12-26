@@ -4,7 +4,8 @@
 //! database folds its journal in and deletes it, `sort f > f` empties `f`, a
 //! clean-up script goes too far. The snapshot from before the turn's first
 //! change still has them, so the model is told, once a file, and handed a
-//! copy. A file the command names itself is gone on purpose.
+//! copy. A file the command names itself is gone on purpose, and one that is
+//! elsewhere in the workspace now was moved.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -65,7 +66,10 @@ impl Before {
                 _ => continue,
             };
             self.told.insert(file.path.clone());
-            if emptied || !named.iter().any(|name| covers(name, &file.path)) {
+            let meant = || {
+                mentions(command, &file.path) || named.iter().any(|name| covers(name, &file.path))
+            };
+            if emptied || !meant() {
                 lost.push(Lost {
                     file: file.clone(),
                     emptied,
@@ -74,6 +78,15 @@ impl Before {
         }
         lost
     }
+}
+
+/// Whether the file's name stands in the command as it is, spaces and all.
+fn mentions(command: &str, path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || "-_.~".contains(c));
+    command.match_indices(name).any(|(at, _)| {
+        !part(command[..at].chars().next_back()) && !part(command[at + name.len()..].chars().next())
+    })
 }
 
 /// `path` as the snapshot writes it.
@@ -197,6 +210,9 @@ mod tests {
         assert_eq!(paths(&lost), ["data/main.db-wal", "list.txt"]);
         assert_eq!([lost[0].emptied, lost[1].emptied], [false, true]);
         assert!(seen.lost(root, "ls").is_empty());
+        let mut seen = before(&["cat (1).jpg", "cat (1).jpg.bak"]);
+        let lost = seen.lost(root, "mv 'cat (1).jpg' pictures/");
+        assert_eq!(paths(&lost), ["cat (1).jpg.bak"]);
     }
 
     #[test]

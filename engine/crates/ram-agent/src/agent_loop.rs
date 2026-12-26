@@ -2817,7 +2817,13 @@ impl AgentLoop {
         let dispatcher = self.dispatcher.clone();
         let command = command.to_string();
         let looked = tokio::task::spawn_blocking(move || {
-            let lost = before.lost(dispatcher.workspace().root(), &command);
+            let mut lost = before.lost(dispatcher.workspace().root(), &command);
+            let gone: Vec<_> = lost.iter().filter(|one| !one.emptied).collect();
+            if !gone.is_empty() {
+                let files: Vec<_> = gone.iter().map(|one| &one.file).collect();
+                let mut moved = store.moved(&files).unwrap_or_default().into_iter();
+                lost.retain(|one| one.emptied || !moved.next().unwrap_or(false));
+            }
             let note = crate::lost::note(&lost, |file| {
                 let name = file.path.rsplit('/').next().unwrap_or(&file.path);
                 let path = dispatcher.new_kept_path(name)?;
