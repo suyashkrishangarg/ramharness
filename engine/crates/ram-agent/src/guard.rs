@@ -313,7 +313,7 @@ impl RepeatGuard {
             };
             self.looked = Some((tool.to_string(), count));
         }
-        if Self::CHANGES.contains(&tool) {
+        if Self::CHANGES.contains(&tool) && !output.starts_with("unchanged: ") {
             return Some(format!(
                 "{output}\n[ramharness] You made this same change before in this turn: you are going back and forth. Run something that shows which version is right, then keep that one."
             ));

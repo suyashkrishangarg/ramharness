@@ -362,6 +362,8 @@ pub struct Server {
     prompt_shells: std::sync::Mutex<
         std::collections::HashMap<String, Arc<ram_agent::prompt_shell::PromptShell>>,
     >,
+    /// What each open session may read on the web without asking.
+    pages: std::sync::Mutex<std::collections::HashMap<String, crate::web::FoundPages>>,
     /// Each open session's scheduled prompts, run by its timer.
     schedules:
         std::sync::Mutex<std::collections::HashMap<String, Arc<ram_agent::schedule::Schedules>>>,
@@ -419,6 +421,7 @@ impl Server {
             samplings: std::sync::Mutex::default(),
             models: std::sync::Mutex::default(),
             prompt_shells: std::sync::Mutex::default(),
+            pages: std::sync::Mutex::default(),
             schedules: std::sync::Mutex::default(),
             session_dirs: std::sync::Mutex::default(),
             places: std::sync::Mutex::default(),
@@ -906,6 +909,16 @@ impl Server {
             .registry
             .get(&params.session_id)
             .ok_or_else(|| ServerError::SessionNotFound(params.session_id.clone()))?;
+        // A site the user names needs no second yes.
+        let pages = self
+            .pages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&params.session_id)
+            .cloned();
+        if let Some(pages) = pages {
+            pages.name_sites_in(&params.prompt);
+        }
         // `/name args` runs a custom command: its template is the prompt.
         let home = crate::provider::user_home();
         let workspace = self.workspace_for(&params.session_id);
@@ -1067,6 +1080,10 @@ impl Server {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&params.session_id);
         self.prompt_shells
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&params.session_id);
+        self.pages
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&params.session_id);
@@ -1562,6 +1579,7 @@ impl Server {
             self.config.sampling.clone(),
         ));
         let prompt_shell = Arc::new(ram_agent::prompt_shell::PromptShell::default());
+        let pages = crate::web::FoundPages::default();
         let schedules = Arc::new(ram_agent::schedule::Schedules::persisted(
             self.config.root.join(session_id).join(SCHEDULES_FILE),
         ));
@@ -1622,6 +1640,7 @@ impl Server {
             model_switch: Some(models.clone()),
             sampling: sampling.clone(),
             prompt_shell: Some(prompt_shell.clone()),
+            pages: pages.clone(),
             approver: match &self.config.approver {
                 Some(handle) => Some(handle.0.clone()),
                 None if self.config.client_approvals => {
@@ -1690,6 +1709,10 @@ impl Server {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(session_id.to_string(), prompt_shell);
+        self.pages
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(session_id.to_string(), pages);
         self.schedules
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

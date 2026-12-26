@@ -218,6 +218,7 @@ impl Team {
         options.schedules = None;
         options.model_switch = None;
         options.prompt_shell = None;
+        options.pages = crate::web::FoundPages::default();
         options.team = None;
         options.monitors = false;
         let short: String = parts.lead_session.chars().take(8).collect();

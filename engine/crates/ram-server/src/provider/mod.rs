@@ -583,7 +583,7 @@ impl ProviderSpec {
             // Searching, and reading what a search found, is always possible
             // and never asked about (ADR 0066). Any other page follows the
             // session's switch, or the policy decides when a mode is set.
-            let found = crate::web::FoundPages::default();
+            let found = options.pages.clone();
             let open = options.allow_network || options.permission_mode.is_some();
             let fetch = crate::web::WebFetch::new(open).with_found(found.clone());
             // One browser per person: subagents read the web, they do not shop.
@@ -1061,6 +1061,9 @@ pub struct AgentOptions {
     /// Slash commands' `` !`command` `` lines for the session's turns; kept
     /// by the server. Never for a subagent.
     pub prompt_shell: Option<Arc<ram_agent::prompt_shell::PromptShell>>,
+    /// What the session may read on the web without asking; the server adds
+    /// the sites the user names. A subagent starts with none of its own.
+    pub pages: crate::web::FoundPages,
     /// Folders added to the workspace (`--add-dir`).
     pub added_dirs: Vec<PathBuf>,
     /// Folders added during the session (`session/add_dir`); kept by the

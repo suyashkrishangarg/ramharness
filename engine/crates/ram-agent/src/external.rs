@@ -69,6 +69,9 @@ pub trait ExternalTools: Send + Sync {
         false
     }
 
+    /// The user said yes to this call, with the arguments they saw.
+    fn approved(&self, _name: &str, _arguments: &Value) {}
+
     /// The arguments the policy, its rules and the user see: with what the
     /// call is about when the model's own do not say.
     fn seen_by_policy(&self, _name: &str, arguments: &Value) -> Value {

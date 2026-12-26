@@ -21,6 +21,41 @@ fn browser(open: bool, permission: Option<PermissionMode>, found: &[&str]) -> Br
 }
 
 #[test]
+fn a_site_the_user_names_is_used_without_asking() {
+    let tool = browser(true, Some(PermissionMode::WorkspaceWrite), &[]);
+    let pages = &tool.0.found;
+    let free = |url: &str| tool.0.is_free(&json!({"action": "open", "url": url}));
+    pages.name_sites_in("find a used bike on OLX or bikes.shop/used, see setup.py and me@mail.com");
+    assert!(free("https://www.olx.in/items/q-bike") && free("https://bikes.shop/"));
+    for other in [
+        "https://setup.py/",
+        "https://mail.com/",
+        "https://amazon.in/",
+        "https://olx.evil.com/",
+        "http://bikes.shop/",
+    ] {
+        assert!(!free(other), "{other}");
+    }
+    // It may also be worked on, not only read.
+    assert_eq!(tool.0.arrive("https://www.olx.in/items/q-bike"), None);
+    assert!(tool.0.is_free(&json!({"action": "click", "ref": 1})));
+    // A pasted report names its addresses in passing.
+    pages.name_sites_in(&format!("{} https://late.example.com", "word ".repeat(300)));
+    assert!(!free("https://late.example.com/"));
+}
+
+#[test]
+fn a_page_read_with_a_yes_opens_its_site_to_read_not_to_act() {
+    let tool = browser(true, Some(PermissionMode::WorkspaceWrite), &[]);
+    let pages = &tool.0.found;
+    pages.allow_site_of("https://docs.example.com/a");
+    pages.allow_site_of("http://192.168.1.1/admin");
+    assert!(pages.holds("https://docs.example.com/b?c=d") && pages.holds("https://example.com/"));
+    assert!(!pages.holds("https://example.org/") && !pages.holds("http://192.168.1.1/admin"));
+    assert!(!pages.is_named("https://docs.example.com/a"));
+}
+
+#[test]
 fn a_site_is_what_one_owner_has() {
     for (address, expected) in [
         ("https://www.amazon.in/s?k=a", Some("amazon.in")),

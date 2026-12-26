@@ -113,6 +113,15 @@ impl ReadLedger {
     }
 }
 
+/// Whether the file already holds exactly this. Told that the file was
+/// "written", a model that wanted other bytes on disk sent the same ones five
+/// times (26 December 2026).
+pub fn holds(request: &WriteRequest) -> bool {
+    std::fs::metadata(&request.path)
+        .is_ok_and(|meta| meta.is_file() && meta.len() == request.content.len() as u64)
+        && std::fs::read(&request.path).is_ok_and(|old| old == request.content.as_bytes())
+}
+
 /// Writes the file; returns whether it was created and the bytes written.
 pub fn write(request: &WriteRequest, ledger: &ReadLedger) -> Result<(bool, usize), ToolFailure> {
     if request.path.is_dir() {
@@ -158,7 +167,9 @@ mod tests {
         let temp = tempfile::tempdir().unwrap_or_else(|err| panic!("{err}"));
         let ledger = ReadLedger::default();
         let path = temp.path().join("sub/new.txt");
+        assert!(!holds(&request(&path, "hello")));
         assert_eq!(write(&request(&path, "hello"), &ledger), Ok((true, 5)));
+        assert!(holds(&request(&path, "hello")) && !holds(&request(&path, "hallo")));
         assert_eq!(
             std::fs::read_to_string(&path).ok().as_deref(),
             Some("hello")

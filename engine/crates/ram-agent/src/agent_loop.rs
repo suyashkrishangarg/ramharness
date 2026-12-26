@@ -9,6 +9,7 @@ use ram_core::ContextChange;
 use ram_core::CoreError;
 use ram_core::DurableAck;
 use ram_core::ProviderFuture;
+use ram_core::SHORT_OUTPUT;
 use ram_core::TokenUsage;
 use ram_core::ToolStatus;
 use ram_core::TurnEvent;
@@ -20,6 +21,7 @@ use ram_core::TurnRequest;
 use ram_core::TurnRole;
 use ram_core::TurnToolCall;
 use ram_core::cleared_stub;
+use ram_core::cut_input;
 use ram_policy::PolicyEngine;
 use ram_policy::PolicyRequest;
 use ram_sandbox::CancelToken;
@@ -2396,9 +2398,11 @@ impl AgentLoop {
         })
     }
 
-    /// Tool-output clearing: once a call's input passes the profile's share of
-    /// the window, tool outputs older than the most recent steps become a
-    /// short stub. The change is logged first, so replay sees the same thing.
+    /// Clearing of old steps: once a call's input passes the profile's share of
+    /// the window, or enough lies behind the newest steps, what older calls
+    /// returned, the long texts they sent and the thinking about them go. In
+    /// a run of 195 calls more than half of each late call was files the
+    /// model had written and rewritten (26 December 2026). The change is logged first, so replay sees the same thing.
     async fn maybe_clear_tool_outputs(
         &self,
         messages: &mut [ChatMessage],
@@ -2421,7 +2425,7 @@ impl AgentLoop {
         let pending = (bytes as f64 / per_token) as u64;
         let window = self.window();
         let full = input_tokens + pending > (window as f64 * share) as u64;
-        let old = clearable_tool_outputs(messages, self.profile.keep_recent_steps);
+        let old = clearable_calls(messages, self.profile.keep_recent_steps);
         // The newest outputs stay, also when the window fills up: a model that
         // lost all but its last steps read the same files again. A small
         // window has less room for them.
@@ -2592,6 +2596,11 @@ impl AgentLoop {
                         approved = approver.ask(&call.name, &request.summary(), &decision.reason, &request.arguments) => approved,
                     };
                     if approved {
+                        for external in &self.external {
+                            if external.handles(&call.name) {
+                                external.approved(&call.name, &request.arguments);
+                            }
+                        }
                         ("approved", None)
                     } else {
                         (
@@ -3248,6 +3257,11 @@ impl AgentLoop {
                     continue;
                 }
             };
+            if ram_core::is_cut_input(&arguments) {
+                let text = "invalid_arguments: this repeats an earlier call whose long text was left out to save context, so nothing ran.\nRemedy: read the file as it is now, or write the whole text again.".to_string();
+                outputs[index] = Some((ToolStatus::Failed, text));
+                continue;
+            }
             let mut arguments = arguments;
             let preset = match self
                 .before_tool(call, &mut arguments, events, cancel)
@@ -4132,16 +4146,20 @@ fn text_tool_call<'a>(text: &str, tools: &'a [crate::model::ToolSchema]) -> Opti
 
 /// The calls whose output is in the conversation as it was, not cleared.
 fn whole_outputs(messages: &[ChatMessage]) -> HashSet<String> {
-    let stub = cleared_stub(0);
-    let prefix = stub.split('(').next().unwrap_or(&stub);
     messages
         .iter()
-        .filter(|message| message.role == ChatRole::Tool && !message.content.starts_with(prefix))
+        .filter(|message| message.role == ChatRole::Tool && !is_cleared(&message.content))
         .filter_map(|message| message.tool_call_id.clone())
         .collect()
 }
 
-/// Replaces the outputs of `ids` with the cleared stub.
+fn is_cleared(output: &str) -> bool {
+    let stub = cleared_stub(0);
+    output.starts_with(stub.split('(').next().unwrap_or(&stub))
+}
+
+/// Replaces the outputs of `ids` with the cleared stub and cuts the long
+/// texts those calls sent.
 fn clear_outputs(messages: &mut [ChatMessage], ids: &[String]) {
     // The thinking about them goes too.
     let last = messages
@@ -4151,7 +4169,16 @@ fn clear_outputs(messages: &mut [ChatMessage], ids: &[String]) {
         message.thought = None;
     }
     for message in messages.iter_mut() {
+        for call in &mut message.tool_calls {
+            if ids.contains(&call.id)
+                && let Some(short) = cut_input(&call.arguments)
+            {
+                call.arguments = short;
+            }
+        }
         if message.role == ChatRole::Tool
+            && message.content.len() > SHORT_OUTPUT
+            && !is_cleared(&message.content)
             && message
                 .tool_call_id
                 .as_ref()
@@ -4267,7 +4294,30 @@ fn bytes_per_token(
     ((messages + tools) as f64 / input_tokens as f64).clamp(2.5, 4.0)
 }
 
-/// Those of `ids` that lie behind the newest `keep` tokens of tool output.
+/// The bytes clearing each call would free, oldest first: its output, the
+/// long texts it sent, and, for the first call of a step, the thinking.
+fn freed_by_call(messages: &[ChatMessage]) -> Vec<(&str, usize)> {
+    let mut freed: Vec<(&str, usize)> = Vec::new();
+    for message in messages {
+        let mut thought = message.thought.as_ref().map_or(0, |t| t.text.len());
+        for call in &message.tool_calls {
+            let cut = cut_input(&call.arguments)
+                .map_or(0, |short| call.arguments.len().saturating_sub(short.len()));
+            freed.push((&call.id, cut + std::mem::take(&mut thought)));
+        }
+        if let Some(id) = &message.tool_call_id
+            && message.content.len() > SHORT_OUTPUT
+            && !is_cleared(&message.content)
+            && let Some(entry) = freed.iter_mut().rev().find(|(call, _)| call == id)
+        {
+            entry.1 += message.content.len();
+        }
+    }
+    freed
+}
+
+/// Those of `ids` that lie behind the newest `keep` tokens of what clearing
+/// could free.
 fn behind_the_newest(
     messages: &[ChatMessage],
     ids: &[String],
@@ -4275,13 +4325,13 @@ fn behind_the_newest(
     per_token: f64,
 ) -> Vec<String> {
     let mut newer = 0.0;
-    let mut behind: Vec<String> = messages
-        .iter()
+    let mut behind: Vec<String> = freed_by_call(messages)
+        .into_iter()
         .rev()
-        .filter_map(|message| {
-            let id = message.tool_call_id.as_ref()?;
-            newer += message.content.len() as f64 / per_token;
-            (newer > keep as f64 && ids.contains(id)).then(|| id.clone())
+        .filter_map(|(id, bytes)| {
+            newer += bytes as f64 / per_token;
+            let old = newer > keep as f64 && ids.iter().any(|known| known == id);
+            old.then(|| id.to_string())
         })
         .collect();
     behind.reverse();
@@ -4289,23 +4339,37 @@ fn behind_the_newest(
 }
 
 fn tokens_of(messages: &[ChatMessage], ids: &[String], per_token: f64) -> u64 {
-    let bytes: usize = messages
-        .iter()
-        .filter(|message| {
-            message
-                .tool_call_id
-                .as_ref()
-                .is_some_and(|id| ids.contains(id))
-        })
-        .map(|message| message.content.len())
+    let bytes: usize = freed_by_call(messages)
+        .into_iter()
+        .filter(|(id, _)| ids.iter().any(|known| known == id))
+        .map(|(_, bytes)| bytes)
         .sum();
     (bytes as f64 / per_token) as u64
 }
 
-/// Tool results worth clearing: older than the last `keep_recent` assistant
-/// steps that made calls, longer than a stub, and not cleared already.
-pub fn clearable_tool_outputs(messages: &[ChatMessage], keep_recent: usize) -> Vec<String> {
-    let step_starts: Vec<usize> = messages
+/// The answered calls older than the last `keep_recent` steps that clearing
+/// would free anything of.
+fn clearable_calls(messages: &[ChatMessage], keep_recent: usize) -> Vec<String> {
+    let Some(boundary) = recent_from(messages, keep_recent) else {
+        return Vec::new();
+    };
+    let older = &messages[..boundary];
+    freed_by_call(older)
+        .into_iter()
+        .filter(|(id, bytes)| {
+            *bytes > 0
+                && older
+                    .iter()
+                    .any(|message| message.tool_call_id.as_deref() == Some(id))
+        })
+        .map(|(id, _)| id.to_string())
+        .collect()
+}
+
+/// Where the last `keep_recent` steps that made calls begin; `None` when
+/// there are no older ones.
+fn recent_from(messages: &[ChatMessage], keep_recent: usize) -> Option<usize> {
+    let steps: Vec<usize> = messages
         .iter()
         .enumerate()
         .filter(|(_, message)| {
@@ -4313,18 +4377,29 @@ pub fn clearable_tool_outputs(messages: &[ChatMessage], keep_recent: usize) -> V
         })
         .map(|(index, _)| index)
         .collect();
-    if step_starts.len() <= keep_recent {
-        return Vec::new();
+    if steps.len() <= keep_recent {
+        return None;
     }
-    let boundary = step_starts[step_starts.len() - keep_recent];
-    let stub = cleared_stub(0);
-    let prefix = &stub[..stub.find('(').unwrap_or(stub.len())];
+    Some(
+        steps
+            .get(steps.len() - keep_recent)
+            .copied()
+            .unwrap_or(messages.len()),
+    )
+}
+
+/// Tool results worth clearing: older than the last `keep_recent` assistant
+/// steps that made calls, longer than a stub, and not cleared already.
+pub fn clearable_tool_outputs(messages: &[ChatMessage], keep_recent: usize) -> Vec<String> {
+    let Some(boundary) = recent_from(messages, keep_recent) else {
+        return Vec::new();
+    };
     messages[..boundary]
         .iter()
         .filter(|message| {
             message.role == ChatRole::Tool
-                && message.content.len() > 300
-                && !message.content.starts_with(prefix)
+                && message.content.len() > SHORT_OUTPUT
+                && !is_cleared(&message.content)
         })
         .filter_map(|message| message.tool_call_id.clone())
         .collect()
@@ -4607,6 +4682,7 @@ mod tests {
     #[test]
     fn sizes_follow_what_the_provider_counted() {
         let messages = vec![
+            ChatMessage::assistant("", vec![call("a"), call("b"), call("c")]),
             ChatMessage::tool("a", "x".repeat(3_000)),
             ChatMessage::tool("b", "x".repeat(3_000)),
             ChatMessage::tool("c", "x".repeat(3_000)),
@@ -4621,6 +4697,29 @@ mod tests {
         // The newest 1 500 tokens are `c` and half of `b`.
         assert_eq!(behind_the_newest(&messages, &all, 1_500, 3.0), all[..2]);
         assert_eq!(behind_the_newest(&messages, &all, 9_000, 3.0), all[..0]);
+    }
+
+    #[test]
+    fn a_file_written_long_ago_is_cut_and_the_new_one_stays() {
+        let mut messages = vec![ChatMessage::user("go")];
+        for step in 0..5 {
+            let mut write = call(&format!("w{step}"));
+            write.arguments =
+                serde_json::json!({"path": "vm.js", "content": "x".repeat(9_000)}).to_string();
+            messages.push(ChatMessage::assistant("", vec![write]));
+            messages.push(ChatMessage::tool(format!("w{step}"), "wrote vm.js"));
+        }
+        let old = clearable_calls(&messages, 3);
+        assert_eq!(old, vec!["w0".to_string(), "w1".to_string()]);
+        // Four files of about 2 900 tokens fit into 12 000.
+        let ids = behind_the_newest(&messages, &old, 12_000, 3.0);
+        assert_eq!(ids, old[..1]);
+        assert!(tokens_of(&messages, &ids, 3.0) > 2_500);
+        clear_outputs(&mut messages, &ids);
+        assert!(messages[1].tool_calls[0].arguments.len() < 400);
+        assert_eq!(messages[2].content, "wrote vm.js");
+        assert!(messages[3].tool_calls[0].arguments.len() > 9_000);
+        assert_eq!(clearable_calls(&messages, 3), old[1..]);
     }
 
     #[test]

@@ -68,12 +68,65 @@ impl SessionHistory {
     }
 }
 
+/// A tool output up to this many bytes stays: its stub would be no shorter.
+pub const SHORT_OUTPUT: usize = 300;
+
 /// What a cleared tool output becomes. Shared by the loop and replay.
 pub fn cleared_stub(original_bytes: usize) -> String {
     format!("{CLEARED_PREFIX} ({original_bytes} bytes); run the tool again if you need it]")
 }
 
 const CLEARED_PREFIX: &str = "[output cleared to save context";
+
+/// A text in a call's arguments longer than this is cut when the call is
+/// cleared, down to its first [`INPUT_START`] characters.
+const LONG_INPUT: usize = 600;
+const INPUT_START: usize = 200;
+const INPUT_CUT: &str =
+    "characters were left out here to save context; this is not the whole text]";
+
+/// The arguments of an old call without their long texts (a written file, a
+/// script), which every later call would send again. `None` when there is
+/// nothing to cut. Shared by the loop and replay.
+pub fn cut_input(arguments: &str) -> Option<String> {
+    if arguments.len() <= LONG_INPUT {
+        return None;
+    }
+    let mut value: Value = serde_json::from_str(arguments).ok()?;
+    cut_texts(&mut value).then(|| value.to_string())
+}
+
+fn cut_texts(value: &mut Value) -> bool {
+    match value {
+        Value::String(text) => {
+            let count = text.chars().count();
+            if count <= LONG_INPUT || text.ends_with(INPUT_CUT) {
+                return false;
+            }
+            let start: String = text.chars().take(INPUT_START).collect();
+            *text = format!("{start}\n[{} {INPUT_CUT}", count - INPUT_START);
+            true
+        }
+        Value::Array(items) => items
+            .iter_mut()
+            .fold(false, |cut, item| cut_texts(item) | cut),
+        Value::Object(fields) => fields
+            .values_mut()
+            .fold(false, |cut, field| cut_texts(field) | cut),
+        _ => false,
+    }
+}
+
+/// Whether arguments hold a text [`cut_input`] shortened: a model copied it
+/// from its earlier call, and running it would write the stump.
+pub fn is_cut_input(arguments: &Value) -> bool {
+    match arguments {
+        Value::String(text) => text.trim_end().ends_with(INPUT_CUT),
+        Value::Array(items) => items.iter().any(is_cut_input),
+        Value::Object(fields) => fields.values().any(is_cut_input),
+        _ => false,
+    }
+}
 
 /// The text a summary becomes in the conversation.
 pub fn summary_notice(summary: &str) -> String {
@@ -329,13 +382,23 @@ impl TranscriptBuilder {
                 for message in out.iter_mut().take(last) {
                     message.thought = None;
                 }
+                // Logs from before 0.8 kept what the calls themselves held.
+                let inputs = payload.get("inputs") == Some(&Value::Bool(true));
                 for message in out.iter_mut() {
+                    for call in message.tool_calls.iter_mut().filter(|_| inputs) {
+                        if ids.contains(&call.id.as_str())
+                            && let Some(short) = cut_input(&call.arguments)
+                        {
+                            call.arguments = short;
+                        }
+                    }
                     if message.role == crate::provider::TurnRole::Tool
                         && message
                             .tool_call_id
                             .as_deref()
                             .is_some_and(|id| ids.contains(&id))
                         && !message.text.starts_with(CLEARED_PREFIX)
+                        && (!inputs || message.text.len() > SHORT_OUTPUT)
                     {
                         message.text = cleared_stub(message.text.len());
                     }
@@ -513,6 +576,35 @@ mod tests {
         let cleared = json!({"reduction": "tool_outputs_cleared", "cleared_call_ids": ["a"]});
         builder.apply(kinds::CONTEXT_REDUCED, &cleared, &mut out);
         assert_eq!(thoughts(&out), vec![None, None, None, None, None, again]);
+    }
+
+    #[test]
+    fn a_cleared_call_loses_its_long_texts_in_newer_logs_only() {
+        let long = json!({"path": "vm.js", "content": "x".repeat(5_000)}).to_string();
+        let step = json!({"text": "", "tool_calls":
+            [{"id": "a", "name": "write", "arguments": long}]});
+        let replay = |inputs: bool| {
+            let (mut builder, mut out) = (TranscriptBuilder::default(), Vec::new());
+            let done = json!({"call_id": "a", "output": "wrote vm.js"});
+            let mut cleared =
+                json!({"reduction": "tool_outputs_cleared", "cleared_call_ids": ["a"]});
+            if inputs {
+                cleared["inputs"] = json!(true);
+            }
+            builder.apply(kinds::MODEL_CALL, &step, &mut out);
+            builder.apply(kinds::TOOL_COMPLETED, &done, &mut out);
+            builder.apply(kinds::CONTEXT_REDUCED, &cleared, &mut out);
+            out
+        };
+        let out = replay(true);
+        let short = &out[0].tool_calls[0].arguments;
+        assert!(short.len() < 400 && short.contains("vm.js") && short.contains("4800"));
+        assert!(is_cut_input(
+            &serde_json::from_str(short).expect("still JSON")
+        ));
+        assert_eq!(cut_input(short), None);
+        assert_eq!(out[1].text, "wrote vm.js");
+        assert_eq!(replay(false)[0].tool_calls[0].arguments, long);
     }
 
     #[test]

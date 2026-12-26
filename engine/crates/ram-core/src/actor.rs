@@ -1278,6 +1278,7 @@ fn record_turn_event(
                 "turn_id": turn_id,
                 "reduction": "tool_outputs_cleared",
                 "cleared_call_ids": call_ids,
+                "inputs": true,
                 "input_tokens": input_tokens,
                 "window_tokens": window_tokens,
             });

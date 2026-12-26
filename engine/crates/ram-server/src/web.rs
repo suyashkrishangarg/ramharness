@@ -51,21 +51,121 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 const KEPT_PAGES: usize = 8;
 const KEPT_FOR: Duration = Duration::from_secs(15 * 60);
 
-/// The pages this session's searches found. Reading one of them is part of
-/// the search: its address came from the service, not from the model, so it
-/// can carry nothing out.
+/// What this session may read without asking. The pages its searches found:
+/// reading one of them is part of the search, for its address came from the
+/// service, not from the model, so it can carry nothing out. And the sites
+/// the user named or said yes to.
 #[derive(Clone, Default)]
-pub struct FoundPages(Arc<Mutex<HashSet<String>>>);
+pub struct FoundPages(Arc<Mutex<Known>>);
+
+#[derive(Default)]
+struct Known {
+    pages: HashSet<String>,
+    /// Sites the user let a page be read of: the rest may be read too.
+    read: HashSet<String>,
+    /// Sites the user named in a message of their own.
+    named: HashSet<String>,
+}
+
+/// The longest message whose sites count as named: a longer one is a report
+/// or a pasted text, which holds addresses in passing.
+const NAMING_CHARS: usize = 1_000;
+
+/// Endings that make a bare word an address. `setup.py` or `notes.md` is a file.
+const ENDINGS: [&str; 14] = [
+    "com", "in", "org", "net", "shop", "store", "uk", "de", "fr", "eu", "dev", "ai", "io", "tech",
+];
+
+/// Shops and marketplaces people call by name, with the sites that are theirs.
+const BY_NAME: [(&str, &[&str]); 9] = [
+    (
+        "amazon",
+        &[
+            "amazon.com",
+            "amazon.in",
+            "amazon.co.uk",
+            "amazon.de",
+            "amazon.fr",
+        ],
+    ),
+    ("flipkart", &["flipkart.com"]),
+    ("olx", &["olx.in"]),
+    ("ebay", &["ebay.com", "ebay.co.uk", "ebay.de"]),
+    ("myntra", &["myntra.com"]),
+    ("meesho", &["meesho.com"]),
+    ("makemytrip", &["makemytrip.com"]),
+    (
+        "skyscanner",
+        &["skyscanner.com", "skyscanner.net", "skyscanner.co.in"],
+    ),
+    ("wikipedia", &["wikipedia.org"]),
+];
 
 impl FoundPages {
     pub fn add<'a>(&self, urls: impl Iterator<Item = &'a str>) {
-        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        known.extend(urls.filter_map(Self::public));
+        self.lock().pages.extend(urls.filter_map(Self::public));
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Known> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The user said yes to reading `url`: the rest of its site is free.
+    pub fn allow_site_of(&self, url: &str) {
+        if let Some(site) = Self::public(url).and_then(|url| crate::browser::site(&url)) {
+            self.lock().read.insert(site);
+        }
+    }
+
+    /// Notes the sites named in what the user typed. Only for their own
+    /// words: a prompt the agent, a schedule or a file wrote names nothing.
+    pub fn name_sites_in(&self, message: &str) {
+        if message.chars().count() > NAMING_CHARS {
+            return;
+        }
+        let mut sites = Vec::new();
+        for word in message.split(|c: char| c.is_whitespace() || "()<>\"'`,;".contains(c)) {
+            let word = word.trim_matches(|c: char| ".:!?*_[]{}".contains(c));
+            let lower = word.to_lowercase();
+            if let Some((_, theirs)) = BY_NAME.iter().find(|(name, _)| *name == lower) {
+                sites.extend(theirs.iter().map(ToString::to_string));
+                continue;
+            }
+            let address = if lower.starts_with("https://") || lower.starts_with("http://") {
+                format!(
+                    "https://{}",
+                    word.split_once("://").map_or("", |parts| parts.1)
+                )
+            } else {
+                let host = lower.split('/').next().unwrap_or_default();
+                let named = host.rsplit_once('.').is_some_and(|(name, ending)| {
+                    name.len() > 1 && !name.contains('@') && ENDINGS.contains(&ending)
+                });
+                if !named {
+                    continue;
+                }
+                format!("https://{word}")
+            };
+            sites.extend(Self::public(&address).and_then(|url| crate::browser::site(&url)));
+        }
+        self.lock().named.extend(sites);
+    }
+
+    /// Whether the user named the site of `url` themselves.
+    pub fn is_named(&self, url: &str) -> bool {
+        Self::public(url)
+            .and_then(|url| crate::browser::site(&url))
+            .is_some_and(|site| self.lock().named.contains(&site))
     }
 
     pub fn holds(&self, url: &str) -> bool {
-        let known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        Self::public(url).is_some_and(|url| known.contains(&url))
+        let Some(url) = Self::public(url) else {
+            return false;
+        };
+        let known = self.lock();
+        known.pages.contains(&url)
+            || crate::browser::site(&url)
+                .is_some_and(|site| known.read.contains(&site) || known.named.contains(&site))
     }
 
     /// The address in one spelling; `None` for one that is not a named site
@@ -193,6 +293,12 @@ impl ExternalTools for WebFetch {
         arguments["url"]
             .as_str()
             .is_some_and(|url| self.found.holds(url))
+    }
+
+    fn approved(&self, _name: &str, arguments: &Value) {
+        if let Some(url) = arguments["url"].as_str() {
+            self.found.allow_site_of(url);
+        }
     }
 
     fn timeout(&self, _name: &str) -> Duration {

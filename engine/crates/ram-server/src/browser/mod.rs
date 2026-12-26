@@ -196,7 +196,7 @@ const SHARED_HOSTS: [&str; 12] = [
 
 /// The site an address belongs to: `www.amazon.in` and `m.amazon.in` are one.
 /// `None` for what is no web page.
-fn site(address: &str) -> Option<String> {
+pub(crate) fn site(address: &str) -> Option<String> {
     let url = reqwest::Url::parse(address).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
         return None;
@@ -552,7 +552,9 @@ impl Inner {
             action,
             "open" | "read" | "find" | "scroll" | "back" | "tab" | "look"
         );
-        sites.allowed.contains(&site) || reads && action != "open" && sites.readable.contains(&site)
+        sites.allowed.contains(&site)
+            || self.found.is_named(address)
+            || reads && action != "open" && sites.readable.contains(&site)
     }
 
     /// Whether the mode asks before a new site.
@@ -585,7 +587,7 @@ impl Inner {
             let site = site(url).ok_or("invalid_arguments: `url` must be an http(s) address.")?;
             {
                 let mut sites = lock(&self.sites);
-                if free && !sites.allowed.contains(&site) {
+                if free && !sites.allowed.contains(&site) && !self.found.is_named(url) {
                     sites.readable.insert(site);
                 } else {
                     sites.allowed.insert(site);
@@ -834,7 +836,10 @@ impl Inner {
         let mut sites = lock(&self.sites);
         sites.address = address.to_string();
         let site = site(address)?;
-        if sites.allowed.contains(&site) || sites.readable.contains(&site) {
+        if sites.allowed.contains(&site)
+            || sites.readable.contains(&site)
+            || self.found.is_named(address)
+        {
             return None;
         }
         if asks {

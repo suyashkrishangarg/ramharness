@@ -103,14 +103,15 @@ pub struct Profile {
     /// Clear older tool outputs once a call's input passes this share of the
     /// window. `None` leaves the context alone (Freehand style).
     pub clear_tool_outputs_at: Option<f64>,
-    /// Clear older tool outputs, whatever the window, once this many tokens
+    /// Clear older steps, whatever the window, once this many tokens
     /// of them lie behind the newest [`Self::keep_output_tokens`]. Each step
     /// sends them again, so a long task pays for them many times over. Not too
     /// soon: at 12,000 behind 10,000 a 35B model read the same files again (44
     /// of its next 50 reads) and never finished (2026-12-23).
     pub clear_stale_tokens: Option<u64>,
-    /// The newest tool outputs that stay whenever old ones are cleared, in
-    /// tokens as the provider counts them (a fifth of a small window).
+    /// How much of the newest outputs, long inputs and thinking stays whenever
+    /// old ones are cleared, in tokens as the provider counts them (a fifth
+    /// of a small window).
     pub keep_output_tokens: u64,
     /// Tool outputs of this many most recent steps are never cleared.
     pub keep_recent_steps: usize,
@@ -267,7 +268,7 @@ impl Profile {
                 ProfileKind::Minimal => None,
                 ProfileKind::Standard => Some(15_000),
             },
-            keep_output_tokens: 20_000,
+            keep_output_tokens: 30_000,
             keep_recent_steps: 3,
             compact_at: match kind {
                 ProfileKind::Minimal => None,

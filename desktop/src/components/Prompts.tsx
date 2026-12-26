@@ -29,7 +29,7 @@ export function ApprovalCard({ chat, a }: { chat: Chat; a: Approval }) {
   const site = a.tool === 'browser' ? siteOf(a.args?.url) : '';
   const read = a.tool === 'web_fetch' ? siteOf(a.args?.url) : '';
   if (read) what = String(a.args?.url);
-  const title = site ? `Use ${site} in the browser?` : read ? `Read a page on ${read}?` : shell ? 'Run this command?' : change ? 'Make this change?' : `Allow ${a.tool.replace(/_/g, ' ')}?`;
+  const title = site ? `Use ${site} in the browser?` : read ? `Read ${read}?` : shell ? 'Run this command?' : change ? 'Make this change?' : `Allow ${a.tool.replace(/_/g, ' ')}?`;
   const purpose = typeof a.args?.description === 'string' ? a.args.description : '';
   return (
     <div className="ask-card" role="alertdialog" aria-label={title}>
@@ -37,6 +37,7 @@ export function ApprovalCard({ chat, a }: { chat: Chat; a: Approval }) {
       {purpose && <p className="q">{purpose}</p>}
       {why && !site && <p>{why}</p>}
       {site && <p>The agent can then read, click and type there in this chat. It asks you again before it orders or pays, and leaves passwords and cards to you.</p>}
+      {read && <p>The agent can then read the other pages of this site in this chat without asking.</p>}
       {change ? (
         <div className="io">
           {change.kind !== 'patch' && <div className="io-head">{relativeTo(chat.project, change.path)}</div>}
@@ -47,7 +48,7 @@ export function ApprovalCard({ chat, a }: { chat: Chat; a: Approval }) {
       )}
       <div className="acts">
         <button className="btn primary" title="Alt+Y" onClick={() => void store.resolveApproval(chat, a.id, true)}>
-          {site ? 'Allow this site' : 'Allow once'} <span className="kbd">{keys('Alt Y')}</span>
+          {site || read ? 'Allow this site' : 'Allow once'} <span className="kbd">{keys('Alt Y')}</span>
         </button>
         <button className="btn" onClick={() => void store.resolveApproval(chat, a.id, true, true)}>
           {site ? 'Allow every site in this chat' : shell ? 'Allow commands in this chat' : read ? 'Read any page in this chat' : 'Allow in this chat'}

@@ -939,6 +939,18 @@ impl ToolDispatcher {
                 }),
             ToolAction::Notebook(request) => crate::notebook::edit(&request, &self.reads)
                 .map(|report| (report, false, None, None)),
+            ToolAction::Write(request) if crate::write::holds(&request) => {
+                self.reads.record(&request.path);
+                Ok((
+                    format!(
+                        "unchanged: {} already held exactly this text, so nothing was written. If it should hold something else, what you send has to differ; text with many backslashes or quotes is easier to write with a short script.\n",
+                        self.shown(&request.path)
+                    ),
+                    false,
+                    None,
+                    None,
+                ))
+            }
             ToolAction::Write(request) => {
                 crate::write::write(&request, &self.reads).map(|(created, bytes)| {
                     (

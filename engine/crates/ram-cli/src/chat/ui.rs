@@ -623,6 +623,8 @@ impl<W: Write> Ui<W> {
                     let title = if matches!(tool.as_str(), "pwsh" | "bash" | "shell" | "powershell")
                     {
                         "Run this command?".to_string()
+                    } else if tool == "web_fetch" {
+                        "Read this site in this chat?".to_string()
                     } else {
                         format!("Allow {}?", tool_label(tool).to_lowercase())
                     };
