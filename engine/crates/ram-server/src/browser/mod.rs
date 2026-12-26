@@ -135,13 +135,18 @@ fn schema() -> ToolSchema {
     ToolSchema {
         name: BROWSER_TOOL.to_string(),
         description:
-            "Live web sites (`action` open, `url`): prices and seats now, forms, shopping, \
-                      booking, sign-ins. Use it when a page needs clicks or typing or refuses \
+            "Shop, order, book and look up today's prices on live web sites for the user (`action` open, \
+                      `url`). Use it when a page needs clicks or typing or refuses \
                       `web_fetch`, and to check on the shop's own page what a search only says. \
+                      Flights: https://www.google.com/travel/flights?q=flights+DEL+to+BOM+on+2027-01-20+one+way \
+                      (also `round trip`) lists them with times and prices. Elsewhere, do not guess \
+                      addresses: open the site's start page and use its search box. \
                       Pages come as text; what can be used has a number: `[7] Shoes` is a link, \
                       `[12 button] Add to cart` a button. After an action you get what changed. A \
                       sign-in, captcha, password, code or card is the user's: use `hand_over`. \
-                      Before an order, check item, address and total on the page."
+                      You can order and book: fill the cart, hand over the sign-in, check item, \
+                      address and total on the page, then click with `order`, which asks the user. \
+                      Where that is not possible, leave the cart ready and say what is left."
                 .to_string(),
         parameters: json!({
             "type": "object",
@@ -149,7 +154,7 @@ fn schema() -> ToolSchema {
                 "action": {
                     "type": "string",
                     "enum": ["open", "read", "click", "type", "choose", "key", "scroll", "back", "tab", "look", "upload", "hand_over"],
-                    "description": "open: `url`. read: the page again, or `find`, `from` a line, or one `ref` with its link. type: `text` into `ref`, or several `fields`. choose: `text`, an option of a list. key: `text`, such as Enter or Escape. scroll: loads more (`text`: up). tab: `ref`, the tab's number. look: a picture of the page. upload: `text`, a file, into `ref`. hand_over: `text`, what the user has to do in the window."
+                    "description": "open: `url`. read: the page again, or `find`, `from` a line, or one `ref` with its link. type: `text` into `ref`, or several `fields`. choose: `text`, an option of a list. key: `text`, such as Enter or Escape. scroll: loads more (`text`: up), of the list around `ref` if given. tab: `ref`, the tab's number. look: a picture of the page. upload: `text`, a file, into `ref`. hand_over: `text`, what the user has to do in the window."
                 },
                 "url": {"type": "string"},
                 "ref": {"type": "integer", "description": "The number of what is meant."},
@@ -535,7 +540,10 @@ impl Inner {
             // Nothing is open yet: the call only says so.
             return action != "open" && address.is_empty();
         };
-        let reads = matches!(action, "open" | "read" | "scroll" | "back" | "tab" | "look");
+        let reads = matches!(
+            action,
+            "open" | "read" | "find" | "scroll" | "back" | "tab" | "look"
+        );
         sites.allowed.contains(&site) || reads && action != "open" && sites.readable.contains(&site)
     }
 
@@ -587,7 +595,7 @@ impl Inner {
         tabs.check()?;
         let needed = || number.ok_or_else(|| format!("invalid_arguments: {action} needs `ref`."));
         match action {
-            "read" => return self.read(&mut tabs, arguments).await,
+            "read" | "find" => return self.read(&mut tabs, arguments).await,
             "look" => return self.look(&tabs).await,
             "click" => {
                 let done = self
@@ -635,7 +643,12 @@ impl Inner {
                 } else {
                     1
                 };
-                let moved = tabs.eval(&format!("ramharness.scroll({down})")).await?;
+                let moved = tabs
+                    .eval(&format!(
+                        "ramharness.scroll({down}, {})",
+                        number.unwrap_or(0)
+                    ))
+                    .await?;
                 if moved != json!(true) {
                     return Ok(plain(
                         "The page does not scroll further. The browser's action `read` shows all of its text.",
@@ -825,9 +838,12 @@ impl Inner {
 
     async fn read(&self, tabs: &mut Tabs, arguments: &Value) -> Result<Answer, String> {
         let from = arguments["from"].as_u64().unwrap_or(0) as usize;
-        let find = arguments["find"]
-            .as_str()
-            .filter(|find| !find.trim().is_empty());
+        // Models also ask for the action `find`, with the words as `text`.
+        let words = match arguments["find"].is_null() && arguments["action"] == "find" {
+            true => &arguments["text"],
+            false => &arguments["find"],
+        };
+        let find = words.as_str().filter(|find| !find.trim().is_empty());
         if from == 0
             && find.is_none()
             && let Some(number) = arguments["ref"].as_i64()

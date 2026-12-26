@@ -159,6 +159,40 @@ fn only_what_changed_is_shown() {
 }
 
 /// Runs against the real browser of this computer, on a page served here.
+/// Shows what a model would see of the pages in `PAGES`, one address a line.
+/// The pictures land beside the test. For looking into a site by hand.
+#[tokio::test]
+#[ignore = "opens the pages of PAGES"]
+async fn live_look_at_pages() {
+    let home = tempfile::tempdir().expect("home");
+    let mode = ram_agent::mode::Mode {
+        plan: false,
+        permission: Some(PermissionMode::DangerFullAccess),
+    };
+    let tool = Browser::new(
+        home.path().to_path_buf(),
+        home.path().to_path_buf(),
+        true,
+        FoundPages::default(),
+        None,
+        Arc::new(ModeSwitch::new(mode, None)),
+    );
+    let pages = std::env::var("PAGES").unwrap_or_default();
+    for (at, url) in pages.split_whitespace().enumerate() {
+        let shown = tool
+            .call(BROWSER_TOOL, json!({"action": "open", "url": url}))
+            .await;
+        println!("{}", shown.unwrap_or_else(|err| err));
+        let look = tool
+            .call_with_images(BROWSER_TOOL, json!({"action": "look"}))
+            .await;
+        if let Some(picture) = look.ok().and_then(|look| look.images.first().cloned()) {
+            let _ = std::fs::write(format!("page-{at}.txt"), picture);
+        }
+    }
+    *RUNNING.lock().await = None;
+}
+
 #[tokio::test]
 #[ignore = "opens a browser"]
 async fn live_a_small_shop() {
@@ -167,12 +201,17 @@ async fn live_a_small_shop() {
         <label>Search <input name=q></label><input type=password name=p placeholder=Password>\
         <select aria-label=Size><option>Small<option>Large</select>\
         <div role=list><a href=/lamp>Desk lamp</a> <b>₹499</b> <button onclick=\"n.textContent='1 in cart, total ₹499'\">Add to cart</button></div>\
-        <p id=n>Cart is empty</p><div style='cursor:pointer' onclick=\"alert('hello')\">Greet</div>\
+        <p id=n>Cart is empty</p>\
+        <div style='height:60px;overflow:auto' onscroll=\"n.textContent='list moved'\"><button>First city</button><div style='height:900px'></div></div>\
+        <div role=button><button><svg></svg></button><div>Pune, Maharashtra</div></div><div style='cursor:pointer' onclick=\"alert('hello')\">Greet</div>\
         <button onclick=\"n.textContent='ordered'\">Place order</button><a target=_blank href=/lamp>More about it</a>\
         <div role=dialog aria-modal=true style='width:300px;height:100px'>Filters</div>\
         <p id=l>Loading prices</p><script>setTimeout(()=>l.textContent='Offer of the day',2500)</script>";
     let server = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("port");
     let address = format!("http://{}/", server.local_addr().expect("address"));
+    // An icon without a name does not tear its row apart. A menu too long to show keeps its search box in sight.
+    let links: String = (0..14).map(|n| format!("<a href=/m{n}>M{n}</a>")).collect();
+    let shop = format!("{SHOP}<nav>{links}<input placeholder='Everything'></nav>");
     std::thread::spawn(move || {
         for stream in server.incoming().flatten() {
             let mut stream = stream;
@@ -180,8 +219,8 @@ async fn live_a_small_shop() {
             let _ = std::io::Read::read(&mut stream, &mut head);
             let _ = write!(
                 stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{SHOP}",
-                SHOP.len()
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{shop}",
+                shop.len()
             );
         }
     });
@@ -214,6 +253,8 @@ async fn live_a_small_shop() {
             .expect("number")
     };
     assert!(page.contains("# Lamps") && page.contains("for the user to fill in"));
+    assert!(page.contains("button] Pune, Maharashtra"), "{page}");
+    assert!(page.contains("menu] 14 links left out") && page.contains("text box] Everything"));
     // A side panel is no dialog over the page, and late prices are waited for.
     assert!(!page.contains("A dialog lies") && page.contains("Offer of the day"));
     let misled = run(json!({"action": "type", "ref": number("Add to cart"), "text": "x"})).await;
@@ -229,6 +270,8 @@ async fn live_a_small_shop() {
         .await
         .expect("type");
     assert!(typed.contains("\"blue\""), "{typed}");
+    let moved = run(json!({"action": "scroll", "ref": number("First city")})).await;
+    assert!(moved.expect("scroll").contains("list moved"));
     let secret = run(json!({"action": "type", "ref": number("Password"), "text": "x"})).await;
     assert!(secret.expect_err("the user's").contains("hand_over"));
     let chosen = run(json!({"action": "choose", "ref": number("Size"), "text": "large"}))
@@ -255,7 +298,7 @@ async fn live_a_small_shop() {
         tab.contains("new tab") && tab.contains("Desk lamp"),
         "{tab}"
     );
-    let found = run(json!({"action": "read", "find": "lamp"}))
+    let found = run(json!({"action": "find", "text": "lamp"}))
         .await
         .expect("find");
     assert!(

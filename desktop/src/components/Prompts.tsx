@@ -27,7 +27,9 @@ export function ApprovalCard({ chat, a }: { chat: Chat; a: Approval }) {
   if (shell) what = what.replace(/^run\s+`([\s\S]*)`$/, '$1');
   const change = extractChange(a.tool, a.args);
   const site = a.tool === 'browser' ? siteOf(a.args?.url) : '';
-  const title = site ? `Use ${site} in the browser?` : shell ? 'Run this command?' : change ? 'Make this change?' : `Allow ${a.tool.replace(/_/g, ' ')}?`;
+  const read = a.tool === 'web_fetch' ? siteOf(a.args?.url) : '';
+  if (read) what = String(a.args?.url);
+  const title = site ? `Use ${site} in the browser?` : read ? `Read a page on ${read}?` : shell ? 'Run this command?' : change ? 'Make this change?' : `Allow ${a.tool.replace(/_/g, ' ')}?`;
   const purpose = typeof a.args?.description === 'string' ? a.args.description : '';
   return (
     <div className="ask-card" role="alertdialog" aria-label={title}>
@@ -48,7 +50,7 @@ export function ApprovalCard({ chat, a }: { chat: Chat; a: Approval }) {
           {site ? 'Allow this site' : 'Allow once'} <span className="kbd">{keys('Alt Y')}</span>
         </button>
         <button className="btn" onClick={() => void store.resolveApproval(chat, a.id, true, true)}>
-          {site ? 'Allow every site in this chat' : shell ? 'Allow commands in this chat' : 'Allow in this chat'}
+          {site ? 'Allow every site in this chat' : shell ? 'Allow commands in this chat' : read ? 'Read any page in this chat' : 'Allow in this chat'}
         </button>
         <span className="grow" />
         <button className="btn ghost" title="Alt+N" onClick={() => void store.resolveApproval(chat, a.id, false)}>

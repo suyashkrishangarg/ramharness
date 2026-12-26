@@ -659,7 +659,25 @@ fn render(query: &str, backend: &str, hits: &[Hit]) -> String {
         }
     }
     text.push_str("\n</search-results>");
+    if prices(hits) >= 3 && crate::browser::installed().is_some() {
+        text.push_str("\nRemedy: these prices are copies, some of them old. Today's prices, seats and stock are on the sites: open them with the `browser` tool.");
+    }
     text
+}
+
+/// How many prices the results name.
+fn prices(hits: &[Hit]) -> usize {
+    let count = |text: &str| {
+        text.match_indices(['₹', '$', '€', '£'])
+            .filter(|(at, sign)| {
+                let rest = text[at + sign.len()..].trim_start();
+                rest.starts_with(|c: char| c.is_ascii_digit())
+            })
+            .count()
+    };
+    hits.iter()
+        .map(|hit| count(&hit.title) + count(&hit.snippet))
+        .sum()
 }
 
 #[cfg(test)]

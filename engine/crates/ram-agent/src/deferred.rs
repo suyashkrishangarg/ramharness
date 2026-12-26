@@ -291,8 +291,54 @@ matches by name and description."
     }
 }
 
+/// Words of a request that is done on a live web site.
+const ERRANDS: &[&str] = &[
+    "flight", "flights", "airfare", "hotel", "hotels", "cheapest", "browser", "website",
+];
+
+/// Words that say so only together with a thing for the user: "order me a
+/// book", "buy a kettle", but not "sort the order".
+const BUYING: &[&str] = &["buy", "order", "book", "reserve", "rent", "shop"];
+const FOR_THE_USER: &[&str] = &["me", "us", "a", "an", "one", "some", "two", "tickets"];
+
+/// Endings of site names that no source file has.
+const SITES: &[&str] = &[
+    "com", "in", "org", "net", "shop", "store", "uk", "de", "fr", "eu",
+];
+
+/// The longest request read as an errand; a longer one is a report or a
+/// brief, which names sites in passing.
+const ERRAND_CHARS: usize = 600;
+
+/// Whether `request` asks for something done on a live web site. The
+/// `browser` is then sent from the start: with the tool only listed, a model
+/// declined to order a book in four runs of four, and with its schema in
+/// front of it, it went to the shop (26 December 2026).
+fn is_errand(request: &str) -> bool {
+    if request.chars().count() > ERRAND_CHARS {
+        return false;
+    }
+    let request = request.to_lowercase();
+    let words: Vec<&str> = request
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .collect();
+    let site = |word: &&str| {
+        word.split('/').next().is_some_and(|host| {
+            host.rsplit_once('.')
+                .is_some_and(|(name, end)| name.len() > 1 && SITES.contains(&end))
+        }) || word.starts_with("http")
+    };
+    words
+        .iter()
+        .any(|word| ERRANDS.contains(word) || site(word))
+        || words
+            .windows(2)
+            .any(|pair| BUYING.contains(&pair[0]) && FOR_THE_USER.contains(&pair[1]))
+}
+
 /// The deferred tools the transcript has loaded: named in a `tool_search`
-/// answer, or called directly.
+/// answer, called directly, or needed by what the user asked for.
 pub fn loaded_in(messages: &[ChatMessage], deferral: &Deferral) -> BTreeSet<String> {
     let mut loaded = BTreeSet::new();
     let mut searches: BTreeSet<&str> = BTreeSet::new();
@@ -327,6 +373,9 @@ pub fn loaded_in(messages: &[ChatMessage], deferral: &Deferral) -> BTreeSet<Stri
                 } else if message.content.ends_with(NOW_LOADED) {
                     loaded.extend(deferral.named(&message.content));
                 }
+            }
+            ChatRole::User if deferral.defers("browser") && is_errand(&message.content) => {
+                loaded.insert("browser".to_string());
             }
             _ => {}
         }
@@ -444,6 +493,31 @@ mod tests {
         let offered = deferral.offered(&tools(), &loaded_in(&messages, &deferral));
         let names: Vec<&str> = offered.iter().map(|tool| tool.name.as_str()).collect();
         assert_eq!(names, ["read", "web_fetch", "mcp__wiki__ask"]);
+    }
+
+    #[test]
+    fn an_errand_loads_the_browser() {
+        for errand in [
+            "Order me one copy of Atomic Habits from amazon.in",
+            "find the cheapest flight from Delhi to Mumbai on Friday",
+            "Go to olx.in/bengaluru and list five study tables.",
+            "Book a table for two",
+        ] {
+            assert!(is_errand(errand), "{errand}");
+        }
+        for work in [
+            "Sort the order lines by book title in src/main.rs",
+            "Fix the bug in shop.py where e.g. an order is lost",
+            "In orders.go, order by date",
+            "What does this repository do?",
+        ] {
+            assert!(!is_errand(work), "{work}");
+        }
+        assert!(!is_errand(&"see github.com for details ".repeat(40)));
+        let deferral = Deferral::new(&[tool("browser", "A browser.")], Mode::Auto, 128_000);
+        let loaded = |text: &str| loaded_in(&[ChatMessage::user(text.to_string())], &deferral);
+        assert!(loaded("open example.com").contains("browser"));
+        assert!(loaded("fix the test").is_empty());
     }
 
     #[test]

@@ -4,11 +4,11 @@ This release gives the agent a browser of its own, and lets it work on until a j
 
 **A browser of its own**
 
-- **It uses web sites as you would**: it searches a shop, compares prices, fills in forms, looks for hotels and puts things in the cart. When we tried it, it found the cheapest well-rated kettle on amazon.in, put it in the cart and turned down the extra warranty, and it compared one pair of headphones across three Indian shops.
+- **It uses web sites as you would**: it searches a shop, compares prices, fills in forms, looks for hotels and flights and puts things in the cart. When we tried it, it found the cheapest well-rated kettle on amazon.in, put it in the cart and turned down the extra warranty, and it compared one pair of headphones across three Indian shops.
 - **It never orders or pays by itself.** Before a button that orders, pays or books, you see what, from whom and for how much, and only your yes presses it, in every mode.
 - **Passwords, codes and cards stay with you.** You type them in the browser window; the agent does not see them.
 - It is the Chrome, Edge, Brave or Chromium you have, with a profile of its own, so your daily browser is not touched. The app asks once for each site. You can turn it off under Permissions.
-- Some sites do not let any program in. It does not trick them or solve captchas: it says so, or uses another source. Flight sites are often like that, so it may give you the price and not the exact flight.
+- Some sites do not let any program in. It does not trick them or solve captchas: it says so, or uses another source.
 
 **Work that goes on until it is done**
 

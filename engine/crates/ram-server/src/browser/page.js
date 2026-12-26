@@ -5,11 +5,24 @@
   if (globalThis.ramharness) return;
   const numbers = new WeakMap();
   const elements = new Map();
+  const signs = new Map();
   let last = 0;
+  // Sites draw their boxes anew all the time. What looks and is called the
+  // same, and stands where the old one is gone, keeps the number.
+  const sign = (el) => {
+    const name = /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) ? fieldName(el) : named(el) || tidy(el.textContent);
+    return name && [el.tagName, el.type || '', el.getAttribute('role') || '', el.getAttribute('href') || '', name.slice(0, 120)].join('|');
+  };
   const number = (el) => {
     if (!numbers.has(el)) {
-      numbers.set(el, ++last);
-      elements.set(last, new WeakRef(el));
+      const mark = sign(el);
+      const known = mark && signs.get(mark);
+      const twice = known && elements.get(known)?.deref()?.isConnected;
+      const id = known && !twice ? known : ++last;
+      numbers.set(el, id);
+      elements.set(id, new WeakRef(el));
+      // Of two that look alike, such as the buttons in a list, none is meant.
+      if (mark) signs.set(mark, twice || known === 0 ? 0 : id);
     }
     return numbers.get(el);
   };
@@ -44,6 +57,8 @@
     }
     return named(el) || tidy(el.innerText) || picture(el) || tidy(el.title);
   };
+
+  const hintOf = (el) => tidy(el.id || el.getAttribute('data-testid') || el.getAttribute('data-aut-id'));
 
   const kindOf = (el, style, parentStyle) => {
     const role = el.getAttribute('role');
@@ -158,7 +173,9 @@
           if (block) end();
           return;
         }
-        const nested = el.querySelector('a[href], button, input, select, textarea, [role=button]');
+        // An icon without a name in a row that can be clicked is a part of the row.
+        const nested = [...el.querySelectorAll('a[href], button, input, select, textarea, [role=button]')]
+          .some((inner) => /^(INPUT|SELECT|TEXTAREA)$/.test(inner.tagName) || nameOf(inner) || hintOf(inner));
         const name = short(nested ? named(el) : nameOf(el), 300);
         if (kind === 'link') {
           const known = links.get(el.href);
@@ -168,8 +185,9 @@
           if (!name && !nested || /^skip to\b/i.test(name) && el.hash) return;
           links.set(el.href, (known || '') + name);
         } else if (!name && !nested && !tidy(el.innerText)) {
-          const hint = tidy(el.id || el.getAttribute('data-testid') || (typeof el.className === 'string' ? el.className : ''));
-          line += ` ${tag} (no name; ${short(hint, 40)}) `;
+          const hint = hintOf(el);
+          if (quiet && !hint) return;
+          line += ` ${tag} (no name${hint ? '; ' + short(hint, 40) : ''}) `;
           return;
         }
         line += ` ${tag} `;
@@ -184,6 +202,9 @@
         if (count > 12 && start === document.body) {
           end();
           line = `[${number(el)} menu] ${count} links left out; read it by its number`;
+          // The search box of a shop is often a part of its menu.
+          const fields = boxes(el);
+          if (fields.length) line += `. In it: ${fields.join(', ')}`;
           return end();
         }
       }
@@ -224,12 +245,17 @@
   const busy = (lines) => lines.length < 3
     || lines.some((line) => line.length < 60 && /^(\W*)(loading|please wait|searching|fetching|just a moment|hold on)\b/i.test(line))
     || [...document.querySelectorAll('[aria-busy=true], [role=progressbar]:not([aria-valuenow])')].some(usable);
-  const boxes = () => [...document.querySelectorAll('input, textarea, [contenteditable=true], [role=textbox], [role=searchbox]')]
+  const boxes = (from) => [...(from || document).querySelectorAll('input, textarea, [contenteditable=true], [role=textbox], [role=searchbox]')]
     .filter((el) => usable(el) && kindOf(el, getComputedStyle(el), null) === 'text box').slice(0, 8)
-    .map((el) => `[${number(el)}] ${short(fieldName(el), 60)}`);
+    .map((el) => `[${number(el)} text box] ${short(fieldName(el), 60)}`);
   const get = (id) => {
-    const el = elements.get(id)?.deref();
-    return el?.isConnected ? el : null;
+    const here = () => {
+      const el = elements.get(id)?.deref();
+      return el?.isConnected ? el : null;
+    };
+    // Gone: what was drawn anew in its place gets its number by a new look.
+    if (!here() && elements.has(id) && document.body) write(document.body);
+    return here();
   };
   const place = (el) => {
     const boxes = [...el.getClientRects()].filter((box) => box.width > 1 && box.height > 1);
@@ -330,7 +356,17 @@
       const el = get(id);
       return el?.tagName === 'LABEL' ? el.control : el;
     },
-    scroll(down) {
+    // The page, or the list around `id` or in the dialog in front.
+    scroll(down, id) {
+      const rolls = (el) => el.scrollHeight > el.clientHeight + 8 && /auto|scroll/.test(getComputedStyle(el).overflowY);
+      const over = id ? null : cover();
+      let box = id ? get(id) : over && [over, ...over.querySelectorAll('*')].find(rolls);
+      while (box && !rolls(box)) box = box.parentElement;
+      if (box && box !== document.body && box !== document.documentElement) {
+        const top = box.scrollTop;
+        box.scrollBy({ top: down * box.clientHeight * 0.85, behavior: 'instant' });
+        return box.scrollTop !== top;
+      }
       const before = scrollY;
       scrollBy({ top: down * innerHeight * 0.85, behavior: 'instant' });
       return scrollY !== before;

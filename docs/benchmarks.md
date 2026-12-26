@@ -37,7 +37,7 @@ build was between v0.6.3 and the next release.
 | Time a job | **36 s** | 45 s | 41 s |
 
 - The two misses of each were one check of ours that was unfair (where a file named README belongs). It is mended.
-- LETTERS
+- The two letters were also read blind by another model and scored out of ten: ramharness 8.4, OpenCode 8.4, Claude Code 8.9. Nine of the twelve readings came back; with so few, that is level and not a ranking.
 
 ## v0.6.1: 20 more bugs, three runs each
 

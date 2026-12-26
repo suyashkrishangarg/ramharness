@@ -1601,7 +1601,7 @@ impl AgentLoop {
                             "no answer from the model ({error}); asking again in {} min",
                             wait.as_secs().div_ceil(60)
                         );
-                        let attempt = pursuit.as_ref().map_or(1, |goal| goal.outages()) + 1;
+                        let attempt = pursuit.as_ref().map_or(1, crate::goal::Pursuit::outages) + 1;
                         let retry = TurnEvent::ModelRetry {
                             limited: false,
                             wait_secs: wait.as_secs(),

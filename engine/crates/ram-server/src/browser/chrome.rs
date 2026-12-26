@@ -92,6 +92,11 @@ fn profile(home: &Path) -> Result<(PathBuf, std::fs::File), String> {
             _ => base.join(format!("browser-{number}")),
         };
         std::fs::create_dir_all(&folder).map_err(|err| format!("{}: {err}", folder.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let _ = std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700));
+        }
         let hold = std::fs::File::create(folder.join("ramharness.lock"))
             .map_err(|err| format!("{}: {err}", folder.display()))?;
         if hold.try_lock().is_ok() {
@@ -114,6 +119,12 @@ fn command(program: &Path, folder: &Path, headless: bool) -> Command {
     ];
     if headless {
         arguments.push("--headless=new".into());
+    }
+    // Without a keyring that is open, Chrome on Linux waits behind a question
+    // for a new keyring's password. The folder is for its owner's eyes, and
+    // commands in the sandbox do not see it.
+    if cfg!(target_os = "linux") {
+        arguments.push("--password-store=basic".into());
     }
     #[cfg(unix)]
     let mut command = {
