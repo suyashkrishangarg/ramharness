@@ -1,35 +1,25 @@
-## What's new in v0.8.0
+## What's new in v0.9.0
 
-This release makes long jobs cheaper, and asks less about web sites.
+**Long jobs**
 
-**Long jobs use fewer tokens**
+- **A job ends when the work is done.** Until now a turn stopped after 200 steps, finished or not. Now it may take thousands.
+- **Very long jobs sum up their oldest steps** and go on, so each step stays small. What you wrote meanwhile is kept word for word.
+- **What it had to read twice stays.** To save tokens, old file contents are cleared. In long jobs more than half of all reads fetched such a file again. A file that was needed again now stays longer.
+- **A server you asked for keeps running.** The agent used to tidy it away before it replied.
 
-- **Old steps are cleared fully.** Every step sends the conversation to the model again. Until now only old command output was cleared; files the agent had written and rewritten, and its old thinking, stayed. Now they go too, while the newest work stays. The session log still keeps everything.
-- **It says when a write changes nothing.** In one run the agent sent the same file five times because it was told "written" each time.
-- **Fixed:** in a step with several calls, a later edit could start before a command that was still waiting. Calls that depend on each other now run in order.
+**Undo and safety**
 
-**Less asking about web sites**
+- **Undo works on every computer.** It needed git; now it needs nothing, and it is quicker. Copies from before the update still work.
+- **It notices when a command destroys something.** Some programs delete or empty a file nobody asked them to: opening a database can remove its journal. If a file is gone and the command did not name it, the agent is told and gets a copy to put back.
 
-- **A site you name is opened without a question**: write its address, or the name of one of nine well-known sites such as Amazon, OLX or Flipkart. Addresses in files, in scheduled tasks and in messages of more than 1,000 characters do not count.
-- **A yes to one page covers reading the rest of that site** in the chat.
-- Ordering and paying still ask every time, in every mode. Sending and deleting ask in every mode but full access.
-- The card that hands the browser to you has one Skip button, not two.
+**Linux**
 
-**What we measured**
+- **Computer use on Wayland.** The agent can now see the screen and use the mouse and keyboard on Wayland too, not only on X11. GNOME and KDE ask you first: turn on "Allow Remote Interaction" and choose Share. Tried on GNOME and Sway; KDE should work the same way and is not tried yet. Letters that are not on your keyboard may be left out on GNOME and KDE.
 
-ramharness before and after, with the same model (Nemotron 3.5 Super), on long tasks of Terminal-Bench 2 that we had studied while making the change. Few runs, so read them as a direction.
+**Fixed**
 
-| Tokens | Before | v0.8.0 |
-|---|---|---|
-| Edit a million lines with Vim macros (solved each time) | 1.6 M, 5.9 M, 1.0 M | 0.7 M, 0.2 M, 1.3 M, 2.7 M |
-| Write a program for a terminal (solved each time) | 0.42 M, 0.25 M, 0.14 M | 0.12 M, 0.06 M, 0.13 M |
-| Modernise a COBOL program (solved each time) | 0.15 M, 0.24 M, 0.13 M | 0.22 M, 0.23 M, 0.15 M |
-| Write a MIPS interpreter (not solved in its hour) | 13.7 M | 10.5 M |
-| Draw a picture again in C (not solved in its hour) | 5.7 M | 3.8 M |
-
-Shorter work is as before: of 22 small everyday jobs 21 were right (20 before) for about as many tokens, and a set of 14 real bugs gave 11 fixes, not 12. The one bug lost had failed in 10 of 11 earlier runs.
-
-Against OpenCode and Claude Code, the version before this one solved 11 of 15 terminal tasks, OpenCode 10 and Claude Code 11, and it did not lead on tokens there. More in [the benchmarks](https://github.com/suyashkrishangarg/ramharness/blob/main/docs/benchmarks.md).
+- A search for files with a pattern like `./src/*.rs` found nothing. A pattern may now also start from the folder that is searched, or be a whole path.
+- **"Nothing found" is no longer called an error.** When a search in the terminal had no match, the agent was told its command had failed, and tried again.
 
 ## Install (Windows 10/11, x64)
 

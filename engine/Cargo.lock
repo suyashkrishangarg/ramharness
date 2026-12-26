@@ -3073,7 +3073,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "ram-agent"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3102,7 +3102,7 @@ dependencies = [
 
 [[package]]
 name = "ram-checkpoint"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dunce",
  "ignore",
@@ -3115,7 +3115,7 @@ dependencies = [
 
 [[package]]
 name = "ram-computer"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "image",
  "ram-agent",
@@ -3131,7 +3131,7 @@ dependencies = [
 
 [[package]]
 name = "ram-context"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "pretty_assertions",
  "tempfile",
@@ -3140,7 +3140,7 @@ dependencies = [
 
 [[package]]
 name = "ram-core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "pretty_assertions",
  "ram-events",
@@ -3155,7 +3155,7 @@ dependencies = [
 
 [[package]]
 name = "ram-events"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "blake3",
  "pretty_assertions",
@@ -3172,7 +3172,7 @@ dependencies = [
 
 [[package]]
 name = "ram-mcp"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "async-trait",
  "http",
@@ -3193,7 +3193,7 @@ dependencies = [
 
 [[package]]
 name = "ram-policy"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -3212,7 +3212,7 @@ dependencies = [
 
 [[package]]
 name = "ram-protocol"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "pretty_assertions",
  "schemars",
@@ -3223,7 +3223,7 @@ dependencies = [
 
 [[package]]
 name = "ram-rag"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "blake3",
  "ignore",
@@ -3248,7 +3248,7 @@ dependencies = [
 
 [[package]]
 name = "ram-runtime"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "pretty_assertions",
  "ram-protocol",
@@ -3259,7 +3259,7 @@ dependencies = [
 
 [[package]]
 name = "ram-sandbox"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dunce",
  "libc",
@@ -3274,7 +3274,7 @@ dependencies = [
 
 [[package]]
 name = "ram-seams"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "pretty_assertions",
  "thiserror 2.0.18",
@@ -3282,7 +3282,7 @@ dependencies = [
 
 [[package]]
 name = "ram-server"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3323,7 +3323,7 @@ dependencies = [
 
 [[package]]
 name = "ram-tools"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "dirs",
  "dunce",
@@ -3351,7 +3351,7 @@ dependencies = [
 
 [[package]]
 name = "ramharness-cli"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
