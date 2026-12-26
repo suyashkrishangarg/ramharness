@@ -17,9 +17,9 @@ the run marked *, the build also had a rule that edits and their test fit in one
 
 | Tokens a run | Before | v0.8.0 |
 |---|---|---|
-| large-scale-text-editing (solved each time) | 1.63 M, 5.92 M | 0.71 M*, 0.18 M, 1.27 M |
-| headless-terminal (solved each time) | 0.42 M, 0.25 M | 0.12 M, 0.06 M |
-| cobol-modernization (solved each time) | 0.15 M, 0.24 M | 0.22 M, 0.23 M |
+| large-scale-text-editing (solved each time) | 1.63 M, 5.92 M, 0.98 M | 0.71 M*, 0.18 M, 1.27 M |
+| headless-terminal (solved each time) | 0.42 M, 0.25 M, 0.14 M | 0.12 M, 0.06 M |
+| cobol-modernization (solved each time) | 0.15 M, 0.24 M, 0.13 M | 0.22 M, 0.23 M |
 | make-mips-interpreter (out of time) | 13.71 M | 10.48 M |
 | path-tracing (out of time) | 5.74 M | 3.79 M |
 
