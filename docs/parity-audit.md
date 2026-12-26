@@ -126,7 +126,7 @@ has most of what these need; the app does not show it yet.
   - a connector directory, `ramharness connectors` (ADR 0042). Its Playwright entry gives
     browser use;
   - desktop computer use: `--computer-use` adds a `computer` tool for screenshots, mouse and
-    keyboard. It works on Windows, macOS and Linux (X11, and Wayland on wlroots desktops), and each call is asked about unless a mode or rule
+    keyboard. It works on Windows, macOS and Linux (X11 and Wayland), and each call is asked about unless a mode or rule
     allows it (ADR 0048).
 - **Missing:** nothing from this list.
 

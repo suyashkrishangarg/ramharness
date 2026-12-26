@@ -544,9 +544,10 @@ Fields we do not read yet are listed in [claude-code-study.md](claude-code-study
   typing, keys, scrolling and dragging on the real desktop. It runs outside the sandbox, so each
   call goes through the permission policy and is asked about unless a mode or rule allows it.
   It works on Windows, on a Mac (allow ramharness, or your terminal, under Screen Recording and
-  Accessibility in System Settings → Privacy & Security) and on Linux with an X11
-  session or a Wayland desktop with the wlroots protocols, such as Sway and Hyprland. GNOME and KDE on
-  Wayland do not let programs do this without more work on our side; use their X11 session (ADR 0048).
+  Accessibility in System Settings → Privacy & Security) and on Linux with
+  X11 or Wayland. On GNOME and KDE with Wayland the desktop asks you first: turn on "Allow Remote
+  Interaction", pick all screens and choose Share; GNOME asks once more about screenshots. Letters that are
+  not on your keyboard may be left out there (ADR 0048).
 
 ## 15. Background work and schedules
 

@@ -1,8 +1,7 @@
 //! The Linux desktop over Wayland, for compositors with the wlroots
 //! protocols (Sway, Hyprland, river, labwc, Wayfire): screen copy for the
 //! picture, a virtual pointer and a virtual keyboard. Nothing needs to be
-//! installed. GNOME and KDE offer none of these, so they are refused with
-//! what to do about it.
+//! installed. GNOME and KDE offer none of these: `portal.rs` is for them.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -92,10 +91,25 @@ fn failed(what: &str) -> impl Fn(&dyn std::fmt::Display) -> String + '_ {
 }
 
 fn unsupported() -> String {
-    "computer use cannot reach this Wayland desktop: it works on Sway, Hyprland and other \
-     compositors with the wlroots protocols, and on every X11 desktop. Tell the user: log out, \
-     choose the \"Xorg\" or \"X11\" session on the login screen if there is one, and log in again"
-        .to_string()
+    "this Wayland desktop does not let programs use the mouse and keyboard".to_string()
+}
+
+/// Whether this desktop has what [`WaylandDesktop`] needs.
+pub(crate) fn offered() -> bool {
+    let Ok(connection) = Connection::connect_to_env() else {
+        return false;
+    };
+    registry_queue_init::<Answers>(&connection).is_ok_and(|(globals, _)| {
+        globals.contents().with_list(|list| {
+            [
+                ZwlrScreencopyManagerV1::interface().name,
+                ZwlrVirtualPointerManagerV1::interface().name,
+                ZwpVirtualKeyboardManagerV1::interface().name,
+            ]
+            .iter()
+            .all(|needed| list.iter().any(|has| has.interface == *needed))
+        })
+    })
 }
 
 impl Session {
@@ -427,7 +441,7 @@ fn modifier(name: &str) -> Option<u32> {
     })
 }
 
-fn button_code(button: Button) -> u32 {
+pub(crate) fn button_code(button: Button) -> u32 {
     match button {
         Button::Left => 0x110,
         Button::Right => 0x111,
@@ -646,6 +660,14 @@ mod tests {
         desktop.keys(&["ctrl".to_string(), "u".to_string()])?;
         desktop.type_text("touch \"$XDG_RUNTIME_DIR/erased\"\n")?;
         std::thread::sleep(Duration::from_millis(500));
+        let folder =
+            std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default());
+        let typed = std::fs::read_to_string(folder.join("native")).unwrap_or_default();
+        assert_eq!(typed, "Héllo €, Ünï 漢字\n");
+        assert!(
+            folder.join("erased").exists(),
+            "Ctrl+U took the wrong word away"
+        );
         let after = desktop.capture()?;
         assert_ne!(frame.rgba, after.rgba, "the typing is on the picture");
         Ok(())

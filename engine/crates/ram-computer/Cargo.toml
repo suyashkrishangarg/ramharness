@@ -22,10 +22,13 @@ image = { workspace = true, features = ["png"] }
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 x11rb = { version = "0.13", features = ["xtest"] }
+image = { workspace = true, features = ["png"] }
+serde = { workspace = true }
 wayland-client = "0.31"
 wayland-protocols-misc = { version = "0.3", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 tempfile = { workspace = true }
+zbus = "4.4"
 
 [dev-dependencies]
 tempfile = { workspace = true }

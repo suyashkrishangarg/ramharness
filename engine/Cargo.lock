@@ -3119,12 +3119,14 @@ version = "0.8.0"
 dependencies = [
  "image",
  "ram-agent",
+ "serde",
  "tempfile",
  "wayland-client",
  "wayland-protocols-misc",
  "wayland-protocols-wlr",
  "windows-sys 0.61.2",
  "x11rb",
+ "zbus",
 ]
 
 [[package]]

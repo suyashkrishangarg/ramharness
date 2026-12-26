@@ -504,7 +504,7 @@ struct RunArgs {
     allow_network: bool,
 
     /// Offer the `computer` tool: screenshots, mouse and keyboard on this
-    /// desktop, outside the sandbox (off by default; Linux: X11 or a wlroots Wayland desktop).
+    /// desktop, outside the sandbox (off by default).
     #[arg(long)]
     computer_use: bool,
 
@@ -909,7 +909,7 @@ struct ServeArgs {
     allow_network: bool,
 
     /// Offer the `computer` tool: screenshots, mouse and keyboard on this
-    /// desktop, outside the sandbox (off by default; Linux: X11 or a wlroots Wayland desktop).
+    /// desktop, outside the sandbox (off by default).
     #[arg(long)]
     computer_use: bool,
 

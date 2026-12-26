@@ -67,8 +67,6 @@
   undo for each turn, but it does not yet let you accept or reject an edit before it is made.
 - **Polish and scale of use.** The others have far more users, so their edge cases are better
   known.
-- **Computer use on GNOME and KDE with Wayland.** ramharness controls the desktop on Windows, macOS,
-  Linux with X11, and Wayland with Sway, Hyprland and other wlroots desktops, not on those two.
 - **Hosted features.** Cloud sessions, remote control from a phone, and team sharing need a
   hosted service, which ramharness does not have.
 

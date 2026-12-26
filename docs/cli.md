@@ -61,7 +61,7 @@ the session.
 | `--variant <FILE>` | harness variant to apply (ADR 0024; see `exec` below) |
 | `--plan` | plan mode: read, then reply with a plan; nothing is changed (ADR 0029) |
 | `--allow-network` | let shell commands use the network and `web_fetch` open any page (ADR 0026). Searching, and pages a search found, need no switch (ADR 0066) |
-| `--computer-use` | offer the `computer` tool to a model that sees images: screenshots, mouse and keyboard on this desktop, outside the sandbox. On a Mac, allow ramharness (or your terminal) under Screen Recording and Accessibility in System Settings. On Linux it works with X11, and with Wayland on Sway, Hyprland and other wlroots desktops; GNOME and KDE need their X11 session. Each call goes through the permission policy (ADR 0048) |
+| `--computer-use` | offer the `computer` tool to a model that sees images: screenshots, mouse and keyboard on this desktop, outside the sandbox. On a Mac, allow ramharness (or your terminal) under Screen Recording and Accessibility in System Settings. On Linux it works with X11 and Wayland; GNOME and KDE ask you first on Wayland. Each call goes through the permission policy (ADR 0048) |
 | `--plugin-dir DIR` | load the Claude Code plugin in DIR for this run (any command; repeatable; ADR 0032) |
 | `--vision` | offer `view_image` to any model (ADR 0028) |
 | `--add-dir DIR` | also read and write DIR besides the workspace; its git internals, `.env` and startup files stay protected; repeatable (ADR 0045) |

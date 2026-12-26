@@ -22,7 +22,7 @@ use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-const SHIFT: u32 = 0xffe1;
+pub(crate) const SHIFT: u32 = 0xffe1;
 const RETURN: u32 = 0xff0d;
 const TAB: u32 = 0xff09;
 

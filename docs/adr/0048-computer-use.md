@@ -107,5 +107,11 @@ sharp than the screen.
   user's layout is. Keys that exist on a usual keyboard keep their place, as some programs look at that.
 - Wayland does not tell where the pointer is. `cursor` answers with where the agent last put it.
 - The connection stays open between actions: a pointer that goes away lets go of its button, which would end a drag.
-- GNOME and KDE have none of these protocols. They would need the desktop portal, with a question of its own at every
-  start and a video stream for the picture. Not built; each call says to choose an X11 session.
+- **GNOME and KDE** have none of these protocols and are used through the desktop's portal: `RemoteDesktop` with
+  `ScreenCast` for the mouse and keyboard, `Screenshot` for the picture. The desktop asks the user in a window of its own at
+  every start of ramharness, and shows that the screen is shared. No answer is stored on our side. Tried on GNOME 46 without
+  a screen; KDE uses the same portal and is not tried.
+- What the trial on GNOME showed: sharing without "Allow Remote Interaction" gives a picture and no hands, so that is said;
+  a no to screenshots is remembered by GNOME for good, so the message names the setting; the first key is lost while the
+  desktop makes its keyboard, so shift is pressed first; characters the user's layout lacks are left out in silence, so the
+  answer names them.
