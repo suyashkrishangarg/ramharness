@@ -1530,6 +1530,7 @@ fn server_for(
         .with_computer_use(args.computer_use)
         .with_added_dirs(args.add_dirs.clone())
         .with_vision(args.vision)
+        .with_sight(sight_store())
         .with_plan_mode(args.plan)
         .with_overrides(args.tools.overrides()?)
         .with_sampling(args.tools.sampling()?);
@@ -2786,6 +2787,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         .with_network(args.allow_network)
         .with_computer_use(args.computer_use)
         .with_vision(args.vision)
+        .with_sight(sight_store())
         .with_plan_mode(args.plan)
         .with_overrides(args.tools.overrides()?)
         .with_sampling(args.tools.sampling()?);
@@ -2960,6 +2962,12 @@ fn first_prompt(session_dir: &Path) -> Option<String> {
     } else {
         words
     })
+}
+
+/// Where it is kept which models take pictures.
+fn sight_store() -> Option<PathBuf> {
+    let home = ram_server::provider::user_home()?;
+    Some(home.join(".ramharness").join(ram_agent::sight::FILE_NAME))
 }
 
 /// `5m ago`, from milliseconds.

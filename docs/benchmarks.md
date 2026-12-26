@@ -1,6 +1,6 @@
 # ramharness, OpenCode and Claude Code on the same work
 
-**Date:** 26 December 2026. **Versions:** ramharness v0.8.0, v0.6.1, v0.6.0 and v0.5.0, OpenCode 2.6.7, Claude Code 2.1.358.
+**Date:** 26 December 2026. **Versions:** ramharness v0.9.0, v0.8.0, v0.6.1, v0.6.0 and v0.5.0, OpenCode 2.6.7, Claude Code 2.1.358.
 
 **What this compares:** the harness, not the model. All three got the same model, the same settings, the same files and the
 same words, each with an empty profile and no add-ons. Claude Code is built for Claude models,
@@ -8,6 +8,41 @@ so this does not say how Claude Code does with Claude.
 
 Everything ran on one Windows 11 computer; the runs for v0.6.1 in a Linux machine (WSL, Ubuntu 24.04) on it. How it was kept fair is in [harness/swe](../harness/swe/README.md) and
 [harness/everyday](../harness/everyday/README.md); both can be run by anyone with a key.
+
+## v0.9.0: Aider's Python exercises
+
+The 34 Python exercises of Aider's polyglot benchmark, one run each. The agent sees the text and an empty stub, never the tests. When the tests fail
+it is shown what they said and has a second try, as in Aider's own benchmark. The build was v0.9.0 without its last two fixes. Model: Nemotron 3.5 Super VL 120B.
+
+| | ramharness | OpenCode | Claude Code |
+|---|---|---|---|
+| Solved, of 34 | **27** | 23 | 25 |
+| Solved at the first try | 9 | **12** | 9 |
+| Tokens | **6.4 M** | 8.7 M | 28.7 M |
+| Time | 2 h 11 min | **2 h 10 min** | 2 h 14 min |
+
+- **ramharness leads after the second try**, and one run each is no proof. Against OpenCode five were solved only by ramharness and one only by OpenCode; against
+  Claude Code four and two.
+- **OpenCode leads at the first try.** In an earlier round without a second try it solved 11 and ramharness 8 of the 33 that can be compared. Most failures we read
+  were guesses of a form the text does not give, such as the words of an error.
+- One run of the earlier round never began, because ramharness could not open its list of sessions on a busy disk. v0.9.0 mends that.
+
+## v0.9.0: twelve more terminal tasks
+
+Tasks of Terminal-Bench 2, drawn at random and not looked at before, one run each, with twice each task's own time limit. The builds were between v0.8.0 and
+v0.9.0. Model: Nemotron 3.5 Super VL 120B.
+
+| | ramharness | OpenCode | Claude Code |
+|---|---|---|---|
+| Solved, of 12 | **7** | 6 | **7** |
+| Tokens, all 12 | **11.5 M** | 21.2 M | 20.1 M |
+| Tokens, the 5 all three solved | **6.3 M** | 11.4 M | 9.2 M |
+| Time, all 12 | 2 h 46 min | **2 h 30 min** | 2 h 46 min |
+
+- **Solving them is level.** The tokens are fewer here, unlike in the fifteen tasks below.
+- One loss was a fault of ours: ramharness stopped the server that the task asked for, because it tidied up before its reply. v0.9.0 no longer does that; the result
+  above is the one from before.
+- Three tasks nobody solved: a game to port, a program valid in two languages at once, and a text to read out of a printer's file.
 
 ## v0.8.0: long tasks, before and after
 

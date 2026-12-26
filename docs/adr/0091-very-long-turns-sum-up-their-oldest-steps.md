@@ -1,6 +1,6 @@
 # ADR 0091: Very long turns sum up their oldest steps
 
-Status: under test (26 December 2026)
+Status: accepted (26 December 2026)
 
 ## Context
 
@@ -24,3 +24,10 @@ The summary at 85% of the window never comes in such a turn: clearing keeps it b
 - **What was read again stays longer.** Clearing takes the oldest contents, needed or not. In 23 recorded runs of 25 calls or more, 141
   of 267 reads fetched lines that had been cleared; before full clearing (v0.8.0) it was one of seven in the same two tasks. A read
   of lines whose first copy was cleared now has 30,000 tokens of room of its own, besides the 30,000 for everything else.
+
+## What the tests show
+
+- Path-tracing, unsolved before, was solved in two of three runs with summaries.
+- The room for what was read again is not proven to help. One pair of runs: 21 of 36 reads were repeats without it and 14 of 32 with it, on a
+  task neither solved. In the other task the run with it read no file twice at all. Fourteen bugs: 11 solved as before, 6.7 M tokens (6.1 M).
+  It stays because it costs little and the fault it answers is plain in the recordings.

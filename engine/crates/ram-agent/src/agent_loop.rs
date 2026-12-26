@@ -147,6 +147,8 @@ pub struct AgentLoop {
     windows: Arc<std::sync::Mutex<HashMap<String, u64>>>,
     /// Images go to every model, whatever its name says (`--vision`).
     vision_always: bool,
+    /// Where it is kept which models take pictures; `None` asks no model.
+    sight: Option<std::path::PathBuf>,
     /// Reasoning effort and temperature, read at every model call.
     sampling: Arc<crate::sampling::SharedSampling>,
     /// Slash commands' `` !`command` `` lines, handed over by the server.
@@ -244,6 +246,7 @@ impl AgentLoop {
             model_switch: None,
             windows: Arc::default(),
             vision_always: false,
+            sight: None,
             open_dispatcher: None,
             confined: None,
             permission: None,
@@ -731,6 +734,12 @@ impl AgentLoop {
 
     pub fn with_vision_always(mut self, on: bool) -> Self {
         self.vision_always = on;
+        self
+    }
+
+    /// Asks a model nobody knows about once whether it takes pictures, and keeps that in `store`.
+    pub fn with_sight(mut self, store: Option<std::path::PathBuf>) -> Self {
+        self.sight = store;
         self
     }
 
@@ -4033,7 +4042,15 @@ impl TurnProvider for AgentLoop {
         if let Some(mode) = started {
             this.enter(mode);
         }
+        let said = self.model_switch.as_ref().and_then(|s| s.vision());
         Box::pin(async move {
+            if !this.profile.sees_images
+                && said.is_none()
+                && let Some(store) = this.sight.clone()
+                && crate::sight::sees(&store, this.client.as_ref(), &cancel).await == Some(true)
+            {
+                this.profile = this.profile.with_vision(true);
+            }
             let hooks = this.hooks.clone();
             let result = this.run(request, events, cancel).await;
             if matches!(result, Err(CoreError::Cancelled))

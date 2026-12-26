@@ -12,6 +12,10 @@
 - **Undo works on every computer.** It needed git; now it needs nothing, and it is quicker. Copies from before the update still work.
 - **It notices when a command destroys something.** Some programs delete or empty a file nobody asked them to: opening a database can remove its journal. If a file is gone and the command did not name it, the agent is told and gets a copy to put back.
 
+**Models**
+
+- **It finds out whether a model can see pictures.** It used to go by the model's name, and many new models that see were treated as blind. Now an unknown model is asked once, and the answer is kept.
+
 **Linux**
 
 - **Computer use on Wayland.** The agent can now see the screen and use the mouse and keyboard on Wayland too, not only on X11. GNOME and KDE ask you first: turn on "Allow Remote Interaction" and choose Share. Tried on GNOME and Sway; KDE should work the same way and is not tried yet. Letters that are not on your keyboard may be left out on GNOME and KDE.

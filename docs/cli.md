@@ -63,7 +63,7 @@ the session.
 | `--allow-network` | let shell commands use the network and `web_fetch` open any page (ADR 0026). Searching, and pages a search found, need no switch (ADR 0066) |
 | `--computer-use` | offer the `computer` tool to a model that sees images: screenshots, mouse and keyboard on this desktop, outside the sandbox. On a Mac, allow ramharness (or your terminal) under Screen Recording and Accessibility in System Settings. On Linux it works with X11 and Wayland; GNOME and KDE ask you first on Wayland. Each call goes through the permission policy (ADR 0048) |
 | `--plugin-dir DIR` | load the Claude Code plugin in DIR for this run (any command; repeatable; ADR 0032) |
-| `--vision` | offer `view_image` to any model (ADR 0028) |
+| `--vision` | offer `view_image` to any model (ADR 0028); without it a model nobody knows about is asked once whether it sees (ADR 0092) |
 | `--add-dir DIR` | also read and write DIR besides the workspace; its git internals, `.env` and startup files stay protected; repeatable (ADR 0045) |
 | `--allowed-tools ENTRIES` | allow rules for this run, in settings syntax (`Read,Bash(git log:*)`); repeatable |
 | `--disallowed-tools ENTRIES` | a bare name (`Bash`, `apply_patch`, `web_fetch`) leaves the tool out and denies it; `Bash(rm:*)` denies matching calls; repeatable |

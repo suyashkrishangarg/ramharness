@@ -54,7 +54,8 @@
 - **More done with fewer tokens.** On 16 real bugs nobody had tuned on, with one model for all: 15 solved with 14.6 M tokens,
   OpenCode 12 with 18.6 M, Claude Code 12 with 25.5 M. The [benchmarks page](benchmarks.md) has every number, and where
   ramharness does not lead.
-- **An earlier result that went the other way.** On the Aider polyglot Python set (34 exercises, tests hidden, Nemotron 3.5 Super VL 120B), ramharness passed 10 and OpenCode 13 in one run each, within run-to-run noise; ramharness took 77 s per task and OpenCode 215 s. See [harness/polyglot](../harness/polyglot/README.md).
+- **Not ahead everywhere.** On Aider's 34 Python exercises ramharness solved 27, Claude Code 25 and OpenCode 23 with a second try after the test output, but at the first try
+  OpenCode solved 12 and the other two 9. On twelve terminal tasks ramharness and Claude Code solved 7 and OpenCode 6.
 - **Compatible with Claude Code's ecosystem.** It reads Claude Code's settings, permission rules,
   hooks, skills, plugins, slash commands, output styles, custom agents and `.lsp.json` as they
   are. A project set up for Claude Code works without changes.

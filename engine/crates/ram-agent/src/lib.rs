@@ -59,6 +59,7 @@ pub mod responses;
 pub mod route;
 pub mod sampling;
 pub mod schedule;
+pub mod sight;
 pub mod skills;
 pub mod snapshot;
 pub mod steer;

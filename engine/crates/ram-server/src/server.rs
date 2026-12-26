@@ -149,6 +149,8 @@ pub struct ServerConfig {
     pub added_dirs: Vec<PathBuf>,
     /// Offer `view_image` whatever the model's name says.
     pub vision: bool,
+    /// Where it is kept which models take pictures; `None` asks no model.
+    pub sight: Option<PathBuf>,
     /// Sessions plan instead of acting (`--plan`).
     pub plan: bool,
     /// Command-line tool, prompt and step changes.
@@ -184,6 +186,7 @@ impl ServerConfig {
             computer_use: false,
             added_dirs: Vec::new(),
             vision: false,
+            sight: None,
             plan: false,
             overrides: crate::provider::SessionOverrides::default(),
             managed_policy: None,
@@ -212,6 +215,12 @@ impl ServerConfig {
     /// they take images.
     pub fn with_vision(mut self, on: bool) -> Self {
         self.vision = on;
+        self
+    }
+
+    /// Asks a model nobody knows about once whether it takes pictures, and keeps that in `store`.
+    pub fn with_sight(mut self, store: Option<PathBuf>) -> Self {
+        self.sight = store;
         self
     }
 
@@ -1622,6 +1631,7 @@ impl Server {
             added_dirs: self.config.added_dirs.clone(),
             session_dirs: Some(session_dirs.clone()),
             vision: self.config.vision,
+            sight: self.config.sight.clone(),
             plan,
             overrides: self.config.overrides.clone(),
             subagents: Some(crate::provider::SubagentHome {

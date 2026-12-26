@@ -787,6 +787,7 @@ impl ProviderSpec {
                 .map(|policy| Some(Arc::new(policy)))
                 .map_err(|err| format!("permission policy: {err}"))
         });
+        agent = agent.with_sight(options.sight.clone());
         let policy = factory(options.permission_mode)
             .map_err(|reason| ProviderError::Setup { provider, reason })?;
         let mode = ram_agent::mode::Mode {
@@ -1034,6 +1035,8 @@ pub struct AgentOptions {
     pub variant: Option<Arc<ram_agent::variant::Variant>>,
     /// Offer `view_image` whatever the model's name says (`--vision`).
     pub vision: bool,
+    /// Where it is kept which models take pictures; `None` asks no model.
+    pub sight: Option<PathBuf>,
     /// Plan mode (`--plan`): read, then reply with a plan; subagents
     /// inherit it.
     pub plan: bool,
