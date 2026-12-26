@@ -32,6 +32,9 @@ use std::time::Duration;
 /// Index database file name inside the sessions root.
 pub const INDEX_FILE_NAME: &str = "index.db";
 
+/// How long the writer waits before it tries to open the index again.
+const REOPEN_AFTER: Duration = Duration::from_secs(5);
+
 /// Bumped when the index schema changes in an incompatible way.
 pub const INDEX_SCHEMA_VERSION: i64 = 1;
 
@@ -192,9 +195,7 @@ impl SessionIndex {
 
         let pool = SqlitePoolOptions::new()
             .max_connections(4)
-            // A new database waits for the disk several times. While something else kept the disk
-            // busy that took longer than the default of 30 seconds, and the session did not start.
-            .acquire_timeout(Duration::from_secs(180))
+            .acquire_timeout(Duration::from_secs(30))
             .connect_with(options)
             .await?;
 
@@ -353,33 +354,18 @@ pub struct IndexWriter {
 }
 
 impl IndexWriter {
-    /// Spawns the writer and waits until the database is open and migrated.
+    /// Spawns the writer. The database is opened on its thread: a session never waits for it, and
+    /// starts without it. On a busy disk opening once took more than three minutes.
     pub fn spawn(root: impl AsRef<Path>) -> Result<Self, EventLogError> {
         let root = root.as_ref().to_path_buf();
         let (sender, receiver) = mpsc::channel();
-        let (ready_tx, ready_rx) = mpsc::channel();
         let join = std::thread::Builder::new()
             .name("ram-events-index".to_string())
-            .spawn(move || {
-                run_index_thread(&root, &receiver, &ready_tx);
-            })?;
-
-        match ready_rx.recv() {
-            Ok(Ok(())) => Ok(Self {
-                sender,
-                join: Some(join),
-            }),
-            Ok(Err(err)) => {
-                let _ = join.join();
-                Err(err)
-            }
-            Err(_) => {
-                let _ = join.join();
-                Err(EventLogError::Io(std::io::Error::other(
-                    "session index thread exited during startup",
-                )))
-            }
-        }
+            .spawn(move || run_index_thread(&root, &receiver))?;
+        Ok(Self {
+            sender,
+            join: Some(join),
+        })
     }
 
     /// Queues an insert/update. Never blocks.
@@ -422,33 +408,58 @@ impl Drop for IndexWriter {
     }
 }
 
-fn run_index_thread(
+/// Opens the index, trying again until it opens or the session ends. Updates that come meanwhile
+/// are kept in `waiting`. `None` when the session ended first or the index cannot be used.
+fn open_patiently(
+    runtime: &tokio::runtime::Runtime,
     root: &Path,
     receiver: &Receiver<IndexCommand>,
-    ready: &Sender<Result<(), EventLogError>>,
-) {
+    waiting: &mut Vec<IndexCommand>,
+) -> Option<SessionIndex> {
+    let mut told = false;
+    loop {
+        let err = match runtime.block_on(SessionIndex::open(root)) {
+            Ok(index) => return Some(index),
+            Err(err) => err,
+        };
+        if !told {
+            crate::notice!("the list of sessions cannot be opened, the session goes on: {err}");
+            told = true;
+        }
+        if !matches!(err, EventLogError::Index(_)) {
+            return None;
+        }
+        let next_try = std::time::Instant::now() + REOPEN_AFTER;
+        loop {
+            let left = next_try.saturating_duration_since(std::time::Instant::now());
+            match receiver.recv_timeout(left) {
+                Ok(IndexCommand::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return None;
+                }
+                Ok(command) => waiting.push(command),
+                Err(mpsc::RecvTimeoutError::Timeout) => break,
+            }
+        }
+    }
+}
+
+fn run_index_thread(root: &Path, receiver: &Receiver<IndexCommand>) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
     {
         Ok(runtime) => runtime,
         Err(err) => {
-            let _ = ready.send(Err(EventLogError::Io(err)));
+            crate::notice!("the list of sessions cannot be opened, the session goes on: {err}");
             return;
         }
     };
-    let index = match runtime.block_on(SessionIndex::open(root)) {
-        Ok(index) => index,
-        Err(err) => {
-            let _ = ready.send(Err(err));
-            return;
-        }
-    };
-    if ready.send(Ok(())).is_err() {
+    let mut waiting = Vec::new();
+    let Some(index) = open_patiently(&runtime, root, receiver, &mut waiting) else {
         return;
-    }
+    };
 
-    for command in receiver {
+    for command in waiting.into_iter().chain(receiver) {
         let result = match command {
             IndexCommand::Upsert(record) => runtime.block_on(index.upsert(&record)),
             IndexCommand::Finish {
@@ -571,5 +582,31 @@ mod tests {
         assert_eq!(row.status, SessionStatus::Closed);
         assert_eq!(row.event_count, 1);
         index.close().await;
+    }
+
+    /// A session once failed to start because its index did not open (2026-12-26).
+    #[test]
+    fn an_index_that_cannot_open_does_not_stop_the_session_and_is_tried_again() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // A folder where the database should be.
+        let in_the_way = dir.path().join(INDEX_FILE_NAME);
+        std::fs::create_dir(&in_the_way).expect("folder");
+        let ends = IndexWriter::spawn(dir.path()).expect("spawn writer");
+        ends.upsert(SessionRecord::started("thread-e", "ramharness", "dir"));
+        ends.shutdown();
+
+        let writer = IndexWriter::spawn(dir.path()).expect("spawn writer");
+        writer.upsert(SessionRecord::started("thread-l", "ramharness", "dir"));
+        std::thread::sleep(Duration::from_millis(1500));
+        std::fs::remove_dir(&in_the_way).expect("remove folder");
+        std::thread::sleep(REOPEN_AFTER + Duration::from_secs(2));
+        writer.shutdown();
+
+        let runtime = tokio::runtime::Runtime::new().expect("runtime");
+        let row = runtime.block_on(async {
+            let index = SessionIndex::open(dir.path()).await.expect("open index");
+            index.get("thread-l").await.expect("get")
+        });
+        assert!(row.is_some());
     }
 }

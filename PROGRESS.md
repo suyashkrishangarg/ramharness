@@ -2553,7 +2553,7 @@ Released as v0.3.3.
   (`model.retry` event); chats that could not be opened or edited when the default provider had no key
   (`session/resume` takes a `provider`); chats cut off in their first turn missing from the list; the
   picked model forgotten in new chats; denied steps worded as done.
-- **Open:** computer use on Wayland; the rest of the app pass (settings pages, schedules, plugins, panes).
+- Computer use on Wayland was open here and came with v0.9.0. **Open:** the rest of the app pass (settings pages, schedules, plugins, panes).
 
 ---
 
@@ -2870,4 +2870,8 @@ At every checkpoint:
 - v0.8.0 is released (26 December): old steps are cleared whole, a write that changes nothing says so, and sites the user names open without
   a question (ADR 0089). Nine tries of three terminal tasks: 9.9 M tokens before, 5.0 M after, all solved, with large differences between tries.
 - After v0.8.0: checkpoints no longer need git, so a computer without it has an undo too, and a command that takes a file along is told with a
-  copy of the file (ADR 0090). Under test: very long turns sum up their oldest steps.
+  copy of the file (ADR 0090).
+- For v0.9.0: very long turns sum up their oldest steps, the step limit is 2,000, and what was read again after clearing stays longer
+  (ADR 0091). Computer use works on Wayland: wlroots desktops (tested on sway) and GNOME (tested on 46) through the desktop's portal; KDE uses
+  the same portal and was not tried (ADR 0048). A search that finds nothing is no failure, and `grep` takes the usual glob patterns.
+- New in the benchmarks: Aider's Python exercises with its second try (`--suite polyglot`), and twelve more terminal tasks.

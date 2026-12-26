@@ -54,3 +54,10 @@ It needs ffmpeg, Edge or Chrome, and in the environment also `python-pptx`, `pil
 `run.py run --suite atlas` asks twelve questions of SWE-Atlas QnA, the open part of the Artificial
 Analysis Coding Agent Index. See the top of `atlas.py` for what differs from the published index: our
 numbers compare the harnesses with each other, not with that index.
+
+## Aider's Python exercises
+
+`run.py run --suite polyglot` runs the 34 Python exercises of [Aider's polyglot benchmark](https://github.com/Aider-AI/polyglot-benchmark).
+The agent sees the instructions and an empty stub, never the tests or the example solution. When the hidden tests fail it is shown what they
+said and tries once more, as in Aider's own benchmark. `first_try` in the results says whether the first try was right. Set `POLYGLOT_STORE`
+to a copy of that repository which the agents cannot read.

@@ -19,6 +19,7 @@
 **Fixed**
 
 - A search for files with a pattern like `./src/*.rs` found nothing. A pattern may now also start from the folder that is searched, or be a whole path.
+- **A busy disk no longer stops a job from starting.** Opening the list of your sessions could take minutes then, and the job ended before it began.
 - **"Nothing found" is no longer called an error.** When a search in the terminal had no match, the agent was told its command had failed, and tried again.
 
 ## Install (Windows 10/11, x64)

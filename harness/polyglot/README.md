@@ -4,6 +4,9 @@
 (Exercism exercises) through an agent harness, and grades each one with the exercise's own unit
 tests. It compares ramharness with OpenCode on the same model.
 
+**Newer:** `--suite polyglot` in [harness/everyday](../everyday/README.md) runs the same exercises through ramharness, OpenCode and Claude
+Code in the isolated machine, with the second try of Aider's own benchmark. This page keeps the older run.
+
 ## The rules, the same for every harness
 
 - **Prompt.** The exercise's instructions, followed by Aider's benchmark wording.
