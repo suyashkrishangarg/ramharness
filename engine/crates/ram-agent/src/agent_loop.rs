@@ -3577,6 +3577,16 @@ impl AgentLoop {
             }
         }
 
+        if plans.iter().any(|plan| plan.class == ToolClass::Exec)
+            && let Some(mut known) = guards.before.take()
+        {
+            let root = self.dispatcher.workspace().root().to_path_buf();
+            let settled = tokio::task::spawn_blocking(move || {
+                known.settle(&root);
+                known
+            });
+            guards.before = settled.await.ok();
+        }
         let before = std::time::SystemTime::now();
         if !plans.is_empty() {
             // A command alone in its step that takes longer than it may is

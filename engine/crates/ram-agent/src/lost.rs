@@ -52,6 +52,12 @@ impl Before {
         }
     }
 
+    /// Before a command runs: what is gone by now was the user, a subagent
+    /// or a job, and is not the command's doing.
+    pub fn settle(&mut self, root: &Path) {
+        self.lost(root, "");
+    }
+
     /// The files `command` took along, each reported once a turn.
     pub fn lost(&mut self, root: &Path, command: &str) -> Vec<Lost> {
         let mut lost = Vec::new();
@@ -250,6 +256,16 @@ mod tests {
         let mut seen = before(&["a.txt"]);
         seen.edited(dir.path(), "./a.txt");
         assert!(seen.lost(dir.path(), "ls").is_empty());
+    }
+
+    #[test]
+    fn what_was_gone_before_is_not_the_commands_doing() {
+        let dir = tempfile::tempdir().expect("dir");
+        std::fs::write(dir.path().join("b.txt"), "abc").expect("b");
+        let mut seen = before(&["a.txt", "b.txt"]);
+        seen.settle(dir.path());
+        std::fs::remove_file(dir.path().join("b.txt")).expect("remove");
+        assert_eq!(paths(&seen.lost(dir.path(), "sh tidy.sh")), ["b.txt"]);
     }
 
     #[test]
