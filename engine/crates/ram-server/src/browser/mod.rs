@@ -154,7 +154,7 @@ fn schema() -> ToolSchema {
                 "action": {
                     "type": "string",
                     "enum": ["open", "read", "click", "type", "choose", "key", "scroll", "back", "tab", "look", "upload", "hand_over"],
-                    "description": "open: `url`. read: the page again, or `find`, `from` a line, or one `ref` with its link. type: `text` into `ref`, or several `fields`. choose: `text`, an option of a list. key: `text`, such as Enter or Escape. scroll: loads more (`text`: up), of the list around `ref` if given. tab: `ref`, the tab's number. look: a picture of the page. upload: `text`, a file, into `ref`. hand_over: `text`, what the user has to do in the window."
+                    "description": "open: `url`. read: the page again, or `find`, `from` a line, or one `ref` with its link. type: `text` into `ref`, or several `fields`. choose: `text`, an option of a list. key: `text`, such as Enter or Escape. scroll: loads more (`text`: up), of the list around `ref` if given. tab: `ref`, the tab's number. look: a picture of the page. upload: `text`, a file, into `ref`. hand_over: `text`, in a sentence what the user has to do in the window now."
                 },
                 "url": {"type": "string"},
                 "ref": {"type": "integer", "description": "The number of what is meant."},
@@ -244,6 +244,14 @@ enum Weight {
 }
 
 /// Judges a button by what it says.
+fn fills_cart(button: &str) -> bool {
+    let button = button.to_lowercase();
+    ["cart", "bag", "basket", "trolley"].iter().any(|place| {
+        button.contains(&format!("add to {place}"))
+            || button.contains(&format!("add to your {place}"))
+    })
+}
+
 fn weight(name: &str) -> Weight {
     // Anywhere in the name.
     const MONEY: [&str; 48] = [
@@ -935,7 +943,15 @@ impl Inner {
                     .await?;
             }
         }
-        Ok(format!("Clicked {name:?}."))
+        // Models stop at the cart and leave the rest to the user as a list.
+        let next = match fills_cart(&name) {
+            true => {
+                " If the user wants it ordered, do not stop here: open the checkout, use `hand_over` \
+                 for the sign-in, then choose the address and payment and click with `order`."
+            }
+            false => "",
+        };
+        Ok(format!("Clicked {name:?}.{next}"))
     }
 
     async fn fill(&self, tabs: &Tabs, arguments: &Value) -> Result<String, String> {

@@ -312,8 +312,9 @@ matches by name and description."
 /// Models say that they have no account and leave the errand undone.
 const ERRAND_NOTE: &str = "\n\nYou have a real browser, the `browser` tool, with a window the user \
 sees. Shopping, ordering and booking are work you do there: find the item, compare, put it in the \
-cart. The user signs in and confirms in that window when you ask, so a missing account, address or \
-payment is no reason to decline or to hand back instructions. Start by opening the site.";
+cart, and to order it go on to the checkout. There `hand_over` asks the user to sign in, in that \
+window, and waits for it; so a missing account, address or payment is no reason to decline or to \
+hand back instructions. Start by opening the site.";
 
 /// Words of a request that is done on a live web site.
 const ERRANDS: &[&str] = &[

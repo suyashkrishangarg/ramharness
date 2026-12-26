@@ -263,7 +263,9 @@ async fn live_a_small_shop() {
         .await
         .expect("click");
     assert!(
-        added.contains("1 in cart") && !added.contains("Desk lamp"),
+        added.contains("1 in cart")
+            && added.contains("open the checkout")
+            && !added.contains("Desk lamp"),
         "{added}"
     );
     let typed = run(json!({"action": "type", "ref": number("text box"), "text": "blue"}))

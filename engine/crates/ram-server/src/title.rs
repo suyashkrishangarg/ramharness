@@ -73,6 +73,11 @@ fn clean(reply: &str) -> Option<String> {
         .trim_start_matches("Title:")
         .trim_matches(|c: char| c.is_whitespace() || "\"'`*“”‘’".contains(c))
         .trim_end_matches('.');
+    // Some models say it twice in one breath.
+    let line = match line.split_at_checked(line.len() / 2) {
+        Some((once, again)) if !once.is_empty() && once == again => once,
+        _ => line,
+    };
     let length = line.chars().count();
     (1..=LONGEST).contains(&length).then(|| line.to_string())
 }
@@ -92,6 +97,10 @@ mod tests {
         assert_eq!(
             name("Title: \"Prix des billets\"").as_deref(),
             Some("Prix des billets")
+        );
+        assert_eq!(
+            name("Order a bookOrder a book").as_deref(),
+            Some("Order a book")
         );
         assert_eq!(name(""), None);
         assert_eq!(name(&"word ".repeat(30)), None);
