@@ -2871,7 +2871,10 @@ At every checkpoint:
   a question (ADR 0089). Nine tries of three terminal tasks: 9.9 M tokens before, 5.0 M after, all solved, with large differences between tries.
 - After v0.8.0: checkpoints no longer need git, so a computer without it has an undo too, and a command that takes a file along is told with a
   copy of the file (ADR 0090).
-- For v0.9.0: very long turns sum up their oldest steps, the step limit is 2,000, and what was read again after clearing stays longer
+- v0.9.0 is released (26 December): very long turns sum up their oldest steps, the step limit is 2,000, and what was read again after clearing stays longer
   (ADR 0091). Computer use works on Wayland: wlroots desktops (tested on sway) and GNOME (tested on 46) through the desktop's portal; KDE uses
   the same portal and was not tried (ADR 0048). A search that finds nothing is no failure, and `grep` takes the usual glob patterns.
 - New in the benchmarks: Aider's Python exercises with its second try (`--suite polyglot`), and twelve more terminal tasks.
+- A model nobody knows about is asked once whether it sees pictures (ADR 0092); a session no longer depends on its list of sessions. Results in
+  [benchmarks](docs/benchmarks.md): Aider 27 of 34 (OpenCode 23, Claude Code 25), terminal tasks 7 of 12 (6, 7), the fewest tokens in both.
+- **Open:** the same jobs on eight popular models from other makers, then slides, video, animation and 3D on those that see. Computer use on KDE is not tried.
