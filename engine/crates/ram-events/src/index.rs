@@ -32,6 +32,9 @@ use std::time::Duration;
 /// Index database file name inside the sessions root.
 pub const INDEX_FILE_NAME: &str = "index.db";
 
+/// How long the start of a session waits for the index.
+const WAIT_FOR_INDEX: Duration = Duration::from_secs(2);
+
 /// How long the writer waits before it tries to open the index again.
 const REOPEN_AFTER: Duration = Duration::from_secs(5);
 
@@ -354,14 +357,17 @@ pub struct IndexWriter {
 }
 
 impl IndexWriter {
-    /// Spawns the writer. The database is opened on its thread: a session never waits for it, and
-    /// starts without it. On a busy disk opening once took more than three minutes.
+    /// Spawns the writer. The database is opened on its thread. The session waits a moment, so that
+    /// a list right after the start has it, and then starts without: on a busy disk opening once
+    /// took more than three minutes.
     pub fn spawn(root: impl AsRef<Path>) -> Result<Self, EventLogError> {
         let root = root.as_ref().to_path_buf();
         let (sender, receiver) = mpsc::channel();
+        let (tried, first_try) = mpsc::channel();
         let join = std::thread::Builder::new()
             .name("ram-events-index".to_string())
-            .spawn(move || run_index_thread(&root, &receiver))?;
+            .spawn(move || run_index_thread(&root, &receiver, &tried))?;
+        let _ = first_try.recv_timeout(WAIT_FOR_INDEX);
         Ok(Self {
             sender,
             join: Some(join),
@@ -415,10 +421,13 @@ fn open_patiently(
     root: &Path,
     receiver: &Receiver<IndexCommand>,
     waiting: &mut Vec<IndexCommand>,
+    tried: &Sender<()>,
 ) -> Option<SessionIndex> {
     let mut told = false;
     loop {
-        let err = match runtime.block_on(SessionIndex::open(root)) {
+        let opened = runtime.block_on(SessionIndex::open(root));
+        let _ = tried.send(());
+        let err = match opened {
             Ok(index) => return Some(index),
             Err(err) => err,
         };
@@ -443,7 +452,7 @@ fn open_patiently(
     }
 }
 
-fn run_index_thread(root: &Path, receiver: &Receiver<IndexCommand>) {
+fn run_index_thread(root: &Path, receiver: &Receiver<IndexCommand>, tried: &Sender<()>) {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -455,7 +464,7 @@ fn run_index_thread(root: &Path, receiver: &Receiver<IndexCommand>) {
         }
     };
     let mut waiting = Vec::new();
-    let Some(index) = open_patiently(&runtime, root, receiver, &mut waiting) else {
+    let Some(index) = open_patiently(&runtime, root, receiver, &mut waiting, tried) else {
         return;
     };
 
